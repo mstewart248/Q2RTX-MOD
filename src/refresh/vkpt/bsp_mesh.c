@@ -40,11 +40,19 @@ extern cvar_t *cvar_pt_light_full_panels;
 extern cvar_t *cvar_pt_light_style_reach;
 extern cvar_t *cvar_pt_bsp_sky_lights;
 extern cvar_t *cvar_pt_q1_sky_lights;
+extern cvar_t *cvar_pt_d3_sky_lights;
 
-// A Quake 1 map's sky face is a sky light (pt_q1_sky_lights, main.c)
+// A Quake 1 map's sky face is a sky light (pt_q1_sky_lights, main.c), and so
+// is a Doom 3 map's (pt_d3_sky_lights)
 static inline bool q1_sky_light(const bsp_t *bsp, int surf_flags)
 {
-	return bsp->q1 && (surf_flags & SURF_SKY) && cvar_pt_q1_sky_lights && cvar_pt_q1_sky_lights->integer;
+	if (!(surf_flags & SURF_SKY))
+		return false;
+	if (bsp->q1)
+		return cvar_pt_q1_sky_lights && cvar_pt_q1_sky_lights->integer;
+	if (bsp->d3)
+		return cvar_pt_d3_sky_lights && cvar_pt_d3_sky_lights->integer;
+	return false;
 }
 extern cvar_t *cvar_pt_fog_lava;
 
@@ -178,10 +186,22 @@ static int obj_vertex_num = 0;
 static bool
 face_has_back(const bsp_t* bsp, const pbr_material_t* material, uint32_t material_id)
 {
-	if (!bsp->q3 || !(material_id & MATERIAL_FLAG_DOUBLE_SIDED))
+	// and Doom 3's (twoSided, bsp_d3.c)
+	if (!(bsp->q3 || bsp->d3) || !(material_id & MATERIAL_FLAG_DOUBLE_SIDED))
 		return false;
 	if (material && material->image_mask)
 		return false;
+	/* Doom 3's glass is one sheet, not a brush's two faces: mars_city1's office
+	   windows are func_statics of a single quad of textures/glass/glass1, a twoSided
+	   material, and from behind there was no glass at all (Matt, 2026-11-28: "Here
+	   I am only seeing the glass from one side"). The turned copy is what Quake II's
+	   window brushes have as their far face - the refraction (reflect_refract.rgen)
+	   goes in and out of glass by the medium it is in, not by the side it hits, and
+	   starts past the pane's plane, so the copy behind it is not hit again. A pane
+	   whose brush has glass on both faces gets a copy on each, coplanar with the
+	   other face and shaded as it is. pt_d3_glass_back 0 at map load = one side. */
+	if (bsp->d3 && MAT_IsKind(material_id, MATERIAL_KIND_GLASS))
+		return Cvar_Get("pt_d3_glass_back", "1", 0)->integer != 0;
 	return !MAT_IsKind(material_id, MATERIAL_KIND_WATER) && !MAT_IsKind(material_id, MATERIAL_KIND_SLIME)
 		&& !MAT_IsKind(material_id, MATERIAL_KIND_GLASS) && !MAT_IsKind(material_id, MATERIAL_KIND_SKY);
 }
@@ -246,6 +266,10 @@ create_poly(
 	// the MGU drop pod fire - see the glocrys_1b hack in collect_surfaces
 	if (Q_strHas(texinfo->name, "glocrys_1b") && texinfo->c.value == 0 && (texinfo->c.flags & SURF_TRANS_MASK))
 		texture_flags |= TEXTURE_FLAG_FAST_FLOW;
+
+	// a Doom 3 light's fixture glows as its light is lit now (LIVE LIGHTS)
+	if (bsp->d3 && surf->d3light > 0 && surf->d3light <= MAX_D3_LIGHTS)
+		texture_flags |= TEXTURE_FLAG_D3_LIGHT | ((uint32_t)(surf->d3light - 1) << TEXTURE_FLAG_D3_LIGHT_SHIFT);
 	
 	for (int i = 0; i < surf->numsurfedges; i++) {
 		msurfedge_t *src_surfedge = surf->firstsurfedge + i;
@@ -774,6 +798,18 @@ get_surf_light_style(const mface_t* surf)
 	return 0;
 }
 
+// A face's light style as its material says (material.h LIGHT STYLES): none, the
+// face's own, or the one `mat light_styles <n>` gave every face of the material
+static int
+material_light_style(const pbr_material_t* material, const mface_t* surf)
+{
+	if (!material || material->light_styles <= 0)
+		return 0;
+	if (material->light_styles == 1)
+		return get_surf_light_style(surf);
+	return min(material->light_styles, MAT_LIGHT_STYLE_MAX);
+}
+
 static bool
 get_surf_plane_equation(mface_t* surf, float* plane)
 {
@@ -936,7 +972,7 @@ static int count_triangles(const bsp_t* bsp)
 			// room for a double-sided face's back (create_poly), on the texture's
 			// own material - generously, before kinds and instances are settled
 			const pbr_material_t* mat = surf->texinfo ? surf->texinfo->material : NULL;
-			const bool back = bsp->q3 && mat && (mat->flags & MATERIAL_FLAG_DOUBLE_SIDED);
+			const bool back = (bsp->q3 || bsp->d3) && mat && (mat->flags & MATERIAL_FLAG_DOUBLE_SIDED);
 			num_tris += (num_vertices - 2) * (back ? 2 : 1);
 		}
 	}
@@ -1169,6 +1205,114 @@ static uint32_t *s_face_instance_hash = NULL;
    (give_lights_to_deform) instead of staying in the world's list. */
 static byte *s_deform_faces = NULL;
 
+/* SPLIT FACES ON WHAT IS BAKED (Matt, 2026-12-02: "I am trying to do a split
+   face emissive on this desk lamp and it's not working. I did this last night
+   and had no problem"). A model file's faces split off a material of their own
+   (.mat split_faces, 'mat split_face_emissive') are meshes of their own where
+   the model is drawn (models.c MOD_LoadD3Mesh_RTX) - but a Doom 3 func_static
+   is baked into the world where it stands, mars_city1's one desk lamp among
+   them, and its underside went on wearing the material it was split from.
+   Per face, the split material its file triangle wears (bsp_t.d3facesrc), NULL
+   none: build_face_splits, for the build as s_face_instance_hash is. */
+static pbr_material_t **s_face_split = NULL;
+
+static int
+face_split_tri_cmp(const void *a, const void *b)
+{
+	const int x = *(const int *)a, y = *(const int *)b;
+	return (x > y) - (x < y);
+}
+
+#define FACE_SPLIT_MAX	16	// a model file and material's splits (models.c D3_MAX_SPLITS)
+
+typedef struct {
+	uint32_t                model;      // bsp_t.d3filemodels index + 1
+	const pbr_material_t    *base;
+	mat_face_split_t        splits[FACE_SPLIT_MAX];
+	int                     numsplits;
+} face_split_set_t;
+
+/* Only the files a split names are looked at (MAT_FaceSplitSignature 0 = no
+   split names it), and each file's splits asked for once per material. NULL
+   when no face is split. */
+static pbr_material_t **
+build_face_splits(bsp_t *bsp)
+{
+	if (!bsp->d3facesrc || !bsp->d3filemodels || bsp->numd3filemodels <= 0 || bsp->numfaces <= 0)
+		return NULL;
+
+	byte *named = Z_Mallocz((size_t)bsp->numd3filemodels);
+	int numnamed = 0;
+	for (int m = 0; m < bsp->numd3filemodels; m++)
+	{
+		if (MAT_FaceSplitSignature(bsp->d3filemodels[m]))
+		{
+			named[m] = 1;
+			numnamed++;
+		}
+	}
+	if (!numnamed)
+	{
+		Z_Free(named);
+		return NULL;
+	}
+
+	face_split_set_t *sets = NULL;
+	int numsets = 0, allocsets = 0, numsplit = 0;
+	pbr_material_t **out = Z_Mallocz(sizeof(pbr_material_t *) * bsp->numfaces);
+
+	for (int f = 0; f < bsp->numfaces; f++)
+	{
+		const bspd3facesrc_t *src = &bsp->d3facesrc[f];
+		const mface_t *surf = &bsp->faces[f];
+		if (!src->model || src->model > (uint32_t)bsp->numd3filemodels || !named[src->model - 1]
+			|| !surf->texinfo || !surf->texinfo->material)
+			continue;
+
+		const pbr_material_t *base = surf->texinfo->material;
+		face_split_set_t *set = NULL;
+		for (int i = 0; i < numsets && !set; i++)
+			if (sets[i].model == src->model && sets[i].base == base)
+				set = &sets[i];
+		if (!set)
+		{
+			if (numsets == allocsets)
+			{
+				allocsets = allocsets ? allocsets * 2 : 8;
+				sets = Z_Realloc(sets, sizeof(*sets) * allocsets);
+			}
+			set = &sets[numsets++];
+			set->model = src->model;
+			set->base = base;
+			set->numsplits = MAT_FaceSplits(bsp->d3filemodels[src->model - 1], base, set->splits, FACE_SPLIT_MAX);
+		}
+
+		const int tri = src->tri;
+		for (int s = 0; s < set->numsplits; s++)
+		{
+			if (bsearch(&tri, set->splits[s].tris, set->splits[s].numtris, sizeof(int), face_split_tri_cmp))
+			{
+				out[f] = set->splits[s].mat;
+				numsplit++;
+				break;
+			}
+		}
+	}
+
+	for (int i = 0; i < numsets; i++)
+		MAT_FreeFaceSplits(sets[i].splits, sets[i].numsplits);
+	Z_Free(sets);
+	Z_Free(named);
+
+	if (!numsplit)
+	{
+		Z_Free(out);
+		return NULL;
+	}
+	Com_DPrintf("%d faces baked from model files wear a split of their material (split_faces)\n", numsplit);
+	return out;
+}
+
 /* THE MATERIAL A FACE ACTUALLY DRAWS WITH.
 
    Every path that asks "what material is on this surface?" has to come through
@@ -1186,12 +1330,17 @@ face_effective_material(bsp_t *bsp, const mface_t *surf)
 
 	pbr_material_t *base = surf->texinfo->material;
 
-	if (!s_face_instance_hash)
-		return base;
-
 	ptrdiff_t face_index = surf - bsp->faces;
 
 	if (face_index < 0 || face_index >= bsp->numfaces)
+		return base;
+
+	// a split face of a model file baked here (SPLIT FACES ON WHAT IS BAKED):
+	// what a drawn copy of the model wears on it
+	if (s_face_split && s_face_split[face_index])
+		return s_face_split[face_index];
+
+	if (!s_face_instance_hash)
 		return base;
 
 	uint32_t instance_hash = s_face_instance_hash[face_index];
@@ -1302,6 +1451,21 @@ collect_surfaces(uint32_t *prim_ctr, bsp_mesh_t *wm, bsp_t *bsp, int model_idx, 
 		// that kind is what they draw as.
 		bool kind_stated = surf_material && surf_material != surf->texinfo->material
 			&& MAT_KindSpecified(surf_material);
+		/* A DOOM 3 MATERIAL IS ITS OWN SURFACES' - no texture reused on plain
+		   walls as Quake II's are - so the kind a .mat entry states for the
+		   material ITSELF counts too, here and for its instances that keep it.
+		   Its faces carry TRANS bits only where id's material is glass (bsp_d3.c),
+		   so doom3.mat's `kind GLASS` on models/mapobjects/lights/klaxon/klaxon_red
+		   (the baked klaxons' domes) went REGULAR below: opaque, on glass's white
+		   base - a grey dome (Matt, 2026-12-02, mc_underground: "This light
+		   fixture is marked as glass but not behaving like glass"). Only the one
+		   instance that restated the kind was glass. */
+		if (bsp->d3 && surf_material && !kind_stated)
+		{
+			const pbr_material_t* base = surf->texinfo->material;
+			kind_stated = MAT_KindSpecified(surf_material)
+				|| (MAT_KindSpecified(base) && MAT_IsKind(surf_material->flags, base->flags & MATERIAL_KIND_MASK));
+		}
 
 		// Waterfalls: mgu6m2's e1u1/water1 columns are CONTENTS_WATER brushes whose
 		// faces are FLOWING instead of WARP, so the texture scrolls down. Those stay
@@ -1358,7 +1522,7 @@ collect_surfaces(uint32_t *prim_ctr, bsp_mesh_t *wm, bsp_t *bsp, int model_idx, 
 
 		if ((material_id & MATERIAL_FLAG_LIGHT) && surf_material && surf_material->light_styles)
 		{
-			int light_style = get_surf_light_style(surf);
+			int light_style = material_light_style(surf_material, surf);
 			material_id |= (light_style << MATERIAL_LIGHT_STYLE_SHIFT) & MATERIAL_LIGHT_STYLE_MASK;
 		}
 
@@ -1423,6 +1587,16 @@ collect_surfaces(uint32_t *prim_ctr, bsp_mesh_t *wm, bsp_t *bsp, int model_idx, 
 					wm->prim_instance_hash[prim_index] = face_hash;
 			}
 		}
+		// ...and the face itself, where a face can be a model file's (prim_face)
+		if (wm->prim_face && surf >= bsp->faces && surf - bsp->faces < bsp->numfaces)
+		{
+			for (uint32_t k = 0; k < prims_in_surface; ++k)
+			{
+				uint32_t prim_index = *prim_ctr + k;
+				if (prim_index < wm->num_primitives_allocated)
+					wm->prim_face[prim_index] = (int32_t)(surf - bsp->faces);
+			}
+		}
 
 		for (uint32_t k = 0; k < prims_in_surface; ++k) 
 		{
@@ -1448,6 +1622,24 @@ collect_surfaces(uint32_t *prim_ctr, bsp_mesh_t *wm, bsp_t *bsp, int model_idx, 
 				if (cluster < 0) {
 					get_triangle_off_center(positions, center, anti_center, 1.f);
 					cluster = BSP_PointLeaf(bsp->nodes, center)->cluster;
+				}
+
+				// Doom 3 sinks its models' frames, monitors and clamps into the
+				// walls: a triangle whose middle is in the wall can still show
+				// near a corner (424 such on mars_city1). Probe near each corner,
+				// one unit off the face, for an open cluster.
+				if (cluster < 0 && bsp->d3) {
+					vec3_t tri_center, off;
+					VectorAdd(positions + 0, positions + 3, tri_center);
+					VectorAdd(tri_center, positions + 6, tri_center);
+					VectorScale(tri_center, 1.f / 3.f, tri_center);
+					VectorSubtract(center, tri_center, off);    // the 1.0 offset above
+					for (int v = 0; v < 3 && cluster < 0; v++) {
+						vec3_t probe;
+						LerpVector(positions + v * 3, tri_center, 0.1f, probe);
+						VectorAdd(probe, off, probe);
+						cluster = BSP_PointLeaf(bsp->nodes, probe)->cluster;
+					}
 				}
 
 				// Some compilers (the rerelease q2dm6, for one) don't split wall faces at a
@@ -1843,6 +2035,66 @@ collect_one_light_poly(bsp_t *bsp, mface_t *surf, mtexinfo_t *texinfo, pbr_mater
 		return;
 	}
 
+	/* WHERE A POINT OF THE TEXTURE IS ON THE FACE (pt_light_exact_uv, read as a
+	   map loads; 0 = the projection below, as before).
+
+	   The projection - along each axis by its own length, then along the
+	   axes' normal to the face - is exact only when the two texture axes are
+	   at right angles: a Quake II texinfo's, mostly. A Doom 3 face's are
+	   whatever its triangle's corners give (bsp_d3.c triangle_uv_axis), and
+	   skewed the point came out hundreds of units off, on the face's plane but
+	   nowhere near the face: 20 of the 21 lights of mars_city1's desk monitor
+	   (models/mapobjects/filler/monitor.ase, axes 68-78 degrees apart) landed
+	   150 to 450 units away - under the floor, out in the room, under the
+	   desk (Matt, 2026-11-28: "When I turn off this screen the light goes
+	   away. so it is a leak"; "there must be a lot of leaking going on"). The
+	   error grows with the skew and with the face's distance from the map's
+	   origin.
+
+	   Exact: the point where u and v have their values on the face's plane,
+	   three planes meeting - a0.p = u - a0w, a1.p = v - a1w, n.p = -d. The
+	   same point as the projection's when the axes are square. */
+	static cvar_t *cvar_pt_light_exact_uv;
+	if (!cvar_pt_light_exact_uv)
+		cvar_pt_light_exact_uv = Cvar_Get("pt_light_exact_uv", "1", 0);
+	const bool exact_uv = cvar_pt_light_exact_uv->integer != 0;
+	vec3_t exact_col0, exact_col1, exact_col2;   // the inverse's columns, times its det
+	float exact_inv_det = 0.f;
+	if (exact_uv)
+	{
+		CrossProduct(tex_axis1, plane, exact_col0);
+		CrossProduct(plane, tex_axis0, exact_col1);
+		CrossProduct(tex_axis0, tex_axis1, exact_col2);
+		const float det = DotProduct(tex_axis0, exact_col0);
+		const float scale = sqrtf(DotProduct(tex_axis0, tex_axis0) * DotProduct(tex_axis1, tex_axis1) * DotProduct(plane, plane));
+		if (!(fabsf(det) > 1e-6f * scale))
+			return;     // the mapping does not span the face: as above
+		exact_inv_det = 1.f / det;
+	}
+
+	/* WHAT EACH LIGHT POLY EMITS (pt_light_texel_mean, read as a map loads: 1 =
+	   Doom 3 maps, 2 = every map, 0 = as before). A light poly is the face cut
+	   to the box round the texture's glowing texels - every texel brighter than
+	   black - and it emitted that whole box's mean. Matt's leak #80 (mars_city1
+	   reception, 2026-11-28: a blue-white dot and fan on the cream wall where
+	   the column's base band meets it): skpanel3_add's box reaches rows 17-19,
+	   all but black, and on the band's 8 x 4 unit end at the wall it cut a
+	   3.5 x 1 unit sliver - which shone the box's mean from right against the
+	   wall. Measured: gone with pt_d3_emissive 0, there with no bounces, no
+	   ReSTIR, no sparse. Now each triangle emits the mean of the texels under
+	   it (models.c triangle_emission, as model glows already do) and one over
+	   black texels is no light. Not for an animated glow (its frames differ) or
+	   a Quake III one (its program says what it emits). */
+	static cvar_t *cvar_pt_light_texel_mean;
+	if (!cvar_pt_light_texel_mean)
+		cvar_pt_light_texel_mean = Cvar_Get("pt_light_texel_mean", "1", 0);
+	const image_t *glow = material->image_emissive;
+	const int texel_mean_mode = cvar_pt_light_texel_mean->integer;
+	const bool texel_mean = (texel_mean_mode >= 2 || (texel_mean_mode == 1 && bsp->d3))
+	                        && !q3_glow && !material->stained_glass && r_materials + material->next_frame == material
+	                        && glow && glow->pix_data && glow->pixel_format == PF_R8G8B8A8_UNORM
+	                        && glow->upload_width > 0 && glow->upload_height > 0;
+
 	// Construct the surface polygon in texture space, and find its texture extents
 
 	poly_t tex_poly;
@@ -1906,6 +2158,16 @@ collect_one_light_poly(bsp_t *bsp, mface_t *surf, mtexinfo_t *texinfo, pbr_mater
 			vec3_t instance_positions[MAX_POLY_VERTS];
 			for (int vert = 0; vert < instance.len; vert++)
 			{
+				if (exact_uv)
+				{
+					const float b0 = instance.v[vert].x - tex_axis0[3];
+					const float b1 = instance.v[vert].y - tex_axis1[3];
+					const float b2 = -plane[3];
+					for (int k = 0; k < 3; k++)
+						instance_positions[vert][k] = (b0 * exact_col0[k] + b1 * exact_col1[k] + b2 * exact_col2[k]) * exact_inv_det;
+					continue;
+				}
+
 				// Find a world space point on the texture projection plane
 
 				vec3_t p0, p1, point_on_texture_plane;
@@ -1951,6 +2213,12 @@ collect_one_light_poly(bsp_t *bsp, mface_t *surf, mtexinfo_t *texinfo, pbr_mater
 				int i1 = (i + 2) % e;
 				int i2 = (i + 1) % e;
 
+				vec3_t tri_color;
+				VectorCopy(light_color, tri_color);
+				if (texel_mean && (!vkpt_triangle_emission(glow, &instance.v[0].x, &instance.v[i1].x, &instance.v[i2].x, tri_color)
+				                   || max(tri_color[0], max(tri_color[1], tri_color[2])) < 1e-4f))
+					continue;   // black texels under it: no light (pt_light_texel_mean)
+
 				light_poly_t* light = append_light_poly(num_lights, allocated_lights, lights);
 				light->material = material;
 				light->style = light_style;
@@ -1960,7 +2228,7 @@ collect_one_light_poly(bsp_t *bsp, mface_t *surf, mtexinfo_t *texinfo, pbr_mater
 				VectorCopy(instance_positions[0], light->positions + 0);
 				VectorCopy(instance_positions[i1], light->positions + 3);
 				VectorCopy(instance_positions[i2], light->positions + 6);
-				VectorScale(light_color, emissive_factor, light->color);
+				VectorScale(tri_color, emissive_factor, light->color);
 				// the clipped polygon is in texture space already, in repeats
 				set_light_q3_glow(light, q3_glow, &instance.v[0].x, &instance.v[i1].x, &instance.v[i2].x);
 				
@@ -2547,7 +2815,7 @@ collect_light_polys(bsp_mesh_t *wm, bsp_t *bsp, int model_idx, int* num_lights, 
 			const float emissive = compute_emissive(texinfo, material);
 			if (emissive != 0.f)
 			{
-				const int style = material->light_styles ? get_surf_light_style(surf) : 0;
+				const int style = material_light_style(material, surf);
 				collect_stained_face(bsp, surf, texinfo, material, model_idx, style, emissive, &stained_infos,
 				                     &windows, &num_windows, &allocated_windows, num_lights, allocated_lights, lights);
 			}
@@ -2595,11 +2863,25 @@ collect_light_polys(bsp_mesh_t *wm, bsp_t *bsp, int model_idx, int* num_lights, 
 		if (q3_glow && vkpt_q3_program_glow_moves(material))
 			entire_texture_emissive = true;
 
+		/* A Doom 3 screen made a light ('mat is_light 1'): its picture is black
+		   as the map loads and drawn every frame after, so measured here it was
+		   no light at all (Matt, 2026-11-29: "is_light is not working on any of
+		   screens/panels"). The whole face is the light, white, and copy_light
+		   shines its picture's mean now (material.c SCREENS AS LIGHTS). */
+		if (material->d3_gui_slot1 > 0)
+		{
+			entire_texture_emissive = true;
+			VectorSet(light_color, 1.f, 1.f, 1.f);
+		}
+
 		float emissive_factor = compute_emissive(texinfo, material);
 		if(emissive_factor == 0)
 			continue;
 
-		int light_style = (material->light_styles) ? get_surf_light_style(surf) : 0;
+		int light_style = material_light_style(material, surf);
+		// a Doom 3 light's fixture shines as its light is lit now (LIVE LIGHTS)
+		if (bsp->d3 && surf->d3light > 0 && surf->d3light <= MAX_D3_LIGHTS)
+			light_style = LIGHT_POLY_MAKE_STYLE(light_style, surf->d3light);
 
 		const int first_light = *num_lights;
 		const bool both_faces = (material->flags & MATERIAL_FLAG_DOUBLE_SIDED) != 0;
@@ -3390,6 +3672,7 @@ bsp_mesh_create_from_bsp(bsp_mesh_t *wm, bsp_t *bsp, const char* map_name)
 	vkpt_cameras_load_q1(wm, bsp);	// a Quake 1 map's teleporters, seen through
 	wm->q3 = bsp->q3;
 	wm->q1 = bsp->q1;
+	wm->d3 = bsp->d3;
 
 	wm->models = Z_Malloc(bsp->nummodels * sizeof(bsp_model_t));
 	memset(wm->models, 0, bsp->nummodels * sizeof(bsp_model_t));
@@ -3416,6 +3699,17 @@ bsp_mesh_create_from_bsp(bsp_mesh_t *wm, bsp_t *bsp, const char* map_name)
 	   by the time collect_surfaces reads it. */
 	wm->prim_instance_hash = Z_Mallocz(wm->num_primitives_allocated * sizeof(uint32_t));
 	s_face_instance_hash = build_face_instance_hashes(bsp);
+
+	// a model file's faces baked here: which file triangle each primitive is,
+	// and the split materials they wear (SPLIT FACES ON WHAT IS BAKED)
+	wm->prim_face = NULL;
+	if (bsp->d3facesrc && wm->num_primitives_allocated)
+	{
+		wm->prim_face = Z_Malloc(wm->num_primitives_allocated * sizeof(int32_t));
+		memset(wm->prim_face, 0xff, wm->num_primitives_allocated * sizeof(int32_t));
+	}
+	Z_Free(s_face_split);
+	s_face_split = build_face_splits(bsp);
 
 	// Read by get_surf_light_style, for the faces and the light polys alike.
 	collect_styled_lights(bsp);
@@ -3562,6 +3856,8 @@ bsp_mesh_create_from_bsp(bsp_mesh_t *wm, bsp_t *bsp, const char* map_name)
 		Z_Free(s_face_instance_hash);
 		s_face_instance_hash = NULL;
 	}
+	Z_Free(s_face_split);
+	s_face_split = NULL;
 	Z_Free(s_deform_faces);
 	s_deform_faces = NULL;
 
@@ -3575,6 +3871,7 @@ bsp_mesh_destroy(bsp_mesh_t *wm)
 
 	Z_Free(wm->primitives);
 	Z_Free(wm->prim_instance_hash);
+	Z_Free(wm->prim_face);
 
 	Z_Free(wm->light_polys);
 	Z_Free(wm->cluster_lights);
@@ -3600,7 +3897,10 @@ bsp_mesh_register_textures(bsp_t *bsp)
 		else
 			flags = IF_NONE;
 
-		char buffer[MAX_QPATH];
+		/* Room for the path before it is normalized: a Doom 3 map's texinfo is
+		   "../doom3/<material>" (bsp_d3.c), up to 52 characters of material,
+		   and only "doom3/<material>.wal" is left once "textures/../" goes. */
+		char buffer[MAX_OSPATH];
 		Q_concat(buffer, sizeof(buffer), "textures/", info->name, ".wal");
 		FS_NormalizePath(buffer);
 
@@ -3626,6 +3926,7 @@ bsp_mesh_register_textures(bsp_t *bsp)
 			   its glow or a synthesized one, at the default_radiance it shows in
 			   'mat print'. This rule's default_radiance 0 would switch them off. */
 			synth_surface_material &= !bsp->q3;
+			synth_surface_material &= !bsp->d3;     // and Doom 3's, apply_d3_material
 			if (cvar_pt_enable_surface_lights_warp->integer == 0)
 				synth_surface_material &= !is_warp_surface;
 			

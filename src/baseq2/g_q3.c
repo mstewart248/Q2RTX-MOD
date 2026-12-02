@@ -406,12 +406,20 @@ Haste and Flight have to reach client prediction, and the gravity is the one
 per-player value that does, exactly: see pmoveParams_t.q3 in common/pmove.h.
 =================
 */
+static bool q3_pad_flight_goes_on(edict_t *ent);
+
 short Q3_PmoveGravity(edict_t *ent, short gravity)
 {
     gclient_t *client = ent->client;
 
     if (!level.q3map)
         return gravity;
+
+    // a too-fast pad's slowed flight keeps its arc (q3_jumppad_fit)
+    if (client->q3_pad_gravity && !q3_pad_flight_goes_on(ent))
+        client->q3_pad_gravity = 0;
+    if (client->q3_pad_gravity)
+        gravity = (short)(gravity * client->q3_pad_gravity);
 
     gravity &= ~3;
     if (client->q3_flight_framenum > level.framenum)
@@ -845,6 +853,66 @@ velocity replaces the player's own, and the pad thumps once per jump.
 ==============================================================================
 */
 
+/*
+FASTER THAN A PLAYER CAN GO (GitHub #36). Team Arena's Vortex Portal
+(mpteam6) has tubes: a trigger_push at one end whose target_position is 2860
+units down the tube and only 84 above it, so AimAtTarget's push is about 6240
+units a second along the tube - Quake III flies you to the teleporter at the
+far end. Quake II's player state holds a velocity as a short in eighths
+(pmove_state_t, +-4095 a second): 6240 x 8 wrapped round to about -1950, and
+the tube threw players BACK out of its mouth, up and off into the void.
+
+Such a push is scaled down to Q3_PAD_MAX_SPEED by k, and the player's
+gravity by k squared for the flight (q3_pad_gravity, Q3_PmoveGravity): the
+same arc through the same target, only slower - the time it takes stretches
+by 1/k, which the gravity's k^2 cancels. The gravity rides in the player
+state, so the client's prediction flies it the same way. self->speed holds
+the pad's gravity scale, 1 for every pad Quake II can carry as it is.
+*/
+#define Q3_PAD_MAX_SPEED    4000    // under pmove's 4095.875, with room for air control
+
+static void q3_jumppad_fit(edict_t *self, vec3_t vel)
+{
+    float top = max(fabsf(vel[0]), max(fabsf(vel[1]), fabsf(vel[2])));
+    float k;
+
+    self->speed = 1;
+    if (top <= Q3_PAD_MAX_SPEED)
+        return;
+
+    k = Q3_PAD_MAX_SPEED / top;
+    VectorScale(vel, k, vel);
+    self->speed = k * k;
+    gi.dprintf("trigger_push at %s: %.0f a second is past a player's %d; %.2f as fast, %.2f the gravity\n",
+               vtos(self->absmin), top, Q3_PAD_MAX_SPEED, k, self->speed);
+}
+
+/*
+Whether a too-fast pad's flight goes on, as it left the pad: still in the air,
+out of water, not teleported (q3_teleport_touch drops q3_jumppad) and not
+stopped or turned by a wall or a hit - then the player falls as anyone does.
+*/
+static bool q3_pad_flight_goes_on(edict_t *ent)
+{
+    gclient_t   *client = ent->client;
+    edict_t     *pad = client->q3_jumppad;
+    vec3_t      dir;
+    float       along;
+
+    if (!pad || !pad->inuse || pad->touch != q3_jumppad_touch || pad->speed >= 1)
+        return false;
+    if (ent->groundentity || ent->waterlevel >= 2 || ent->health <= 0 || ent->movetype != MOVETYPE_WALK)
+        return false;
+    if (level.framenum - client->q3_jumppad_framenum > 8 * BASE_FRAMERATE)
+        return false;
+
+    VectorSet(dir, pad->movedir[0], pad->movedir[1], 0);
+    along = VectorNormalize(dir);
+    if (along < 1)
+        return true;    // straight up: nothing to be turned from
+    return DotProduct(ent->velocity, dir) >= 0.9f * along;
+}
+
 static bool q3_jumppad_aim(edict_t *self)
 {
     edict_t *target;
@@ -878,6 +946,8 @@ static bool q3_jumppad_aim(edict_t *self)
     dist = VectorNormalize(vel);
     VectorScale(vel, dist / time, vel);
     vel[2] = time * gravity;
+
+    q3_jumppad_fit(self, vel);
 
     VectorCopy(vel, self->movedir);
     self->count = 1;
@@ -949,6 +1019,7 @@ void q3_jumppad_touch(edict_t *self, edict_t *other, cplane_t *plane, csurface_t
         gi.sound(other, CHAN_AUTO, self->noise_index, 1, ATTN_NORM, 0);
     client->q3_jumppad = self;
     client->q3_jumppad_framenum = level.framenum;
+    client->q3_pad_gravity = self->speed < 1 ? self->speed : 0;  // q3_jumppad_fit
 
     VectorCopy(self->movedir, other->velocity);
     VectorCopy(other->velocity, client->oldvelocity);  // no landing damage from the launch
@@ -980,9 +1051,9 @@ floor it lands on. Under the target, if that finds none.
 static bool q3_jumppad_fly(edict_t *pad, vec3_t out)
 {
     static const vec3_t mins = { -16, -16, -24 }, maxs = { 16, 16, 32 };
-    vec3_t  pos, vel, end;
+    vec3_t  pos, vel, end, dir;
     trace_t tr;
-    float   gravity = sv_gravity->value;
+    float   gravity = sv_gravity->value, along;
     int     i;
 
     if (!q3_jumppad_aim(pad) || gravity <= 0)
@@ -1000,6 +1071,13 @@ static bool q3_jumppad_fly(edict_t *pad, vec3_t out)
     tr = gi.trace(pos, mins, maxs, pos, NULL, PAD_SIM_MASK);
     if (tr.startsolid)
         return false;
+
+    // a too-fast pad's slowed flight falls slower too, until a wall
+    // stops it (q3_jumppad_fit, q3_pad_flight_goes_on)
+    VectorSet(dir, pad->movedir[0], pad->movedir[1], 0);
+    along = VectorNormalize(dir);
+    if (pad->speed < 1)
+        gravity *= pad->speed;
 
     VectorCopy(pad->movedir, vel);
     for (i = 0; i < PAD_SIM_STEPS; i++) {
@@ -1023,6 +1101,9 @@ static bool q3_jumppad_fly(edict_t *pad, vec3_t out)
 
             VectorMA(vel, -back, tr.plane.normal, vel);
         }
+        // slowed or turned by it: a player's fall again, as q3_pad_flight_goes_on
+        if (along >= 1 && DotProduct(vel, dir) < 0.9f * along)
+            gravity = sv_gravity->value;
     }
 
     return false;

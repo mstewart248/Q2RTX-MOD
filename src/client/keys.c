@@ -683,6 +683,12 @@ void Key_Event(unsigned key, bool down, unsigned time)
             return;
         }
 
+        // Doom 3's game (doom3.c): Escape skips its cinematic or puts its PDA
+        // away; only when there is nothing to put away is it the menu's
+        if (cls.key_dest == KEY_GAME && keydown[key] == 1 && CL_D3_Escape()) {
+            return;
+        }
+
         // photo mode over the Quake III podium: Escape goes back to its screen
         // (ui/q3sp.c) - the game menu would have replaced it
         if (cls.key_dest == KEY_GAME && UI_SP_PodiumPhoto()) {
@@ -730,6 +736,11 @@ void Key_Event(unsigned key, bool down, unsigned time)
         } else {
             UI_OpenMenu(UIMENU_MAIN);
         }
+        return;
+    }
+
+    // Doom 3's game (doom3.c) takes every other key while it has the input
+    if (cls.key_dest == KEY_GAME && CL_D3_KeyEvent(key, down)) {
         return;
     }
 

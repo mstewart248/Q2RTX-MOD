@@ -1711,15 +1711,30 @@ vkpt_pt_append_dynamic_instances(const uint64_t blas[VKPT_NUM_DYN], const Entity
 	   Slash's skate blades, flat additive quads under her feet, showed only from
 	   behind (Matt, 2026-11-17). Nothing else changes: the transparent layer is
 	   the one nearest hit, and the nearest hit on a closed mesh seen from outside
-	   is a front face either way. Shared with D3D12, whose bit is the same. */
+	   is a front face either way. Shared with D3D12, whose bit is the same.
+
+	   Forced opaque, unless a see-through mesh of this frame is cut out by a mask
+	   (main.c transparent_masked: a Doom 3 spectacle lens) - then the masked hit,
+	   as the gun's below, which accepts every hit on a material with no mask. */
+	const bool transparent_masked = upload_info->transparent_masked;
 	append_blas(g_instances, &g_num_instances, blas[VKPT_DYN_TRANSPARENT], VERTEX_BUFFER_INSTANCED, upload_info->transparent_prim_offset,
-		AS_FLAG_TRANSPARENT, VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR | VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR, SBTO_OPAQUE);
+		AS_FLAG_TRANSPARENT,
+		(transparent_masked ? VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR : VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR)
+			| VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR,
+		transparent_masked ? SBTO_MASKED : SBTO_OPAQUE);
 
 	append_blas(g_instances, &g_num_instances, blas[VKPT_DYN_MASKED], VERTEX_BUFFER_INSTANCED, upload_info->masked_prim_offset,
 		AS_FLAG_OPAQUE, VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR | VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR, SBTO_MASKED);
 
+	/* The gun in hand: forced opaque, unless a mesh of it is cut out by a mask
+	   (main.c, pt_weapon_masked: a Doom 3 gun's display) - then the masked hit,
+	   as the body below, which accepts every hit on a material with no mask. */
+	const bool weapon_masked = upload_info->weapon_masked;
     append_blas(g_instances, &g_num_instances, blas[VKPT_DYN_VIEWER_WEAPON], VERTEX_BUFFER_INSTANCED, upload_info->viewer_weapon_prim_offset,
-		AS_FLAG_VIEWER_WEAPON, VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR | (weapon_left_handed ? VK_GEOMETRY_INSTANCE_TRIANGLE_FRONT_COUNTERCLOCKWISE_BIT_KHR : 0), SBTO_OPAQUE);
+		AS_FLAG_VIEWER_WEAPON,
+		(weapon_masked ? VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR : VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR)
+			| (weapon_left_handed ? VK_GEOMETRY_INSTANCE_TRIANGLE_FRONT_COUNTERCLOCKWISE_BIT_KHR : 0),
+		weapon_masked ? SBTO_MASKED : SBTO_OPAQUE);
 
 	/* also without a world: the player setup menu's bounce card is a viewer model.
 

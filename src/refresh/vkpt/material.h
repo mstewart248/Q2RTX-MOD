@@ -26,6 +26,14 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 
 #define MAX_PBR_MATERIALS 8192
 
+/* A material's name: a texture's (MAX_QPATH, 63 characters) and room for an
+   instance's "#%08x" (MAT_InstanceName). At MAX_QPATH a long name lost the end
+   of its hash and was no instance - Doom 3's tinted paths
+   ("doom3/models/mapobjects/doors/mcitydoorframeglow#fff19a", 55) did it, and
+   the tint was then read from the hash (Matt, 2026-11-28: the door frame's
+   instance went from yellow to blue). */
+#define MAT_NAME_MAX (MAX_QPATH + 16)
+
 typedef struct image_s image_t;
 
 //
@@ -34,7 +42,7 @@ typedef struct image_s image_t;
 
 typedef struct pbr_material_s {
 	list_t entry;
-	char name[MAX_QPATH];
+	char name[MAT_NAME_MAX];
 	char filename_base[MAX_IMAGE_PATH];
 	char filename_normals[MAX_IMAGE_PATH];
 	char filename_emissive[MAX_IMAGE_PATH];
@@ -158,7 +166,56 @@ typedef struct pbr_material_s {
 	// ("+abasebtn" for "+0basebtn"), drawn by a brush entity whose frame is
 	// not 0 (bsp_q1.c, animate_material); 0 = none, so a cleared row says none
 	int alt_frame;
-	bool light_styles;
+	// its picture is redrawn in place while nothing moves - a Doom 3 GUI screen
+	// (apply_d3_gui): DLSS-RR's responsivity mask, as for an animated texture
+	// (word 13 bit 16, MATERIAL_W13_LIVE_PICTURE; pt_dlss_animated_responsive)
+	bool live_picture;
+	// a Doom 3 GUI screen's slot + 1, when the screen is its emissive
+	// (apply_d3_gui); 0 = not one. Made a light ('mat is_light 1') it shines
+	// its picture's mean now (vkpt_d3_gui_light; vertex_buffer.c copy_light)
+	int d3_gui_slot1;
+	// made for the client's swaps (vkpt_d3_material: a door's screen, a skin)
+	// and so asked for by nothing as a map registers: kept through a reload of
+	// the same map (MAT_KeepD3Remaps)
+	bool d3_remap;
+	// 'tint r,g,b': a Doom 3 effect's colour times this (1,1,1 none) - its
+	// picture as drawn and the light it casts (transparency.c EFFECT MATERIALS)
+	float tint[3];
+	// made for a Doom 3 effect picture (MAT_ForEffectImage), not a surface:
+	// read live every frame, so no change to it reloads the map
+	bool effect;
+	// a particle system's own entry for a picture (MAT_ForEffectQuad,
+	// "doom3/particles/impfireball2/smokepuff"): 1 + the index of the
+	// picture's entry, whose settings it takes where it states none; 0 none
+	int effect_base;
+	// a Doom 3 multiply decal (word 13 bit 17, MATERIAL_W13_MULTIPLY_DECAL): the
+	// camera ray passes it and multiplies the albedo under it by its colour
+	bool multiply_decal;
+	// 'split_faces <model>:<triangles>' ('mat split_face_emissive'): this
+	// material - an instance of the one those faces wear - is drawn on those
+	// triangles of that Doom 3 model file instead (models.c MOD_LoadD3Mesh_RTX).
+	// Interned: never freed, so a copy of the struct may keep it. NULL = none.
+	const char* split_faces;
+	// a Doom 3 "noshadows" material (word 13 bit 18, MATERIAL_W13_NO_SHADOW):
+	// as kind TRANSPARENT, light reaches what is under it (pt_d3_no_shadow)
+	bool no_shadow;
+	// a Doom 3 glow its entity colours ("colored": word 13 bit 19,
+	// MATERIAL_W13_D3_COLORED): a model the game draws tints it by its colour now
+	bool d3_colored;
+	// THE BURN AWAY (d3material_t.burn_image; main.c d3_burn_instance): a Doom 3
+	// monster's skin burned away once it is dead - the picture whose alpha says
+	// in what order, and whose colour is the fire at the edge; the alpha test's
+	// level at death for the cut (burn_cuts) and the fire (burn_fire), and how
+	// much each rises a second. Set from Doom 3's material as it applies; NULL none.
+	image_t * image_burn;
+	float burn_cut, burn_edge, burn_rate;
+	bool burn_cuts, burn_fire;
+	// LIGHT STYLES: 0 = none, 1 = the face's own (its BSP styles; Doom 3's
+	// fixture), 2..MAT_LIGHT_STYLE_MAX = that light style on every face of the
+	// material, glow and light both (Matt 12-01: `mat light_styles 10`, the
+	// fluorescent flicker on a Doom 3 light panel). bsp_mesh.c material_light_style.
+	int light_styles;
+#define MAT_LIGHT_STYLE_MAX 63  // the 6 bits MATERIAL_LIGHT_STYLE_MASK holds
 	bool bsp_radiance;
 	float default_radiance;
 	imageflags_t image_flags;
@@ -184,7 +241,7 @@ typedef struct pbr_material_s {
 	// by MAT_InheritScalars - for an md5 skin, the classic .md2 skin it
 	// replaces. Kept because 'mat reload' has to re-apply that inheritance and
 	// no .mat file records it.
-	char inherit_source[MAX_QPATH];
+	char inherit_source[MAT_NAME_MAX];
 	// How much light from surfaces using this material scatters into the
 	// volumetric medium, relative to how much it lights other surfaces - RTX
 	// Remix's per-light volumetricRadianceScale, expressed per material because
@@ -257,6 +314,83 @@ void MAT_InstanceName(const char* base_name, uint32_t instance_hash, char* out, 
 // sorted lookup that fails fast and allocates nothing.
 pbr_material_t* MAT_FindInstance(const pbr_material_t* base, uint32_t instance_hash);
 
+// R_D3GuiUpdate: a Doom 3 GUI screen's new pixels (apply_d3_gui)
+void vkpt_d3_gui_update(int slot, const byte* rgba, int width, int height);
+
+// a Doom 3 screen's light now: the mean of its picture, linear, plus
+// EMISSIVE_TRANSFORM_BIAS as an emissive map's light_color (0 0 0 when black)
+const float* vkpt_d3_gui_light(int slot);
+
+// R_D3Material: a Doom 3 material's number for entity_t.material_remap
+int vkpt_d3_material(const char* name);
+
+// the client's swapped-in materials (d3_remap) kept through a reload of the
+// same map, with their images: before the frees (vkpt_end_registration)
+void MAT_KeepD3Remaps(void);
+
+// EFFECT MATERIALS (transparency.c): the material of a Doom 3 effect picture -
+// "doom3/textures/particles/pfiresmall" - made on first use; and the effect
+// quad the crosshair is on, in front of its surface, NULL none
+struct image_s;
+pbr_material_t* MAT_ForEffectImage(const struct image_s* image);
+pbr_material_t* MAT_ForEffectQuad(const struct image_s* image, const char* system);
+pbr_material_t* MAT_PickEffectQuad(void);
+
+// A DOOM 3 DECAL'S OWN SURFACE (primary_rays.rgen skip_multiply_decals): a
+// multiply decal whose entry or console states one - a roughness, metallic or
+// normal map, roughness_override, specular_factor, metalness_factor or
+// bump_scale (word 13 bit 20, MATERIAL_W13_DECAL_SURFACE)
+bool MAT_DecalHasSurface(const pbr_material_t* mat);
+
+// 'mat decal' (material.c): the multiply decal the crosshair's ray went
+// through to its surface - the nearest that shows there, else the nearest -
+// from the readback (main.c process_render_feedback)
+typedef struct {
+	int         material_index;      // -1 none
+	uint32_t    prim_instance_hash;  // its group of BSP faces ('mat create_instance'), 0 off the world
+	float       distance;
+} mat_decal_pick_t;
+extern mat_decal_pick_t mat_decal_pick;
+
+// SPLIT FACES (Matt, 2026-12-01: a desk lamp's underside shares its texels with
+// its top, so it could not glow alone): the faces of a Doom 3 model file that a
+// .mat entry's split_faces gives a material of their own, an instance of the
+// one they wear (<base>#<hash>). For each, the material and the file's triangle
+// numbers, sorted (Z_Malloc'd: MAT_FreeFaceSplits). MOD_LoadD3Mesh_RTX draws
+// them as meshes of their own.
+typedef struct {
+	pbr_material_t* mat;
+	int*            tris;
+	int             numtris;
+} mat_face_split_t;
+int MAT_FaceSplits(const char* model_name, const pbr_material_t* base, mat_face_split_t* out, int max_out);
+void MAT_FreeFaceSplits(mat_face_split_t* splits, int count);
+// what every split of (model_name) says now: a model loaded with another is
+// made again (vkpt_d3_models_resplit)
+uint32_t MAT_FaceSplitSignature(const char* model_name);
+
+// the model triangle the crosshair is on (main.c process_render_feedback), for
+// 'mat split_face_emissive'
+typedef struct {
+	int         model;      // its handle, 0 none
+	int         mesh;       // index in model->meshes
+	int         tri;        // triangle in that mesh
+	// ...or a model file baked into the world where an entity stands (Doom 3's
+	// func_static: bsp_t.d3facesrc): the file as the renderers load it
+	// ("doom3/models/...lwo"), "" none, and the triangle there in its order
+	char        baked_model[MAX_QPATH * 2];
+	int         baked_tri;
+} mat_model_pick_t;
+extern mat_model_pick_t mat_model_pick;
+
+// a mesh's material after an entity's swaps (entity_t.material_remap)
+const pbr_material_t* MAT_Remapped(const entity_t* entity, const pbr_material_t* mat);
+
+// whether a model's light poly made from (from) still casts light once the
+// entity swaps (to) onto its mesh, and in what colour (main.c SWAPPED LIGHTS)
+bool MAT_RemappedLight(const pbr_material_t* from, const pbr_material_t* to, const float from_color[3],
+	float out_color[3]);
+
 // ENTITY INSTANCES: one placed model's own material, <skin>#<hash of the map's
 // name and where the model stands> (MAT_EntityInstanceHash). They are created
 // between frames, at the end of registration (MAT_RegisterEntityInstances);
@@ -292,6 +426,8 @@ void MAT_DrawPreview(void);
 // the crosshair cannot reach the gun in your hands. vkpt_prepare_frame, both
 // renderers.
 void MAT_NoteViewWeapon(const refdef_t* fd);
+// one of the materials of the gun last seen in hand (MAT_NoteViewWeapon)
+bool MAT_IsViewWeaponMaterial(const pbr_material_t* mat);
 // reload_textures (textures.c): the live materials whose maps include (image),
 // as "a, b, ..." - how many; every live material with (filter) in its name and
 // the image each map is; and what has to follow images re-read in place
@@ -332,6 +468,10 @@ bool MAT_IsKind(uint32_t material, uint32_t kind);
 
 // synthesize 'emissive' image for a material, if necessary
 void MAT_SynthesizeEmissive(pbr_material_t * mat);
+
+// vertex_buffer.c: the fog's class-default volumetric_scale for a surface light of
+// this material (NULL = none); `knob`, if given, names the cvar it comes from
+float vkpt_class_volumetric_scale(const pbr_material_t *material, const char **knob);
 
 // test if the material is one of the trapsnarent kinds (glass, water, ...)
 bool MAT_IsTransparent(uint32_t material);

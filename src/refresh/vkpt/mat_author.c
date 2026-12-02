@@ -408,7 +408,7 @@ static struct {
 	int pause_frames;
 
 	pbr_material_t *mat;
-	char mat_name[MAX_QPATH];
+	char mat_name[MAT_NAME_MAX];
 	int slot;
 
 	float value[NUM_SLOTS];     // roughness, metallic, height: 0..1; emissive: brightness 0..1 = 0..200%
@@ -711,6 +711,11 @@ static image_t *slot_image(const pbr_material_t *mat, int slot)
    as stained glass") - and never a Quake III stage's, which has no mask. */
 static bool slot_offered(const pbr_material_t *mat, int slot)
 {
+	// a Doom 3 multiply decal ('mat decal author'): its roughness, metallic and
+	// normal maps go over the floor's where it covers it (primary_rays.rgen
+	// skip_multiply_decals) - no glow of its own, no height
+	if (mat && mat->multiply_decal && slot > SLOT_NORMAL)
+		return false;
 	if (slot != SLOT_GLASS)
 		return true;
 	return mat && mat->stained_glass && au.stage < 0;
@@ -809,6 +814,23 @@ static bool emit_painted(const image_t *img)
    using it, and a 1x1 one is all inside any brush: "it's selecting everything"
    (Matt, 11-20). So it counts as no map: the first stroke makes the material its
    own, the base's size, starting from the stand-in's values (create_map). */
+/* A MAP COARSER THAN ITS BASE (Matt, 2026-11-28, Doom 3's cola can, a 32x32
+   roughness map under a 256x256 can: "it's giving me an 8x8 texel square for a 1
+   texel brush"). A brush is in the map's texels, so a coarse map could only be
+   painted in blocks of the base's. It goes the stand-ins' way: the first stroke
+   makes the material its own map at the base's size (create_map, a new numbered
+   file - one shared with other materials is left as it is), every texel the coarse
+   one's, nearest, so nothing changes until painted; Save points the .mat at it.
+   Until then the map view shows the coarse map (coarse_map). */
+static bool map_is_coarse(const pbr_material_t *mat, const image_t *img)
+{
+	const image_t *base = mat ? mat->image_base : NULL;
+	if (!img || !base || base->upload_width <= 0 || base->upload_height <= 0)
+		return false;
+	return img->upload_width < min(base->upload_width, AUTHOR_MAX_MAP)
+		|| img->upload_height < min(base->upload_height, AUTHOR_MAX_MAP);
+}
+
 static bool map_is_placeholder(const pbr_material_t *mat, const image_t *img)
 {
 	if (!img || !mat)
@@ -816,8 +838,10 @@ static bool map_is_placeholder(const pbr_material_t *mat, const image_t *img)
 	if (img == mat->image_base || strchr(img->name, '*'))
 		return true;
 	const image_t *base = mat->image_base;
-	return (img->upload_width < 8 || img->upload_height < 8)
-		&& base && base->upload_width >= 8 && base->upload_height >= 8;
+	if ((img->upload_width < 8 || img->upload_height < 8)
+		&& base && base->upload_width >= 8 && base->upload_height >= 8)
+		return true;
+	return map_is_coarse(mat, img);
 }
 
 static image_t *author_image(void)
@@ -835,6 +859,18 @@ static image_t *author_image(void)
 	if (au.slot == SLOT_EMISSIVE)
 		return emit_painted(img) ? img : NULL;
 	return map_is_placeholder(au.mat, img) ? NULL : img;
+}
+
+// the material's own map coarser than its base, not painted yet (map_is_coarse):
+// what the map view shows until the first stroke makes it the base's size
+static const image_t *coarse_map(void)
+{
+	if (!material_ok() || au.stage >= 0 || au.slot == SLOT_EMISSIVE)
+		return NULL;
+	const image_t *img = slot_image(au.mat, au.slot);
+	if (!img || img == au.mat->image_base || strchr(img->name, '*') || !map_is_coarse(au.mat, img))
+		return NULL;
+	return img;
 }
 
 // the picture the map lies over: a stage's own, or the material's base texture
@@ -2497,7 +2533,55 @@ static image_t *create_emit_map(void)
 	char was[MAX_QPATH];
 	Q_strlcpy(was, old ? (old->filepath[0] ? old->filepath : old->name) : "", sizeof(was));
 
+	/* THE GLOW'S COLOUR IS THE TINT it starts with: what it glowed over what the
+	   texture's colours at that brightness would, the strongest channel 100%
+	   and the brightness up by as much. A white tint turned a Doom 3 fixture
+	   in its light's yellow white (Matt, 2026-11-28: "it was yellow and
+	   changed white"). None: the tint as it was. */
 	byte *rgba = Z_Malloc((size_t)W * H * 4);
+	float *bright = from_old ? Z_Malloc(sizeof(float) * W * H) : NULL;
+	double sum_glow[3] = { 0 }, sum_lit[3] = { 0 };
+	for (int y = 0; from_old && y < H; y++)
+	{
+		for (int x = 0; x < W; x++)
+		{
+			byte albedo[3] = { 255, 255, 255 };
+			base_rgb(x, y, W, H, albedo);
+			const int ox = (int)((int64_t)x * old->upload_width / W), oy = (int)((int64_t)y * old->upload_height / H);
+			const byte *q = old->pix_data + ((size_t)oy * old->upload_width + ox) * 4;
+			float e[3], a[3];
+			for (int c = 0; c < 3; c++)
+			{
+				e[c] = old->is_srgb ? srgb_to_linear((float)q[c] / 255.f) : (float)q[c] / 255.f;
+				a[c] = srgb_to_linear((float)albedo[c] / 255.f);
+			}
+			const float la = luminance(a);
+			const float b = la > 1e-4f ? luminance(e) / la : 0.f;
+			bright[(size_t)y * W + x] = b;
+			for (int c = 0; b > 0.f && c < 3; c++)
+			{
+				sum_glow[c] += e[c];
+				sum_lit[c] += a[c] * b;
+			}
+		}
+	}
+	float boost = 1.f;
+	if (from_old)
+	{
+		float t[3], top = 0.f;
+		for (int c = 0; c < 3; c++)
+		{
+			t[c] = sum_lit[c] > 1e-6 ? (float)(sum_glow[c] / sum_lit[c]) : 0.f;
+			top = max(top, t[c]);
+		}
+		if (top > 1e-4f)
+		{
+			for (int c = 0; c < 3; c++)
+				au.emit_tint[c] = t[c] / top;
+			boost = top;
+		}
+	}
+
 	int lit = 0;
 	for (int y = 0; y < H; y++)
 	{
@@ -2506,25 +2590,13 @@ static image_t *create_emit_map(void)
 			byte *p = rgba + ((size_t)y * W + x) * 4;
 			byte albedo[3] = { 255, 255, 255 };
 			base_rgb(x, y, W, H, albedo);
-			float b = 0.f;
-			if (from_old)
-			{
-				const int ox = (int)((int64_t)x * old->upload_width / W), oy = (int)((int64_t)y * old->upload_height / H);
-				const byte *q = old->pix_data + ((size_t)oy * old->upload_width + ox) * 4;
-				float e[3], a[3];
-				for (int c = 0; c < 3; c++)
-				{
-					e[c] = old->is_srgb ? srgb_to_linear((float)q[c] / 255.f) : (float)q[c] / 255.f;
-					a[c] = srgb_to_linear((float)albedo[c] / 255.f);
-				}
-				const float la = luminance(a);
-				b = la > 1e-4f ? luminance(e) / la : 0.f;
-			}
+			const float b = bright ? bright[(size_t)y * W + x] * boost : 0.f;
 			p[3] = to_byte(Q_clipf(b * 0.5f, 0.f, 1.f));
 			emit_colour(albedo, p[3], true, p);     // loaded as sRGB, as every emissive map is
 			lit += p[3] != 0;
 		}
 	}
+	Z_Free(bright);
 
 	char path[MAX_OSPATH];
 	const bool ok = write_new_map(rgba, W, H, base->name, slot_suffix[SLOT_EMISSIVE], path, sizeof(path));
@@ -2549,8 +2621,10 @@ static image_t *create_emit_map(void)
 	au.emit_image = image_index(img);
 	memcpy(au.emit_baked, au.emit_tint, sizeof(au.emit_baked));
 	if (from_old)
-		author_status("made %s (%dx%d), brightness read from %s (%d texels glow); emissive_factor %g -> %g "
-			"(the map holds half) - Save writes both into the .mat", path, W, H, was, lit, factor, new_factor);
+		author_status("made %s (%dx%d), brightness and tint (%d %d %d) read from %s (%d texels glow); "
+			"emissive_factor %g -> %g (the map holds half) - Save writes both into the .mat", path, W, H,
+			(int)Q_rint(au.emit_tint[0] * 100), (int)Q_rint(au.emit_tint[1] * 100), (int)Q_rint(au.emit_tint[2] * 100),
+			was, lit, factor, new_factor);
 	else
 		author_status("made %s (%dx%d), the texture at 0%%; emissive_factor %g -> %g (the map holds half) - "
 			"Save writes both into the .mat", path, W, H, factor, new_factor);
@@ -2599,6 +2673,9 @@ static image_t *create_map(void)
 		was = NULL;
 	char was_name[MAX_QPATH];
 	Q_strlcpy(was_name, was ? (was->filepath[0] ? was->filepath : was->name) : "", sizeof(was_name));
+	// a map coarser than the base (map_is_coarse): remade at the base's size
+	const bool was_coarse = was && map_is_coarse(mat, was);
+	const int was_w = was ? was->upload_width : 0, was_h = was ? was->upload_height : 0;
 
 	byte *rgba = Z_Malloc((size_t)W * H * 4);
 	const bool whole = MAT_RoughnessIsWhole(mat);
@@ -2682,6 +2759,10 @@ static image_t *create_map(void)
 		author_status("%s stage%d had no %s map: made %s (%dx%d) - Save writes stage%d_%s into the .mat",
 			mat->name, au.stage, slot_word[au.slot], path, img->upload_width, img->upload_height, au.stage,
 			slot_attribute[au.slot]);
+	else if (was_coarse)
+		author_status("%s's %s map (%s) was %dx%d: made %s at the texture's %dx%d, a texel to a texel, from it - "
+			"Save writes it into the .mat", mat->name, slot_word[au.slot], was_name, was_w, was_h, path,
+			img->upload_width, img->upload_height);
 	else if (was_name[0])
 		author_status("%s's %s map was a stand-in (%s): made its own, %s (%dx%d), from it - Save writes it into "
 			"the .mat", mat->name, slot_word[au.slot], was_name, path, img->upload_width, img->upload_height);
@@ -2765,8 +2846,27 @@ static void author_save(void)
 
 		// a pak's, a JPG, a picture made in memory: a new PNG, and the materials pointed at it
 		const int stage = image_stage[i] - 1;
+		/* A picture Doom 3 computes ("d3prog/<hash>.tga", d3material.c - its
+		   roughness from the specular map, a bump map with heights added) is
+		   named after the material that draws it, not its hash. */
+		char from[MAX_OSPATH];
+		const char *suffix = "";
+		Q_strlcpy(from, game_path, sizeof(from));
+		if (!Q_strncasecmp(game_path, "d3prog/", 7))
+		{
+			for (int k = 0; k < MAX_PBR_MATERIALS; k++)
+			{
+				const pbr_material_t *m2 = MAT_ForIndex(k);
+				if (m2 && m2->registration_sequence && material_draws(m2, img, slot, stage))
+				{
+					Q_strlcpy(from, m2->name, sizeof(from));
+					suffix = slot_suffix[slot];
+					break;
+				}
+			}
+		}
 		char new_path[MAX_OSPATH];
-		dev_png_path(game_path, "", new_path, sizeof(new_path));
+		dev_png_path(from, suffix, new_path, sizeof(new_path));
 		const bool ok = encode_image(img, false, &m)
 			&& game_path_to_os(new_path, image_for_quake3(img, slot, stage), ospath, sizeof(ospath))
 			&& write_with_backup(ospath, &m, &backed_up);
@@ -2778,7 +2878,7 @@ static void author_save(void)
 			continue;
 		}
 		Com_Printf("mat author: %s is %s - saved as %s\n", game_path,
-			loose ? "not a PNG or TGA" : "in a pack", ospath);
+			loose ? "not a PNG or TGA" : *suffix ? "made by Doom 3's material" : "in a pack", ospath);
 		{
 			// baseq3 is searched last: an older copy of that name higher up (one
 			// saved into rerelease/ before 11-21) is what the material would load
@@ -3226,6 +3326,71 @@ static void grow(const soup_t *s, const int *id, int kind, byte *sel)
 	Z_Free(ref);
 	Z_Free(keys);
 	Z_Free(nrm);
+}
+
+/* 'mat split_face_emissive' (material.c): the flat face triangle (seed) of
+   (mesh) is on, as F locks one - but by the triangles themselves, not their
+   texels, which is the point: the face shares its texels with another (a desk
+   lamp's underside and its top). Soup triangle t is mesh triangle t; one with a
+   bad corner stands in as a point, which no face grows into. */
+int MAT_AuthorMeshFace(const maliasmesh_t *mesh, int seed, byte *sel)
+{
+	if (!mesh || !mesh_usable(mesh) || seed < 0 || seed >= mesh->numtris)
+		return 0;
+
+	soup_t s;
+	memset(&s, 0, sizeof(s));
+	static const float zero[3] = { 0.f, 0.f, 0.f };
+	for (int t = 0; t < mesh->numtris; t++)
+	{
+		const int i0 = mesh->indices[t * 3], i1 = mesh->indices[t * 3 + 1], i2 = mesh->indices[t * 3 + 2];
+		if (i0 < 0 || i1 < 0 || i2 < 0 || i0 >= mesh->numverts || i1 >= mesh->numverts || i2 >= mesh->numverts)
+			soup_add(&s, zero, zero, zero, zero, zero, zero, 1, true);
+		else
+			soup_add(&s, mesh->positions[i0], mesh->positions[i1], mesh->positions[i2],
+				mesh->tex_coords[i0], mesh->tex_coords[i1], mesh->tex_coords[i2], 1, true);
+	}
+
+	memset(sel, 0, (size_t)mesh->numtris);
+	sel[seed] = 1;
+	int *id = weld_corners(&s);
+	grow(&s, id, 'f', sel);
+	Z_Free(id);
+	soup_free(&s);
+
+	int n = 0;
+	for (int t = 0; t < mesh->numtris; t++)
+		n += sel[t] != 0;
+	return n;
+}
+
+/* The same, over triangles given by their corners: a model file's, baked into
+   the world where it stands ('mat split_face_emissive' on mars_city1's desk
+   lamp, material.c baked_face_tris) */
+int MAT_AuthorTriFace(const float *pos, const float *uv, int numtris, int seed, byte *sel)
+{
+	if (!pos || !uv || numtris <= 0 || seed < 0 || seed >= numtris)
+		return 0;
+
+	soup_t s;
+	memset(&s, 0, sizeof(s));
+	for (int t = 0; t < numtris; t++)
+	{
+		const float *p = pos + t * 9, *c = uv + t * 6;
+		soup_add(&s, p, p + 3, p + 6, c, c + 2, c + 4, 1, true);
+	}
+
+	memset(sel, 0, (size_t)numtris);
+	sel[seed] = 1;
+	int *id = weld_corners(&s);
+	grow(&s, id, 'f', sel);
+	Z_Free(id);
+	soup_free(&s);
+
+	int n = 0;
+	for (int t = 0; t < numtris; t++)
+		n += sel[t] != 0;
+	return n;
 }
 
 static void lock_push(lock_tri_t **arr, int *n, int *cap, const float *uv)
@@ -4885,7 +5050,10 @@ static void set_slot(int slot)
 		return;
 	if (!slot_offered(au.mat, slot))
 	{
-		if (au.stage >= 0)
+		if (au.mat && au.mat->multiply_decal)
+			author_status("a decal's surface is its roughness, metallic and normal maps over what is under it - "
+				"no emissive or height map");
+		else if (au.stage >= 0)
 			author_status("a stage has no glass mask: 'material' in the maps row paints the material's");
 		else
 			author_status("the glass map is a stained glass mask: %s isn't stained glass "
@@ -6043,6 +6211,9 @@ static float panel_rows(float x0, float y0, const under_t *under, qhandle_t font
 		const image_t *was = au.stage < 0 ? slot_image(au.mat, au.slot) : NULL;
 		if (au.slot == SLOT_EMISSIVE && au.stage < 0 && was)
 			ui_text(x, y, 0, va("old glow: paint converts, %dx%d", W, H), max_chars, font);
+		else if (was && map_is_coarse(au.mat, was))
+			ui_text(x, y, 0, va("%dx%d map: painting makes it %dx%d", was->upload_width, was->upload_height, W, H),
+				max_chars, font);
 		else if (was)
 			ui_text(x, y, 0, va("stand-in: paint copies, %dx%d", W, H), max_chars, font);
 		else
@@ -6050,8 +6221,10 @@ static float panel_rows(float x0, float y0, const under_t *under, qhandle_t font
 	}
 	y += line + 2.f;
 
-	// a Quake III shader drawn in stages: whose maps - the material's, or one stage's own
-	const int stages = min(vkpt_q3_paint_stage_count(au.mat), AUTHOR_MAX_STAGES);
+	// a Quake III shader drawn in stages: whose maps - the material's, or one stage's own.
+	// Not a Doom 3 decal's one-stage overlay program: the camera ray passes it, and
+	// its surface is the material's maps (primary_rays.rgen skip_multiply_decals)
+	const int stages = au.mat && au.mat->multiply_decal ? 0 : min(vkpt_q3_paint_stage_count(au.mat), AUTHOR_MAX_STAGES);
 	if (stages > 0)
 	{
 		const float lw = 5 * CHAR_WIDTH, mw = 8 * CHAR_WIDTH + 6.f;
@@ -6101,7 +6274,8 @@ static float panel_rows(float x0, float y0, const under_t *under, qhandle_t font
 	// the glass mask's (last) is there only for stained glass (slot_offered).
 	// Each button its label's width, the room left over shared out evenly; with
 	// all six, emissive's says "emit" so the row fits the panel.
-	const int slots = au.stage >= 0 ? SLOT_NORMAL + 1 : slot_offered(au.mat, SLOT_GLASS) ? NUM_SLOTS : SLOT_GLASS;
+	const int slots = au.stage >= 0 || !slot_offered(au.mat, SLOT_EMISSIVE) ? SLOT_NORMAL + 1
+		: slot_offered(au.mat, SLOT_GLASS) ? NUM_SLOTS : SLOT_GLASS;
 	const char *labels[NUM_SLOTS];
 	int label_chars = 0;
 	for (int i = 0; i < slots; i++)
@@ -6453,6 +6627,7 @@ static float panel_rows(float x0, float y0, const under_t *under, qhandle_t font
 	ui_text(x, y, UI_ALTCOLOR, "Shift+wheel value  Ctrl+wheel soft", max_chars, font);
 	y += line - 2.f;
 	ui_text(x, y, UI_ALTCOLOR, slot_offered(au.mat, SLOT_GLASS) ? "1-6 map  X glass/wall  T tool  G fill"
+		: !slot_offered(au.mat, SLOT_EMISSIVE) ? "1-3 map  T tool  G fill  Tab 2D  O"
 		: "1-5 map  T tool  G fill  Tab 2D  O", max_chars, font);
 	y += line - 2.f;
 	ui_text(x, y, UI_ALTCOLOR, "L line  R rectangle  F face  P piece", max_chars, font);
@@ -6800,7 +6975,10 @@ static void draw_view2d(qhandle_t font)
 	view2d_check_fit();
 
 	image_t *img = author_image();
-	const image_t *shown = img ? img : author_base();
+	// a coarse map (map_is_coarse) shows as it is until the first stroke remakes it
+	const image_t *coarse = img ? NULL : coarse_map();
+	const image_t *map = img ? img : coarse;
+	const image_t *shown = map ? map : author_base();
 	int W, H;
 	map_size(&W, &H);
 
@@ -6817,7 +6995,7 @@ static void draw_view2d(qhandle_t font)
 		const float sx0 = cx + (u0 - au.v2_cu) * au.v2_ppt, sx1 = cx + (u1 - au.v2_cu) * au.v2_ppt;
 		const float sy0 = cy + (v0 - au.v2_cv) * au.v2_ppt, sy1 = cy + (v1 - au.v2_cv) * au.v2_ppt;
 		const bool nearest = au.v2_ppt / ui_scale() >= 2.f;
-		const bool red_grey = img && slot_is_grey(au.slot);
+		const bool red_grey = map && slot_is_grey(au.slot);
 		const image_t *base = author_base();
 		const image_t *glow = NULL;
 		int glow_kind = DRAW_GLOW_OFF;
@@ -6836,12 +7014,12 @@ static void draw_view2d(qhandle_t font)
 		if (glow)
 			vkpt_draw_stretch_subpic_layer(sx0, sy0, sx1 - sx0, sy1 - sy0, u0 / W, v0 / H, u1 / W, v1 / H,
 				(qhandle_t)image_index(glow), (qhandle_t)image_index(base), au.glow_veil, nearest, false, glow_kind);
-		else if (img && au.show_base && base && base != img)
+		else if (map && au.show_base && base && base != map)
 		{
 			// the base texture, and the map over it as a layer (O, or the panel's slider) - mixed
 			// by the shader as an image editor does, not blended as light (see the function)
 			vkpt_draw_stretch_subpic_layer(sx0, sy0, sx1 - sx0, sy1 - sy0, u0 / W, v0 / H, u1 / W, v1 / H,
-				(qhandle_t)image_index(img), (qhandle_t)image_index(base), au.layer_alpha, nearest, red_grey,
+				(qhandle_t)image_index(map), (qhandle_t)image_index(base), au.layer_alpha, nearest, red_grey,
 				DRAW_GLOW_OFF);
 		}
 		else
@@ -6862,7 +7040,7 @@ static void draw_view2d(qhandle_t font)
 			R_DrawFill32_RTX((int)vx, (int)vy, (int)vs, 20, MakeColor(0, 0, 0, 170));
 			ui_text(vx + 6.f, vy + 6.f, UI_ALTCOLOR, note, (int)((vs - 12.f) / CHAR_WIDTH), font);
 		}
-		else if (!img)
+		else if (!map)
 		{
 			R_DrawFill32_RTX((int)sx0, (int)sy0, (int)(sx1 - sx0), (int)(sy1 - sy0), MakeColor(0, 0, 0, 150));
 			ui_text(vx + 6.f, vy + 6.f, UI_ALTCOLOR, va("no %s map yet - painting makes one", slot_word[au.slot]),
@@ -7932,7 +8110,9 @@ bool MAT_AuthorEditingGun(void)
 	for (int i = 0; i < author_gun.num; i++)
 		if (model_has_material(MOD_ForHandle(author_gun.model[i]), author_gun.skin[i], au.mat))
 			return true;
-	return false;
+	// photo mode leaves the gun out of its frames (client.h NO GUN IN PHOTO MODE):
+	// the gun of the frames before it ('mat view_weapon author')
+	return MAT_IsViewWeaponMaterial(au.mat);
 }
 
 /* PHOTO MODE AT HALF THE RAYS (Matt, 2026-11-21: "have the accumulation mode cast
@@ -8522,7 +8702,8 @@ void MAT_AuthorCommand(pbr_material_t *crosshair)
 			author_start(crosshair, -1);
 		if (!au.active)
 			return;
-		const int count = vkpt_q3_paint_stage_count(au.mat);
+		// a Doom 3 decal's overlay program is no stage to paint (the panel's 'maps' row)
+		const int count = au.mat->multiply_decal ? 0 : vkpt_q3_paint_stage_count(au.mat);
 		if (!arg[0])
 		{
 			if (au.stage >= 0)

@@ -35,11 +35,9 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "../client/client.h"
 #include "gl/gl.h"
 
-// during registration it is possible to have more models than could actually
-// be referenced during gameplay, because we don't want to free anything until
-// we are sure we won't need it.
-#define MAX_RMODELS     (MAX_MODELS * 2)
-
+// MAX_RMODELS (models.h): during registration it is possible to have more
+// models than could actually be referenced during gameplay, because we don't
+// want to free anything until we are sure we won't need it.
 model_t      r_models[MAX_RMODELS];
 int          r_numModels;
 
@@ -86,6 +84,16 @@ model_t *MOD_AllocProcedural(const char *name, size_t hunk_size)
     model->type = MOD_ALIAS;
     Hunk_Begin(&model->hunk, hunk_size);
     return model;
+}
+
+// a Doom 3 static model the path tracers can load (MOD_LoadD3Mesh): "doom3/" or
+// "d3xp/" and .lwo or .ase
+static bool MOD_IsD3MeshName(const char *name)
+{
+    const char *ext = COM_FileExtension(name);
+    if (Q_strncasecmp(name, "doom3/", 6) && Q_strncasecmp(name, "d3xp/", 5))
+        return false;
+    return !Q_stricmp(ext, ".lwo") || !Q_stricmp(ext, ".ase");
 }
 
 static model_t *MOD_Find(const char *name)
@@ -142,6 +150,8 @@ void MOD_FreeUnused(void)
             Com_PageInMemory(model->hunk.base, model->hunk.cursize);
         } else {
             // don't need this model
+            if (model->light_mem)
+                Z_Free(model->light_mem);
             Hunk_Free(&model->hunk);
             memset(model, 0, sizeof(*model));
         }
@@ -158,6 +168,8 @@ void MOD_FreeAll(void)
             continue;
         }
 
+        if (model->light_mem)
+            Z_Free(model->light_mem);
         Hunk_Free(&model->hunk);
         memset(model, 0, sizeof(*model));
     }
@@ -755,6 +767,12 @@ qhandle_t R_RegisterModel(const char *name)
         load = MOD_LoadMD5;
         break;
     default:
+        // Doom 3's .lwo and .ase (common/d3model.c), known by their names: an
+        // .lwo starts with an IFF "FORM", an .ase is text
+        if (MOD_LoadD3Mesh && MOD_IsD3MeshName(normalized)) {
+            load = MOD_LoadD3Mesh;
+            break;
+        }
         ret = Q_ERR_UNKNOWN_FORMAT;
         goto fail2;
     }

@@ -358,6 +358,8 @@ bool d3d12_fg_present(int set, int index, uint64_t ready_value);
 bool d3d12_textures_init(void);
 void d3d12_textures_shutdown(void);
 void d3d12_textures_begin_frame(void);
+// the last d3d12_textures_begin_frame's textures: made new / rewritten in place (d3d12_slow_log)
+void d3d12_textures_frame_stats(int *made, double *made_mb, int *edited, double *edited_mb);
 void IMG_Load_D3D12(image_t *image, byte *pic);
 void IMG_Unload_D3D12(image_t *image);
 byte *IMG_ReadPixels_D3D12(int *width, int *height, int *rowbytes);
@@ -487,7 +489,7 @@ typedef struct {
     uint32_t            slice_width;        // both fields (qvk.gpu_slice_width, one GPU)
     uint32_t            taa_output_width, taa_output_height;
     uint32_t            num_light_regions;  // what to copy of this frame's light staging
-    uint64_t            light_offsets[2], light_sizes[2];
+    uint64_t            light_offsets[3], light_sizes[3];   // VKPT_LIGHT_UPLOAD_REGIONS
     // vkpt_prepare_frame's reference mode and the switches vkpt reads from cvars
     bool                enable_denoiser;    // A-SVGF; else plain compositing
     float               num_bounce_rays;    // 0, 0.5 (half-height), 1..8
@@ -661,6 +663,9 @@ ID3D12Resource *d3d12_world_image(int image);
 void d3d12_world_memory(uint64_t *gbuffer, uint32_t *width, uint32_t *height, uint64_t *froxel);
 // d3d12_vram's: every image's texture, its count in *count
 uint64_t d3d12_textures_memory(int *count);
+// image slot (index) has its texture (vkpt_texture_on_gpu_hook)
+bool d3d12_texture_on_gpu(int index);
+extern bool (*vkpt_texture_on_gpu_hook)(int index);    // vkpt/textures.c (vkpt.h)
 // the even (0) or odd (1) textures set, NULL without the world (flow.c writes its bindings)
 const d3d12_set_t *d3d12_world_textures_set(int odd);
 // a volume zeroed in the upload batch ahead of the next frame (copies out of the zero

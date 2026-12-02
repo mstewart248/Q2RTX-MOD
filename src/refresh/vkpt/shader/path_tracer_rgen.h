@@ -643,6 +643,8 @@ trace_effects_ray(Ray ray, bool skip_procedural, bool reflection_ray)
 	ray_payload_effects.dominant_particle = 0u;
 	ray_payload_effects.dominant_t = 0.0;
 	ray_payload_effects.dominant_alpha = 0.0;
+	ray_payload_effects.decal_filter = 0xffffffffu;
+	ray_payload_effects.d3_glow = uvec2(0);
 #ifndef KHR_RAY_QUERY
 	ray_payload_effects.rayTmax = ray.t_max;
 #endif
@@ -704,6 +706,23 @@ trace_effects_ray(Ray ray, bool skip_procedural, bool reflection_ray)
 
 			case SBTO_SPRITE: // sprites
 				transparent = pt_logic_sprite(primitiveID, bary);
+				// a Doom 3 added particle: summed in the display's values (pt_d3_glow)
+				if (transparent.a < -1.5)
+				{
+					update_payload_d3glow(ray_payload_effects, transparent.rgb);
+					update_payload_dominant(ray_payload_effects, clamp(0.05 * luminance(transparent.rgb), 1e-3, 1.0), hitT, 0u);
+					transparent = vec4(0);
+				}
+				// a darkening decal: a multiply of what is behind (pt_decal_filter);
+				// a Doom 3 wound or pool (-1.25) only on the surface right behind
+				// it, not the wall past a body's edge (pt_d3_wound_reach)
+				else if (transparent.a < 0)
+				{
+					if (transparent.a > -1.1 || global_ubo.pt_d3_wound_reach <= 0.0 ||
+					    ray.t_max - hitT <= global_ubo.pt_d3_wound_reach)
+						update_payload_filter(ray_payload_effects, transparent.rgb);
+					transparent = vec4(0);
+				}
 				break;
 			}
 		}
@@ -1622,6 +1641,13 @@ trace_caustic_ray(Ray ray, int surface_medium, vec3 anchor, int light_index, out
 
 			throughput = base_color;
 		}
+		else if (global_ubo.pt_d3_no_shadow != 0 && (light_buffer.material_table[
+			(triangle.material_id & MATERIAL_INDEX_MASK) * MATERIAL_UINTS + 13] & MATERIAL_W13_NO_SHADOW) != 0u)
+		{
+			// a Doom 3 decal or glow: "noshadows" - the floor 0.2 under a stain
+			// was in its shadow from every light (pt_d3_no_shadow)
+			throughput = vec3(1);
+		}
 		else
 		{
 			throughput = vec3(clamp(1.0 - triangle.alpha, 0.0, 1.0));
@@ -1808,6 +1834,8 @@ get_direct_illumination(
 
 	Ray shadow_ray = get_shadow_ray(position - view_direction * 0.01, pos_on_light, 0);
 
+	if (light_index >= 0)
+		shadow_cull_mask = light_shadow_mask(uint(light_index), shadow_cull_mask);
 	vis *= trace_shadow_ray(shadow_ray, null_light ? 0 : shadow_cull_mask);
 	bool photon_owned = false; // pt_caustics 2 carries this light's diffuse (trace_caustic_ray)
 #ifdef ENABLE_SHADOW_CAUSTICS
@@ -1967,7 +1995,23 @@ get_sunlight(
 	if (NdotL <= 0 || GNdotL <= 0)
 		return;
 
-	Ray shadow_ray = get_shadow_ray(position - view_direction * 0.01, position + direction * 10000, 0);
+	/* pt_sun_needs_sky (global_ubo.h): the sun only through a sky face. A Doom 3
+	   map has no hull, and a ray through a hairline crack between a floor and a
+	   wall got out to the void, hit nothing and was taken for the sun - thin
+	   lines in its colour along the seams (Matt, 2026-11-28). The sky faces
+	   alone first, front faces only (the void sees their backs), then the solid
+	   ones up to there, as the fog march's FOG_SKY_REQUIRE_HIT. */
+	float sun_reach = 10000.0;
+	if (global_ubo.pt_sun_needs_sky != 0)
+	{
+		Ray sky_ray = get_shadow_ray(position - view_direction * 0.01, position + direction * 65536.0, 0);
+		trace_geometry_ray(sky_ray, true, AS_FLAG_SKY | AS_FLAG_CUSTOM_SKY);
+		if (!found_intersection(ray_payload_geometry))
+			return;
+		sun_reach = ray_payload_geometry.hit_distance;
+	}
+
+	Ray shadow_ray = get_shadow_ray(position - view_direction * 0.01, position + direction * sun_reach, 0);
 
 	float vis = trace_shadow_ray(shadow_ray, shadow_cull_mask);
 
@@ -2923,7 +2967,8 @@ get_material(
 				? min(mip_level, get_material_emissive_lod) : mip_level;
 			emissive = sample_emissive_texture(triangle.material_id, minfo, tex_coord, tex_coord_x, tex_coord_y, emissive_mip);
 		}
-		emissive *= triangle.emissive_factor;
+		// and a Doom 3 light's fixture as its light is lit now (LIVE LIGHTS)
+		emissive *= triangle.emissive_factor * d3_light_level(triangle.texture_flags, triangle.material_id);
 	}
 	else
 		emissive = vec3(0);
@@ -2962,6 +3007,57 @@ get_material(
 				emissive *= 1.0 - w;
 				if (dot(geo_normal, geo_normal) > 0.0)
 					normal = normalize(mix(normal, geo_normal, 0.7 * w));
+			}
+		}
+	}
+
+	/* THE BURN AWAY'S FIRE (vkpt main.c d3_burn_instance; pt_logic_masked cut
+	   the hole): where a dead Doom 3 monster's burn picture's alpha is under
+	   the cut level - the skin gone - but not under the fire's, its picture's
+	   colour, unlit, as Doom 3 drew it there: glowing edges eating in
+	   (pt_d3_burn_glow). Bit 31: the material has that fire. */
+	if (triangle.instance_index != ~0u)
+	{
+		const uint burn = instance_buffer.model_instances[triangle.instance_index].instance_pad0;
+		if ((burn & 0x80000000u) != 0u)
+		{
+			const vec4 fire = global_textureLod(burn & 0xffffu, triangle.tex_coords * bary, 0);
+			if (fire.a < uintBitsToFloat(instance_buffer.model_instances[triangle.instance_index].instance_pad1))
+			{
+				base_color = vec3(0);
+				metallic = 0.0;
+				roughness = 1.0;
+				specular_factor = 0.0;
+				emissive = fire.rgb * max(global_ubo.pt_d3_burn_glow, 0.0);
+			}
+		}
+		/* THE BLOODY MELT (bit 30; client doom3.c d3_melt): the level is the
+		   picture's alpha mixed toward 1 - the height over the floor
+		   (pt_d3_melt_height), as pt_logic_masked cut it - the top goes first.
+		   At the edge, under the cut, wet blood; ahead of it the skin wet,
+		   fading out over pt_d3_melt_wet - the blood's look the bodies' blood's
+		   (BLOOD ON THE BODY, above). Nothing glows. */
+		else if ((burn & 0x40000000u) != 0u)
+		{
+			const float a = global_textureLod(burn & 0xffffu, triangle.tex_coords * bary, 0).a;
+			const vec3 pos = triangle.positions * bary;
+			const float z0 = instance_buffer.model_instances[triangle.instance_index].melt_z0;
+			const float height = max(instance_buffer.model_instances[triangle.instance_index].melt_height, 1.0);
+			const float level = mix(a, 1.0 - clamp((pos.z - z0) / height, 0.0, 1.0),
+			                        clamp(global_ubo.pt_d3_melt_height, 0.0, 1.0));
+			const float cut = uintBitsToFloat(instance_buffer.model_instances[triangle.instance_index].instance_pad1);
+			const float front = max(global_ubo.pt_d3_melt_wet, 0.0);
+			const float wet = level < cut ? 1.0
+			                : front > 0.0 ? 1.0 - smoothstep(0.0, front, level - cut) : 0.0;
+			if (wet > 0.0)
+			{
+				base_color = mix(base_color, vec3(0.16, 0.008, 0.005), wet);
+				metallic = mix(metallic, 0.0, wet);
+				roughness = mix(roughness, clamp(global_ubo.pt_blood_skin_roughness, 0.0, 1.0), wet);
+				specular_factor = mix(specular_factor, global_ubo.pt_blood_skin_specular, wet);
+				emissive *= 1.0 - wet;
+				if (dot(geo_normal, geo_normal) > 0.0)
+					normal = normalize(mix(normal, geo_normal, 0.7 * wet));
 			}
 		}
 	}

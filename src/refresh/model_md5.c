@@ -279,6 +279,87 @@ static void MD5_FreeMeshes(md5_mesh_t *meshes, int count)
 /*
 =================================================================
 
+  MD5_SplitMirroredVerts
+
+  A mirrored texture - one half of a face painted, laid on both halves -
+  winds the other way in (s, t) on the mirrored half, and the corners on
+  the mirror line have the same (s, t) on both sides, so the .md5mesh
+  stores each of them once, shared by both halves.  The tangent (vkpt
+  compute_missing_model_tangents) is summed per vertex, and there the two
+  halves' tangents point opposite ways and cancel: what is left after
+  normalizing points anywhere, both sides share it, and the bitangent's
+  sign (flipped per triangle by its UV winding, path_tracer_rgen.h) turns
+  over at the line - a hard light/dark seam down the middle of the face
+  (Matt, 2026-12-01: "a seam going down the center of a lot of character
+  faces").  Measured on Sinclair's head (npcs/heads/h2.md5mesh,
+  scihead02): 178 triangles each way, 29 corners shared by both, all on
+  y = 0 from chin to crown, their summed tangent 0.31 of full length at
+  the median and 0.04 at worst.
+
+  Doom 3 split these (R_DuplicateMirroredVertexes): each corner used by
+  both windings gets a copy, which the negative-winding triangles use, so
+  each side sums only its own tangent.  Done here for Doom 3's models only
+  - the rerelease's normal maps were remade against the tangents as they
+  are (normfix).  The copies go after the mesh's own corners, which keep
+  their indices (Doom 3's wounds name them, client/doom3.c); a copy shares
+  its corner's weights, and gets its normal from MD5_WeldSeamNormals,
+  which welds by position.  Returns the number of copies, -1 if the mesh
+  would grow past MD5_MAX_VERTS.
+
+=================================================================
+*/
+
+static int MD5_SplitMirroredVerts(md5_mesh_t *mesh)
+{
+    const int n = mesh->num_verts;
+    byte *used = Z_Mallocz(max(n, 1));      // 1: a positive winding, 2: a negative one
+    int *copy;
+    int extra = 0;
+
+    for (int t = 0; t < mesh->num_tris; t++) {
+        const int *tri = mesh->indices + t * 3;
+        const float *s0 = mesh->verts[tri[0]].st, *s1 = mesh->verts[tri[1]].st, *s2 = mesh->verts[tri[2]].st;
+        const float area = (s1[0] - s0[0]) * (s2[1] - s0[1]) - (s1[1] - s0[1]) * (s2[0] - s0[0]);
+        const byte side = area < 0.0f ? 2 : 1;     // as R_DeriveFaceTangents' negativePolarity
+        for (int k = 0; k < 3; k++)
+            used[tri[k]] |= side;
+    }
+    for (int v = 0; v < n; v++)
+        extra += used[v] == 3;
+    if (!extra || n + extra > MD5_MAX_VERTS) {
+        Z_Free(used);
+        return extra ? -1 : 0;
+    }
+
+    copy = Z_Malloc(sizeof(int) * n);
+    mesh->verts = Z_Realloc(mesh->verts, sizeof(md5_vertex_t) * (n + extra));
+    for (int v = 0, next = n; v < n; v++) {
+        copy[v] = -1;
+        if (used[v] == 3) {
+            mesh->verts[next] = mesh->verts[v];
+            copy[v] = next++;
+        }
+    }
+    for (int t = 0; t < mesh->num_tris; t++) {
+        int *tri = mesh->indices + t * 3;
+        const float *s0 = mesh->verts[tri[0]].st, *s1 = mesh->verts[tri[1]].st, *s2 = mesh->verts[tri[2]].st;
+        const float area = (s1[0] - s0[0]) * (s2[1] - s0[1]) - (s1[1] - s0[1]) * (s2[0] - s0[0]);
+        if (area < 0.0f) {
+            for (int k = 0; k < 3; k++) {
+                if (tri[k] < n && copy[tri[k]] >= 0)
+                    tri[k] = copy[tri[k]];
+            }
+        }
+    }
+    mesh->num_verts = n + extra;
+    Z_Free(copy);
+    Z_Free(used);
+    return extra;
+}
+
+/*
+=================================================================
+
   .md5anim
 
   Fills iqmData->poses with num_frames * num_joints parent-relative
@@ -1090,6 +1171,16 @@ int MOD_LoadMD5_Base(model_t *model, const void *rawdata, size_t length, const c
         MD5_Expect(&p, "}");
         if (p.error)
             goto fail;
+
+        // Doom 3's own models: a corner both halves of a mirrored texture
+        // share becomes two (MD5_SplitMirroredVerts)
+        if (!Q_strncasecmp(mod_name, "doom3/", 6) || !Q_strncasecmp(mod_name, "d3xp/", 5)) {
+            const int copies = MD5_SplitMirroredVerts(mesh);
+            if (copies < 0)
+                Com_DPrintf("%s: mesh %d (%s) too big to split its mirror line\n", mod_name, m, mesh->shader);
+            else if (copies > 0)
+                Com_DPrintf("%s: mesh %d (%s): %d corners on a mirror line split\n", mod_name, m, mesh->shader, copies);
+        }
 
         total_verts += mesh->num_verts;
         total_tris += mesh->num_tris;

@@ -5635,13 +5635,17 @@ textures/base_floor/diamond2cspot:
 	stage1_map materialDev/textures/effects/tinfx3.jpg
 #	stage2: map textures/base_floor/diamond2cspot.tga; blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA; rgbGen identity
 	stage2_map materialDev/textures/base_floor/diamond2cspot.tga
-	stage2_roughness_override 1
 	stage2_specular_factor 1
-	stage2_metalness_factor 0
+	stage2_texture_roughness materialDev/textures/base_floor/diamond2c_rough.png
+	stage2_texture_metallic materialDev/textures/base_floor/diamond2c_metal.png
+	stage2_texture_normals materialDev/textures/base_floor/diamond2c_n_4.png
+	base_factor 2.5
 #	stage3: map $lightmap; blendFunc GL_DST_COLOR GL_ONE_MINUS_DST_ALPHA; rgbGen identity
-#	texture_normals materialDev/textures/base_floor/diamond2cspot_n.png
-#	texture_roughness materialDev/textures/base_floor/diamond2cspot_rough.png
-#	texture_metallic materialDev/textures/base_floor/diamond2cspot_metal.png
+	texture_normals materialDev/textures/base_floor/diamond2c_n_4.png
+	texture_roughness materialDev/textures/base_floor/diamond2c_rough.png
+	texture_metallic materialDev/textures/base_floor/diamond2c_metal.png
+	roughness_override -1
+	metalness_factor -1
 #	texture_height materialDev/textures/base_floor/diamond2cspot_height.png
 #	texture_emissive materialDev/textures/base_floor/diamond2cspot_light.png
 

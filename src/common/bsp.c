@@ -1674,6 +1674,33 @@ int BSP_Load(const char *name, bsp_t **bsp_p)
         return Q_ERR_SUCCESS;
     }
 
+    // a Doom 3 map's .proc (files.c hands it over for "maps/d3/<map>.bsp"):
+    // bsp_d3.c transcodes it likewise
+    if (BSP_IsD3Header(buf, filelen)) {
+        len = strlen(name);
+        bsp = Z_Mallocz(sizeof(*bsp) + len);
+        memcpy(bsp->name, name, len + 1);
+        bsp->refcount = 1;
+        bsp->checksum = Com_BlockChecksum(buf, filelen);
+
+        ret = BSP_LoadD3(bsp, buf, filelen);
+        if (ret)
+            goto fail1;
+
+        ret = BSP_ValidateTree(bsp);
+        if (ret)
+            goto fail1;
+
+        BSP_BuildPvsMatrix(bsp);
+
+        Hunk_End(&bsp->hunk);
+        List_Append(&bsp_cache, &bsp->entry);
+        FS_FreeFile(buf);
+
+        *bsp_p = bsp;
+        return Q_ERR_SUCCESS;
+    }
+
     // a Quake 1 map (BSP 29, BSP2, 2PSB): bsp_q1.c transcodes it likewise
     if (BSP_IsQ1Header(buf, filelen)) {
         len = strlen(name);

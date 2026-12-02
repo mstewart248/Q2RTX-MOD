@@ -534,12 +534,16 @@ bool(*R_IsHDR)(void) = NULL;
 void(*R_LatencySleep)(void) = NULL;
 bool(*R_SoundTrace)(const r_sound_trace_t *trace, const char **why) = NULL;
 int(*R_FlowEmit)(const r_flow_emit_t *emit) = NULL;
+void(*R_D3GuiUpdate)(int slot, const byte *rgba, int width, int height) = NULL;
+int(*R_D3Material)(const char *name) = NULL;
 
 void(*IMG_Unload)(image_t *image) = NULL;
 void(*IMG_Load)(image_t *image, byte *pic) = NULL;
 byte* (*IMG_ReadPixels)(int *width, int *height, int *rowbytes) = NULL;
 float* (*IMG_ReadPixelsHDR)(int *width, int *height) = NULL;
 bool IMG_ReadPixelsTakesHDR = false;
+void (*R_GrabView)(void) = NULL;
+byte* (*IMG_ReadGrabbedView)(int *width, int *height, int *rowbytes) = NULL;
 
 int(*MOD_LoadMD2)(model_t *model, const void *rawdata, size_t length, const char* mod_name) = NULL;
 #if USE_MD3
@@ -547,6 +551,7 @@ int(*MOD_LoadMD3)(model_t *model, const void *rawdata, size_t length, const char
 #endif
 int(*MOD_LoadIQM)(model_t* model, const void* rawdata, size_t length, const char* mod_name) = NULL;
 int(*MOD_LoadMD5)(model_t* model, const void* rawdata, size_t length, const char* mod_name) = NULL;
+int(*MOD_LoadD3Mesh)(model_t* model, const void* rawdata, size_t length, const char* mod_name) = NULL;
 void(*MOD_Reference)(model_t *model) = NULL;
 mod_trace_mesh_t MOD_TraceMesh = NULL;
 mod_blood_skin_splat_t MOD_BloodSkinSplat = NULL;

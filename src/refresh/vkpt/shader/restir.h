@@ -378,6 +378,8 @@ process_selected_light_restir(
 
 	Ray shadow_ray = get_shadow_ray(position - view_direction * 0.01, pos_on_light_polygonal, 0);
 
+	if (light_idx != RESTIR_ENV_ID)
+		shadow_cull_mask = light_shadow_mask(light_idx, shadow_cull_mask);
 	if (check_vis) vis *= trace_shadow_ray(shadow_ray, null_light ? 0 : shadow_cull_mask);
 
 	bool photon_owned = false; // pt_caustics 2 carries this light's diffuse (trace_caustic_ray)
@@ -499,6 +501,8 @@ restir_sample_visible(uint light_idx, vec2 light_position, vec3 position, vec3 v
 	}
 
 	Ray shadow_ray = get_shadow_ray(position - view_direction * 0.01, pos_on_light, 0);
+	if (light_idx != RESTIR_ENV_ID)
+		shadow_cull_mask = light_shadow_mask(light_idx, shadow_cull_mask);
 	return trace_shadow_ray(shadow_ray, shadow_cull_mask) > 0;
 }
 
@@ -600,6 +604,10 @@ get_direct_illumination_restir(
 	// consumed within the frame and never appears in a ratio across frames.
 	float sel_p_hat_pure = 0.0;
 
+	// PINNED LIGHTS (light_lists.h light_pins): candidates every frame, so the
+	// stratum passes over them (a drawn one still counts as drawn)
+	const uvec4 pins = light_pins(cluster_idx);
+
 #pragma unroll
 	for (uint i = 0, n_idx = list_start; i < RESTIR_SAMPLING_M; i++, n_idx += stride)
 	{
@@ -610,7 +618,7 @@ get_direct_illumination_restir(
 
 		current_light_idx = n_idx != sun_idx ? light_buffer.light_list_lights[n_idx] : RESTIR_ENV_ID;
 
-		if (current_light_idx == ~0u) continue;
+		if (current_light_idx == ~0u || light_is_pinned(pins, current_light_idx)) continue;
 
 		p_hat = get_unshadowed_path_contrib(current_light_idx, position, normal, view_direction, phong_exp, phong_scale, phong_weight, rng2);
 		uint stats_addr = stats && current_light_idx < global_ubo.num_static_lights
@@ -618,6 +626,37 @@ get_direct_illumination_restir(
 		float p_prop = p_hat * restir_light_prior(stats_addr);
 		if (p_prop > 0 && update_reservoir(current_light_idx, p_prop * inv_pdf, rng2, p_prop, rng, reservoir))
 			sel_p_hat_pure = p_hat;
+	}
+
+	// The pins themselves. A stratum candidate's weight is p x stride x M (inv_pdf),
+	// standing for its stratum; a pin stands for itself, p x M. W below divides by
+	// M = num_drawn, the same count num_drawn_expected is. Model lights have no
+	// shadow statistics, so the prior is 1. Written out, not looped: a vector
+	// indexed in a loop goes to local memory on NVIDIA.
+	if (pins.x != ~0u)
+	{
+		const float pin_inv_pdf = float(max(num_drawn_expected, 1u));
+		p_hat = get_unshadowed_path_contrib(pins.x, position, normal, view_direction, phong_exp, phong_scale, phong_weight, rng2);
+		if (p_hat > 0 && update_reservoir(pins.x, p_hat * pin_inv_pdf, rng2, p_hat, rng, reservoir))
+			sel_p_hat_pure = p_hat;
+		if (pins.y != ~0u)
+		{
+			p_hat = get_unshadowed_path_contrib(pins.y, position, normal, view_direction, phong_exp, phong_scale, phong_weight, rng2);
+			if (p_hat > 0 && update_reservoir(pins.y, p_hat * pin_inv_pdf, rng2, p_hat, rng, reservoir))
+				sel_p_hat_pure = p_hat;
+		}
+		if (pins.z != ~0u)
+		{
+			p_hat = get_unshadowed_path_contrib(pins.z, position, normal, view_direction, phong_exp, phong_scale, phong_weight, rng2);
+			if (p_hat > 0 && update_reservoir(pins.z, p_hat * pin_inv_pdf, rng2, p_hat, rng, reservoir))
+				sel_p_hat_pure = p_hat;
+		}
+		if (pins.w != ~0u)
+		{
+			p_hat = get_unshadowed_path_contrib(pins.w, position, normal, view_direction, phong_exp, phong_scale, phong_weight, rng2);
+			if (p_hat > 0 && update_reservoir(pins.w, p_hat * pin_inv_pdf, rng2, p_hat, rng, reservoir))
+				sel_p_hat_pure = p_hat;
+		}
 	}
 
 	if (reservoir.p_hat > 0.0 && sel_p_hat_pure > 0.0)

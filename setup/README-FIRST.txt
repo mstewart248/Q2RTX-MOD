@@ -90,6 +90,25 @@ to baseq2/ and rerelease/.
     Quake 1 entries appear in the menu once a pak0.pak is in place, and
     nothing of Quake 1's loads without one.
 
+(f) DOOM 3  -  optional, for Doom 3 and Resurrection of Evil
+
+    The ORIGINAL Doom 3 (Steam's "DOOM 3", or a CD or GOG copy patched to
+    1.3.1). Not the BFG Edition: its data is different and does not load.
+    Copy its game folders next to q2rtx.exe here:
+
+        base/pak000.pk4 ... base/pak008.pk4    Doom 3
+        d3xp/pak000.pk4                        Resurrection of Evil (if you have it)
+
+    On Steam the source folders are  steamapps/common/DOOM 3/base  and
+    steamapps/common/DOOM 3/d3xp  - copying the two whole folders is fine.
+
+    Doom 3 itself runs in d3engine/, which this archive ships (built from
+    dhewm3; see licenses/doom3). Its materials, map settings and lights are in
+    rerelease/, so start the game in the rerelease campaign (step 1c, and 2
+    below), then pick Single Player -> doom 3 (or doom 3: resurrection of
+    evil). Those entries appear once the pk4s are in place. Doom 3 keeps its
+    own settings and savegames in d3save/.
+
 
 --------------------------------------------------------------------------------
  2. RUNNING IT
@@ -98,7 +117,8 @@ to baseq2/ and rerelease/.
     q2rtx.exe                          original Quake II campaign
     q2rtx.exe +set game rerelease      the 2023 remaster campaign
 
-You can also pick the rerelease campaign from the in-game menu.
+You can also pick the rerelease campaign from the in-game menu. Doom 3 and
+Resurrection of Evil (1f) are under Single Player, in the rerelease campaign.
 
 If something does not load, run  path  in the console to see the search order,
 and  whereis <file>  to find out which archive or directory a given file came
@@ -151,6 +171,8 @@ Windows 10, the game says so in the console and stays on Vulkan.
     q2rtxded.exe                dedicated server
     phonon.dll                  Steam Audio: 3D sound and occlusion
     nvflow.dll, nvflowext.dll   NVIDIA Flow: simulated fire and smoke
+    d3engine/                   the Doom 3 engine and its two games (dhewm3,
+                                GPLv3; no Doom 3 game data - see 1f)
     baseq2/gamex86_64.dll       game logic module
     baseq2/q2rtx_media.pkz      -media zip: stock art, textures, models, sky
     baseq2/blue_noise.pkz       -media zip: sampling noise the path tracer needs
@@ -171,7 +193,10 @@ Windows 10, the game says so in the console and stays on Vulkan.
     license.txt, notice.txt     licensing
     licenses/steam-audio/       Steam Audio's licence and third-party notices
     licenses/nvidia-flow/       NVIDIA Flow's licence
+    licenses/doom3/             the Doom 3 engine's licence (GPLv3 + id's terms)
 
-Quake II RTX Overdrive is licensed under the GPL v2; see license.txt. The Quake
-II game data files remain copyrighted by id Software under the original terms
-and are not included here.
+Quake II RTX Overdrive is licensed under the GPL v2; see license.txt. The Doom 3
+engine in d3engine/ is GPL v3 (licenses/doom3/COPYING.txt); its source is
+dhewm3 1.5.5 with this project's src/doom3. The Quake II, Quake, Quake III and
+Doom 3 game data files remain copyrighted by id Software under the original
+terms and are not included here.

@@ -39,7 +39,23 @@ void main()
 {
 	vec4 transparency = pt_logic_sprite(gl_PrimitiveID, hit_attribs.xy);
 	
-	if (transparency.a > 0)
+	// a darkening decal: a multiply of what is behind (pt_decal_filter)
+	// a Doom 3 added particle: summed in the display's values (pt_d3_glow)
+	if (transparency.a < -1.5)
+	{
+		update_payload_d3glow(ray_payload, transparency.rgb);
+		update_payload_dominant(ray_payload, clamp(0.05 * luminance(transparency.rgb), 1e-3, 1.0), gl_HitTEXT, 0u);
+	}
+	else if (transparency.a < 0)
+	{
+		// a Doom 3 wound or pool (-1.25): only on the surface right behind it
+		// (pt_d3_wound_reach) - nothing commits here, so the ray's t max is
+		// still what the geometry ray hit
+		if (transparency.a > -1.1 || global_ubo.pt_d3_wound_reach <= 0.0 ||
+		    gl_RayTmaxEXT - gl_HitTEXT <= global_ubo.pt_d3_wound_reach)
+			update_payload_filter(ray_payload, transparency.rgb);
+	}
+	else if (transparency.a > 0)
 	{
 		update_payload_transparency(ray_payload, transparency, gl_HitTEXT);
 		update_payload_dominant(ray_payload, transparency.a, gl_HitTEXT, 0u);

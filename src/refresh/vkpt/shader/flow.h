@@ -68,6 +68,11 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #define FLOW_COLORMAP_PLASMA 2u
 #define FLOW_COLORMAP_RAIL 3u
 #define FLOW_COLORMAP_WEIGHTED_FIRE 4u
+/* No glow; the smoke's colour - its own and what it scatters - times the
+   cell's fuel over its smoke, 0 to 1: Doom 3's smoke, whose fuel is its
+   shade (flow.c FLOW_LAYER_D3_SMOKE), so white steam and black smoke can
+   share a layer. */
+#define FLOW_COLORMAP_SHADE 5u
 
 /* Groups of FLOW_COARSE^3 blocks of a grid (block location >> FLOW_COARSE_BITS)
    that hold anything to see, hashed into a bitset of FLOW_COARSE_HASH_BITS

@@ -1119,9 +1119,12 @@ static void PM_SnapPosition(void)
     // try all single bits first
     static const byte jitterbits[8] = {0, 4, 1, 2, 3, 5, 6, 7};
 
-    // snap velocity to eigths
-    for (i = 0; i < 3; i++)
-        pm->s.velocity[i] = (int)(pml.velocity[i] * 8);
+    // snap velocity to eigths - held to the short's range: past +-4095 a
+    // second it wrapped round to the other way (GitHub #36)
+    for (i = 0; i < 3; i++) {
+        int v = (int)(pml.velocity[i] * 8);
+        pm->s.velocity[i] = (short)clamp(v, -32767, 32767);
+    }
 
     for (i = 0; i < 3; i++) {
         if (pml.origin[i] >= 0)

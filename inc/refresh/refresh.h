@@ -96,6 +96,52 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #define DECAL_BLEND         1
 #define DECAL_ADD           2
 
+// [Q2RTX] A textured quad in the world with corners of its own (refdef_t
+// quads): a Doom 3 particle - facing the view, or stretched along its motion
+// - or a decal on a surface (client/doom3.c). Drawn by the RTX renderers'
+// sprite pass as the RF_DECAL marks are, blended as `blend` (DECAL_*) says.
+typedef struct r_quad_s {
+    float       corner[4][3];   // the image's (0, 1), (0, 0), (1, 0), (1, 1) corners
+    qhandle_t   image;
+    uint32_t    rgba;           // tint as the sprite pass packs it (R in the top byte)
+    float       alpha;
+    int         blend;          // DECAL_DARKEN, DECAL_BLEND, DECAL_ADD
+    // R_QUAD_ST: st[] are its corners' texture coordinates instead (a frame of
+    // a strip, turned), repeated past 0..1 - or clamped, with R_QUAD_CLAMP;
+    // within +-8 of 0
+    int         flags;
+    float       st[4][2];
+    // R_QUAD_HAZE: `image` is a normal map, `mask` how much (0 all of it),
+    // both linear; haze[] its scroll s, scroll t and magnitude (Doom 3's
+    // heatHaze programs)
+    qhandle_t   mask;
+    float       haze[4];
+    // R_QUAD_FX: its particle system ("impfireball2", lower case; kept by the
+    // client for the whole run), whose picture has an entry of its own -
+    // "doom3/particles/impfireball2/smokepuff" (vkpt transparency.c EFFECT
+    // MATERIALS); NULL: the picture's own
+    const char  *system;
+} r_quad_t;
+
+#define R_QUAD_ST       1
+#define R_QUAD_CLAMP    2
+#define R_QUAD_COLOR    4   // a colour laid over the view (a Doom 3 blended particle), not a light
+#define R_QUAD_EMIT     8   // it lights what is round it too, at its colour (a Doom 3 spark; pt_spark_lights)
+#define R_QUAD_HAZE     16  // not drawn: the eye's rays through it are bent (a Doom 3 heat haze; pt_heat_haze)
+// a Doom 3 added particle (fire, sparks): drawn as Doom 3 added it, at the
+// exposure, by the material of its picture - brightness, tint, the light it
+// casts, hidden at emissive_factor 0 ('mat' picks it; vkpt transparency.c
+// EFFECT MATERIALS)
+#define R_QUAD_FX       32
+// with DECAL_DARKEN: what is under it MULTIPLIED by its picture, not darkened
+// by its brightness (GL_DST_COLOR, GL_ZERO) - a Doom 3 wound on a body
+// (client/doom3.c WOUNDS)
+#define R_QUAD_FILTER   64
+// with R_QUAD_FILTER: a stain - what is under it multiplied toward its tint
+// (rgba) by its picture's alpha (times `alpha`), not by the picture's colour:
+// a Doom 3 monster's blood pool (client/doom3.c THE BLOODY MELT)
+#define R_QUAD_STAIN    128
+
 #define DLIGHT_CUTOFF       64
 
 typedef struct entity_s {
@@ -137,6 +183,38 @@ typedef struct entity_s {
 	// number + 1, MOD_BloodSkinSplat); 0 = none, as for everything but a packet
 	// entity's main model
 	int blood_key;
+
+	// A skeletal model posed by someone else - Doom 3's own game (client/
+	// doom3.c): num_joints ABSOLUTE model-space joint matrices, 3x4 row-major
+	// (translation in the 4th column), in the .md5mesh's joint order.
+	// R_ComputeIQMTransforms uses them in place of the model's animation when
+	// the count matches the model's. NULL = the model's own frames.
+	const float *joints;
+	int num_joints;
+
+	// Doom 3 (client/doom3.c): material swaps on its meshes - its skin, then its
+	// GUI screens - as num_material_remap pairs of R_D3Material numbers, from
+	// then to; a from of -1 is every material. Groups are split by a 0 0 pair,
+	// each applied in turn, the first pair that fits in each. NULL = none.
+	const int *material_remap;
+	int num_material_remap;
+
+	// Doom 3 (client/doom3.c LIVE LIGHTS): its colour now (shaderParm0-2, which
+	// the game's setColor changes) as refdef_t.d3_lights index + 1, 0 = white:
+	// what a "colored" glow of its is multiplied by (MATERIAL_W13_D3_COLORED)
+	int d3_tint;
+
+	// Doom 3 (client/doom3.c THE BURN AWAY): a dead monster burning away, for
+	// d3_burn_time seconds now (shaderParm 7, its time of death, set): each
+	// of its materials with a burn (d3material_t.burn_image) eats its skin away
+	// as Doom 3's did. false: whole.
+	bool d3_burning;
+	float d3_burn_time;
+	// ... melting bloodily instead (client/doom3.c THE BLOODY MELT, d3_melt):
+	// gone from the top down between the floor it lies on (d3_melt_z0) and
+	// d3_melt_height above it, wet blood at the edge in place of the fire
+	bool d3_melt;
+	float d3_melt_z0, d3_melt_height;
 } entity_t;
 
 typedef enum dlight_type_e
@@ -186,6 +264,13 @@ typedef struct dlight_s {
     // light a fresh ReSTIR reservoir whenever it crosses a quarter unit. Set by
     // V_SetLightId.
     uint32_t id;
+
+    // A light the player carries - Doom 3's flashlight beam, a gun's flash
+    // (client doom3.c) - whose shadow rays pass through the player's own body
+    // and gun: Doom 3 drew no shadow of the player in his own view
+    // (g_showPlayerShadow 0), and the beam starts inside his arms. Set by
+    // V_SetLightCarried.
+    bool    carried;
 
     // VKPT light types support
     dlight_type light_type;
@@ -468,6 +553,9 @@ typedef struct ref_feedback_s {
 	bool        view_on_model;
 	vec3_t      view_model_origin;
 	int         view_brush_model;   // 0 = none
+	// how far off the crosshair's surface is (1e30 the sky): 'mat' takes a
+	// Doom 3 effect in front of it instead (transparency.c MAT_PickEffectQuad)
+	float       view_distance;
 
 	vec3_t      hdr_color;
 	float       adapted_luminance;
@@ -567,6 +655,18 @@ typedef struct refdef_s {
 
     int                 num_blood_films;    // cl_blood_film - see blood_film_t
     const blood_film_t  *blood_films;
+
+    // [Q2RTX] textured quads with corners of their own (r_quad_t): Doom 3's
+    // particles and decals (client/doom3.c). The RTX renderers' sprite pass.
+    int                 num_quads;
+    const struct r_quad_s *quads;
+
+    // [Q2RTX] Doom 3's map lights as the game has them now (client/doom3.c LIVE
+    // LIGHTS): per bsp_t.d3lights entry, rgb against its _color - 0 off, 1 as
+    // it spawned. A face standing for one (mface_t.d3light) glows by it, and
+    // so does the light it casts. NULL: every one at 1.
+    int                 num_d3_lights;
+    const float         *d3_lights;     // [num_d3_lights * 3]
 
     int         decal_beg;
     int         decal_end;
@@ -834,6 +934,28 @@ typedef enum {
                         // `scale` - 1 burning, toward 0 going out into smoke;
                         // the same `key` every frame it burns, as a TRAIL's,
                         // and it stops the first frame it is not given
+    R_FLOW_PUFF,        // DOOM 3: one particle of its smoke, steam or dust
+                        // (client/doom3.c), given again every frame it is
+                        // there: a ball of gas at `origin`, `radius` across
+                        // the middle, `thickness` its coverage, `shade` and
+                        // `tint` its colour, on the coarse grid if `coarse`.
+                        // Only on a Doom 3 map; `style` and `scale` unused
+                        // but for the checks every emit has (R_FLOW_FIRE, 1)
+    R_FLOW_STEAM,       // DOOM 3: a vent blowing steam (client/doom3.c VENT
+                        // STEAM), given every frame it blows, by `key`, as a
+                        // trail is: out of the box round `origin` - `axis[0]`
+                        // the way it blows, `half` its half size along each
+                        // axis - at `speed` units/s, `thickness` how much
+                        // steam (1 as tuned), `tint` its colour. Only on a
+                        // Doom 3 map; `style` and `scale` as R_FLOW_PUFF's
+    R_FLOW_JET,         // DOOM 3: a fire jet (client/doom3.c FIRE JETS), given
+                        // every frame it burns, by `key`: its nozzle at
+                        // `origin`, burning along `axis[0]` (unit axes, as
+                        // R_FLOW_STEAM's) for half[0] units, half[1] wide each
+                        // way at the nozzle and half[2] at the tip, out at
+                        // `speed` units/s; `thickness` how much (1 as tuned).
+                        // Its fire burns into smoke. Only on a Doom 3 map;
+                        // `style` and `scale` as R_FLOW_PUFF's
 } r_flow_kind_t;
 
 typedef struct {
@@ -875,6 +997,34 @@ typedef struct {
     // before the world stops it, up to `distance`; called during R_FlowEmit
     // only. NULL lets it go anywhere.
     float           (*reach)(const vec3_t start, const vec3_t dir, float distance);
+    // R_FLOW_PUFF: the ball's radius in units; how much it covers what is
+    // behind it, 0 to 1, as Doom 3 drew it; how light its gas is, 0 black to
+    // 1 white; its colour, brightest channel 1; and whether it is a big dust
+    // cloud for the coarse grid (pt_flow_d3_dust_cell_size)
+    float           radius;
+    float           thickness;
+    float           shade;
+    vec3_t          tint;
+    bool            coarse;
+    // R_FLOW_PUFF of Mars's blowing dust (client/doom3.c WIND-BLOWN DUST):
+    // the particle's own velocity, units/s, measured from scene to scene, and
+    // an id that stays the same while it is the same particle - Flow makes it
+    // a few lumps by that id, each pushing the air along at about its velocity
+    bool            wind;
+    vec3_t          velocity;
+    unsigned        id;
+    // R_FLOW_STEAM: the vent's frame, unit axes (axis[0] out of it), its half
+    // size along each, and how fast it blows, units/s. R_FLOW_JET: the same
+    // frame; `half` its length, nozzle and tip (above); its speed
+    vec3_t          axis[3];
+    vec3_t          half;
+    float           speed;
+    // R_FLOW_BURST of fire with a `radius` (above): its own ball of gas that
+    // many units across, thrown out at `expansion` units/s at its edge for
+    // `life` seconds, in place of pt_flow_radius, _expansion and _burst - a
+    // Doom 3 rocket's (client/doom3.c d3_fx_flow_rocket_*). 0 radius: theirs.
+    float           expansion;
+    float           life;
 } r_flow_emit_t;
 
 // R_FlowEmit's result: drawn at all, and lighting the world itself (the
@@ -892,6 +1042,24 @@ typedef struct {
 // fills too much of the grid - so the caller can keep its classic effect;
 // NULL on renderers without Flow.
 extern int     (*R_FlowEmit)(const r_flow_emit_t *emit);
+
+// DOOM 3'S GUI SCREENS (client/doom3.c): what the engine drew for the map's
+// screen <slot> (bsp_t.d3guis), D3_GUI_WIDTH x D3_GUI_HEIGHT RGBA, top row
+// first, display (sRGB) values - shown from the next frame. NULL on renderers
+// without them.
+#define D3_GUI_WIDTH    640
+#define D3_GUI_HEIGHT   480
+extern void    (*R_D3GuiUpdate)(int slot, const byte *rgba, int width, int height);
+
+// The slots: the map's screens (bsp_t.d3guis) first, then those on models the
+// game moves (a door's panel, a soda machine's), given out by client/doom3.c.
+#define D3_GUI_MAP_SLOTS    256
+#define D3_GUI_SLOTS        512
+
+// A material's number (common/d3material.c names: "doom3/<material>",
+// "d3xp/<material>", a screen's "<material>@<slot>"), loaded if it is not yet:
+// for entity_t.material_remap. 0 = none; NULL on renderers without them.
+extern int     (*R_D3Material)(const char *name);
 
 #if REF_GL
 void R_RegisterFunctionsGL(void);

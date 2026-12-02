@@ -54,6 +54,22 @@ void vkpt_q3_build_program(pbr_material_t *mat, const q3shader_t *q3, imagetype_
 // choice of material kind.
 bool vkpt_q3_wants_program(const q3shader_t *q3);
 
+// A see-through decal of one image over what is behind it - Doom 3's
+// (material.c apply_d3_material), which has no Quake III shader. `mode`:
+//   Q3_OVERLAY_FILTER   multiplies what is behind it
+//   Q3_OVERLAY_BLEND    the image, lit, blended by its alpha
+//   Q3_OVERLAY_PREMUL   the image, lit, premultiplied: its alpha is how much it
+//                       covers, its colour what it shows there
+// The material must be kind TRANSPARENT for the program's alpha to cut it.
+enum { Q3_OVERLAY_FILTER = 1, Q3_OVERLAY_BLEND, Q3_OVERLAY_PREMUL };
+void vkpt_q3_build_overlay_program(pbr_material_t *mat, image_t *image, int mode);
+// ... and a glow added on top of it, unlit: what the surface emits (a Doom 3
+// ghost, material.c)
+void vkpt_q3_overlay_add_glow(pbr_material_t *mat, image_t *glow);
+// A Doom 3 picture that spins (a rotate stage): its colour, normal and
+// roughness maps turned together at this many degrees a second.
+void vkpt_q3_build_spin_program(pbr_material_t *mat, float degrees_per_second, bool alpha_tested);
+
 // True if `mat`'s program has a reflection map that pt_q3_env_shine turns into
 // gloss (and *metal if the shader reads as metal), for the material's defaults.
 bool vkpt_q3_program_shines(const pbr_material_t *mat, bool *metal);

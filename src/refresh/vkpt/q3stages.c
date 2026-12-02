@@ -944,6 +944,169 @@ void vkpt_q3_build_program(pbr_material_t *mat, const q3shader_t *q3, imagetype_
     mat->q3_program = (uint16_t)(p - programs + 1);
 }
 
+/* A DECAL OVER WHAT IS BEHIND IT, for a material with no Quake III shader:
+   Doom 3's dirt, stains, floor markings and lettering (material.c
+   apply_d3_material, Matt 2026-11-27). One stage, see-through, so the
+   shader's three evaluations (q3_stages.glsl: C00 no light behind black, C10
+   light behind black, C11 light behind white) give its colour and coverage:
+     FILTER  src DST_COLOR, dst ZERO, unlit: C10 = 0, C11 = image - a black
+             film that lets the image's brightness through (exact for grey dirt)
+     BLEND   src SRC_ALPHA, dst ONE_MINUS_SRC_ALPHA, lit: coverage = alpha
+     PREMUL  src ONE, dst ONE_MINUS_SRC_ALPHA, lit: coverage = alpha, and the
+             colour is image / alpha - images.c d3cover's alpha is the brightest
+             channel, so what Doom 3 ADDED over the surface is what covers it */
+void vkpt_q3_build_overlay_program(pbr_material_t *mat, image_t *image, int mode)
+{
+    const int index = MAT_IndexOf(mat);
+    if (index < 0 || !image || mode < Q3_OVERLAY_FILTER || mode > Q3_OVERLAY_PREMUL) {
+        mat->q3_program = 0;
+        return;
+    }
+
+    q3program_t *p = NULL;
+    if (mat->q3_program && mat->q3_program <= MAX_Q3_PROGRAMS &&
+        programs[mat->q3_program - 1].in_use && programs[mat->q3_program - 1].owner == index) {
+        p = &programs[mat->q3_program - 1];
+        memset(p, 0, sizeof(*p));
+        p->in_use = true;
+        p->owner = index;
+    } else {
+        p = alloc_program(index);
+    }
+    if (!p) {
+        mat->q3_program = 0;
+        return;
+    }
+
+    p->flags = Q3P_PROG_TRANSLUCENT;
+    p->num_stages = 1;
+    p->script_stages = 1;
+
+    q3pstage_t *ps = &p->stages[0];
+    ps->images[0] = image;
+    ps->num_images = 1;
+    ps->alpha_func = Q3ALPHA_NONE;     // rgbGen / alphaGen identity, no tcMods
+    switch (mode) {
+    case Q3_OVERLAY_FILTER:
+        ps->src_blend = Q3BF_DST_COLOR;
+        ps->dst_blend = Q3BF_ZERO;
+        break;
+    case Q3_OVERLAY_BLEND:
+        ps->src_blend = Q3BF_SRC_ALPHA;
+        ps->dst_blend = Q3BF_ONE_MINUS_SRC_ALPHA;
+        ps->flags |= Q3P_STAGE_LIT;
+        break;
+    default:
+        ps->src_blend = Q3BF_ONE;
+        ps->dst_blend = Q3BF_ONE_MINUS_SRC_ALPHA;
+        ps->flags |= Q3P_STAGE_LIT;
+        break;
+    }
+
+    if (++program_builds == 0)
+        program_builds = 1;
+    p->build = program_builds;
+
+    mat->q3_program = (uint16_t)(p - programs + 1);
+}
+
+/* A DOOM 3 GHOST (material.c): the overlay above, and its glow added on top,
+   unlit - what the surface emits, in C00 (q3_stages.glsl). Added, it changes
+   nothing of what shows through. */
+void vkpt_q3_overlay_add_glow(pbr_material_t *mat, image_t *glow)
+{
+    const int index = MAT_IndexOf(mat);
+    if (!glow || index < 0 || !mat->q3_program || mat->q3_program > MAX_Q3_PROGRAMS)
+        return;
+    q3program_t *p = &programs[mat->q3_program - 1];
+    if (!p->in_use || p->owner != index || p->num_stages >= Q3P_MAX_STAGES)
+        return;
+
+    q3pstage_t *ps = &p->stages[p->num_stages++];
+    memset(ps, 0, sizeof(*ps));
+    ps->images[0] = glow;
+    ps->num_images = 1;
+    ps->alpha_func = Q3ALPHA_NONE;
+    ps->src_blend = Q3BF_ONE;
+    ps->dst_blend = Q3BF_ONE;
+    p->script_stages = p->num_stages;
+
+    if (++program_builds == 0)
+        program_builds = 1;
+    p->build = program_builds;
+}
+
+/* A DOOM 3 PICTURE THAT SPINS (d3material.c, a "rotate" stage; Matt
+   2026-11-28: "These fan blades should be spinning" - textures/object/fanspin,
+   rotate parm4 + time * parm3: a turn a second on a world surface). Doom 3
+   turned the fan's bump, colour and specular stages about the texture's
+   middle together, so one opaque stage turns the colour, as tcMod rotate
+   does (the q3dm11 fan), with the material's normal and roughness maps as
+   its own surface (STAGE SETTINGS) - turned with it - and its alphaTest as
+   the cut-out, which the any-hit reads through the same turn
+   (q3_mask_coords). */
+void vkpt_q3_build_spin_program(pbr_material_t *mat, float degrees_per_second, bool alpha_tested)
+{
+    const int index = MAT_IndexOf(mat);
+    if (index < 0 || !mat->image_base || degrees_per_second == 0) {
+        mat->q3_program = 0;
+        return;
+    }
+
+    q3program_t *p = NULL;
+    if (mat->q3_program && mat->q3_program <= MAX_Q3_PROGRAMS &&
+        programs[mat->q3_program - 1].in_use && programs[mat->q3_program - 1].owner == index) {
+        p = &programs[mat->q3_program - 1];
+        memset(p, 0, sizeof(*p));
+        p->in_use = true;
+        p->owner = index;
+    } else {
+        p = alloc_program(index);
+    }
+    if (!p) {
+        mat->q3_program = 0;
+        return;
+    }
+
+    p->flags = Q3P_PROG_IMPLICIT_LIT;
+    p->num_stages = 1;
+    p->script_stages = 1;
+
+    q3pstage_t *ps = &p->stages[0];
+    ps->images[0] = mat->image_base;
+    ps->num_images = 1;
+    ps->src_blend = Q3BF_ONE;
+    ps->dst_blend = Q3BF_ZERO;
+    ps->alpha_func = alpha_tested ? Q3ALPHA_GE128 : Q3ALPHA_NONE;
+    ps->flags = Q3P_STAGE_LIT | Q3P_STAGE_CLAMP;
+    ps->num_tcmods = 1;
+    ps->tcmods[0].type = Q3TCMOD_ROTATE;
+    ps->tcmods[0].v[0] = degrees_per_second;
+
+    ps->prop_values[0] = mat->roughness_override;
+    ps->prop_values[1] = mat->metalness_factor;
+    ps->prop_values[2] = mat->specular_factor;
+    ps->prop_values[3] = mat->bump_scale;
+    if (mat->image_normals) {
+        ps->prop_images[2] = mat->image_normals;
+        ps->prop_flags |= Q3P_PROP_NORMAL_MAP | Q3P_PROP_BUMP;
+    }
+    if (mat->image_roughness) {
+        ps->prop_images[0] = mat->image_roughness;
+        ps->prop_flags |= Q3P_PROP_ROUGH_MAP;
+    }
+    if (ps->prop_flags & ~Q3P_PROP_BUMP)
+        p->has_props = true;
+    else
+        ps->prop_flags = 0;
+
+    if (++program_builds == 0)
+        program_builds = 1;
+    p->build = program_builds;
+
+    mat->q3_program = (uint16_t)(p - programs + 1);
+}
+
 /* pt_q3_env_shine: a reflection map standing in for a shine - not on a
    see-through program, where the reflection map is the effect itself, drawn
    over what is behind it (q3dm0's floating logo is a sphere of two spinning

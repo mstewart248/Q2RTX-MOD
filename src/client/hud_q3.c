@@ -1732,9 +1732,10 @@ static void ta_player_status(void)
     if (gt >= TA_GT_CTF && gt != TA_GT_HARVESTER && stats[TA_STAT_FLAG_PIC]) {
         const char *name = q3_stat_pic_name(TA_STAT_FLAG_PIC);
 
-        if (!Q_stricmp(name, "i_ctf1"))
+        // the remaster's pictures, or Quake III's own (g_ctf.c WHOSE ART)
+        if (!Q_stricmp(name, "i_ctf1") || Q_stristr(name, "iconf_red"))
             flag = 1;
-        else if (!Q_stricmp(name, "i_ctf2"))
+        else if (!Q_stricmp(name, "i_ctf2") || Q_stristr(name, "iconf_blu"))
             flag = 2;
         else if (Q_stristr(name, "iconf_neutral"))
             flag = 3;

@@ -232,6 +232,14 @@ void UI_OpenMenu(uiMenu_t type)
         menu = UI_FindMenu("main");
         break;
     case UIMENU_GAME:
+        // Doom 3's game: its own menu (client/doom3.c CL_D3_GameMenu); ours
+        // when that page does not open
+        if (CL_D3_GameMenu()) {
+            UI_PushMenu(UI_FindMenu(CL_D3_GameMenu()));
+            if (uis.activeMenu) {
+                return;
+            }
+        }
         menu = UI_FindMenu("game");
         if (!menu) {
             menu = UI_FindMenu("main");
@@ -553,6 +561,8 @@ void UI_Draw(int realtime)
     if (r_config.flags & QVF_FULLSCREEN) {
         if (uis.activeMenu->q3_cursor) {
             UI_SP_DrawCursor();
+        } else if (uis.activeMenu->own_cursor) {
+            // its game draws it (doom3ui.c)
         } else {
             R_DrawPic(uis.mouseCoords[0] - uis.cursorWidth / 2,
                       uis.mouseCoords[1] - uis.cursorHeight / 2, uis.cursorHandle);
@@ -609,6 +619,14 @@ void UI_KeyEvent(int key, bool down)
         return;
     }
 
+    // a page that takes every key itself (Doom 3's menus, doom3ui.c)
+    if (uis.activeMenu->keyevent) {
+        if (!uis.activeMenu->keyevent(uis.activeMenu, key, down) && down) {
+            UI_PopMenu();
+        }
+        return;
+    }
+
     if (!down) {
         if (key == K_MOUSE1) {
             uis.mouseTracker = NULL;
@@ -639,6 +657,11 @@ void UI_CharEvent(int key)
     menuSound_t sound;
 
     if (!uis.activeMenu) {
+        return;
+    }
+
+    if (uis.activeMenu->charevent) {
+        uis.activeMenu->charevent(uis.activeMenu, key);
         return;
     }
 
@@ -782,12 +805,36 @@ static void UI_BotTeamChanged(cvar_t *var)
         UI_BotLabel(n);
 }
 
+/*
+The classic game's capture the flag is on Quake III's or Quake's maps, with
+Quake III's flags (baseq2 g_ctf.c WHOSE ART, GitHub #38): Quake II's CTF maps
+are the remaster's. Written back as the page closes, so this squares the two
+whichever lands last: CTF on Quake II's map set moves to Quake III's, and
+Quake II's map set picked under a CTF drops it to deathmatch.
+*/
+static void UI_BotClassicCTF(bool mapset_picked)
+{
+    if (Cvar_VariableInteger("fs_rerelease") == 1 || Cvar_VariableInteger("bot_mode") != 2 ||
+        Cvar_VariableInteger("bot_mapset") != 0)
+        return;
+    if (mapset_picked || Cvar_VariableInteger("fs_quake3") != 1)
+        Cvar_Set("bot_mode", "0");
+    else
+        Cvar_Set("bot_mapset", "1");
+}
+
 static void UI_BotModeChanged(cvar_t *var)
 {
     int n;
 
     for (n = 1; n <= BOT_MAX_MATCH; n++)
         UI_BotLabel(n);
+    UI_BotClassicCTF(false);
+}
+
+static void UI_BotMapsetChanged(cvar_t *var)
+{
+    UI_BotClassicCTF(true);
 }
 
 // every installed skin a bot may wear, as "model/skin": id's Quake II ones,
@@ -905,9 +952,15 @@ static void UI_BotLineup(int how)
 
     ui_lineup_rolled = true;
 
-    // capture the flag is the rerelease's: its maps and media are in its pak
-    if (Cvar_VariableInteger("bot_mode") == 2 && Cvar_VariableInteger("fs_rerelease") != 1)
-        Cvar_Set("bot_mode", "0");
+    // capture the flag: the remaster's, or in the classic game Quake III's on
+    // its maps or Quake's, with its flags (UI_BotClassicCTF) - without its
+    // paks, none
+    if (Cvar_VariableInteger("bot_mode") == 2 && Cvar_VariableInteger("fs_rerelease") != 1) {
+        if (Cvar_VariableInteger("fs_quake3") != 1)
+            Cvar_Set("bot_mode", "0");
+        else
+            UI_BotClassicCTF(false);
+    }
 
     // Quake III Arena's maps only while its paks are there (files.c)
     if (Cvar_VariableInteger("bot_mapset") == 1 && Cvar_VariableInteger("fs_quake3") != 1)
@@ -949,7 +1002,8 @@ static void UI_BotInit(void)
     int     i;
 
     // the game mode: 0 deathmatch, 1 team deathmatch, 2 capture the flag
-    // (rerelease only), 3 co-op - the campaign's maps with the bots on your
+    // (the remaster's; in the classic game Quake III's, UI_BotClassicCTF),
+    // 3 co-op - the campaign's maps with the bots on your
     // side (g_bot.c CO-OP). The start action turns it into teamplay, ctf and
     // coop.
     mode = Cvar_Get("bot_mode", "0", CVAR_ARCHIVE);
@@ -1009,7 +1063,7 @@ static void UI_BotInit(void)
 
     // Quake III Arena's maps, when baseq3 has them: 0 Quake II's, 1 Quake
     // III's (deathmatch and tourney, or CTF), 2 Quake's (id1, see g_q1.c)
-    Cvar_Get("bot_mapset", "0", CVAR_ARCHIVE);
+    Cvar_Get("bot_mapset", "0", CVAR_ARCHIVE)->changed = UI_BotMapsetChanged;
     Cvar_Get("bot_map_q3", "q3dm17", CVAR_ARCHIVE);
     Cvar_Get("bot_map_q3ctf", "q3ctf1", CVAR_ARCHIVE);
     Cvar_Get("bot_map_q1", "q1/dm4", CVAR_ARCHIVE);
@@ -1035,6 +1089,8 @@ static void UI_BotShutdown(void)
             var->changed = NULL;
     }
     if ((var = Cvar_FindVar("bot_mode")) != NULL)
+        var->changed = NULL;
+    if ((var = Cvar_FindVar("bot_mapset")) != NULL)
         var->changed = NULL;
     if ((var = Cvar_FindVar("bot_models")) != NULL)
         var->changed = NULL;
@@ -1086,6 +1142,7 @@ void UI_Init(void)
     M_Menu_PlayerModelGrid();
     M_Menu_BotPick();
     M_Menu_Q3SP();
+    M_Menu_Doom3();
     M_Menu_Servers();
     M_Menu_Demos();
 

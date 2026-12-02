@@ -49,7 +49,7 @@ typedef struct DeviceMemoryAllocator
     size_t total_memory_used;
 } DeviceMemoryAllocator;
 
-int create_sub_allocator(DeviceMemoryAllocator* allocator, uint32_t memory_type, uint32_t alignment);
+int create_sub_allocator(DeviceMemoryAllocator* allocator, uint32_t memory_type, uint64_t alignment, uint64_t min_size);
 
 DeviceMemoryAllocator* create_device_memory_allocator(VkDevice device)
 {
@@ -61,42 +61,42 @@ DeviceMemoryAllocator* create_device_memory_allocator(VkDevice device)
 	return allocator;
 }
 
+/* A TEXTURE BIGGER THAN A BLOCK (2026-11-27). Every Quake 1 map with a
+   teleporter died on Vulkan with "Failed to allocate GPU memory for game
+   textures!": quake1.mat's textures/q1/#teleport takes Remix's 5120 x 6144
+   water sprite sheet as its normal map, 160 MB with mips, and a block holds 88.
+   The buddy allocator can never place that, so the old loop here made another
+   88 MB block, failed in it too, and went on until vkAllocateMemory ran the
+   card dry - the assert that would have said so is compiled out of Release.
+   Now a request no block has room for gets one new block of its own size (still
+   a power-of-2 multiple of the block size, which the buddy allocator needs), and
+   if even that cannot take it, it fails once instead of eating the card. */
 DMAResult allocate_device_memory(DeviceMemoryAllocator* allocator, DeviceMemory* device_memory)
 {
 	const uint32_t memory_type = device_memory->memory_type;
-	if (allocator->sub_allocators[memory_type] == NULL)
+	SubAllocator* sub_allocator;
+
+	for (sub_allocator = allocator->sub_allocators[memory_type]; sub_allocator; sub_allocator = sub_allocator->next)
 	{
-		if (!create_sub_allocator(allocator, memory_type, device_memory->alignment))
-			return DMA_NOT_ENOUGH_MEMORY;
+		if (buddy_allocator_allocate(sub_allocator->buddy_allocator, device_memory->size,
+			device_memory->alignment, &device_memory->memory_offset) == BA_SUCCESS)
+			break;
 	}
 
-	assert(device_memory->size <= ALLOCATOR_CAPACITY);
-
-	BAResult result = BA_NOT_ENOUGH_MEMORY;
-	SubAllocator* sub_allocator = allocator->sub_allocators[memory_type];
-
-	while (result != BA_SUCCESS)
+	if (!sub_allocator)
 	{
-		result = buddy_allocator_allocate(sub_allocator->buddy_allocator, device_memory->size,
-			device_memory->alignment, &device_memory->memory_offset);
-
-		if (result != BA_SUCCESS)
+		if (!create_sub_allocator(allocator, memory_type, device_memory->alignment, device_memory->size))
 		{
-			if (sub_allocator->next != NULL)
-			{
-				sub_allocator = sub_allocator->next;
-			}
-			else
-			{
-				if (!create_sub_allocator(allocator, memory_type, device_memory->alignment))
-				{
-					device_memory->memory = VK_NULL_HANDLE;
-					return DMA_NOT_ENOUGH_MEMORY;
-				}
+			device_memory->memory = VK_NULL_HANDLE;
+			return DMA_NOT_ENOUGH_MEMORY;
+		}
 
-				sub_allocator = allocator->sub_allocators[memory_type];
-				//Com_DDPrintf("Created sub-allocator at 0x%p\n", sub_allocator);
-			}
+		sub_allocator = allocator->sub_allocators[memory_type];
+		if (buddy_allocator_allocate(sub_allocator->buddy_allocator, device_memory->size,
+			device_memory->alignment, &device_memory->memory_offset) != BA_SUCCESS)
+		{
+			device_memory->memory = VK_NULL_HANDLE;
+			return DMA_NOT_ENOUGH_MEMORY;
 		}
 	}
 
@@ -142,14 +142,13 @@ void destroy_device_memory_allocator(DeviceMemoryAllocator* allocator)
 	Z_Free(allocator);
 }
 
-int create_sub_allocator(DeviceMemoryAllocator* allocator, uint32_t memory_type, uint32_t alignment)
+int create_sub_allocator(DeviceMemoryAllocator* allocator, uint32_t memory_type, uint64_t alignment, uint64_t min_size)
 {
-	SubAllocator* sub_allocator = (SubAllocator*)Z_Mallocz(sizeof(SubAllocator));
+	uint64_t block_size = ALLOCATOR_BLOCK_SIZE;
+	uint64_t capacity = ALLOCATOR_CAPACITY;
 
-	uint32_t block_size = ALLOCATOR_BLOCK_SIZE;
-	uint32_t capacity = ALLOCATOR_CAPACITY;
-
-	if (alignment > block_size)
+	// a block size the alignment does not divide could never place it
+	if (alignment > block_size || (alignment && block_size % alignment))
 	{
 		block_size = alignment;
 		capacity = 1;
@@ -157,6 +156,12 @@ int create_sub_allocator(DeviceMemoryAllocator* allocator, uint32_t memory_type,
 		while (capacity < ALLOCATOR_CAPACITY)
 			capacity *= 2;
 	}
+
+	// room for the request that made it (see allocate_device_memory)
+	while (capacity < min_size)
+		capacity *= 2;
+
+	SubAllocator* sub_allocator = (SubAllocator*)Z_Mallocz(sizeof(SubAllocator));
 
 	VkMemoryAllocateInfo memory_allocate_info = {
 		.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
@@ -178,7 +183,10 @@ int create_sub_allocator(DeviceMemoryAllocator* allocator, uint32_t memory_type,
 
 	const VkResult result = vkAllocateMemory(allocator->device, &memory_allocate_info, NULL, &sub_allocator->memory);
 	if (result != VK_SUCCESS)
+	{
+		Z_Free(sub_allocator);
 		return 0;
+	}
 
 	sub_allocator->buddy_allocator = create_buddy_allocator(capacity, block_size);
 	sub_allocator->next = allocator->sub_allocators[memory_type];

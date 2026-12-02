@@ -51,6 +51,14 @@ WHAT GOES IN, and the rule behind it:
   * nvflow.dll and nvflowext.dll, the NVIDIA Flow 2 runtime behind the
     simulated fire and smoke, as built from source by setup/build_flow.py,
     with its BSD-3-Clause licence from extern/flow/ under licenses/nvidia-flow/.
+  * THE DOOM 3 ENGINE (2026-12-02, Matt: "getting everything in the releases
+    all set so people can run doom3"): d3engine/d3engine.dll, base.dll and
+    d3xp.dll - dhewm3 1.5.5's engine and game code (GPLv3, kept apart from
+    q2rtx.exe in DLLs of their own) with this project's platform layer and
+    renderer bridge (src/doom3), built by the workflows from a dhewm3 1.5.5
+    checkout in extern/dhewm3 - with dhewm3's COPYING.txt (the GPLv3 and id's
+    additional terms) under licenses/doom3/. Not the PDBs. Doom 3's materials,
+    map settings and light files are tracked under rerelease/ like the rest.
   * the stock Quake II RTX media that is too large for git: q2rtx_media.pkz and
     blue_noise.pkz. CI restores these from the `shipped-media` release. With
     --media-out they go in the second zip.
@@ -71,10 +79,11 @@ WHAT STAYS OUT:
   * Valve's PREBUILT phonon.dll from the Steam Audio SDK zip. It links Intel
     IPP and oneMKL, which are not open source and cannot ship with a GPL
     program; the package is refused if the phonon.dll found carries them.
-  * every .pak and .pk3 file. They are id Software's and cannot be
+  * every .pak, .pk3 and .pk4 file. They are id Software's and cannot be
     redistributed; the README tells the player where to get their own. baseq3/
     is where a player's Quake III paks go, so one that was ever tracked there
-    is refused by name too.
+    is refused by name too; base/ and d3xp/ are where Doom 3's pk4s go, and
+    neither folder is packaged.
   * music/ and video/ - the player's own copies from the remaster.
   * rerelease/screenshots/, although tracked: 111 MB of the readme's images.
     The game never reads them, and they would land in the player's own
@@ -100,6 +109,9 @@ TOP = 'Q2RTX-Overdrive'
 STORE_EXT = ('.pkz', '.png', '.jpg', '.jpeg', '.kpf', '.mp3', '.ogg', '.zip')
 
 REQUIRED_ROOT = ['q2rtx.exe', 'q2rtxded.exe', 'phonon.dll', 'nvflow.dll', 'nvflowext.dll']
+# the Doom 3 engine and its two games, where q2rtx.exe loads them from
+# (client/doom3.c: <basedir>/d3engine); built from extern/dhewm3 + src/doom3
+REQUIRED_D3 = ['d3engine/d3engine.dll', 'd3engine/base.dll', 'd3engine/d3xp.dll']
 OPTIONAL_ROOT = ['q2rtxded-x86.exe']
 DOCS = ['license.txt', 'notice.txt', 'readme.md', 'changelog.md']
 
@@ -119,6 +131,7 @@ LICENSES = [
     ('extern/steamaudio/LICENSE.md', 'licenses/steam-audio/LICENSE.md'),
     ('extern/steamaudio/THIRDPARTY.md', 'licenses/steam-audio/THIRDPARTY.md'),
     ('extern/flow/LICENSE.md', 'licenses/nvidia-flow/LICENSE.md'),
+    ('extern/dhewm3/COPYING.txt', 'licenses/doom3/COPYING.txt'),
 ]
 
 # Valve's prebuilt phonon.dll links Intel IPP (its PE sections are named
@@ -159,7 +172,7 @@ def build_manifest(repo):
     def add(disk, arc, required):
         if arc in seen:
             return
-        if is_vendor_runtime(arc) or arc.lower().endswith(('.pak', '.pk3')):
+        if is_vendor_runtime(arc) or arc.lower().endswith(('.pak', '.pk3', '.pk4')):
             refused.append(arc)
             return
         if not os.path.isfile(disk):
@@ -168,7 +181,7 @@ def build_manifest(repo):
         seen.add(arc)
         members.append((disk, arc))
 
-    for f in REQUIRED_ROOT + DOCS + REQUIRED_BASEQ2 + MEDIA:
+    for f in REQUIRED_ROOT + REQUIRED_D3 + DOCS + REQUIRED_BASEQ2 + MEDIA:
         add(os.path.join(repo, f), f, True)
     for f in OPTIONAL_ROOT:
         add(os.path.join(repo, f), f, False)

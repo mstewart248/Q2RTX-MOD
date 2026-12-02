@@ -1053,7 +1053,9 @@ void vkpt_god_rays_prepare_ubo(
 	// shows the physical sky never bakes; switching to it starts the bake.
 	if (ubo->pt_fog_sky_exposure >= 2.f)
 		ubo->pt_fog_sky_exposure = (ubo->environment_type == ENVIRONMENT_DYNAMIC) ? 1.f : 0.f;
-	sky_exposure.wanted = ubo->pt_fog_sky_exposure > 0.f;
+	// and for a Doom 3 map's haze colour (pt_fog_d3_sky_tint, main.c leaves it
+	// above 0 only there): red where it sees the sky, white inside
+	sky_exposure.wanted = ubo->pt_fog_sky_exposure > 0.f || ubo->pt_fog_d3_sky_tint > 0.f;
 
 	// A changed direction count rebakes.
 	sky_exposure.frame++;

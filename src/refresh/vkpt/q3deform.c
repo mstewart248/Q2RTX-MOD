@@ -614,7 +614,7 @@ static void build_model(const q3shader_t *q3, const int *tri_index, int num_tris
 		Com_WPrintf("q3deform: no free model slot for %s; not drawn\n", q3->name);
 		goto done;
 	}
-	if (model - r_models >= MAX_MODELS)
+	if (model - r_models >= MAX_RMODELS)
 	{
 		// past the slots that get a vertex buffer (model_vertex_data)
 		Com_WPrintf("q3deform: model slot %d for %s has no vertex buffer; not drawn\n",
@@ -769,7 +769,7 @@ static void build_model(const q3shader_t *q3, const int *tri_index, int num_tris
 	goto done;
 
 fail:
-	if (model - r_models < MAX_MODELS)
+	if (model - r_models < MAX_RMODELS)
 		Com_WPrintf("q3deform: out of memory building %s; not drawn\n", q3->name);
 	Hunk_Free(&model->hunk);
 	memset(model, 0, sizeof(*model));

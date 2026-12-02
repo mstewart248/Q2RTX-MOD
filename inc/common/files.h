@@ -170,6 +170,15 @@ void    **FS_CopyList(void **list, int count);
 file_info_t *FS_CopyInfo(const char *name, int64_t size, time_t ctime, time_t mtime);
 void    FS_FreeList(void **list);
 
+// Doom 3's files (files.c add_doom3_paths), reached only as "doom3/<path>" or
+// "d3xp/<path>": every name under (dir) ending in (ext), without the prefix.
+// game 1 = Doom 3, 2 = Resurrection of Evil (its own and Doom 3's). FS_FreeList.
+void    **FS_Doom3ListFiles(int game, const char *dir, const char *ext, int *count_p);
+// A Doom 3 name ("doom3/..." or "d3xp/...") short enough for a model or image
+// name (MAX_QPATH): the name itself when it fits, else "<game>/~<hash>.<ext>",
+// which opens the long one. Returns the length written.
+size_t  FS_Doom3ShortName(const char *name, char *out, size_t size);
+
 size_t FS_NormalizePathBuffer(char *out, const char *in, size_t size);
 #define FS_NormalizePath(path)  FS_NormalizePathBuffer(path, path, SIZE_MAX)
 

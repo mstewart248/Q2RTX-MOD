@@ -242,7 +242,7 @@ main()
 		base_color = clamp(base_color, vec3(0), vec3(1));
 
 		vec3 emissive = sample_emissive_texture(hit_material, minfo, tex_coord, vec2(0), vec2(0), 3);
-		emissive *= triangle.emissive_factor;
+		emissive *= triangle.emissive_factor * d3_light_level(triangle.texture_flags, triangle.material_id);
 		emissive += get_emissive_shell(hit_material) * base_color;
 		emissive += get_emissive_q3_quad(hit_material, triangle.texture_flags, hit_normal, direction);
 		// spotlight term that matches sample_light_lists() in light_lists.h

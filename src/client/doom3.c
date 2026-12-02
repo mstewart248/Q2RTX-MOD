@@ -1,0 +1,6379 @@
+/*
+Copyright (C) 2026
+
+This program is free software; you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 2 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along
+with this program; if not, write to the Free Software Foundation, Inc.,
+51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+*/
+
+/*
+DOOM 3'S OWN GAME, PLAYED IN Q2RTX.
+
+Doom 3 runs on its own game code: dhewm3's engine and game in the Doom 3
+DLLs, <basedir>/d3engine/ (d3engine.dll, base.dll, d3xp.dll - built from
+src/doom3 and extern/dhewm3). No Doom 3 code is in the exe: this file is
+the exe's side of inc/doom3/d3engine.h, written fresh for Q2RTX. It
+
+- starts the engine when a Doom 3 map loads ("map d3/<map>", "map
+  d3xp/<map>") with d3_game 1, and tells it the map - or for its own menus,
+  single player's "doom 3" (DOOM 3'S OWN MENUS, ui/doom3ui.c);
+- forwards the keys and the mouse while the game has them (CL_D3_KeyEvent,
+  CL_D3_MouseMove) - Escape and the console key stay Quake II's;
+- runs an engine frame before each of ours (CL_D3_Frame: the engine runs
+  its 60 Hz game tics as they come and returns at once between them);
+- draws the engine's scene with our renderer (CL_D3_RenderView): its camera,
+  and each entity by its render model's name -
+    an .md5mesh, posed by the game's joints (entity_t.joints);
+    a brush model the map loader kept apart for the game ("*N", by its .proc
+    model name: bsp_t.d3modelnames);
+    an .lwo / .ase model file, unless the map loader baked that very one
+    into the world (bsp_t.d3baked);
+  each with its skin and its GUI screens (entity_t.material_remap);
+  its particles and decals as flat pictures (EFFECTS, refdef_t.quads);
+  beams are not drawn yet.
+
+The world itself is ours already: the map loader read the same .proc
+(common/bsp_d3.c) and, with d3_game 1, leaves out everything the game moves.
+Quake II's own server still runs the map underneath; its player stands at
+the start, unseen, and gets no input.
+
+The engine cannot be started twice in one process (its statics), so once up
+it stays up until Q2RTX quits: a new map is a "map" command, leaving one a
+"disconnect". When the game changes map itself (a level's exit), Quake II
+follows it (CL_D3_Frame).
+*/
+
+#include "client.h"
+#include "common/bsp.h"
+#include "common/files.h"
+#include "system/system.h"
+#include "refresh/images.h"     // R_GrabView, IMG_ReadGrabbedView
+#include "doom3/d3engine.h"
+#include "refresh/models.h"     // the bodies' wounds on their pose: MOD_ForHandle, MD5_SkinVertices (WOUNDS)
+#include "common/d3material.h"
+#include "common/d3model.h"
+#include "client/sound/vorbis.h"    // OGG_Hold: Quake II's music waits while Doom 3 has the turn
+
+extern cvar_t   *sensitivity, *m_pitch, *m_invert;     // input.c
+extern int      r_numentities;                          // view.c
+
+static cvar_t   *d3_game;           // 1: Doom 3's game runs on Doom 3 maps (read at map load)
+static cvar_t   *d3_engine_dir;     // the DLLs' folder, under basedir
+static cvar_t   *d3_draw_entities;  // 0: the game's camera only, none of its entities
+static cvar_t   *d3_show;           // 1: print what the scene had, once a second
+static cvar_t   *d3_smooth;         // 1: the camera glides between the game's 60 Hz views
+static cvar_t   *d3_smooth_joints;  // 1: and the models' poses (d3_joints_smooth)
+static cvar_t   *d3_flashlight;     // 1: Doom 3's flashlight casts Q2RTX's flashlight beam
+static cvar_t   *d3_flashlight_beam;    // 1: the beam's shape and width are Doom 3's
+static cvar_t   *d3_muzzle_light;   // a gun's flash of light: its radius times this as the intensity, 0 none
+static cvar_t   *d3_plasma_light;           // 1: the plasma gun's light is its balls' and canisters', not a flash
+static cvar_t   *d3_plasma_ball_light;      // a ball's light: 1 = the power of the gun's flash at its peak, 0 none
+static cvar_t   *d3_plasma_canister_light;  // the canisters' glow's light, on the same scale
+static cvar_t   *d3_mouse_pace;     // 1: the mouse given to each tic as it moved by its start (d3e_mousePace)
+static cvar_t   *d3_burn_delay;     // seconds more before a dead monster burns away (d3e_burnDelay, BURN DELAY)
+static cvar_t   *d3_melt;           // 1: a dead monster melts away bloodily instead of burning (THE BLOODY MELT)
+static cvar_t   *d3_melt_drips;     // the blood dripping off a melting body: drops a second, times 60
+static cvar_t   *d3_melt_pool_time; // seconds its pool stays once the body is gone (then fades over 5)
+static cvar_t   *d3_gui;            // 1: the GUI screens show what the engine draws (0: they keep the last)
+static cvar_t   *d3_shots;          // 1: the pictures the game wants of views are drawn (0: left black)
+static cvar_t   *d3_shot_settle;    // seconds a picture's view is held before it is taken
+
+typedef enum {
+    D3_OFF,         // never started
+    D3_RUNNING,
+    D3_DEAD         // failed or quit: not again this session
+} d3_state_t;
+
+#define D3_MODEL_HASH   1024
+#define D3_TIC_US       16667       // the game's tic, 60 a second
+
+// where a render entity was in a scene (d3_smooth)
+typedef struct {
+    int     frame;                  // the scene's; 0 = none
+    int     entity_num;
+    float   origin[3];
+    float   axis[3][3];
+    int     num_joints;             // its pose: 0 none, else at d3.jointpool[same scene] + joints_at
+    int     joints_at;
+} d3_entpos_t;
+
+typedef struct {
+    char        name[MAX_QPATH * 2];    // the engine's name for it
+    qhandle_t   handle;                 // 0: not drawn
+    int         kind;                   // D3E_MODEL_*
+    int         baked_first, baked_count;   // its copies in the world (d3_baked)
+    int         next;                   // hash chain, -1 end
+} d3_model_t;
+
+typedef struct {
+    char        model[MAX_QPATH * 2];
+    vec3_t      origin;
+} d3_baked_t;
+
+// a skin's swaps as material numbers (R_D3Material), -1 from = every material
+#define D3_MAX_SWAPS    64
+typedef struct {
+    char        name[MAX_QPATH * 2];
+    int         numswaps;
+    int         swaps[D3_MAX_SWAPS][2];
+    int         next;                   // hash chain, -1 end
+} d3_skin_t;
+
+// a model's materials that read its entity's mode (D3_MODE: shaderParm7), and
+// their copies in each mode as material numbers (R_D3Material), 0 = not asked
+// yet, -1 = none
+#define D3_MODAL_MATS   8
+#define D3_MAX_MODE     8
+typedef struct {
+    char        model[MAX_QPATH * 2];
+    int         num;
+    char        names[D3_MODAL_MATS][MAX_QPATH * 2];
+    int         from[D3_MODAL_MATS];
+    int         to[D3_MODAL_MATS][D3_MAX_MODE];
+    // its materials shown only while their "if" holds (d3material_t.draw_if,
+    // d3_timed_swaps): their full names and material numbers
+    int         numtimed;
+    char        timed_names[D3_MODAL_MATS][MAX_QPATH * 2];
+    int         timed_from[D3_MODAL_MATS];
+} d3_modal_t;
+
+// an .md5mesh's joint names, in the order of d3e_entity_t.joints
+typedef struct {
+    char        model[MAX_QPATH * 2];
+    int         num;
+    char        (*names)[MAX_QPATH];
+} d3_jointnames_t;
+
+#define D3_SKIN_HASH        256
+#define D3_ENT_GUIS         (D3_GUI_SLOTS - D3_GUI_MAP_SLOTS)
+#define D3_ENT_GUI_KEEP     600         // scenes unseen (10 s) before its slot is given to another
+#define D3_MAX_REMAP        8192        // swap pairs, all the frame's entities
+
+static struct {
+    d3_state_t          state;
+    void                *library;
+    const d3e_export_t  *api;
+    char                game[8];        // "doom3" / "d3xp": the engine's
+    char                map[MAX_QPATH]; // what it was told ("alphalabs1"); "" none
+    bool                active;         // this Quake II map is the engine's
+    bool                following;      // Quake II is going to the map the game went to
+    int                 seen_frame;     // the last scene CL_D3_Frame looked at (d3e_scene_t.frame)
+
+    // Doom 3's own menus on our page (ui/doom3ui.c, DOOM 3'S OWN MENUS below)
+    bool                menu;           // the page is up: the engine runs, every key its
+    float               menu_cursor[2]; // the pointer as last given, Doom 3's 640 x 480; -1 none
+    int                 menu_drawn;     // and whether the engine draws it (-1 not given)
+    int                 menu_exits;     // its ways out of its main menu seen (d3e_scene_t menu_exits; both 0 at its start)
+
+    // keys passed down and not yet let go (released when input goes elsewhere)
+    byte                held[256];
+    bool                any_held;
+
+    // synced to the engine when they change
+    float               sensitivity, m_pitch;
+    int                 mouse_pace;     // d3_mouse_pace as given (-1 not yet)
+    float               burn_delay;     // d3_burn_delay as given
+    float               volume;         // Quake II's s_volume, as the game's s_volume_dB
+    bool                sound_paused;   // api->pause(1) given: no frames are being run
+
+    // the models of this map
+    d3_model_t          *models;
+    int                 nummodels, allocmodels;
+    int                 hash[D3_MODEL_HASH];
+    d3_baked_t          *baked;         // bsp_t.d3baked, sorted by model
+    int                 numbaked;
+
+    unsigned            show_time;
+
+    // the game's last two views, for d3_smooth (d3_view_smooth)
+    struct {
+        int         frame;              // the scene they came from
+        vec3_t      origin;
+        float       axis[3][3];
+        int         gametime;           // the game's clock, ms (16 a tic)
+        int64_t     due;                // when its tic was due, Sys_Microseconds
+        int64_t     gap;                // since the view before, us
+    } views[2];                         // [0] the newest
+    int                 numviews;
+    int64_t             frame_time;     // the last frame(), Sys_Microseconds
+    d3_entpos_t        *entpos[2];      // by render slot: [0] the newest view's scene, [1] the one before
+    int                 numentpos;
+    float              *jointpool[2];   // the poses of entpos[]'s scenes (d3_joints_smooth)
+    int                 jointpool_alloc[2], jointpool_used[2];
+    float              *lerpjoints;     // this frame's poses between them, floats
+    int                 lerpjoints_alloc;
+
+    // the GUI screens, by slot (D3_GUI_SLOTS): what each was last given - the
+    // map's (bsp_t.d3guis) first, then those on models (entguis)
+    struct {
+        const void  *from;              // the engine's image it came from
+        int         serial;
+        int         frame;              // the scene it was given in
+    }                   guis[D3_GUI_SLOTS];
+    int                 numguis;        // the map's
+    int                 guis_given, guis_unmatched;    // since the last d3_show line
+
+    // GUIs on models the game moves (a door's panel): slot D3_GUI_MAP_SLOTS + i
+    struct {
+        int         entity_index;       // its render entity's slot (d3e_entity_t.index), -1 free
+        char        material[MAX_QPATH * 2];
+        int         frame;              // the scene it was last seen in
+        int         from, to;           // the mesh's material and the slot's (R_D3Material)
+    }                   entguis[D3_ENT_GUIS];
+    int                 numentguis;     // in use, at most
+
+    // the skins asked for on this map
+    d3_skin_t           *skins;
+    int                 numskins, allocskins;
+    int                 skinhash[D3_SKIN_HASH];
+
+    // the models seen in a mode (d3_modal_for)
+    d3_modal_t          *modals;
+    int                 nummodals, allocmodals;
+    int                 nodraw;     // textures/common/nodraw's material number, 0 not asked, -1 none
+
+    // the .md5mesh joint names asked for (d3_joint_index)
+    d3_jointnames_t     *jointnames;
+    int                 numjointnames, allocjointnames;
+
+    // the 2D the game draws over its view (d3e_scene_t.screen_rgba): the
+    // picture it last gave, as an image of ours; 0 = nothing covers the view
+    int                 screen_serial;
+    qhandle_t           screen_pic;
+    // this map's first view (d3e_scene_t.frame; 0 = none yet) and when it
+    // came (cls.realtime): CL_D3_Waiting holds the view back until the
+    // screen is of a frame from then
+    int                 first_frame;
+    unsigned            first_time;
+
+    // Doom 3's loading screen (d3_loading): up while true; its last picture
+    // (opaque), kept to make the image again after a map's registration let
+    // it go (d3_clear_models); the scene that stood when it came
+    bool                loading;
+    byte                *loading_rgba;
+    int                 loading_width, loading_height;
+    qhandle_t           loading_pic;
+    int                 loading_serial;
+    int                 loading_frame;
+    unsigned            loading_start;  // Sys_Milliseconds it came up
+
+    // the picture of a view being drawn (d3e_shot_t, CL_D3_RenderView), 0 none
+    struct {
+        int             id;
+        bool            elsewhere;      // not the view the game shows: drawn under black
+        unsigned        start;          // cls.realtime its view was first drawn
+        int             frames;         // drawn so far
+        bool            grabbing;       // R_GrabView asked this frame
+    } shot;
+
+    // the flashlight's beam as Doom 3 draws it (d3_flashlight_beam): its
+    // picture's brightness by angle from the middle, 0 none yet, -1 none to be had
+    qhandle_t           beam_pic;
+    char                beam_name[MAX_QPATH];   // the light's material it was made from
+    int                 beam_serial;
+} d3;
+
+// the frame's entities' material swaps (entity_t.material_remap)
+static int  d3_remap[D3_MAX_REMAP][2];
+static int  d3_numremap;
+
+static char d3_base_path[MAX_OSPATH];
+static char d3_save_path[MAX_OSPATH];
+static d3e_import_t d3_import;      // the engine keeps a pointer to it
+
+static void d3_fx_clear(void);      // EFFECTS
+
+/*
+===============================================================================
+
+THE ENGINE
+
+===============================================================================
+*/
+
+// Doom 3's console text, without its colour escapes (^1 .. ^9)
+static void d3_print(const char *text)
+{
+    char    buf[MAXPRINTMSG];
+    size_t  o = 0;
+
+    for (const char *s = text; *s && o < sizeof(buf) - 1; s++) {
+        if (s[0] == '^' && s[1] >= '0' && s[1] <= '9') {
+            s++;
+            continue;
+        }
+        buf[o++] = *s;
+    }
+    buf[o] = 0;
+    Com_Printf("%s", buf);
+}
+
+/*
+DOOM 3'S LOADING SCREEN (Matt, 2026-11-29: "can we show the inbetween level
+load screens" - the map's picture, its name and blurb, LOADING and its bar).
+The engine loads a map within one frame(), seconds that hold our thread; it
+hands its loading screen over each time it draws it again (API 16,
+d3e_import_t.loading) and we show it there and then. It stays up through
+Quake II's own load of that map after (following it, CL_D3_Frame), until the
+game's first view of it is drawn: CL_D3_DrawLoading. Not Quake II's loading
+plaque, half console or black screen.
+*/
+static void d3_loading_clear(void)
+{
+    if (d3.loading_pic)
+        R_UnregisterImage(d3.loading_pic);
+    d3.loading_pic = 0;
+    Z_Free(d3.loading_rgba);
+    d3.loading_rgba = NULL;
+    d3.loading = false;
+}
+
+/* Its image, from the kept picture: made OUTSIDE a frame - the renderer takes
+   a new image to the GPU at a frame's start (vkpt R_BeginFrame_RTX), and one
+   made while a frame was drawn showed as the missing-texture magenta, 11-29.
+   The image takes the pixels and frees them (d3_update_screen). */
+static void d3_loading_register(void)
+{
+    if (!d3.loading || d3.loading_pic || !d3.loading_rgba)
+        return;
+    const size_t size = (size_t)d3.loading_width * d3.loading_height * 4;
+    byte *pixels = Z_Malloc(size);
+    memcpy(pixels, d3.loading_rgba, size);
+    d3.loading_serial++;
+    d3.loading_pic = R_RegisterRawImage(va("**d3loading**[%d]", d3.loading_serial), d3.loading_width,
+                                        d3.loading_height, pixels, IT_SPRITE, IF_SRGB | IF_NO_MIPMAPS | IF_VIDEO);
+    if (!d3.loading_pic)
+        Z_Free(pixels);
+}
+
+static void d3_loading(const unsigned char *rgba, int width, int height)
+{
+    if (!rgba || width <= 0 || height <= 0 || width > 4096 || height > 4096 || d3.state != D3_RUNNING)
+        return;
+    if (!d3.loading_rgba || width != d3.loading_width || height != d3.loading_height) {
+        Z_Free(d3.loading_rgba);
+        d3.loading_rgba = Z_Malloc(width * height * 4);
+        d3.loading_width = width;
+        d3.loading_height = height;
+    }
+    // opaque: what nothing covers is the black it was drawn over
+    const byte *in = rgba;
+    byte *out = d3.loading_rgba;
+    for (int i = 0; i < width * height; i++, in += 4, out += 4) {
+        out[0] = in[0];
+        out[1] = in[1];
+        out[2] = in[2];
+        out[3] = 255;
+    }
+    if (d3.loading_pic)
+        R_UnregisterImage(d3.loading_pic);
+    d3.loading_pic = 0;
+    if (!d3.loading)
+        d3.loading_start = Sys_Milliseconds();
+    d3.loading = true;
+    d3.loading_frame = d3.api->scene()->frame;
+    d3_loading_register();
+    SCR_UpdateScreen();
+
+    // tests: d3_loading_shots N - the first N shown, a second apart, to
+    // screenshots/d3t_load<n> (nothing else runs while the engine loads)
+    static cvar_t *d3_loading_shots;
+    static int shots;
+    static unsigned shot_time;
+    if (!d3_loading_shots)
+        d3_loading_shots = Cvar_Get("d3_loading_shots", "0", 0);
+    if (shots < d3_loading_shots->integer && (!shots || Sys_Milliseconds() - shot_time >= 1000)) {
+        Cmd_ExecuteString(&cmd_buffer, va("screenshothdr d3t_load%d", shots));
+        shots++;
+        shot_time = Sys_Milliseconds();
+    }
+}
+
+// "d3/alphalabs1" -> game "doom3", map "alphalabs1"; false for a map that is not Doom 3's
+static bool d3_split_map(const char *mapname, char *game, size_t gamesize, char *map, size_t mapsize)
+{
+    if (!Q_strncasecmp(mapname, "d3/", 3)) {
+        Q_strlcpy(game, "doom3", gamesize);
+        Q_strlcpy(map, mapname + 3, mapsize);
+        return true;
+    }
+    if (!Q_strncasecmp(mapname, "d3xp/", 5)) {
+        Q_strlcpy(game, "d3xp", gamesize);
+        Q_strlcpy(map, mapname + 5, mapsize);
+        return true;
+    }
+    return false;
+}
+
+static bool d3_start(const char *game, const char *map)
+{
+    char        path[MAX_OSPATH];
+    void        *entry;
+
+    if (d3.state == D3_DEAD)
+        return false;
+
+    if (Q_snprintf(path, sizeof(path), "%s/%s/d3engine" LIBSUFFIX, sys_basedir->string,
+                   d3_engine_dir->string) >= sizeof(path))
+        return false;
+
+    entry = Sys_LoadLibrary(path, D3E_GET_API_NAME, &d3.library);
+    if (!entry) {
+        Com_EPrintf("Doom 3: cannot load %s\n", path);
+        d3.state = D3_DEAD;
+        return false;
+    }
+
+    Q_strlcpy(d3_base_path, sys_basedir->string, sizeof(d3_base_path));
+    Q_snprintf(d3_save_path, sizeof(d3_save_path), "%s/d3save",
+               sys_homedir->string[0] ? sys_homedir->string : sys_basedir->string);
+
+    memset(&d3_import, 0, sizeof(d3_import));
+    d3_import.api_version = D3E_API_VERSION;
+    d3_import.base_path = d3_base_path;
+    d3_import.save_path = d3_save_path;
+    d3_import.print = d3_print;
+    d3_import.loading = d3_loading;
+
+    d3.api = ((d3e_get_api_t)entry)(&d3_import);
+    if (!d3.api) {
+        Com_EPrintf("Doom 3: %s is not API version %d\n", path, D3E_API_VERSION);
+        Sys_FreeLibrary(d3.library);
+        d3.library = NULL;
+        d3.state = D3_DEAD;
+        return false;
+    }
+
+    // the renderer's front end runs (it poses the models and finds what is in
+    // view) on no GPU: no shadow volumes, no images. Its sound is its own: the
+    // DLL's OpenAL, at Quake II's volume (CL_D3_Frame)
+    char sens[32], pitch[32], vol[32], burn[32], mapcmd[MAX_QPATH + 8];
+    Q_snprintf(sens, sizeof(sens), "%g", sensitivity->value);
+    cvar_t *s_volume = Cvar_FindVar("s_volume");
+    d3.volume = s_volume ? s_volume->value : 1.f;
+    Q_snprintf(vol, sizeof(vol), "%g", d3.volume > 0.01f ? 20.f * log10f(d3.volume) : -40.f);
+    d3.sound_paused = false;
+    d3.mouse_pace = -1;
+    // BURN DELAY (d3engine d3e_main.cpp): on the command line, so the defs
+    // are patched with it before the first map spawns its monsters
+    d3.burn_delay = max(d3_burn_delay->value, 0.0f);
+    Q_snprintf(burn, sizeof(burn), "%g", d3.burn_delay);
+    d3.sensitivity = sensitivity->value;
+    d3.m_pitch = m_pitch->value * (m_invert->integer ? -1.f : 1.f);
+    Q_snprintf(pitch, sizeof(pitch), "%g", d3.m_pitch);
+    if (map)
+        Q_concat(mapcmd, sizeof(mapcmd), "game/", map);
+
+    const char *argv[48];
+    int argc = 0;
+#define ARG3(a, b, c)   (argv[argc++] = (a), argv[argc++] = (b), argv[argc++] = (c))
+    ARG3("+set", "com_skipRenderer", "0");
+    ARG3("+set", "r_shadows", "0");
+    ARG3("+set", "image_preload", "0");
+    ARG3("+set", "s_noSound", "0");
+    ARG3("+set", "s_volume_dB", vol);
+    ARG3("+set", "r_fullscreen", "0");
+    ARG3("+set", "sensitivity", sens);
+    ARG3("+set", "m_pitch", pitch);
+    ARG3("+set", "d3e_burnDelay", burn);
+    // its menus fill its 640 x 480 screen, which our page shows at 4:3
+    // (CL_D3_MenuDraw): not squeezed again for a wide video mode of its own
+    ARG3("+set", "r_scaleMenusTo43", "0");
+    if (!strcmp(game, "d3xp"))
+        ARG3("+set", "fs_game", "d3xp");
+#undef ARG3
+    // no map: the engine opens its main menu by itself (Common.cpp: no
+    // command but "set"s on its command line)
+    if (map) {
+        argv[argc++] = "+map";
+        argv[argc++] = mapcmd;
+    }
+
+    Com_Printf("Doom 3: starting the engine (%s), %s %s\n", game, map ? "map" : "its", map ? map : "menu");
+    int result = d3.api->init(argc, argv);
+    if (result != D3E_RUNNING) {
+        Com_EPrintf("Doom 3: the engine did not start: %s\n", d3.api->error());
+        d3.state = D3_DEAD;
+        return false;
+    }
+
+    d3.state = D3_RUNNING;
+    Q_strlcpy(d3.game, game, sizeof(d3.game));
+    Q_strlcpy(d3.map, map ? map : "", sizeof(d3.map));
+    return true;
+}
+
+// let go of every key passed down (the input is going elsewhere)
+static void d3_release_keys(void)
+{
+    if (!d3.any_held || d3.state != D3_RUNNING)
+        return;
+    for (int k = 0; k < 256; k++) {
+        if (!d3.held[k])
+            continue;
+        d3e_input_t in = { D3E_INPUT_KEY, k, 0 };
+        d3.api->input(&in);
+        d3.held[k] = 0;
+    }
+    d3.any_held = false;
+}
+
+static void d3_died(int result)
+{
+    if (result == D3E_FATAL)
+        Com_EPrintf("Doom 3: the engine stopped: %s\n", d3.api->error());
+    else
+        Com_Printf("Doom 3: the engine quit\n");
+    d3.state = D3_DEAD;
+    d3.active = false;
+    d3_loading_clear();
+}
+
+/*
+A WAY OUT OF ITS MENU (2026-12-02): its main menu's QUIT CURRENT GAME or EXIT,
+confirmed (d3e_menu.cpp THE WAYS OUT) - the game, if one was up, has ended,
+and its main menu is up out of one. Matt: "Exit game in the doom menu should
+have restarted the attract mode." Our page closes, the game's sounds stop
+(no frames of it run from here), and the attract loop starts again from its
+logo (common.c "attract"), which takes Quake II off the map that stood in
+for the game.
+*/
+static void d3_menu_way_out(void)
+{
+    Com_Printf("Doom 3: left from its menu - back to the attract loop\n");
+    d3_release_keys();
+    if (!d3.sound_paused) {
+        d3.api->pause(1);
+        d3.sound_paused = true;
+    }
+    Cbuf_AddText(&cmd_buffer, "forcemenuoff\nattract\n");
+}
+
+/*
+===============================================================================
+
+THE MAP'S MODELS
+
+===============================================================================
+*/
+
+static int d3_baked_cmp(const void *a, const void *b)
+{
+    return Q_stricmp(((const d3_baked_t *)a)->model, ((const d3_baked_t *)b)->model);
+}
+
+static void d3sl_free(void);    // SCRIPTED LIGHTS
+
+static void d3_clear_models(void)
+{
+    d3sl_free();
+    d3.numviews = 0;
+    Z_Free(d3.entpos[0]);
+    Z_Free(d3.entpos[1]);
+    d3.entpos[0] = d3.entpos[1] = NULL;
+    d3.numentpos = 0;
+    for (int k = 0; k < 2; k++) {
+        Z_Free(d3.jointpool[k]);
+        d3.jointpool[k] = NULL;
+        d3.jointpool_alloc[k] = d3.jointpool_used[k] = 0;
+    }
+    Z_Free(d3.lerpjoints);
+    d3.lerpjoints = NULL;
+    d3.lerpjoints_alloc = 0;
+    Z_Free(d3.models);
+    Z_Free(d3.baked);
+    Z_Free(d3.skins);
+    d3.models = NULL;
+    d3.baked = NULL;
+    d3.skins = NULL;
+    d3.numskins = d3.allocskins = 0;
+    for (int i = 0; i < D3_SKIN_HASH; i++)
+        d3.skinhash[i] = -1;
+    Z_Free(d3.modals);
+    d3.modals = NULL;
+    d3.nummodals = d3.allocmodals = 0;
+    d3.nodraw = 0;
+    for (int i = 0; i < d3.numjointnames; i++)
+        Z_Free(d3.jointnames[i].names);
+    Z_Free(d3.jointnames);
+    d3.jointnames = NULL;
+    d3.numjointnames = d3.allocjointnames = 0;
+    memset(d3.guis, 0, sizeof(d3.guis));
+    d3.numguis = 0;
+    // the screen's image goes with the registration; given again
+    d3_fx_clear();
+    d3.screen_pic = 0;
+    d3.screen_serial = -1;
+    d3.loading_pic = 0;     // made again from loading_rgba while it is up
+    d3.beam_pic = 0;
+    d3.beam_name[0] = 0;
+    d3.first_frame = 0;
+    for (int i = 0; i < D3_ENT_GUIS; i++)
+        d3.entguis[i].entity_index = -1;
+    d3.numentguis = 0;
+    d3.nummodels = d3.allocmodels = 0;
+    d3.numbaked = 0;
+    for (int i = 0; i < D3_MODEL_HASH; i++)
+        d3.hash[i] = -1;
+}
+
+// a model name as both sides spell it: lower case, '/'
+static void d3_model_name(char *out, size_t size, const char *in)
+{
+    Q_strlcpy(out, in, size);
+    for (char *s = out; *s; s++)
+        *s = *s == '\\' ? '/' : Q_tolower(*s);
+}
+
+// "*N" for the .proc model the map loader kept apart under (name), else 0
+static int d3_inline_model(const char *name)
+{
+    const bsp_t *bsp = cl.bsp;
+    if (!bsp || !bsp->d3modelnames)
+        return 0;
+    for (int i = 1; i < bsp->nummodels; i++)
+        if (!Q_stricmp(bsp->d3modelnames[i], name))
+            return i;
+    return 0;
+}
+
+static qhandle_t d3_register(const char *name)
+{
+    char path[MAX_OSPATH], shortname[MAX_QPATH];
+
+    Q_concat(path, sizeof(path), d3.game, "/", name);
+    if (FS_Doom3ShortName(path, shortname, sizeof(shortname)) >= sizeof(shortname))
+        return 0;
+    return R_RegisterModel(shortname);
+}
+
+static const d3_model_t *d3_model_for(const d3e_entity_t *ent)
+{
+    char        name[MAX_QPATH * 2];
+    unsigned    h;
+    int         i;
+
+    d3_model_name(name, sizeof(name), ent->model);
+    h = Com_HashString(name, D3_MODEL_HASH);
+    for (i = d3.hash[h]; i >= 0; i = d3.models[i].next)
+        if (!strcmp(d3.models[i].name, name))
+            return &d3.models[i];
+
+    if (d3.nummodels == d3.allocmodels) {
+        d3.allocmodels = max(256, d3.allocmodels * 2);
+        d3.models = Z_Realloc(d3.models, sizeof(d3_model_t) * d3.allocmodels);
+    }
+    d3_model_t *m = &d3.models[d3.nummodels];
+    memset(m, 0, sizeof(*m));
+    Q_strlcpy(m->name, name, sizeof(m->name));
+    m->kind = ent->kind;
+    m->next = d3.hash[h];
+    d3.hash[h] = d3.nummodels++;
+
+    const char *ext = COM_FileExtension(name);
+    if (ent->kind == D3E_MODEL_MD5) {
+        m->handle = d3_register(name);
+    } else if (ent->kind == D3E_MODEL_STATIC) {
+        if (!Q_stricmp(ext, ".lwo") || !Q_stricmp(ext, ".ase")) {
+            m->handle = d3_register(name);
+            // its copies the map loader baked where they stand
+            d3_baked_t key;
+            Q_strlcpy(key.model, name, sizeof(key.model));
+            int lo = 0, hi = d3.numbaked;
+            while (lo < hi) {
+                int mid = (lo + hi) / 2;
+                if (d3_baked_cmp(&d3.baked[mid], &key) < 0)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+            m->baked_first = lo;
+            while (lo < d3.numbaked && !d3_baked_cmp(&d3.baked[lo], &key))
+                lo++;
+            m->baked_count = lo - m->baked_first;
+        } else if (!ext[0]) {
+            // a .proc model: one kept apart for the game, or one baked (func_static)
+            int n = d3_inline_model(name);
+            if (n) {
+                char inl[16];
+                Q_snprintf(inl, sizeof(inl), "*%d", n);
+                m->handle = R_RegisterModel(inl);
+            }
+        }
+        // .ma (Maya, RoE): not read yet
+    }
+    if (d3_show->integer > 1)
+        Com_Printf("Doom 3: model %s -> %s\n", name, m->handle ? "drawn" : "not drawn");
+    return m;
+}
+
+static bool d3_is_baked(const d3_model_t *m, const float *origin)
+{
+    for (int i = 0; i < m->baked_count; i++) {
+        const d3_baked_t *b = &d3.baked[m->baked_first + i];
+        if (fabsf(b->origin[0] - origin[0]) < 1 && fabsf(b->origin[1] - origin[1]) < 1 &&
+            fabsf(b->origin[2] - origin[2]) < 1)
+            return true;
+    }
+    return false;
+}
+
+/*
+===============================================================================
+
+THE CLIENT'S HOOKS
+
+===============================================================================
+*/
+
+bool CL_D3_Active(void)
+{
+    return d3.active && d3.state == D3_RUNNING;
+}
+
+// the map the scene's view is of ("maps/game/mars_city1.map" -> "mars_city1")
+static void d3_scene_map(const d3e_scene_t *scene, char *out, size_t size)
+{
+    const char *s = scene->map ? scene->map : "";
+    if (!Q_strncasecmp(s, "maps/", 5))
+        s += 5;
+    if (!Q_strncasecmp(s, "game/", 5))
+        s += 5;
+    COM_StripExtension(out, s, size);
+}
+
+/* Its game has shown no view of this map yet: the engine loads a map in its
+   first frame after the "map" command (seconds, the window held on what it
+   showed last), and its first view is the intro's camera. Until then the
+   screen is black (SCR_DrawActive), not Quake II's view from the start. */
+/* A LIGHT FLICKERING WITH ITS SOUND (bsp_d3.c find_style, bspd3style_t
+   sound): how loud the sound of the nearest light of style `style` is now, as
+   the engine hears it (API 13, d3e_light_sound_t: Doom 3's own sound, the
+   amplitude R_AddLightSurfaces read as "sound"). A light is the engine's by
+   where it stands. Worked out once a scene, for every style; false while
+   none of the style's lights is heard (no sound of its own, or another map),
+   when the caller keeps its steady 0.75. d3_light_sound 0 (live): always that. */
+#define D3_SOUND_STYLES 64
+
+/* SEEN ONLY IN ITS SPECTRUM'S LIGHT (d3material_t.spectrum, bsp_d3.c
+   spectrum_style): how lit spectrum (n)'s lights are now (API 17,
+   d3e_spectrum_light_t) - the brightest of them against its own colour (the
+   invasion's light: its stinger's loudness; the skull's: its fire), at least
+   d3_spectrum_floor while one is on, 0 with none on - eased towards that over
+   d3_spectrum_fade seconds, so it fades in and out (Matt, 2026-11-29: "the
+   effect should fade in and out and be visible then not visible"), and times
+   d3_spectrum. All live: d3_spectrum 0 never shows them. d3_show 5 prints the
+   levels. */
+#define D3_SPECTRA  8
+float CL_D3_SpectrumLevel(int n)
+{
+    static cvar_t *d3_spectrum, *d3_spectrum_floor, *d3_spectrum_fade;
+    static float eased[D3_SPECTRA];
+    static unsigned eased_time;
+    if (!d3_spectrum) {
+        d3_spectrum = Cvar_Get("d3_spectrum", "0.6", 0);
+        d3_spectrum_floor = Cvar_Get("d3_spectrum_floor", "0.2", 0);
+        d3_spectrum_fade = Cvar_Get("d3_spectrum_fade", "0.4", 0);
+    }
+    if (n <= 0 || n >= D3_SPECTRA || !CL_D3_Active())
+        return 0;
+    const d3e_scene_t *scene = d3.api->scene();
+    if (!scene || !scene->has_view)
+        return 0;
+
+    // once a frame: every spectrum's level now, and each eased towards it
+    if (cls.realtime != eased_time) {
+        const float dt = eased_time && cls.realtime > eased_time ? (cls.realtime - eased_time) * 0.001f : 0.0f;
+        eased_time = cls.realtime;
+        float target[D3_SPECTRA] = { 0 };
+        for (int i = 0; i < scene->num_spectrum_lights; i++) {
+            const d3e_spectrum_light_t *l = &scene->spectrum_lights[i];
+            if (l->spectrum <= 0 || l->spectrum >= D3_SPECTRA)
+                continue;
+            const float own = max(l->color[0], max(l->color[1], l->color[2]));
+            if (own <= 1.0f / 255.0f)
+                continue;   // off
+            float v = max(l->shade[0], max(l->shade[1], l->shade[2])) / own;
+            v = max(v, d3_spectrum_floor->value);
+            target[l->spectrum] = max(target[l->spectrum], v);
+        }
+        const float tau = max(d3_spectrum_fade->value, 0.0f);
+        const float k = tau > 0.001f ? 1.0f - expf(-dt / tau) : 1.0f;
+        for (int s = 1; s < D3_SPECTRA; s++) {
+            clamp(target[s], 0.0f, 2.0f);
+            eased[s] += (target[s] - eased[s]) * k;
+            if (eased[s] < 0.002f && target[s] <= 0)
+                eased[s] = 0;
+        }
+        if (d3_show->integer == 5 && (eased[1] > 0 || target[1] > 0))
+            Com_Printf("D3SPECTRUM %u target %.3f eased %.3f\n", cls.realtime, target[1], eased[1]);
+    }
+    return eased[n] * max(d3_spectrum->value, 0.0f);
+}
+
+/*
+SCRIPTED LIGHTS (common/bsp_d3.c). The map's lights the game changes - on,
+off, faded, recoloured, broken - have their fixtures on styles of their own;
+each style is held at how lit its brightest light is now: the engine's light
+of the same place (API 18, d3e_world_light_t), its colour against its _color.
+A light the list never had yet is as the map starts it (start_off: 0); one it
+had and lost (hidden, removed) is off. d3_scripted_lights 0: every style at 1
+(live; the start_off lights' fixtures then glow from the start, as before).
+
+The lights that ride things and start off - bound to an entity the game
+shows later: the hell skulls' fire, roundfire2 - are lights of Q2RTX's where
+they are now (any light of the engine's with such a light's material that is
+not one of the map's lights where it stands), as bright as their
+material makes them this frame (d3_bound_light times their radius, as the
+gun's flash; 0 none, live). Matt, 2026-11-29: "The flying skull should look
+like it's on fire." Off since the same day (d3_bound_light 0): a light the
+light editor never saw lit the start's lift and the bridge once Round 15's
+squarelight1 name put that material on the list ("Any light source added
+should be modifiable through that system") - LIGHTS THAT RIDE, below.
+
+LIGHTS THAT RIDE (Matt, 2026-11-29: "I need to be able to edit those bound
+lights"). A light bound to something - a lift's lamp, the bridge's floor
+lights, the crane's, a skull's fire - is a dormant light of the editor's like
+the rest (bsp_d3.c build_entity_string), and it is followed where the game
+has it now: the engine says where its entity is (d3e_export_t.entity_place,
+by bspd3light_t.name), and the move from where the entity stood as the map
+started (bspd3light_t.ent_origin, ent_axis) takes any point placed against
+the light as the map stood to where it is now (CL_D3_LightRide): its marker,
+the light standing in for it (lightedit.c), and the engine's light of it,
+found there for its level (d3sl_update).
+
+LIVE LIGHTS. Every light of the map, not only the ones on a style: each one's
+level now goes to the renderer (refdef_t.d3_lights), and every face that is a
+light's fixture (mface_t.d3light) glows by it, and shines by it: its colour
+against its _color (on, off, faded, recoloured), times its flicker - the
+engine's shade over its colour, against its material's peak
+(bspd3light_t.flicker) - unless its fixture flickers by a material of its own.
+The light styles held 51 of them; mc_underground has 621 lights, 112 groups the
+script changes, 37 of which had a style, and its flickers had what was left
+(Matt, 2026-11-29: "none of the flickering light styles have been implemented",
+"The lights didn't go off in this room like they were scripted to"). Its
+dormant light (bsp_d3.c build_entity_string "_d3light"), and the light editor's
+replacement of it, follow it too (CL_D3_LiveLight). d3_scripted_lights 0: all
+at 1, live.
+*/
+#define D3SL_HASH   1024
+static struct {
+    const bsp_t *bsp;
+    int         frame;              // the scene they were read from
+    int         count;
+    float       *level;             // per .map light: its colour now / its _color
+    float       *rgb;               // per .map light: rgb now against its _color (LIVE LIGHTS)
+    byte        *claimed;           // this list's light of it found
+    byte        *seen;              // the engine's list ever had it
+    int         *next;              // hash chains
+    int         head[D3SL_HASH];
+    float       style[MAX_LIGHTSTYLES];  // -1: not a scripted style
+    int         matched;            // lights found in the last list
+    char        (*bound)[64];       // the materials of the bound lights
+    int         numbound;
+    int         numtints;           // entities' colours this frame, in rgb after the shares
+    // LIGHTS' OWN LAMPS (d3sl_own_light): per .map light, its flicker this
+    // frame (1 still); the named ones sorted by name; chains by where each
+    // light's entity stands
+    float       *flick;
+    // EACH LIGHT'S OWN FLICKER (d3sl_flicker_shown): per .map light, its top of late
+    float       *fhi;
+    int         *byname;
+    int         numnamed;
+    int         ehead[D3SL_HASH];
+    int         *enext;
+    int         numshares;          // shared fixtures' slots, in rgb after the lights (d3sl_shares)
+    float       *sharepeak;         // per share: its brightest light's _color
+    float       *shareacc;          // per share: its lights' colours now, summed
+    // LIGHTS THAT RIDE: per .map light, where its entity is now (origin, axis
+    // rows), when it is a bound one the game has
+    byte        *placed;
+    float       (*place)[12];
+    byte        *wclaimed;          // per light of the engine's list: one of the map's has it
+    int         wclaimed_alloc;
+} d3sl;
+
+/* how many of the game's models a frame can give their colour (d3sl_tint).
+   256 was too few: mc_underground draws 344 coloured models a frame (headless
+   d3host -track, 2026-11-30), so about 88 got none and were drawn white - 35
+   of them lights' own lamps (airlock door lights, the post-invasion red
+   bclights), which never went off, faded or flickered with their lights
+   (Matt, 11-30: "None of the flickering emissives are working", "when the
+   lights cut out in this room the light above the door ... should go off
+   too"). Still capped by BSP_D3_MAX_LIVE_LIGHTS with the map's lights. */
+#define D3SL_TINTS  1280
+
+static cvar_t *d3_scripted_lights, *d3_bound_light, *d3_bound_light_size, *d3_lamp_flicker;
+
+static unsigned d3sl_key(const float *o)
+{
+    const int x = (int)floorf(o[0] + 0.5f), y = (int)floorf(o[1] + 0.5f), z = (int)floorf(o[2] + 0.5f);
+    return ((unsigned)x * 73856093u ^ (unsigned)y * 19349663u ^ (unsigned)z * 83492791u) & (D3SL_HASH - 1);
+}
+
+static void d3sl_free(void)
+{
+    Z_Free(d3sl.level);
+    Z_Free(d3sl.rgb);
+    Z_Free(d3sl.claimed);
+    Z_Free(d3sl.seen);
+    Z_Free(d3sl.next);
+    Z_Free(d3sl.bound);
+    Z_Free(d3sl.sharepeak);
+    Z_Free(d3sl.shareacc);
+    Z_Free(d3sl.placed);
+    Z_Free(d3sl.place);
+    Z_Free(d3sl.wclaimed);
+    Z_Free(d3sl.flick);
+    Z_Free(d3sl.fhi);
+    Z_Free(d3sl.byname);
+    Z_Free(d3sl.enext);
+    memset(&d3sl, 0, sizeof(d3sl));
+}
+
+// the .map light standing at `o`, -1 none. `material`: of the ones not claimed
+// yet this list, the first of that material, else the first (two lights in one
+// place: the engine's lights come in the map's order)
+static int d3sl_find(const float *o, const char *material)
+{
+    int any = -1;
+    for (int i = d3sl.head[d3sl_key(o)]; i >= 0; i = d3sl.next[i]) {
+        const float *p = d3sl.bsp->d3lights[i].origin;
+        if (fabsf(p[0] - o[0]) >= 0.5f || fabsf(p[1] - o[1]) >= 0.5f || fabsf(p[2] - o[2]) >= 0.5f)
+            continue;
+        if (!material)
+            return i;
+        if (d3sl.claimed[i])
+            continue;
+        if (!strcmp(d3sl.bsp->d3lights[i].material, material))
+            return i;
+        if (any < 0)
+            any = i;
+    }
+    return any;
+}
+
+/*
+LIGHTS' OWN LAMPS (Matt, 2026-11-29: the strip over mc_underground's MOXIMO
+door "should flicker", and should go off "when the lights go dark in this
+room"; "we need to do this correct systemically"). A light can carry a model
+of its own - its lamp: light_2489's brush model is that strip and its housing -
+which the game draws, coloured by the light: idLight::SetLightLevel puts the
+light's colour times its level in the model's shaderParm0-2, so the lamp's
+"colored" glow fades and goes out with it (target_light_fadeout, Off). That
+much came through (d3sl_tint). The light's flicker did not, and in Doom 3 it
+does: the light gives its model its material as the referenceShader
+(Light.cpp:343), and the renderer puts that material's stage-0 colour now -
+tables, hum, fades - in the model's parm0-2 (tr_light.cpp:1255-1270), so the
+lamp flickers with its light. Now the lamp is that colour times its light's
+flicker this frame (d3sl_live: shade over colour), as a fixture of the map's is
+(LIVE LIGHTS), for every light with a model of its own: what Doom 3 draws. A
+brush model is found by its name, the light entity's; a model file by standing
+exactly where a light entity stands (a lamp the mapper set on its light).
+d3_lamp_flicker 0: the colour only, steady (the old way, NOT stock). Live.
+*/
+static const bsp_t *d3sl_sort_bsp;
+
+static int d3sl_name_cmp(const void *a, const void *b)
+{
+    return Q_stricmp(d3sl_sort_bsp->d3lights[*(const int *)a].name, d3sl_sort_bsp->d3lights[*(const int *)b].name);
+}
+
+static void d3sl_own_lamps_init(const bsp_t *bsp)
+{
+    d3sl.flick = Z_Malloc(sizeof(float) * max(d3sl.count, 1));
+    d3sl.fhi = Z_Mallocz(sizeof(float) * max(d3sl.count, 1));
+    d3sl.byname = Z_Malloc(sizeof(int) * max(d3sl.count, 1));
+    d3sl.enext = Z_Malloc(sizeof(int) * max(d3sl.count, 1));
+    d3sl.numnamed = 0;
+    for (int k = 0; k < D3SL_HASH; k++)
+        d3sl.ehead[k] = -1;
+    for (int i = d3sl.count - 1; i >= 0; i--) {
+        const bspd3light_t *l = &bsp->d3lights[i];
+        d3sl.flick[i] = 1.0f;
+        if (l->name[0])
+            d3sl.byname[d3sl.numnamed++] = i;
+        // one that rides something stands somewhere else now: by name only
+        if (l->flags & BSP_D3LIGHT_BOUND) {
+            d3sl.enext[i] = -1;
+            continue;
+        }
+        const unsigned k = d3sl_key(l->ent_origin);
+        d3sl.enext[i] = d3sl.ehead[k];
+        d3sl.ehead[k] = i;
+    }
+    d3sl_sort_bsp = bsp;
+    qsort(d3sl.byname, d3sl.numnamed, sizeof(int), d3sl_name_cmp);
+}
+
+// the .map light whose own model (its lamp) this is, -1 none
+static int d3sl_own_light(const d3e_entity_t *ent)
+{
+    if (!d3sl.bsp || d3sl.bsp != cl.bsp || !d3sl.flick || !ent->model || ent->kind != D3E_MODEL_STATIC)
+        return -1;
+    const bspd3light_t *lights = d3sl.bsp->d3lights;
+    int lo = 0, hi = d3sl.numnamed - 1;
+    while (lo <= hi) {
+        const int mid = (lo + hi) / 2;
+        const int c = Q_stricmp(ent->model, lights[d3sl.byname[mid]].name);
+        if (!c)
+            return d3sl.byname[mid];
+        if (c < 0)
+            hi = mid - 1;
+        else
+            lo = mid + 1;
+    }
+    for (int i = d3sl.ehead[d3sl_key(ent->origin)]; i >= 0; i = d3sl.enext[i]) {
+        const float *p = lights[i].ent_origin;
+        if (fabsf(p[0] - ent->origin[0]) < 0.5f && fabsf(p[1] - ent->origin[1]) < 0.5f &&
+            fabsf(p[2] - ent->origin[2]) < 0.5f)
+            return i;
+    }
+    return -1;
+}
+
+/*
+EACH LIGHT'S OWN FLICKER, AS DOOM 3'S SCREEN SHOWED IT. Matt, 2026-11-30,
+mc_underground's junction lamp (light_2420: lights/squareishlight_snd, "red
+sound * Parm0" - its hum's loudness, 0.68..0.85, a new value every 16 ms,
+headless): "it should be flickering from it's normal brightness to less
+bright", and no console variable for it: "there are different flicker
+effects". Each light's flicker is its own material's - a table's steps at its
+speed, a hum's loudness - read from the engine every frame. What hid it:
+Doom 3 multiplied the DISPLAY's values by it (the lit wall, the lamp's
+"colored" glow, in its 8-bit framebuffer), so the hum's dip to 80% darkened
+the screen by 20%; as light here it darkened it about 10% and showed
+nothing. So the flicker against its top - the loudest its hum has been of
+late (eased down over ~20 s), its table's peak - is taken to the 2.2: the
+lamp and the light it casts dip as far on screen as Doom 3's did. Scripted
+fades and switching are not flicker: they go through its colour, untouched.
+(An on/off switch with a global depth, d3_flicker_onoff/off, came first and
+is gone.)
+DEEPER THAN DOOM 3'S (Matt, 2026-11-30: "the denoiser is completely dropping
+the actual light flicker. Can you make the flicker pattern go a little bit
+more dark on it's dark cycle so the effect is more visible"): the power is
+2.2 x d3_flicker_depth (live; 1 = as Doom 3's screen dipped, 2 = default).
+Its top stays where it is and only the dips go darker: at depth 2 the hum's
+dip to 80% shows as ~64% on screen, not 80%. A table that reaches 0 or 1 is
+unchanged there; only its in-between steps darken.
+*/
+static cvar_t *d3_flicker_depth;
+
+static float d3sl_flicker_shown(int i, float f)
+{
+    if (!d3sl.fhi || i < 0 || i >= d3sl.count)
+        return f;
+    float *hi = &d3sl.fhi[i];
+    // each frame of the game's (60 a second): its top eased down over ~20 s
+    *hi = *hi <= 0.0f ? f : max(f, *hi + (f - *hi) * 0.0008f);
+    const float depth = d3_flicker_depth ? max(d3_flicker_depth->value, 0.0f) : 2.0f;
+    return *hi > 1e-4f ? powf(min(f / *hi, 1.0f), 2.2f * depth) : f;
+}
+
+// light `i`'s rgb now from the engine's light of it (LIVE LIGHTS); and its
+// colour now as it is, times its flicker (`absolute`, for SHARED FIXTURES).
+// Returns that flicker, 1 still (LIGHTS' OWN LAMPS)
+static float d3sl_live(int index, const bspd3light_t *l, const d3e_world_light_t *wl, float *rgb, float *absolute)
+{
+    // on, off, faded, recoloured: its colour against its _color
+    const float own = max(wl->color[0], max(wl->color[1], wl->color[2]));
+    // one that spawned black (_color 0 0 0) and is faded in later, as
+    // chamber1's red bclights after the invasion: its colour now as it is
+    // (against 1/255 it was a white clamp at 4); bsp_d3.c measured its table
+    // at white
+    const bool black = max(l->colour[0], max(l->colour[1], l->colour[2])) < 1.0f / 255;
+    float f = 1.0f;
+    for (int c = 0; c < 3; c++)
+        rgb[c] = black ? wl->color[c] :
+                 l->colour[c] > 0.05f * l->spawn ? wl->color[c] / l->colour[c] : own / l->spawn;
+    // its flicker: its shade over its colour, its peak 1 - unless its fixture
+    // flickers by its own material (a style of its own)
+    if (l->flicker > 0 && !(l->flags & BSP_D3LIGHT_OWN_FLICKER) && own > 1e-4f) {
+        f = max(wl->shade[0], max(wl->shade[1], wl->shade[2])) / own * l->flicker;
+        f = max(0.0f, min(f, 2.0f));
+        f = d3sl_flicker_shown(index, f);   // EACH LIGHT'S OWN FLICKER
+        VectorScale(rgb, f, rgb);
+    }
+    for (int c = 0; c < 3; c++) {
+        rgb[c] = max(0.0f, min(rgb[c], 4.0f));
+        absolute[c] = max(wl->color[c], 0.0f) * f;
+    }
+    return f;
+}
+
+/* SHARED FIXTURES (bsp_d3.c): lights standing in one place share one lamp -
+   mc_underground's red2green_relay turns light_2414 (red) off and light_51499
+   (green) on over one console. Its slot is the colours of the engine's lights
+   there now summed, each times its flicker, against the brightest one's
+   _color; its faces are untinted. Summed from the engine's lights as they
+   are: two in one place with one material are told apart by the order of the
+   engine's list, which is not the map's (light_51499 comes first, headless
+   2026-11-29) - the sum is the same whichever is taken for which. */
+static void d3sl_share_add(int i, const float *absolute)
+{
+    const int s = d3sl.bsp->d3lights[i].share - d3sl.count - 1;
+    if (s >= 0 && s < d3sl.numshares)
+        VectorAdd(d3sl.shareacc + s * 3, absolute, d3sl.shareacc + s * 3);
+}
+
+// one not in the engine's list, at `rgb` against its _color
+static void d3sl_share_add_rgb(int i, const float *rgb)
+{
+    const bspd3light_t *l = &d3sl.bsp->d3lights[i];
+    if (!l->share)
+        return;
+    vec3_t absolute;
+    for (int c = 0; c < 3; c++)
+        absolute[c] = rgb[c] * l->colour[c];
+    d3sl_share_add(i, absolute);
+}
+
+static void d3sl_shares(void)
+{
+    float *out = d3sl.rgb + d3sl.count * 3;
+    for (int s = 0; s < d3sl.numshares; s++)
+        for (int c = 0; c < 3; c++)
+            out[s * 3 + c] = max(0.0f, min(d3sl.shareacc[s * 3 + c] / max(d3sl.sharepeak[s], 1.0f / 255), 4.0f));
+    if (d3sl.numshares)
+        memset(d3sl.shareacc, 0, sizeof(float) * 3 * d3sl.numshares);
+}
+
+/* LIGHTS THAT RIDE: a point placed against light `live` as the map stood
+   (or, RIDE_BACK, one where it is now) to where it is now (or as the map
+   stood); RIDE_DIR: a direction. False, and `in` as it is, when the light
+   rides nothing or the game has no entity of it now. */
+bool CL_D3_LightRide(int live, const vec3_t in, vec3_t out, int how)
+{
+    VectorCopy(in, out);
+    if (live <= 0 || !CL_D3_Active() || !d3sl.bsp || d3sl.bsp != cl.bsp || live > d3sl.count ||
+        !d3sl.placed || !d3sl.placed[live - 1])
+        return false;
+    const bspd3light_t *l = &d3sl.bsp->d3lights[live - 1];
+    const float *now = d3sl.place[live - 1];
+    const float *from_o = (how & RIDE_BACK) ? now : l->ent_origin;
+    const float *to_o = (how & RIDE_BACK) ? l->ent_origin : now;
+    vec3_t from_a[3], to_a[3], d, local;
+    for (int r = 0; r < 3; r++) {
+        VectorCopy((how & RIDE_BACK) ? now + 3 + r * 3 : l->ent_axis[r], from_a[r]);
+        VectorCopy((how & RIDE_BACK) ? l->ent_axis[r] : now + 3 + r * 3, to_a[r]);
+    }
+    if (how & RIDE_DIR)
+        VectorCopy(in, d);
+    else
+        VectorSubtract(in, from_o, d);
+    for (int c = 0; c < 3; c++)
+        local[c] = DotProduct(d, from_a[c]);
+    if (how & RIDE_DIR)
+        VectorClear(out);
+    else
+        VectorCopy(to_o, out);
+    for (int c = 0; c < 3; c++)
+        VectorMA(out, local[c], to_a[c], out);
+    return true;
+}
+
+// whether a map light ("_d3light") rides something, whether the game has it
+// placed yet or not
+bool CL_D3_LightBound(int live)
+{
+    const bsp_t *bsp = cl.bsp;
+    return live > 0 && bsp && bsp->d3 && live <= bsp->numd3lights &&
+           (bsp->d3lights[live - 1].flags & BSP_D3LIGHT_BOUND);
+}
+
+// it rides a swinging fixture or a desk lamp (bsp_d3.c LAMPS LIGHT THEMSELVES)
+bool CL_D3_LightOnLamp(int live)
+{
+    const bsp_t *bsp = cl.bsp;
+    return live > 0 && bsp && bsp->d3 && live <= bsp->numd3lights &&
+           (bsp->d3lights[live - 1].flags & BSP_D3LIGHT_ON_LAMP);
+}
+
+// a map light's entity name ("light_2381"), or NULL
+const char *CL_D3_LightName(int live)
+{
+    const bsp_t *bsp = cl.bsp;
+    if (live <= 0 || !bsp || !bsp->d3 || live > bsp->numd3lights || !bsp->d3lights[live - 1].name[0])
+        return NULL;
+    return bsp->d3lights[live - 1].name;
+}
+
+// whether bound light `i` stands where the map started it (within half a unit)
+static bool d3sl_ride_home(int i)
+{
+    const bspd3light_t *l = &d3sl.bsp->d3lights[i];
+    vec3_t now;
+    if (!CL_D3_LightRide(i + 1, l->origin, now, 0))
+        return true;
+    return fabsf(now[0] - l->origin[0]) < 0.5f && fabsf(now[1] - l->origin[1]) < 0.5f &&
+           fabsf(now[2] - l->origin[2]) < 0.5f;
+}
+
+// once a scene: every .map light's level, and each scripted style's
+static void d3sl_update(const d3e_scene_t *scene)
+{
+    const bsp_t *bsp = cl.bsp;
+    if (!bsp || !bsp->d3 || !bsp->numd3lights) {
+        if (d3sl.bsp)
+            d3sl_free();
+        return;
+    }
+    if (d3sl.bsp != bsp) {
+        d3sl_free();
+        d3sl.bsp = bsp;
+        d3sl.count = bsp->numd3lights;
+        // SHARED FIXTURES: their slots after the lights
+        for (int i = 0; i < d3sl.count; i++)
+            d3sl.numshares = max(d3sl.numshares, bsp->d3lights[i].share - d3sl.count);
+        d3sl.sharepeak = Z_Mallocz(sizeof(float) * max(d3sl.numshares, 1));
+        d3sl.shareacc = Z_Mallocz(sizeof(float) * 3 * max(d3sl.numshares, 1));
+        for (int i = 0; i < d3sl.count; i++) {
+            const int s = bsp->d3lights[i].share - d3sl.count - 1;
+            if (s >= 0)
+                d3sl.sharepeak[s] = max(d3sl.sharepeak[s], bsp->d3lights[i].spawn);
+        }
+        d3sl.level = Z_Malloc(sizeof(float) * d3sl.count);
+        d3sl.rgb = Z_Malloc(sizeof(float) * 3 * (d3sl.count + d3sl.numshares + D3SL_TINTS));
+        d3sl.claimed = Z_Mallocz(d3sl.count);
+        d3sl.seen = Z_Mallocz(d3sl.count);
+        d3sl.next = Z_Malloc(sizeof(int) * d3sl.count);
+        d3sl.bound = Z_Mallocz(sizeof(d3sl.bound[0]) * d3sl.count);
+        d3sl.placed = Z_Mallocz(d3sl.count);
+        d3sl.place = Z_Mallocz(sizeof(d3sl.place[0]) * d3sl.count);
+        for (int k = 0; k < D3SL_HASH; k++)
+            d3sl.head[k] = -1;
+        for (int i = d3sl.count - 1; i >= 0; i--) {
+            const bspd3light_t *l = &bsp->d3lights[i];
+            const unsigned k = d3sl_key(l->origin);
+            // as the map starts it until the engine's list says
+            const float v = (l->flags & BSP_D3LIGHT_START_OFF) ? 0.0f : 1.0f;
+            VectorSet(d3sl.rgb + i * 3, v, v, v);
+            d3sl_share_add_rgb(i, d3sl.rgb + i * 3);
+            d3sl.next[i] = d3sl.head[k];
+            d3sl.head[k] = i;
+            // lit when what carries it shows (the skulls' fire); those that
+            // ride movers from the start (a lift's lamps, a fan's grate
+            // pattern) stay as they were
+            if ((l->flags & BSP_D3LIGHT_BOUND) && (l->flags & BSP_D3LIGHT_START_OFF)) {
+                int b;
+                for (b = 0; b < d3sl.numbound && strcmp(d3sl.bound[b], l->material); b++)
+                    ;
+                if (b == d3sl.numbound)
+                    Q_strlcpy(d3sl.bound[d3sl.numbound++], l->material, sizeof(d3sl.bound[0]));
+            }
+        }
+        d3sl_shares();
+        d3sl_own_lamps_init(bsp);
+        d3sl.frame = -1;
+    }
+    if (!scene || scene->frame == d3sl.frame)
+        return;
+    d3sl.frame = scene->frame;
+
+    for (int i = 0; i < d3sl.count; i++) {
+        d3sl.level[i] = -1;
+        d3sl.flick[i] = 1.0f;
+    }
+    memset(d3sl.claimed, 0, d3sl.count);
+    d3sl.matched = 0;
+    // LIGHTS THAT RIDE: where the game has each bound one's entity now
+    for (int i = 0; i < d3sl.count; i++) {
+        const bspd3light_t *l = &bsp->d3lights[i];
+        if (!(l->flags & BSP_D3LIGHT_BOUND) || !l->name[0] || !d3.api || !d3.api->entity_place)
+            continue;
+        float o[3], a[3][3];
+        if (!d3.api->entity_place(l->name, o, a))
+            continue;
+        d3sl.placed[i] = 1;
+        float *p = d3sl.place[i];
+        VectorCopy(o, p);
+        for (int r = 0; r < 3; r++)
+            VectorCopy(a[r], p + 3 + r * 3);
+    }
+    if (scene->num_world_lights > d3sl.wclaimed_alloc) {
+        d3sl.wclaimed_alloc = max(scene->num_world_lights, d3sl.wclaimed_alloc * 2);
+        Z_Free(d3sl.wclaimed);
+        d3sl.wclaimed = Z_Malloc(d3sl.wclaimed_alloc);
+    }
+    if (scene->num_world_lights)
+        memset(d3sl.wclaimed, 0, scene->num_world_lights);
+    for (int w = 0; w < scene->num_world_lights; w++) {
+        const d3e_world_light_t *wl = &scene->world_lights[w];
+        int i = d3sl_find(wl->origin, wl->material);
+        // a bound one somewhere else now: found where it is (below)
+        if (i >= 0 && d3sl.placed[i] && !d3sl_ride_home(i))
+            i = -1;
+        if (i < 0)
+            continue;
+        d3sl.wclaimed[w] = 1;
+        d3sl.claimed[i] = 1;
+        const float own = max(wl->color[0], max(wl->color[1], wl->color[2]));
+        const float v = own / bsp->d3lights[i].spawn;
+        d3sl.level[i] = max(d3sl.level[i], min(v, 4.0f));
+        vec3_t absolute;
+        d3sl.flick[i] = d3sl_live(i, &bsp->d3lights[i], wl, d3sl.rgb + i * 3, absolute);
+        d3sl_share_add(i, absolute);
+        if (!d3sl.seen[i])
+            d3sl.seen[i] = 1;
+        d3sl.matched++;
+    }
+    for (int i = 0; i < d3sl.count; i++) {
+        if (!d3sl.placed[i] || d3sl.claimed[i] || d3sl_ride_home(i))
+            continue;
+        const bspd3light_t *l = &bsp->d3lights[i];
+        vec3_t now;
+        CL_D3_LightRide(i + 1, l->origin, now, 0);
+        int best = -1;
+        float bestd = 1.0f;
+        for (int w = 0; w < scene->num_world_lights; w++) {
+            const d3e_world_light_t *wl = &scene->world_lights[w];
+            if (d3sl.wclaimed[w] || strcmp(wl->material, l->material))
+                continue;
+            const float d = Distance(wl->origin, now);
+            if (d < bestd) {
+                bestd = d;
+                best = w;
+            }
+        }
+        if (best < 0)
+            continue;
+        const d3e_world_light_t *wl = &scene->world_lights[best];
+        d3sl.wclaimed[best] = 1;
+        d3sl.claimed[i] = 1;
+        const float own = max(wl->color[0], max(wl->color[1], wl->color[2]));
+        d3sl.level[i] = max(d3sl.level[i], min(own / l->spawn, 4.0f));
+        vec3_t absolute;
+        d3sl.flick[i] = d3sl_live(i, l, wl, d3sl.rgb + i * 3, absolute);
+        d3sl_share_add(i, absolute);
+        d3sl.seen[i] = 1;
+        d3sl.matched++;
+    }
+    // not in the list: as the map starts it, or gone (hidden, removed) - but
+    // one riding a mover holds as it was, being somewhere else now
+    for (int i = 0; i < d3sl.count; i++) {
+        const bspd3light_t *l = &bsp->d3lights[i];
+        if (d3sl.level[i] >= 0)
+            continue;
+        if (!(d3sl.seen[i] && (l->flags & BSP_D3LIGHT_BOUND))) {
+            const float v = d3sl.seen[i] || (l->flags & BSP_D3LIGHT_START_OFF) ? 0.0f : 1.0f;
+            VectorSet(d3sl.rgb + i * 3, v, v, v);
+        }
+        d3sl_share_add_rgb(i, d3sl.rgb + i * 3);
+    }
+    d3sl_shares();
+
+    for (int s = 0; s < MAX_LIGHTSTYLES; s++)
+        d3sl.style[s] = -1;
+    for (int i = 0; i < d3sl.count; i++) {
+        const bspd3light_t *l = &bsp->d3lights[i];
+        if (l->style <= 0 || l->style >= MAX_LIGHTSTYLES)
+            continue;
+        float v = d3sl.level[i];
+        if (v < 0)  // not in the list: as it starts, or gone
+            v = d3sl.seen[i] || (l->flags & BSP_D3LIGHT_START_OFF) ? 0.0f : 1.0f;
+        d3sl.style[l->style] = max(d3sl.style[l->style], v);
+    }
+
+    if (d3_show->integer == 6) {
+        static unsigned last;
+        if (cls.realtime - last >= 1000) {
+            last = cls.realtime;
+            char line[1024];
+            size_t len = Q_snprintf(line, sizeof(line), "D3LIGHTS %u: %d of %d world lights are the map's (%d)",
+                                    cls.realtime, d3sl.matched, scene->num_world_lights, d3sl.count);
+            for (int s = 0; s < MAX_LIGHTSTYLES && len < sizeof(line) - 16; s++)
+                if (d3sl.style[s] >= 0)
+                    len += Q_snprintf(line + len, sizeof(line) - len, " %d:%.2f", s, d3sl.style[s]);
+            Com_Printf("%s\n", line);
+        }
+    }
+}
+
+/* the map's lights for the renderer this frame (LIVE LIGHTS): kept from the
+   last list when this frame has none */
+static void d3sl_give_renderer(void)
+{
+    if (!d3sl.bsp || d3sl.bsp != cl.bsp || !d3_scripted_lights || !d3_scripted_lights->integer)
+        return;
+    cl.refdef.num_d3_lights = d3sl.count + d3sl.numshares + d3sl.numtints;
+    cl.refdef.d3_lights = d3sl.rgb;
+}
+
+/* A model the game draws, coloured: its colour now (shaderParm0-2 - the game's
+   setColor, a script's crossfade), for its "colored" glows (entity_t.d3_tint):
+   a slot after the map's lights, 0 white. mc_underground's energy machine turns
+   its tube and the pod it lifts from red to blue and back (Matt, 2026-11-29:
+   "The machine should have red liquid, then it picks up the pod and the blue
+   gets sucked in and replaces the red"). */
+static int d3sl_tint_rgb(const float *parms, bool white_is_none)
+{
+    if (!d3sl.bsp || d3sl.bsp != cl.bsp || !d3_scripted_lights || !d3_scripted_lights->integer)
+        return 0;
+    if (white_is_none && fabsf(parms[0] - 1) < 0.004f && fabsf(parms[1] - 1) < 0.004f && fabsf(parms[2] - 1) < 0.004f)
+        return 0;
+    if (d3sl.numtints >= D3SL_TINTS || d3sl.count + d3sl.numshares + d3sl.numtints >= BSP_D3_MAX_LIVE_LIGHTS) {
+        // say so once a map: a model past the last slot is drawn white
+        static const bsp_t *warned;
+        if (warned != d3sl.bsp) {
+            warned = d3sl.bsp;
+            Com_WPrintf("Doom 3: more coloured models than colour slots (%d + %d lights): the rest drawn white\n",
+                        d3sl.numtints, d3sl.count + d3sl.numshares);
+        }
+        return 0;
+    }
+    const int slot = d3sl.count + d3sl.numshares + d3sl.numtints++;
+    for (int c = 0; c < 3; c++)
+        d3sl.rgb[slot * 3 + c] = max(0.0f, min(parms[c], 4.0f));
+    return slot + 1;
+}
+
+static int d3sl_tint(const float *parms)
+{
+    return d3sl_tint_rgb(parms, true);
+}
+
+// a model the game draws: its colour now - a light's own lamp's times its
+// light's flicker (LIGHTS' OWN LAMPS)
+static int d3sl_entity_tint(const d3e_entity_t *ent)
+{
+    const int l = d3_lamp_flicker && d3_lamp_flicker->integer ? d3sl_own_light(ent) : -1;
+    if (l < 0 || fabsf(d3sl.flick[l] - 1.0f) < 0.004f)
+        return d3sl_tint(ent->shader_parms);
+    vec3_t rgb;
+    VectorScale(ent->shader_parms, d3sl.flick[l], rgb);
+    return d3sl_tint_rgb(rgb, false);
+}
+
+// a map light (bsp_t.d3lights index + 1: a dormant light's "_d3light") as the
+// game has it now, rgb against its _color; false (and 1) when not known
+bool CL_D3_LiveLight(int live, vec3_t rgb)
+{
+    VectorSet(rgb, 1.0f, 1.0f, 1.0f);
+    if (live <= 0 || !CL_D3_Active() || !d3_scripted_lights || !d3_scripted_lights->integer)
+        return false;
+    if (!d3sl.bsp || d3sl.bsp != cl.bsp || live > d3sl.count)
+        return false;
+    VectorCopy(d3sl.rgb + (live - 1) * 3, rgb);
+    return true;
+}
+
+// how lit a scripted style's lights are now, against their _color; 1 unknown
+float CL_D3_ScriptedLevel(int style)
+{
+    if (!CL_D3_Active() || !d3_scripted_lights || !d3_scripted_lights->integer)
+        return 1.0f;
+    const d3e_scene_t *scene = d3.api->scene();
+    if (scene && scene->has_view)
+        d3sl_update(scene);
+    if (!d3sl.bsp || style < 0 || style >= MAX_LIGHTSTYLES || d3sl.style[style] < 0)
+        return 1.0f;
+    return d3sl.style[style];
+}
+
+// the lights that ride things, where they are now
+static void d3sl_add_bound(const d3e_scene_t *scene)
+{
+    static unsigned shown;
+    int added = 0;
+    const float scale = d3_bound_light ? d3_bound_light->value : 0.0f;
+    if (scale <= 0 || !d3sl.bsp || !d3sl.numbound)
+        return;
+    for (int w = 0; w < scene->num_world_lights; w++) {
+        const d3e_world_light_t *wl = &scene->world_lights[w];
+        if (max(wl->shade[0], max(wl->shade[1], wl->shade[2])) <= 1.0f / 255.0f)
+            continue;
+        // a light of the map's where it stands is the map's (but a bound one
+        // before it moves)
+        const int i = d3sl_find(wl->origin, NULL);
+        if (i >= 0 && !(d3sl.bsp->d3lights[i].flags & BSP_D3LIGHT_BOUND))
+            continue;
+        int b;
+        for (b = 0; b < d3sl.numbound && strcmp(d3sl.bound[b], wl->material); b++)
+            ;
+        if (b == d3sl.numbound)
+            continue;
+        /* A sphere bigger than what carries it: the skulls' fire sits inside
+           the skull, which would shadow all of it from everything outside;
+           the side of the sphere a point sees is outside the skull. As bright
+           in all as V_AddLight's sphere of 10 (radiance by the square of the
+           radii). */
+        const float radius = (wl->radius[0] + wl->radius[1] + wl->radius[2]) * (1.0f / 3.0f);
+        const float size = max(d3_bound_light_size->value, 1.0f);
+        V_AddSphereLight(wl->origin, radius * scale * (10.0f / size) * (10.0f / size),
+                         wl->shade[0], wl->shade[1], wl->shade[2], size);
+        added++;
+        if (d3_show->integer == 6 && cls.realtime - shown >= 1000)
+            Com_Printf("D3BOUND %u %s at %.0f %.0f %.0f shade %.2f %.2f %.2f radius %.0f\n", cls.realtime,
+                       wl->material, wl->origin[0], wl->origin[1], wl->origin[2],
+                       wl->shade[0], wl->shade[1], wl->shade[2], radius);
+    }
+    if (d3_show->integer == 6 && cls.realtime - shown >= 1000) {
+        // and the fire of the skull's own particles (d3e_scene.cpp A MODEL'S OWN PARTICLES)
+        int fire = 0;
+        for (int i = 0; i < scene->num_quads; i++)
+            if (scene->quads[i].system && !strcmp(scene->quads[i].system, "ghostskull"))
+                fire++;
+        Com_Printf("D3BOUND %u: %d bound lights, %d ghostskull particles\n", cls.realtime, added, fire);
+        shown = cls.realtime;
+    }
+}
+
+bool CL_D3_StyleSound(int style, float *sound)
+{
+    static int scene_frame = -1;
+    static const bsp_t *scene_bsp;
+    static bool heard[D3_SOUND_STYLES];
+    static float amplitude[D3_SOUND_STYLES];
+    static cvar_t *d3_light_sound;
+
+    if (!d3_light_sound)
+        d3_light_sound = Cvar_Get("d3_light_sound", "1", 0);
+    if (!d3_light_sound->integer || style < 0 || style >= D3_SOUND_STYLES)
+        return false;
+    if (!CL_D3_Active() || !cl.bsp || !cl.bsp->numd3soundlights)
+        return false;
+    const d3e_scene_t *scene = d3.api->scene();
+    if (!scene || !scene->has_view)
+        return false;
+
+    if (scene->frame != scene_frame || cl.bsp != scene_bsp) {
+        scene_frame = scene->frame;
+        scene_bsp = cl.bsp;
+        float nearest[D3_SOUND_STYLES];
+        for (int s = 0; s < D3_SOUND_STYLES; s++) {
+            heard[s] = false;
+            nearest[s] = 1e30f;
+        }
+        for (int i = 0; i < scene->num_light_sounds; i++) {
+            const d3e_light_sound_t *ls = &scene->light_sounds[i];
+            for (int j = 0; j < cl.bsp->numd3soundlights; j++) {
+                const bspd3soundlight_t *l = &cl.bsp->d3soundlights[j];
+                if (l->style < 0 || l->style >= D3_SOUND_STYLES || DistanceSquared(l->origin, ls->origin) > 1.0f)
+                    continue;
+                const float d = DistanceSquared(ls->origin, scene->view.origin);
+                if (d < nearest[l->style]) {
+                    nearest[l->style] = d;
+                    amplitude[l->style] = ls->amplitude;
+                    heard[l->style] = true;
+                }
+                break;
+            }
+        }
+    }
+
+    if (!heard[style])
+        return false;
+    const float level = amplitude[style];
+    *sound = level < 0 ? 0 : level > 1 ? 1 : level;
+    return true;
+}
+
+bool CL_D3_Waiting(void)
+{
+    if (!CL_D3_Active())
+        return false;
+    const d3e_scene_t *scene = d3.api->scene();
+    if (!scene->has_view)
+        return true;
+    // (another map only as CL_D3_Frame would follow it: one of game/)
+    char map[MAX_QPATH];
+    d3_scene_map(scene, map, sizeof(map));
+    if (map[0] && !strchr(map, '/') && Q_stricmp(map, d3.map) != 0)
+        return true;
+    // and its 2D over it: a map can start under a fade to black (mars_city1's
+    // intro, 1.5 s, then its camera fades in) - the view alone was its start
+    // position, in the open, until the screen caught up. A second at most: a
+    // screen that never comes does not hold the game back.
+    if (!d3.first_frame) {
+        d3.first_frame = scene->frame;
+        d3.first_time = cls.realtime;
+    }
+    return scene->screen_frame < d3.first_frame && cls.realtime - d3.first_time < 1000;
+}
+
+// A console line Quake II has no command for, which would go to the server:
+// Doom 3's own cheats and commands are the player's while its game runs.
+bool CL_D3_Command(const char *line)
+{
+    char cmd[MAX_STRING_CHARS];
+    if (!CL_D3_Active() || !line || !*line)
+        return false;
+    Q_concat(cmd, sizeof(cmd), line, "\n");
+    d3.api->command(cmd);
+    return true;
+}
+
+/*
+A map is up (CL_PrepRefresh, after the renderer registered it): a Doom 3 one
+with d3_game 1 is the engine's. The model list is the map's own: the
+renderer let go of the last map's models with it.
+*/
+void CL_D3_MapLoaded(void)
+{
+    char game[8], map[MAX_QPATH];
+
+    d3_clear_models();
+    // the loading screen, still up until the game's first view here: its
+    // image again, before the next frame (CL_PrepRefresh draws one at once)
+    d3_loading_register();
+    d3.active = false;
+    bool following = d3.following;
+    d3.following = false;
+
+    if (!cl.bsp || !cl.bsp->d3 || !cl.bsp->d3game)
+        return;
+    if (!d3_split_map(cl.mapname, game, sizeof(game), map, sizeof(map)))
+        return;
+
+    // the map loader's baked model files, sorted for d3_model_for
+    if (cl.bsp->numd3baked > 0) {
+        d3.numbaked = cl.bsp->numd3baked;
+        d3.baked = Z_Malloc(sizeof(d3_baked_t) * d3.numbaked);
+        for (int i = 0; i < d3.numbaked; i++) {
+            d3_model_name(d3.baked[i].model, sizeof(d3.baked[i].model), cl.bsp->d3baked[i].model);
+            VectorCopy(cl.bsp->d3baked[i].origin, d3.baked[i].origin);
+        }
+        qsort(d3.baked, d3.numbaked, sizeof(d3.baked[0]), d3_baked_cmp);
+    }
+    d3.numguis = min(cl.bsp->numd3guis, D3_GUI_MAP_SLOTS);
+
+    if (d3.state == D3_OFF) {
+        if (!d3_start(game, map))
+            return;
+    } else if (d3.state == D3_RUNNING) {
+        if (strcmp(game, d3.game)) {
+            // one game per engine: its file system is set up at start
+            Com_WPrintf("Doom 3: the engine runs %s; restart Q2RTX to play %s\n",
+                        d3.game, game);
+            return;
+        }
+        if (Q_stricmp(map, d3.map) && !following) {
+            char cmd[MAX_QPATH + 16];
+            Q_concat(cmd, sizeof(cmd), "map game/", map, "\n");
+            d3.api->command(cmd);
+            Q_strlcpy(d3.map, map, sizeof(d3.map));
+        }
+    } else {
+        return;
+    }
+
+    d3.active = true;
+}
+
+void CL_D3_Disconnect(void)
+{
+    // Quake II leaving its map to follow the game: the game stays where it went
+    if (d3.following) {
+        d3_release_keys();
+        d3.active = false;
+        d3_clear_models();
+        return;
+    }
+    if (d3.state == D3_RUNNING && d3.active) {
+        d3_release_keys();
+        d3.api->command("disconnect\n");
+        d3.map[0] = 0;
+    }
+    // no frames of it run from here (unless our page of its menus is up,
+    // which runs them): what it was playing stops where it is
+    if (d3.state == D3_RUNNING && !d3.menu && !d3.sound_paused) {
+        d3.api->pause(1);
+        d3.sound_paused = true;
+    }
+    d3.active = false;
+    d3_clear_models();
+    d3_loading_clear();
+}
+
+void CL_D3_Shutdown(void)
+{
+    if (d3.state == D3_RUNNING)
+        d3.api->shutdown();
+    // the DLL stays loaded: its threads are gone, but freeing it buys nothing
+    d3.state = D3_DEAD;
+    d3.active = false;
+    d3.menu = false;
+    d3_clear_models();
+    d3_loading_clear();
+}
+
+// the game takes the input: in the game, no menu or console over it, not
+// paused (the keys are Quake II's then: Pause again ends it)
+static bool d3_has_input(void)
+{
+    return CL_D3_Active() && cls.key_dest == KEY_GAME && cls.state == ca_active && !cl_paused->integer;
+}
+
+// the new view's scene: where its entities are, the last scene's kept (d3_entity_smooth)
+static void d3_record_entities(const d3e_scene_t *scene)
+{
+    int need = 0;
+    for (int i = 0; i < scene->num_entities; i++)
+        need = max(need, scene->entities[i].index + 1);
+    need = min(need, 1 << 16);
+    if (need > d3.numentpos) {
+        int n = max(need, max(d3.numentpos * 2, 256));
+        for (int k = 0; k < 2; k++) {
+            d3.entpos[k] = Z_Realloc(d3.entpos[k], n * sizeof(d3_entpos_t));
+            memset(d3.entpos[k] + d3.numentpos, 0, (n - d3.numentpos) * sizeof(d3_entpos_t));
+        }
+        d3.numentpos = n;
+    }
+
+    d3_entpos_t *t = d3.entpos[1];
+    d3.entpos[1] = d3.entpos[0];
+    d3.entpos[0] = t;
+    float *pool = d3.jointpool[1];
+    d3.jointpool[1] = d3.jointpool[0];
+    d3.jointpool[0] = pool;
+    int alloc = d3.jointpool_alloc[1];
+    d3.jointpool_alloc[1] = d3.jointpool_alloc[0];
+    d3.jointpool_alloc[0] = alloc;
+    d3.jointpool_used[1] = d3.jointpool_used[0];
+    d3.jointpool_used[0] = 0;
+
+    for (int i = 0; i < scene->num_entities; i++) {
+        const d3e_entity_t *ent = &scene->entities[i];
+        if (ent->index < 0 || ent->index >= d3.numentpos)
+            continue;
+        d3_entpos_t *p = &d3.entpos[0][ent->index];
+        p->frame = scene->frame;
+        p->entity_num = ent->entity_num;
+        VectorCopy(ent->origin, p->origin);
+        memcpy(p->axis, ent->axis, sizeof(p->axis));
+        p->num_joints = 0;
+        if (ent->kind == D3E_MODEL_MD5 && ent->joints && ent->num_joints > 0 && ent->num_joints <= 4096) {
+            const int n = ent->num_joints * 12;
+            if (d3.jointpool_used[0] + n > d3.jointpool_alloc[0]) {
+                d3.jointpool_alloc[0] = max(d3.jointpool_used[0] + n, max(d3.jointpool_alloc[0] * 2, 65536));
+                d3.jointpool[0] = Z_Realloc(d3.jointpool[0], d3.jointpool_alloc[0] * sizeof(float));
+            }
+            memcpy(d3.jointpool[0] + d3.jointpool_used[0], ent->joints, n * sizeof(float));
+            p->num_joints = ent->num_joints;
+            p->joints_at = d3.jointpool_used[0];
+            d3.jointpool_used[0] += n;
+        }
+    }
+}
+
+/*
+One engine frame, before the screen is drawn (CL_Frame). While Quake II's
+menu or console is up the engine is not run, so Doom 3 stands still as the
+game under the menu does (it catches up 10 tics at most, Session.cpp).
+*/
+/*
+GUI SCREENS: each GUI the engine drew this frame (d3e_gui_t) is the map's
+screen (bsp_t.d3guis, bsp_d3.c gui_pass) of the same material whose middle is
+nearest its own - in the world, or in its brush model's space for one the
+game moves - and goes to the renderer when its pixels changed.
+*/
+#define D3_GUI_MATCH    16.0f       // how far apart the two middles may be
+
+static int d3_gui_slot(const d3e_gui_t *g)
+{
+    char model[MAX_QPATH * 2], material[MAX_QPATH * 2];
+    d3_model_name(model, sizeof(model), g->model);
+    d3_model_name(material, sizeof(material), g->material);
+    int best = -1;
+    float bestd = D3_GUI_MATCH * D3_GUI_MATCH;
+    for (int k = 0; k < d3.numguis; k++) {
+        const bspd3gui_t *s = &cl.bsp->d3guis[k];
+        if (strcmp(s->material, material))
+            continue;
+        float d;
+        if (s->model[0]) {
+            if (strcmp(s->model, model))
+                continue;
+            d = DistanceSquared(s->center, g->local_center);
+        } else {
+            d = DistanceSquared(s->center, g->center);
+        }
+        if (d < bestd) {
+            bestd = d;
+            best = k;
+        }
+    }
+    return best;
+}
+
+// a material's number, by its name in the engine's game (R_D3Material)
+static int d3_material(const char *name)
+{
+    char full[MAX_QPATH * 2];
+    if (!R_D3Material || !name || !name[0])
+        return 0;
+    if (Q_concat(full, sizeof(full), d3.game, "/", name) >= MAX_QPATH)
+        return 0;       // longer than a material's name can be (MAT_Find)
+    return R_D3Material(full);
+}
+
+/*
+A GUI on a model file the game moves - a door's panel (textures/common/
+entitygui2 on mcitydoor2l.lwo), a soda machine's screen, the PDA: no screen of
+the map's, so a slot of its own, kept while the entity is seen, and the model's
+GUI material swapped for the slot's on that entity (d3_entity_remap). A model
+has one GUI per material (the entity's gui, gui2, gui3), so its surfaces of one
+material show one picture, as in Doom 3.
+*/
+static int d3_entity_gui_slot(const d3e_gui_t *g, int frame)
+{
+    char material[MAX_QPATH * 2];
+
+    if (g->entity_index < 0 || !R_D3Material || !g->model || !COM_FileExtension(g->model)[0])
+        return -1;
+    d3_model_name(material, sizeof(material), g->material);
+
+    int free_slot = -1, oldest = -1;
+    for (int i = 0; i < d3.numentguis; i++) {
+        const int e = d3.entguis[i].entity_index;
+        if (e == g->entity_index && !strcmp(d3.entguis[i].material, material)) {
+            d3.entguis[i].frame = frame;
+            return d3.entguis[i].to ? D3_GUI_MAP_SLOTS + i : -1;
+        }
+        if (e < 0 && free_slot < 0)
+            free_slot = i;
+        if (e >= 0 && frame - d3.entguis[i].frame > D3_ENT_GUI_KEEP &&
+            (oldest < 0 || d3.entguis[i].frame < d3.entguis[oldest].frame))
+            oldest = i;
+    }
+    int i = free_slot >= 0 ? free_slot : d3.numentguis < D3_ENT_GUIS ? d3.numentguis++ : oldest;
+    if (i < 0)
+        return -1;
+
+    char slotted[MAX_QPATH * 2];
+    Q_snprintf(slotted, sizeof(slotted), "%s%c%d", material, D3_GUI_SLOT, D3_GUI_MAP_SLOTS + i);
+    d3.entguis[i].entity_index = g->entity_index;
+    Q_strlcpy(d3.entguis[i].material, material, sizeof(d3.entguis[i].material));
+    d3.entguis[i].frame = frame;
+    d3.entguis[i].from = d3_material(material);
+    d3.entguis[i].to = d3.entguis[i].from ? d3_material(slotted) : 0;
+    memset(&d3.guis[D3_GUI_MAP_SLOTS + i], 0, sizeof(d3.guis[0]));
+    if (d3_show->integer == 4)
+        Com_Printf("Doom 3 GUI: slot %d for %s on %s (render entity %d)\n",
+                   D3_GUI_MAP_SLOTS + i, material, g->model, g->entity_index);
+    return d3.entguis[i].to ? D3_GUI_MAP_SLOTS + i : -1;
+}
+
+/*
+A GUN'S OWN SCREEN IS NOT THE WALL'S. Matt, 2026-12-02, mc_underground: "when I
+get near this glitching screen, it really starts glitching with my plasma gun
+UI" - the plasma gun's ammo picture over the wall screen, flicking with the
+screen's own. The gun's screen is textures/common/entityGui
+(viewplasmagun.md5mesh), the material most of the wall screens have, and
+d3_gui_slot takes the map's screen of that material whose middle is within
+D3_GUI_MATCH (16 units) of the GUI's: up against a wall screen the gun's is
+that near, and the two GUIs took the one screen in turns (the first of a frame
+wins). A GUI whose render entity is the view weapon, or any skinned (md5)
+model - none is ever part of the map - is matched to no map screen: it has its
+own slot (d3_entity_gui_slot), as the gun's always had away from walls.
+*/
+static bool d3_gui_moves_alone(const d3e_scene_t *scene, const d3e_gui_t *g)
+{
+    if (g->entity_index < 0)
+        return false;
+    for (int i = 0; i < scene->num_entities; i++) {
+        const d3e_entity_t *ent = &scene->entities[i];
+        if (ent->index == g->entity_index)
+            return (ent->flags & D3E_ENT_WEAPON) || ent->kind == D3E_MODEL_MD5;
+    }
+    return false;
+}
+
+static void d3_update_guis(const d3e_scene_t *scene)
+{
+    if (!R_D3GuiUpdate || !scene->has_view || !d3_gui->integer)
+        return;
+    for (int i = 0; i < scene->num_guis; i++) {
+        const d3e_gui_t *g = &scene->guis[i];
+        if (g->width != D3_GUI_WIDTH || g->height != D3_GUI_HEIGHT || !g->rgba)
+            continue;
+        int k = d3_gui_moves_alone(scene, g) ? -1 : d3_gui_slot(g);
+        if (k < 0)
+            k = d3_entity_gui_slot(g, scene->frame);
+        if (k < 0) {
+            d3.guis_unmatched++;
+            if (d3_show->integer == 4)
+                Com_Printf("Doom 3 GUI: no screen for %s on %s at (%.0f %.0f %.0f)\n",
+                           g->material, g->model, g->center[0], g->center[1], g->center[2]);
+            continue;
+        }
+        // two of the engine's surfaces on one of ours: once a frame
+        if (d3.guis[k].from == g->rgba && d3.guis[k].serial == g->serial)
+            continue;
+        if (d3.guis[k].frame == scene->frame && d3.guis[k].from != g->rgba)
+            continue;
+        d3.guis[k].from = g->rgba;
+        d3.guis[k].serial = g->serial;
+        d3.guis[k].frame = scene->frame;
+        R_D3GuiUpdate(k, g->rgba, g->width, g->height);
+        d3.guis_given++;
+    }
+}
+
+/*
+THE SCREEN: what the game draws in 2D over its view - the HUD, the PDA, the
+cursor, fades (d3e_scene_t.screen_rgba). A new picture becomes an image of
+ours, as a cinematic's frames do (cin.c); one nothing covers is none.
+*/
+static void d3_update_screen(const d3e_scene_t *scene)
+{
+    if (!scene->screen_rgba || scene->screen_serial == d3.screen_serial)
+        return;
+    d3.screen_serial = scene->screen_serial;
+    if (d3.screen_pic) {
+        R_UnregisterImage(d3.screen_pic);
+        d3.screen_pic = 0;
+    }
+
+    const int w = scene->screen_width, h = scene->screen_height;
+    if (w <= 0 || h <= 0 || w > 4096 || h > 4096)
+        return;
+    /* The colours are composited over black, so premultiplied by the
+       coverage: divided back out here for the 2D renderer's blend. The
+       image takes the pixels and frees them (IMG_Load_RTX, as cin.c's
+       frames): a new buffer each time - reusing one crashed, 11-28. */
+    byte *pixels = Z_Malloc(w * h * 4);
+    const byte *in = scene->screen_rgba;
+    byte *out = pixels;
+    bool any = false;
+    for (int i = 0; i < w * h; i++, in += 4, out += 4) {
+        const int a = in[3];
+        if (!a) {
+            out[0] = out[1] = out[2] = out[3] = 0;
+            continue;
+        }
+        any = true;
+        for (int c = 0; c < 3; c++)
+            out[c] = (byte)min(255, (in[c] * 255 + a / 2) / a);
+        out[3] = (byte)a;
+    }
+    if (any)
+        d3.screen_pic = R_RegisterRawImage(va("**d3screen**[%d]", d3.screen_serial), w, h, pixels,
+                                           IT_SPRITE, IF_SRGB | IF_NO_MIPMAPS | IF_VIDEO);
+    if (!d3.screen_pic)
+        Z_Free(pixels);
+}
+
+/*
+The game's 2D over the whole view, width x height in the 2D scale's units
+(SCR_Draw2D, before Quake II's crosshair: true = drawn, and it has its own).
+Not in photo mode: the picture is the scene's (and Quake II's crosshair aims
+the mat and light tools there).
+
+No picture is the game drawing nothing over its view - a cutscene, where its
+HUD and crosshair are gone: true, so Quake II's crosshair stays off too (Matt,
+2026-11-29: "Lets not show the cross hair during cut scenes").
+*/
+bool CL_D3_DrawScreen(int width, int height)
+{
+    if (!CL_D3_Active() || cl_paused->integer == 2)
+        return false;
+    if (!d3.screen_pic)
+        return true;
+    R_ClearColor();
+    R_DrawStretchPic(0, 0, width, height, d3.screen_pic);
+    return true;
+}
+
+void CL_D3_Frame(void)
+{
+    // the loading screen's image, if a registration let it go (before the frame)
+    d3_loading_register();
+
+    // the engine's map is ours, or our page shows its menus (Quake II on
+    // another map, or none)
+    const bool active = CL_D3_Active();
+    const bool menu = d3.menu && d3.state == D3_RUNNING;
+    // Quake II's music (the attract demo's too) waits while Doom 3 has the
+    // turn: its menus, or its game (sound/ogg.c OGG_Hold)
+    OGG_Hold(active || menu);
+    if (!active && !menu)
+        return;
+
+    if (!d3_has_input() && !menu)
+        d3_release_keys();
+    // paused (the Pause key: photo mode accumulates a still scene) or under a
+    // menu: the game's clock stops, its last scene stands, its sounds stop
+    // where they are (they play on by themselves otherwise). Out of focus they
+    // stop as Quake II's do (s_auto_focus, sound/main.c S_Activate). Our page
+    // of its menus is the one menu it runs under (Quake II's pause with it).
+    const bool stopped = menu ? (cls.key_dest & KEY_CONSOLE) != 0
+                              : (cls.key_dest & (KEY_MENU | KEY_CONSOLE)) || cl_paused->integer;
+    static cvar_t *s_auto_focus;
+    if (!s_auto_focus)
+        s_auto_focus = Cvar_FindVar("s_auto_focus");
+    const bool unheard = s_auto_focus && (int)cls.active < s_auto_focus->integer;
+    if ((stopped || unheard) != d3.sound_paused) {
+        d3.sound_paused = stopped || unheard;
+        d3.api->pause(d3.sound_paused);
+    }
+    if (stopped)
+        return;
+
+    // the volume is Quake II's: s_volume 0..1 as decibels (1 = the game's 0 dB)
+    static cvar_t *s_volume;
+    if (!s_volume)
+        s_volume = Cvar_FindVar("s_volume");
+    if (s_volume && s_volume->value != d3.volume) {
+        char cmd[64];
+        d3.volume = s_volume->value;
+        Q_snprintf(cmd, sizeof(cmd), "set s_volume_dB %g\n",
+                   d3.volume > 0.01f ? 20.f * log10f(d3.volume) : -40.f);
+        d3.api->command(cmd);
+    }
+
+    // the mouse feel is Quake II's
+    float pitch = m_pitch->value * (m_invert->integer ? -1.f : 1.f);
+    if (sensitivity->value != d3.sensitivity || pitch != d3.m_pitch) {
+        char cmd[96];
+        d3.sensitivity = sensitivity->value;
+        d3.m_pitch = pitch;
+        Q_snprintf(cmd, sizeof(cmd), "set sensitivity %g; set m_pitch %g\n", d3.sensitivity, d3.m_pitch);
+        d3.api->command(cmd);
+    }
+    // the mouse in even tics (d3e_main.cpp MOUSE PACING)
+    if (d3_mouse_pace->integer != d3.mouse_pace) {
+        d3.mouse_pace = d3_mouse_pace->integer;
+        d3.api->command(d3.mouse_pace ? "set d3e_mousePace 1\n" : "set d3e_mousePace 0\n");
+    }
+    // a dead monster's burn, this much later than Doom 3's (BURN DELAY): on
+    // the defs at once, on monsters spawned from then on
+    if (max(d3_burn_delay->value, 0.0f) != d3.burn_delay) {
+        char cmd[64];
+        d3.burn_delay = max(d3_burn_delay->value, 0.0f);
+        Q_snprintf(cmd, sizeof(cmd), "set d3e_burnDelay %g\n", d3.burn_delay);
+        d3.api->command(cmd);
+    }
+
+    int result = d3.api->frame();
+    if (result != D3E_RUNNING) {
+        d3_died(result);
+        return;
+    }
+
+    /* A new view (d3_view_smooth): its tic was due a tic before the next
+       one, which the engine's tic clock says. */
+    const d3e_scene_t *scene = d3.api->scene();
+    // a way out of its main menu taken (A WAY OUT OF ITS MENU)
+    if (scene->menu_exits != d3.menu_exits) {
+        d3.menu_exits = scene->menu_exits;
+        d3_menu_way_out();
+        return;
+    }
+    const int64_t now = (int64_t)Sys_Microseconds();
+    d3.frame_time = now;
+    d3_update_screen(scene);
+    // a view made in this frame - not the last one a scene kept from a map
+    // the engine has left since (has_view stays)
+    const bool new_view = scene->has_view && scene->frame != d3.seen_frame;
+    d3.seen_frame = scene->frame;
+    // its models and screens are only of the map Quake II has
+    if (active && scene->has_view && (!d3.numviews || scene->frame != d3.views[0].frame)) {
+        int64_t due = now + (int64_t)(d3.api->next_tic() * 1000.f) - D3_TIC_US;
+        int64_t gap = D3_TIC_US;
+        if (due > now)
+            due = now;
+        if (d3.numviews) {
+            int tics = (scene->view.time - d3.views[0].gametime + 8) / 16;
+            if (tics >= 1 && tics <= 6)
+                gap = tics * D3_TIC_US;
+            else
+                d3.numviews = 0;    // a jump in the game's clock: start again
+        }
+        d3.views[1] = d3.views[0];
+        d3.views[0].frame = scene->frame;
+        VectorCopy(scene->view.origin, d3.views[0].origin);
+        memcpy(d3.views[0].axis, scene->view.axis, sizeof(d3.views[0].axis));
+        d3.views[0].gametime = scene->view.time;
+        d3.views[0].due = due;
+        d3.views[0].gap = gap;
+        d3.numviews = min(d3.numviews + 1, 2);
+        d3_record_entities(scene);
+        d3_update_guis(scene);
+    }
+
+    // the game went to another map itself (a level's exit, a new game or a
+    // loaded one from its menu): follow it
+    if (new_view && scene->map) {
+        char map[MAX_QPATH];
+        d3_scene_map(scene, map, sizeof(map));
+        if (map[0] && !strchr(map, '/') && Q_stricmp(map, d3.map)) {
+            char cmd[MAX_QPATH + 16];
+            Com_Printf("Doom 3: the game went to %s\n", map);
+            Q_strlcpy(d3.map, map, sizeof(d3.map));
+            d3.following = true;
+            Q_concat(cmd, sizeof(cmd), "map ", !strcmp(d3.game, "d3xp") ? "d3xp/" : "d3/", map, "\n");
+            Cbuf_AddText(&cmd_buffer, cmd);
+        }
+    }
+
+    // one of its menus came up by itself over the game - death's (restart.gui,
+    // Session.cpp "died"), a message box: it takes all the input, which only
+    // our page passes down the way it wants it (the pointer where ours is).
+    // Not its main menu: with no game that is the one Escape leaves the page
+    // from (CL_D3_MenuKey), which would open it again here at once
+    if (active && !d3.menu && scene->menu == D3E_MENU_OTHER && cls.key_dest == KEY_GAME)
+        Cbuf_AddText(&cmd_buffer, !strcmp(d3.game, "d3xp") ? "pushmenu doom3xp\n" : "pushmenu doom3\n");
+}
+
+// a key down to the engine, held until it is let go (d3_release_keys)
+static void d3_send_key(unsigned key, bool down)
+{
+    // the system auto-repeats a held key: the game wants one press
+    if (down && d3.held[key & 255])
+        return;
+    if (!down && !d3.held[key & 255])
+        return;
+
+    // Quake II's codes are the interface's (d3engine.h D3E_K_*); letters go lower case
+    int code = key;
+    if (code >= 'A' && code <= 'Z')
+        code += 'a' - 'A';
+
+    d3e_input_t in = { D3E_INPUT_KEY, code, down ? 1 : 0 };
+    d3.api->input(&in);
+    d3.held[key & 255] = down;
+    if (down)
+        d3.any_held = true;
+}
+
+/*
+A key while the game has the input (Key_Event, after Escape and the console
+key, which stay Quake II's). Everything goes down to the game except the
+keys bound here to the screenshot and console commands, and the left/right
+modifier copies (the system sends K_SHIFT alongside K_LSHIFT). The game's
+own bindings are its own (Doom 3's config).
+*/
+bool CL_D3_KeyEvent(unsigned key, bool down)
+{
+    if (!d3_has_input()) {
+        return false;
+    }
+    if (key >= K_LALT && key <= K_RSHIFT)
+        return true;
+    if (key == K_ESCAPE)
+        return false;
+
+    // Quake II's own: screenshots, the console, and pause - photo mode
+    // (Matt, 2026-11-28: "the pause button wasn't working in doom to switch
+    // accumulation mode")
+    const char *bind = Key_GetBindingForKey(key);
+    if (bind && (!Q_strncasecmp(bind, "screenshot", 10) || !Q_strncasecmp(bind, "toggleconsole", 13) ||
+                 !Q_stricmp(bind, "pause")))
+        return false;
+
+    d3_send_key(key, down);
+    return true;
+}
+
+/*
+Escape in the game: a cinematic is skipped, the PDA put away; anything else
+is Quake II's menu (Key_Event).
+*/
+bool CL_D3_Escape(void)
+{
+    if (!d3_has_input())
+        return false;
+    return d3.api->escape() != 0;
+}
+
+// The mouse while the game has the input (CL_MouseMove): raw counts - the
+// game applies the sensitivity (Quake II's, synced in CL_D3_Frame)
+bool CL_D3_MouseMove(int dx, int dy)
+{
+    if (!d3_has_input())
+        return false;
+    if (dx || dy) {
+        d3e_input_t in = { D3E_INPUT_MOUSE };
+        in.dx = dx;
+        in.dy = dy;
+        d3.api->input(&in);
+    }
+    return true;
+}
+
+/*
+===============================================================================
+
+DOOM 3'S SAVEGAMES AS THE SAVE MENU'S SLOTS
+
+Matt, 2026-12-02: "save games in doom3 don't seem to working correctly. They
+seem to start me off at the beginning of the map. Also can each game have
+sperate save slots? If I am playing Doom3 I should only see Doom3 saves."
+
+His saves were Quake II's: the server on the stand-in map Quake II follows the
+engine to, with nothing of Doom 3's game in it - loaded, CL_D3_MapLoaded put
+the engine on that map afresh. While Doom 3 is played, the save menu's slots
+are now the engine's own savegames (server save.c EACH GAME ITS OWN SAVE
+SLOTS, which hands them here), named as the slot: "save3" is
+savegames/save3.save, with its .txt (the name, the map's title, the preview
+picture) - the same ones its own Load Game lists. The Auto Save slot (save0)
+is its newest autosave (Autosave_<map>, made as each level starts), Quick its
+QuickSave (it keeps com_numQuicksaves and loads the newest). A load on another
+map is followed as its menu's is (CL_D3_Frame); on this one Quake II stays.
+
+===============================================================================
+*/
+
+// where its engine keeps them: <save path>/<base|d3xp>/savegames (fs_savepath, fs_game)
+static void d3_savegames_dir(const char *game, char *dir, size_t size)
+{
+    Q_snprintf(dir, size, "%s/d3save/%s/savegames",
+               sys_homedir->string[0] ? sys_homedir->string : sys_basedir->string,
+               !strcmp(game, "d3xp") ? "d3xp" : "base");
+}
+
+// the newest savegame named name, or whose name starts with it (prefix): its
+// name without the .save and when it was written - false = none
+static bool d3_find_save(const char *dir, const char *name, bool prefix,
+                         char *found, size_t size, time_t *when)
+{
+    listfiles_t list;
+    bool        any = false;
+
+    memset(&list, 0, sizeof(list));
+    list.filter = ".save";
+    list.flags = FS_SEARCH_EXTRAINFO;
+    Sys_ListFiles_r(&list, dir, 0);
+
+    for (int i = 0; i < list.count; i++) {
+        file_info_t *info = list.files[i];
+        char stem[MAX_QPATH];
+        Q_strlcpy(stem, info->name, sizeof(stem));
+        *COM_FileExtension(stem) = 0;
+        const bool match = prefix ? !Q_stricmpn(stem, name, strlen(name)) : !Q_stricmp(stem, name);
+        if (match && (!any || info->mtime > *when)) {
+            Q_strlcpy(found, stem, size);
+            *when = info->mtime;
+            any = true;
+        }
+        Z_Free(info);
+    }
+    Z_Free(list.files);
+    return any;
+}
+
+// a slot's savegame: the newest autosave (save0), the newest quick save, or its own
+static bool d3_slot_save(const char *dir, const char *slot, char *found, size_t size, time_t *when)
+{
+    if (!strcmp(slot, "save0"))
+        return d3_find_save(dir, "Autosave", true, found, size, when);
+    if (!strcmp(slot, "quick"))
+        return d3_find_save(dir, "QuickSave", true, found, size, when);
+    return d3_find_save(dir, slot, false, found, size, when);
+}
+
+char *CL_D3_SaveInfo(const char *game, const char *slot)
+{
+    char    dir[MAX_OSPATH], name[MAX_QPATH], path[MAX_OSPATH], text[1024];
+    char    title[MAX_QPATH] = "", date[MAX_QPATH];
+    time_t  when = 0;
+
+    d3_savegames_dir(game, dir, sizeof(dir));
+    if (!d3_slot_save(dir, slot, name, sizeof(name), &when))
+        return NULL;
+
+    // its .txt: "the name" "the map's title" "the preview" (Session.cpp SaveGame)
+    if (Q_snprintf(path, sizeof(path), "%s/%s.txt", dir, name) < sizeof(path)) {
+        FILE *f = fopen(path, "rb");
+        if (f) {
+            size_t len = fread(text, 1, sizeof(text) - 1, f);
+            fclose(f);
+            text[len] = 0;
+            const char *p = text;
+            COM_Parse(&p);
+            // its colour codes (^3) out
+            const char *s = COM_Parse(&p);
+            size_t n = 0;
+            for (; *s && n < sizeof(title) - 1; s++) {
+                if (*s == '^' && s[1]) {
+                    s++;
+                    continue;
+                }
+                title[n++] = *s;
+            }
+            title[n] = 0;
+        }
+    }
+    if (!title[0])
+        Q_strlcpy(title, name, sizeof(title));
+
+    if (!strcmp(slot, "save0"))
+        return Z_CopyString(va("ENTERING %s", title));
+
+    // the date as Quake II's slots show theirs (server save.c SV_GetSaveInfo)
+    time_t now = time(NULL);
+    struct tm *tm = localtime(&now);
+    const int year = tm ? tm->tm_year : -1;
+    size_t len = 0;
+    if ((tm = localtime(&when)) != NULL)
+        len = strftime(date, sizeof(date), tm->tm_year == year ? "%b %d %H:%M" : "%b %d  %Y", tm);
+    if (!len)
+        strcpy(date, "???");
+    return Z_CopyString(va("%s %s", date, title));
+}
+
+bool CL_D3_SaveGame(const char *game, const char *slot, bool load)
+{
+    char dir[MAX_OSPATH], name[MAX_QPATH], cmd[MAX_QPATH + 16];
+    time_t when = 0;
+
+    if (d3.state != D3_RUNNING || strcmp(game, d3.game)) {
+        Com_Printf("Doom 3 is not running: its own menu's %s Game\n", load ? "Load" : "Save");
+        return false;
+    }
+
+    if (!strcmp(slot, "quick")) {
+        // its QuickSave / QuickLoad (Session.cpp: the newest of com_numQuicksaves)
+        Q_strlcpy(name, "quick", sizeof(name));
+    } else if (!strcmp(slot, "save0")) {
+        // its autosaves are its own, made as a level starts
+        if (!load) {
+            Com_Printf("Doom 3 writes its autosaves itself\n");
+            return false;
+        }
+        d3_savegames_dir(game, dir, sizeof(dir));
+        if (!d3_slot_save(dir, slot, name, sizeof(name), &when)) {
+            Com_Printf("No such savegame: %s\n", slot);
+            return false;
+        }
+    } else {
+        Q_strlcpy(name, slot, sizeof(name));
+    }
+
+    Q_concat(cmd, sizeof(cmd), load ? "loadGame " : "saveGame ", name, "\n");
+    d3.api->command(cmd);
+    // our menus close over its game: a load on this same map is no map change
+    // of ours to close them (connecting does), and a save is from the game
+    Cbuf_AddText(&cmd_buffer, "forcemenuoff\n");
+    return true;
+}
+
+/*
+===============================================================================
+
+DOOM 3'S OWN MENUS
+
+Matt, 2026-11-28: "Lets also hook this up to the main menu. When you choose
+Doom3 it should bring you into the Doom3 UI with the only options to save,
+load or start a new game." Single player's "doom 3" (and "resurrection of
+evil") is a page of our menu (ui/doom3ui.c) that shows the engine's own: its
+main menu - New Game, Load Game, Save Game and nothing else (src/doom3/sys/
+d3e_menu.cpp) - and whatever screen it puts up next: the story text a new
+game opens with, a message box. The engine starts with no map for it, which
+opens its main menu by itself, or opens that over the game it runs.
+
+The page draws the engine's screen (d3e_scene_t.screen_rgba) at 4:3 in the
+middle of the window, black around it. Every key goes down, the characters
+too (a savegame's name), and the pointer as a place on Doom 3's 640 x 480
+screen - in a window the system's pointer shows and Doom 3 draws none.
+Escape is Doom 3's - back to its game from the main menu, past the story
+text - except on its main menu with no game loaded, where it is ours: back
+to single player.
+
+What happens next is the engine's: a new game, or a loaded one, goes to its
+map, and Quake II follows it there as it follows a level's exit (CL_D3_Frame)
+- the page black until Quake II's map is up, and connecting closes the menus
+(CL_CheckForResend). Back to a game on the map Quake II has, the page closes.
+When the engine puts up a menu of its own over the game - death's restart
+menu - the page opens on it (CL_D3_Frame).
+
+===============================================================================
+*/
+
+// the engine's screen at 4:3 in the middle of width x height: x, y, w, h
+static void d3_menu_rect(float width, float height, float r[4])
+{
+    const float shape = 4.0f / 3.0f;
+    if (width > height * shape) {
+        r[2] = height * shape;
+        r[3] = height;
+    } else {
+        r[2] = width;
+        r[3] = width / shape;
+    }
+    r[0] = (width - r[2]) * 0.5f;
+    r[1] = (height - r[3]) * 0.5f;
+}
+
+/*
+Doom 3's loading screen (d3_loading), while it is up, at 4:3 in the middle of
+width x height and black round it: true = drawn (SCR_DrawActive, and the
+menu page's). It is done once the game has made a scene since, Quake II has
+followed it to its map, and its first view there is to be drawn
+(CL_D3_Waiting) - or the engine has stopped.
+*/
+bool CL_D3_DrawLoading(int width, int height)
+{
+    if (!d3.loading)
+        return false;
+    if (d3.state != D3_RUNNING || !d3.loading_rgba ||
+        (d3.api->scene()->frame != d3.loading_frame && !d3.following && CL_D3_Active() &&
+         cls.state == ca_active && !CL_D3_Waiting())) {
+        Com_Printf("Doom 3: loading screen down after %.1f s\n", (Sys_Milliseconds() - d3.loading_start) * 0.001f);
+        d3_loading_clear();
+        return false;
+    }
+    // (no image this frame - a map's registration let it go - black: it is
+    // made again before the next, d3_loading_register)
+    R_DrawFill8(0, 0, width, height, 0);
+    if (d3.loading_pic) {
+        float r[4];
+        d3_menu_rect(width, height, r);
+        R_ClearColor();
+        R_DrawStretchPic(Q_rint(r[0]), Q_rint(r[1]), Q_rint(r[2]), Q_rint(r[3]), d3.loading_pic);
+    }
+    return true;
+}
+
+bool CL_D3_Loading(void)
+{
+    return d3.loading;
+}
+
+// the page opens (its push) on game "doom3" or "d3xp": false = it does not
+bool CL_D3_MenuOpen(const char *game)
+{
+    if (d3.state == D3_DEAD) {
+        Com_EPrintf("Doom 3: the engine has stopped; restart Q2RTX to play\n");
+        return false;
+    }
+    if (d3.state == D3_OFF) {
+        if (!d3_start(game, NULL))
+            return false;
+    } else if (strcmp(game, d3.game)) {
+        // one game per engine: its file system is set up at start
+        Com_WPrintf("Doom 3: the engine runs %s; restart Q2RTX to play %s\n", d3.game, game);
+        return false;
+    } else if (d3.api->scene()->menu == D3E_MENU_NONE) {
+        // (a menu of its own up already - death's - is the one shown)
+        d3.api->menu(1);
+    }
+    // its game goes to a map Quake II follows it to: the map with its game
+    if (!d3_game->integer) {
+        Com_Printf("Doom 3: d3_game set to 1 - its game runs on the map its menu starts\n");
+        Cvar_SetByVar(d3_game, "1", FROM_CODE);
+    }
+    d3_release_keys();
+    d3.menu = true;
+    d3.menu_cursor[0] = d3.menu_cursor[1] = -1;
+    d3.menu_drawn = -1;
+    // a view from before is not where its menu goes next (CL_D3_Frame)
+    d3.seen_frame = d3.api->scene()->frame;
+    return true;
+}
+
+/*
+Escape in Doom 3's game opens Doom 3's menu - our page of it - where Quake
+II's game menu would open (ui/ui.c UI_OpenMenu UIMENU_GAME). Matt,
+2026-12-02: "when playing doom3 if you hit escape to open the menu it should
+take you back to the doom3 menu." Its OPTIONS opens ours (CL_D3_MenuKey).
+*/
+const char *CL_D3_GameMenu(void)
+{
+    if (!CL_D3_Active())
+        return NULL;
+    return strcmp(d3.game, "d3xp") ? "doom3" : "doom3xp";
+}
+
+// the page closes: its pop, or every menu closed
+void CL_D3_MenuClosed(void)
+{
+    if (!d3.menu)
+        return;
+    d3.menu = false;
+    if (d3.state != D3_RUNNING)
+        return;
+    d3_release_keys();
+    const d3e_scene_t *scene = d3.api->scene();
+    // its main menu over the game on this map, our menus closed over it (the
+    // console): back to the game, which has the keys again
+    if (CL_D3_Active() && scene->menu == D3E_MENU_MAIN && scene->in_game)
+        d3.api->menu(0);
+    // no map of ours its: no frames run, so its menu's sounds stop
+    if (!CL_D3_Active() && !d3.sound_paused) {
+        d3.api->pause(1);
+        d3.sound_paused = true;
+    }
+}
+
+// a key on the page, pressed or let go: false = not the engine's, the page
+// is left (Escape on its main menu with no game)
+bool CL_D3_MenuKey(unsigned key, bool down)
+{
+    if (!d3.menu || d3.state != D3_RUNNING)
+        return false;
+    // the left/right copies of the modifiers: K_ALT, K_CTRL, K_SHIFT go too
+    if (key >= K_LALT && key <= K_RSHIFT)
+        return true;
+    if (key == K_ESCAPE) {
+        const d3e_scene_t *scene = d3.api->scene();
+        if (scene->menu == D3E_MENU_MAIN && !scene->in_game) {
+            // Quake II still on the map that stood in for a game that has
+            // ended (its console's "disconnect", say): that goes too, so our
+            // menu is not left over Quake II's own player on a Doom 3 map
+            // (Matt, 2026-12-02: "I started mc_underground with quake weapons")
+            if (CL_D3_Active())
+                Cbuf_AddText(&cmd_buffer, "disconnect\n");
+            return false;
+        }
+        // Key_Event passes no release of Escape: pressed and let go here
+        if (down) {
+            d3_send_key(key, true);
+            d3_send_key(key, false);
+        }
+        return true;
+    }
+    // OPTIONS on its main menu is ours (Matt, 2026-12-02: "have the options
+    // menu option in the doom3 menu open the regular options menu";
+    // d3e_menu.cpp OPTIONS IS Q2RTX'S): the press is kept from the engine
+    // (its release then is too: d3_send_key sends none for a press it did not)
+    // and our options page opens over this one; Escape there comes back here
+    if (key == K_MOUSE1 && down && d3.menu_cursor[0] >= 0 &&
+        d3.api->menu_button(d3.menu_cursor[0], d3.menu_cursor[1]) == D3E_MENU_BUTTON_OPTIONS) {
+        Cbuf_AddText(&cmd_buffer, "pushmenu options\n");
+        return true;
+    }
+    d3_send_key(key, down);
+    return true;
+}
+
+// a character typed on the page
+void CL_D3_MenuChar(int ch)
+{
+    if (!d3.menu || d3.state != D3_RUNNING)
+        return;
+    d3e_input_t in = { D3E_INPUT_CHAR };
+    in.ch = ch & 255;
+    d3.api->input(&in);
+}
+
+/*
+The page each frame (its draw), in width x height of the 2D's units: the
+engine's screen, and the pointer at (mx, my), shares of the window - drawn by
+the engine unless ours shows. false = the page is done: Doom 3's game has
+the screen again.
+*/
+bool CL_D3_MenuDraw(float width, float height, float mx, float my, bool our_pointer)
+{
+    if (!d3.menu || d3.state != D3_RUNNING)
+        return false;
+    // a map loading: its loading screen, the page up until the game has it
+    if (CL_D3_DrawLoading(Q_rint(width), Q_rint(height)))
+        return true;
+    const d3e_scene_t *scene = d3.api->scene();
+    R_DrawFill8(0, 0, Q_rint(width), Q_rint(height), 0);
+    if (scene->menu == D3E_MENU_NONE) {
+        // its game on Quake II's map: back to it; one Quake II has not
+        // followed it to yet: black until it has (CL_D3_Frame)
+        return !CL_D3_Active() || d3.following;
+    }
+
+    float r[4];
+    d3_menu_rect(width, height, r);
+    if (d3.screen_pic) {
+        R_ClearColor();
+        R_DrawStretchPic(Q_rint(r[0]), Q_rint(r[1]), Q_rint(r[2]), Q_rint(r[3]), d3.screen_pic);
+    }
+
+    // the pointer as a place on Doom 3's screen, when it moves
+    const float cx = (mx * width - r[0]) / r[2] * 640.0f;
+    const float cy = (my * height - r[1]) / r[3] * 480.0f;
+    const int drawn = our_pointer ? 0 : 1;
+    if (cx != d3.menu_cursor[0] || cy != d3.menu_cursor[1] || drawn != d3.menu_drawn) {
+        d3.menu_cursor[0] = cx;
+        d3.menu_cursor[1] = cy;
+        d3.menu_drawn = drawn;
+        d3.api->cursor(cx, cy, drawn);
+    }
+    return true;
+}
+
+/*
+===============================================================================
+
+DRAWING THE GAME'S SCENE
+
+===============================================================================
+*/
+
+// Quake II's angles for a Doom 3 axis (forward, left, up)
+static void d3_axis_to_angles(const float axis[3][3], vec3_t angles)
+{
+    const float *f = axis[0], *l = axis[1], *u = axis[2];
+    angles[YAW] = RAD2DEG(atan2f(f[1], f[0]));
+    float s = -f[2];
+    clamp(s, -1.f, 1.f);
+    angles[PITCH] = RAD2DEG(asinf(s));
+    angles[ROLL] = RAD2DEG(atan2f(l[2], u[2]));
+}
+
+/*
+SMOOTHING (d3_smooth 1). The game moves its camera once a tic, 60 times a
+second; drawn faster than that, the view would hold still for a frame or two
+and then jump. So the camera is drawn between the game's last two views, as
+far along as the time since the newer one came says - a tic behind the game,
+as the game itself was behind its own 60 Hz input. Things the game puts on
+the view (the weapon) go with it; everything else is drawn where the newest
+scene has it. A jump (a teleport, the game's 100 ms hitch) is not smoothed.
+*/
+typedef struct {
+    vec3_t  origin;
+    float   axis[3][3];
+} d3_frame_t;
+
+static void d3_axis_from_angles(const vec3_t angles, float axis[3][3])
+{
+    vec3_t f, r, u;
+    AngleVectors(angles, f, r, u);
+    VectorCopy(f, axis[0]);
+    VectorNegate(r, axis[1]);
+    VectorCopy(u, axis[2]);
+}
+
+// the view to draw: the newest, or between the last two; how far between, -1 = the newest
+static float d3_view_smooth(const d3e_scene_t *scene, d3_frame_t *out)
+{
+    VectorCopy(scene->view.origin, out->origin);
+    memcpy(out->axis, scene->view.axis, sizeof(out->axis));
+
+    if (!d3_smooth->integer || d3.numviews < 2 || d3.views[0].frame != scene->frame)
+        return -1;
+    if (Distance(d3.views[0].origin, d3.views[1].origin) > 64)
+        return -1;
+
+    /* A tic behind: the newest view is reached a tic after its tic was due.
+       Timed at the last frame(), not now: the screen is drawn a few ms after
+       it, by when the next tic can be due and not yet run - the view would
+       reach the newest and hold there a frame. */
+    const int64_t gap = d3.views[0].gap;
+    float frac = (float)(d3.frame_time - d3.views[0].due + gap - D3_TIC_US) / (float)gap;
+    clamp(frac, 0.f, 1.f);
+
+    vec3_t a0, a1, angles;
+    d3_axis_to_angles(d3.views[1].axis, a0);
+    d3_axis_to_angles(d3.views[0].axis, a1);
+    LerpAngles(a0, a1, frac, angles);
+    LerpVector(d3.views[1].origin, d3.views[0].origin, frac, out->origin);
+    d3_axis_from_angles(angles, out->axis);
+    return frac;
+}
+
+/* An entity as far between the last two scenes as the view is: a lift the
+   player rides would shake under a smooth view otherwise. The axes are
+   lerped as vectors and squared up again - angles flip near straight up. */
+static bool d3_entity_smooth(const d3e_entity_t *ent, float frac, vec3_t origin, float axis[3][3])
+{
+    if (ent->index < 0 || ent->index >= d3.numentpos)
+        return false;
+    const d3_entpos_t *a = &d3.entpos[1][ent->index];
+    const d3_entpos_t *b = &d3.entpos[0][ent->index];
+    if (a->frame != d3.views[1].frame || b->frame != d3.views[0].frame)
+        return false;   // new in this scene
+    if (a->entity_num != b->entity_num || Distance(a->origin, b->origin) > 64)
+        return false;   // the slot went to another, or it jumped
+
+    vec3_t f, u, l;
+    LerpVector(a->origin, b->origin, frac, origin);
+    LerpVector(a->axis[0], b->axis[0], frac, f);
+    LerpVector(a->axis[2], b->axis[2], frac, u);
+    if (VectorNormalize(f) < 0.001f)
+        return false;
+    CrossProduct(u, f, l);              // left = up x forward
+    if (VectorNormalize(l) < 0.001f)
+        return false;
+    CrossProduct(f, l, u);              // up = forward x left
+    VectorCopy(f, axis[0]);
+    VectorCopy(l, axis[1]);
+    VectorCopy(u, axis[2]);
+    return true;
+}
+
+/* A model's pose as far between the last two scenes as the view is (Matt,
+   2026-11-28: "sometimes animations and the camera movement look a little
+   choppy even though the renderer is rendering at 80+ FPS" - the game poses
+   its models once a tic, and the bodies glided while their limbs stepped).
+   Each joint's matrix is lerped and its rotation squared up again (an md5
+   joint has no scale); the translation is lerped as it is. Into (out),
+   num_joints x 12 floats; false = drawn as the newest scene has it. */
+static bool d3_joints_smooth(const d3e_entity_t *ent, float frac, float *out)
+{
+    if (ent->index < 0 || ent->index >= d3.numentpos || !ent->joints)
+        return false;
+    const d3_entpos_t *a = &d3.entpos[1][ent->index];
+    const d3_entpos_t *b = &d3.entpos[0][ent->index];
+    if (a->frame != d3.views[1].frame || b->frame != d3.views[0].frame || a->entity_num != b->entity_num ||
+        a->num_joints != ent->num_joints || b->num_joints != ent->num_joints)
+        return false;
+
+    const float *from = d3.jointpool[1] + a->joints_at;
+    const float *to = ent->joints;
+    for (int j = 0; j < ent->num_joints; j++, from += 12, to += 12, out += 12) {
+        float m[12];
+        for (int k = 0; k < 12; k++)
+            m[k] = from[k] + (to[k] - from[k]) * frac;
+        // the rotation's columns (rows = model x, y, z: see JOINT)
+        vec3_t c0 = { m[0], m[4], m[8] }, c1 = { m[1], m[5], m[9] }, c2 = { m[2], m[6], m[10] }, c;
+        if (VectorNormalize(c0) < 1e-4f) {
+            memcpy(out, to, 12 * sizeof(float));
+            continue;
+        }
+        VectorMA(c1, -DotProduct(c1, c0), c0, c1);
+        if (VectorNormalize(c1) < 1e-4f) {
+            memcpy(out, to, 12 * sizeof(float));
+            continue;
+        }
+        CrossProduct(c0, c1, c);
+        if (DotProduct(c, c2) < 0)
+            VectorNegate(c, c);
+        out[0] = c0[0]; out[1] = c1[0]; out[2] = c[0];  out[3] = m[3];
+        out[4] = c0[1]; out[5] = c1[1]; out[6] = c[1];  out[7] = m[7];
+        out[8] = c0[2]; out[9] = c1[2]; out[10] = c[2]; out[11] = m[11];
+    }
+    return true;
+}
+
+// a point given in (from)'s frame, put in (to)'s
+static void d3_reframe_point(const d3_frame_t *from, const d3_frame_t *to, const float *pos, vec3_t out_pos)
+{
+    vec3_t d, local;
+    VectorSubtract(pos, from->origin, d);
+    for (int i = 0; i < 3; i++)
+        local[i] = DotProduct(d, from->axis[i]);
+    VectorCopy(to->origin, out_pos);
+    for (int i = 0; i < 3; i++)
+        VectorMA(out_pos, local[i], to->axis[i], out_pos);
+}
+
+// (pos, axis) given in (from)'s frame, put in (to)'s - the weapon riding the view
+static void d3_reframe(const d3_frame_t *from, const d3_frame_t *to,
+                       const float *pos, const float axis[3][3], vec3_t out_pos, float out_axis[3][3])
+{
+    vec3_t d, local;
+    VectorSubtract(pos, from->origin, d);
+    for (int i = 0; i < 3; i++)
+        local[i] = DotProduct(d, from->axis[i]);
+    VectorCopy(to->origin, out_pos);
+    for (int i = 0; i < 3; i++)
+        VectorMA(out_pos, local[i], to->axis[i], out_pos);
+
+    for (int j = 0; j < 3; j++) {
+        vec3_t b;
+        for (int i = 0; i < 3; i++)
+            b[i] = DotProduct(axis[j], from->axis[i]);
+        VectorClear(out_axis[j]);
+        for (int i = 0; i < 3; i++)
+            VectorMA(out_axis[j], b[i], to->axis[i], out_axis[j]);
+    }
+}
+
+/*
+AN ENTITY'S MATERIAL SWAPS (entity_t.material_remap): a material over all of
+it (its "shader"), else its skin (its "skin": skins/*.skin) - the hazmat
+scientist's hidden PDA and flashlight, the intro dropship without its beams -
+then its GUI screens (d3_entity_gui_slot).
+*/
+static const d3_skin_t *d3_skin_for(const char *name)
+{
+    char key[MAX_QPATH * 2];
+    d3_model_name(key, sizeof(key), name);
+    unsigned h = Com_HashString(key, D3_SKIN_HASH);
+    for (int i = d3.skinhash[h]; i >= 0; i = d3.skins[i].next)
+        if (!strcmp(d3.skins[i].name, key))
+            return &d3.skins[i];
+
+    if (d3.numskins == d3.allocskins) {
+        d3.allocskins = max(32, d3.allocskins * 2);
+        d3.skins = Z_Realloc(d3.skins, sizeof(d3_skin_t) * d3.allocskins);
+    }
+    d3_skin_t *s = &d3.skins[d3.numskins];
+    memset(s, 0, sizeof(*s));
+    Q_strlcpy(s->name, key, sizeof(s->name));
+    s->next = d3.skinhash[h];
+    d3.skinhash[h] = d3.numskins++;
+
+    static d3swap_t swaps[D3_MAX_SWAPS];
+    const int n = D3Material_Skin(!strcmp(d3.game, "d3xp") ? 2 : 1, key, swaps, D3_MAX_SWAPS);
+    for (int i = 0; i < n; i++) {
+        const int from = strcmp(swaps[i].from, "*") ? d3_material(swaps[i].from) : -1;
+        const int to = d3_material(swaps[i].to);
+        if (from && to) {
+            s->swaps[s->numswaps][0] = from;
+            s->swaps[s->numswaps][1] = to;
+            s->numswaps++;
+        }
+    }
+    if (d3_show->integer == 4)
+        Com_Printf("Doom 3 skin %s: %d of %d swaps\n", key, s->numswaps, n);
+    return s;
+}
+
+static void d3_add_swap(int from, int to)
+{
+    if (d3_numremap < D3_MAX_REMAP) {
+        d3_remap[d3_numremap][0] = from;
+        d3_remap[d3_numremap][1] = to;
+        d3_numremap++;
+    }
+}
+
+/*
+AN ENTITY IN A MODE (D3_MODE): its shaderParm7, which the game moves - a door
+opened, or one with "shaderparm7" 1, has its lock light green, a locked one red
+(doorlocklightg, Matt 2026-11-28: "It should be red when it's locked and green
+when it's unlocked"). The materials of its model file that read parm7, each
+swapped for its copy in the mode. Read from the file once a model (common/
+d3model.c); a .proc model, or a file that reads no parm7, has none.
+*/
+static d3_modal_t *d3_modal_for(const char *model)
+{
+    char key[MAX_QPATH * 2];
+    d3_model_name(key, sizeof(key), model);
+    for (int i = 0; i < d3.nummodals; i++)
+        if (!strcmp(d3.modals[i].model, key))
+            return &d3.modals[i];
+
+    if (d3.nummodals == d3.allocmodals) {
+        d3.allocmodals = max(16, d3.allocmodals * 2);
+        d3.modals = Z_Realloc(d3.modals, sizeof(d3_modal_t) * d3.allocmodals);
+    }
+    d3_modal_t *mm = &d3.modals[d3.nummodals++];
+    memset(mm, 0, sizeof(*mm));
+    Q_strlcpy(mm->model, key, sizeof(mm->model));
+
+    char path[MAX_OSPATH];
+    d3mesh_t mesh;
+    if (!COM_FileExtension(key)[0] || Q_concat(path, sizeof(path), d3.game, "/", key) >= sizeof(path) ||
+        !D3Model_Load(path, &mesh))
+        return mm;
+    for (int i = 0; i < mesh.nummaterials; i++) {
+        char full[MAX_QPATH * 2];
+        if (Q_concat(full, sizeof(full), d3.game, "/", mesh.materials[i]) >= MAX_QPATH)
+            continue;
+        const d3material_t *dm = D3Material_Find(full);
+        if (!dm)
+            continue;
+        if (dm->draw_if[0] && mm->numtimed < D3_MODAL_MATS) {
+            Q_strlcpy(mm->timed_names[mm->numtimed], full, sizeof(mm->timed_names[0]));
+            mm->timed_from[mm->numtimed] = d3_material(mesh.materials[i]);
+            mm->numtimed++;
+        }
+        if (!dm->reads_mode || mm->num >= D3_MODAL_MATS)
+            continue;
+        Q_strlcpy(mm->names[mm->num], mesh.materials[i], sizeof(mm->names[0]));
+        mm->from[mm->num] = d3_material(mesh.materials[i]);
+        mm->num++;
+    }
+    D3Model_Free(&mesh);
+    if (d3_show->integer == 4)
+        Com_Printf("Doom 3 model %s: %d material%s in modes\n", key, mm->num, mm->num == 1 ? "" : "s");
+    return mm;
+}
+
+static void d3_mode_swaps(const d3e_entity_t *ent)
+{
+    const int mode = (int)ent->shader_parms[7];
+    if (mode <= 0 || mode >= D3_MAX_MODE || !ent->model || !ent->model[0])
+        return;
+    d3_modal_t *mm = d3_modal_for(ent->model);
+    for (int i = 0; i < mm->num; i++) {
+        if (!mm->to[i][mode]) {
+            char name[MAX_QPATH * 2];
+            Q_snprintf(name, sizeof(name), "%s%c%d", mm->names[i], D3_MODE, mode);
+            const int to = d3_material(name);
+            mm->to[i][mode] = to ? to : -1;
+        }
+        if (mm->from[i] > 0 && mm->to[i][mode] > 0)
+            d3_add_swap(mm->from[i], mm->to[i][mode]);
+    }
+}
+
+/*
+A SURFACE SHOWN ONLY AT TIMES (d3material_t.draw_if): a gun's muzzle flash on
+its world model - the rocket launcher's rocketlauncher_fx, "if ( time + parm4 )
+* 2.5 < 1.0", 0.4 s after a shot (parm4 is minus the time it fired) - which
+was drawn always: a glowing disc at the muzzle lighting everything round it
+(Matt, 2026-11-29: "There is a constant muzzle flash on the rocket launcher
+casting light everywhere while not firing"). While its "if" does not hold for
+the entity at the scene's time, it is swapped for textures/common/nodraw, which
+the renderer leaves out. d3_timed 0 (live): drawn always, as before.
+*/
+static cvar_t *d3_timed;
+
+static void d3_timed_swaps(const d3e_entity_t *ent, float time)
+{
+    if (!d3_timed->integer || !ent->model || !ent->model[0])
+        return;
+    d3_modal_t *mm = d3_modal_for(ent->model);
+    for (int i = 0; i < mm->numtimed; i++) {
+        if (mm->timed_from[i] <= 0)
+            continue;
+        if (D3Material_DrawsNow(D3Material_Find(mm->timed_names[i]), time, ent->shader_parms))
+            continue;
+        if (!d3.nodraw) {
+            const int n = d3_material("textures/common/nodraw");
+            d3.nodraw = n ? n : -1;
+        }
+        if (d3.nodraw > 0)
+            d3_add_swap(mm->timed_from[i], d3.nodraw);
+    }
+}
+
+/* DOOM 3'S BEAM (d3_flashlight_beam 1, live). Q2RTX's flashlight is a narrow
+   hot spot (half as bright 8.5 degrees out) with a faint spill out to 45 and
+   more - 90 degrees in all - where Doom 3's is its light's picture
+   (lights/flashlight5) projected through its frustum: an even core out to
+   about 14 degrees with a sharp edge, a dim ring to 25, and nothing past the
+   frustum's edge at atan(640 / 1280) = 26.6 (Matt, 2026-11-29: "Flashlight
+   looked even more broken"). Its picture is read here, its brightness averaged
+   round circles about its middle into 256 steps of angle out to that edge, and
+   given to the spot light as its profile, as Q2RTX's own flashlight_profile is
+   (spotlight_falloff in the shaders: the profile's x is the angle over the
+   width). Doom 3 used a light's picture as it is (no sRGB), as this does. */
+static bool d3_tga_grey(const byte *data, int len, int *w, int *h, float **grey)
+{
+    if (len < 18)
+        return false;
+    const int idlen = data[0], cmap = data[1], type = data[2];
+    const int width = data[12] | (data[13] << 8), height = data[14] | (data[15] << 8);
+    const int bpp = data[16] / 8;
+    if (cmap || (type != 2 && type != 10 && type != 3 && type != 11) || width <= 0 || height <= 0 ||
+        width > 4096 || height > 4096 || (bpp != 1 && bpp != 3 && bpp != 4))
+        return false;
+    const byte *p = data + 18 + idlen, *end = data + len;
+    const int count = width * height;
+    float *out = Z_Malloc(sizeof(float) * count);
+    int n = 0;
+    while (n < count) {
+        int run = 1;
+        bool repeat = false;
+        if (type >= 9) {
+            if (p >= end)
+                break;
+            run = (*p & 0x7f) + 1;
+            repeat = *p++ & 0x80;
+        }
+        for (int i = 0; i < run && n < count; i++) {
+            if (p + bpp > end)
+                goto done;
+            // BGR(A): brightness as the mean of the three
+            out[n++] = bpp == 1 ? p[0] / 255.0f : (p[0] + p[1] + p[2]) / (3.0f * 255.0f);
+            if (!repeat || i == run - 1)
+                p += bpp;
+        }
+    }
+done:
+    if (n < count) {
+        Z_Free(out);
+        return false;
+    }
+    *w = width;
+    *h = height;
+    *grey = out;
+    return true;
+}
+
+static float d3_grey_at(const float *grey, int w, int h, float x, float y)
+{
+    x = x * w - 0.5f;
+    y = y * h - 0.5f;
+    clamp(x, 0.0f, w - 1.001f);
+    clamp(y, 0.0f, h - 1.001f);
+    const int x0 = (int)x, y0 = (int)y;
+    const float fx = x - x0, fy = y - y0;
+    const float *r0 = grey + y0 * w + x0, *r1 = r0 + w;
+    return (r0[0] * (1 - fx) + r0[1] * fx) * (1 - fy) + (r1[0] * (1 - fx) + r1[1] * fx) * fy;
+}
+
+#define D3_BEAM_STEPS   256
+
+// the profile of the light whose material is (shader) over half-width (half),
+// radians; 0 when it has none (Q2RTX's own is used)
+static qhandle_t d3_beam_profile(const char *shader, float half)
+{
+    if (!shader || !*shader)
+        shader = "lights/flashlight5";
+    if (d3.beam_pic && !Q_stricmp(d3.beam_name, shader))
+        return d3.beam_pic > 0 ? d3.beam_pic : 0;
+    Q_strlcpy(d3.beam_name, shader, sizeof(d3.beam_name));
+    d3.beam_pic = -1;
+
+    // the material's own picture (lights/flashlight5 has no material of its
+    // own: its name is its picture's)
+    char path[MAX_OSPATH], image[MAX_QPATH];
+    Q_strlcpy(image, shader, sizeof(image));
+    COM_StripExtension(image, image, sizeof(image));
+    byte *data = NULL;
+    int len = -1;
+    path[0] = 0;
+    if (Q_concat(path, sizeof(path), d3.game, "/", image, ".tga") < sizeof(path))
+        len = FS_LoadFile(path, (void **)&data);
+    int w = 0, h = 0;
+    float *grey = NULL;
+    const bool ok = len > 0 && data && d3_tga_grey(data, len, &w, &h, &grey);
+    if (data)
+        FS_FreeFile(data);
+    if (!ok) {
+        Com_WPrintf("Doom 3 flashlight: no picture %s for %s - Q2RTX's beam\n", path, shader);
+        return 0;
+    }
+
+    float profile[D3_BEAM_STEPS], peak = 0;
+    const float tan_half = tanf(half);
+    for (int b = 0; b < D3_BEAM_STEPS; b++) {
+        // the angle out, and how far out across the picture that falls
+        const float angle = half * b / (D3_BEAM_STEPS - 1);
+        const float r = tanf(angle) / tan_half;
+        float sum = 0;
+        const int around = 64;
+        for (int a = 0; a < around; a++) {
+            const float t = 2 * M_PI * a / around;
+            sum += d3_grey_at(grey, w, h, 0.5f + 0.5f * r * cosf(t), 0.5f + 0.5f * r * sinf(t));
+        }
+        profile[b] = sum / around;
+        peak = max(peak, profile[b]);
+    }
+    Z_Free(grey);
+    if (peak <= 0) {
+        Com_WPrintf("Doom 3 flashlight: %s is black - Q2RTX's beam\n", path);
+        return 0;
+    }
+    // the brightest as 1 (cl_flashlight_intensity keeps its meaning at the
+    // core), and nothing at the frustum's edge
+    byte *pixels = Z_Malloc(D3_BEAM_STEPS * 4);
+    for (int b = 0; b < D3_BEAM_STEPS; b++) {
+        int v = b >= D3_BEAM_STEPS - 2 ? 0 : Q_rint(profile[b] / peak * 255);
+        clamp(v, 0, 255);
+        pixels[b * 4 + 0] = pixels[b * 4 + 1] = pixels[b * 4 + 2] = v;
+        pixels[b * 4 + 3] = 255;
+    }
+    // a name of its own each time: the image goes with the registration (the
+    // next map's, or a renderer restart's - CL_D3_MapLoaded forgets it after)
+    const qhandle_t pic = R_RegisterRawImage(va("**d3beam**[%d]", ++d3.beam_serial), D3_BEAM_STEPS, 1, pixels,
+                                             IT_PIC, IF_BILERP | IF_NO_MIPMAPS);
+    if (!pic) {
+        Z_Free(pixels);
+        return 0;
+    }
+    d3.beam_pic = pic;
+    Com_DPrintf("Doom 3 flashlight: %s, %.1f degrees out\n", path, RAD2DEG(half));
+    return pic;
+}
+
+static void d3_entity_remap(const d3e_entity_t *ent, int frame, float time, entity_t *e)
+{
+    const int start = d3_numremap;
+
+    if (ent->shader && ent->shader[0]) {
+        char name[MAX_QPATH * 2];
+        d3_model_name(name, sizeof(name), ent->shader);
+        const int to = d3_material(name);
+        if (to)
+            d3_add_swap(-1, to);
+    } else if (ent->skin && ent->skin[0]) {
+        const d3_skin_t *s = d3_skin_for(ent->skin);
+        for (int i = 0; i < s->numswaps; i++)
+            d3_add_swap(s->swaps[i][0], s->swaps[i][1]);
+    }
+
+    // then its mode's, a group of their own after the skin's
+    const int before_modes = d3_numremap;
+    if (d3_numremap > start)
+        d3_add_swap(0, 0);
+    const int after_split = d3_numremap;
+    d3_mode_swaps(ent);
+    d3_timed_swaps(ent, time);
+    if (d3_numremap == after_split)
+        d3_numremap = before_modes;     // no mode swaps: take the split back
+
+    bool split = d3_numremap > start;
+    for (int i = 0; i < d3.numentguis; i++) {
+        if (d3.entguis[i].entity_index != ent->index || !d3.entguis[i].to ||
+            frame - d3.entguis[i].frame > D3_ENT_GUI_KEEP)
+            continue;
+        if (split) {
+            d3_add_swap(0, 0);
+            split = false;
+        }
+        d3_add_swap(d3.entguis[i].from, d3.entguis[i].to);
+    }
+
+    if (d3_numremap > start) {
+        e->material_remap = d3_remap[start];
+        e->num_material_remap = d3_numremap - start;
+    }
+}
+
+/*
+===============================================================================
+
+PICTURES OF VIEWS (d3e_shot_t, API version 9)
+
+Doom 3 draws a view into a file for an objective's picture on the HUD and in
+the PDA (idObjective "camShot") and for a savegame's preview, and read it
+back from GL, which its engine here does not have: the HUD showed a white box
+of pink lines (Matt, 2026-11-28: "this objective graphic looks wrong"). The
+engine hands the view over instead (d3e_rendersystem.cpp), and it is drawn
+here. A view somewhere other than the game's own - an objective's camera - is
+drawn as frames of its own under a black screen (SCR_DrawActive), with no gun
+and the player's body seen, for d3_shot_settle seconds: the denoiser and the
+exposure need a moment after a cut. The 3D of the last one is taken before
+the 2D goes over it (R_GrabView), its middle cut to the view's own shape and
+shrunk to the picture's size, as Doom 3 squeezed it. The game's own view (a
+savegame's) needs no cut: its next frame is taken. A renderer that cannot
+grab (only vkpt can) leaves the picture black.
+
+===============================================================================
+*/
+
+// the picture being drawn, else the next one waiting; NULL none
+static const d3e_shot_t *d3_shot_current(const d3e_scene_t *scene)
+{
+    if (!scene->has_view || !scene->num_shots)
+        return NULL;
+    for (int i = 0; i < scene->num_shots; i++)
+        if (scene->shots[i].id == d3.shot.id)
+            return &scene->shots[i];
+    return &scene->shots[0];
+}
+
+// a view other than the one the game shows
+static bool d3_shot_elsewhere(const d3e_scene_t *scene, const d3e_shot_t *shot)
+{
+    return Distance(shot->view.origin, scene->view.origin) > 1.0f ||
+           DotProduct(shot->view.axis[0], scene->view.axis[0]) < 0.9995f;
+}
+
+bool CL_D3_ShotCovers(void)
+{
+    if (!CL_D3_Active() || !d3_shots->integer || !R_GrabView || !IMG_ReadGrabbedView)
+        return false;
+    const d3e_scene_t *scene = d3.api->scene();
+    const d3e_shot_t *shot = d3_shot_current(scene);
+    return shot && d3_shot_elsewhere(scene, shot);
+}
+
+/* This frame's part (CL_D3_RenderView, the game's view set): the picture's
+   view in its place when it is elsewhere, and the grab asked for once it has
+   settled. Returns the picture being drawn somewhere else, or NULL. */
+static const d3e_shot_t *d3_shot_view(const d3e_scene_t *scene)
+{
+    const d3e_shot_t *shot = d3_shot_current(scene);
+    if (!shot) {
+        d3.shot.id = 0;
+        return NULL;
+    }
+    if (!d3_shots->integer || !R_GrabView || !IMG_ReadGrabbedView) {
+        d3.api->shot_done(shot->id, NULL, 0, 0);     // left black (scene->shots changes)
+        d3.shot.id = 0;
+        return NULL;
+    }
+    if (shot->id != d3.shot.id) {
+        memset(&d3.shot, 0, sizeof(d3.shot));
+        d3.shot.id = shot->id;
+        d3.shot.start = cls.realtime;
+    }
+    d3.shot.elsewhere = d3_shot_elsewhere(scene, shot);
+    d3.shot.frames++;
+
+    if (d3.shot.elsewhere) {
+        VectorCopy(shot->view.origin, cl.refdef.vieworg);
+        d3_axis_to_angles(shot->view.axis, cl.refdef.viewangles);
+        AngleVectors(cl.refdef.viewangles, cl.v_forward, cl.v_right, cl.v_up);
+        // the view's whole frustum on the screen: its fov on the screen's
+        // narrower side, the other widened to the screen's shape
+        const float tx = tanf(DEG2RAD(shot->view.fov_x) * 0.5f);
+        const float ty = tanf(DEG2RAD(shot->view.fov_y) * 0.5f);
+        if (tx > 0 && ty > 0) {
+            if ((float)cl.refdef.width / cl.refdef.height >= tx / ty) {
+                cl.refdef.fov_y = shot->view.fov_y;
+                cl.refdef.fov_x = V_CalcFov(cl.refdef.fov_y, cl.refdef.height, cl.refdef.width);
+            } else {
+                cl.refdef.fov_x = shot->view.fov_x;
+                cl.refdef.fov_y = V_CalcFov(cl.refdef.fov_x, cl.refdef.width, cl.refdef.height);
+            }
+        }
+    }
+
+    const bool settled = !d3.shot.elsewhere ||
+        (d3.shot.frames >= 8 && cls.realtime - d3.shot.start >= Cvar_ClampValue(d3_shot_settle, 0, 10) * 1000);
+    if (settled) {
+        R_GrabView();
+        d3.shot.grabbing = true;
+    }
+    return d3.shot.elsewhere ? shot : NULL;
+}
+
+// after the frame: the picture, from the 3D just grabbed
+void CL_D3_ShotFrame(void)
+{
+    static float to_linear[256];
+    static bool table_ready;
+
+    if (!d3.shot.grabbing)
+        return;
+    d3.shot.grabbing = false;
+    if (!CL_D3_Active() || !IMG_ReadGrabbedView)
+        return;
+
+    int w, h, stride;
+    byte *pixels = IMG_ReadGrabbedView(&w, &h, &stride);
+    if (!pixels)
+        return;             // no 3D reached the screen this frame: asked again next one
+    const d3e_scene_t *scene = d3.api->scene();
+    const d3e_shot_t *shot = NULL;
+    for (int i = 0; i < scene->num_shots; i++)
+        if (scene->shots[i].id == d3.shot.id)
+            shot = &scene->shots[i];
+    if (!shot || shot->width <= 0 || shot->height <= 0) {
+        FS_FreeTempMem(pixels);
+        return;
+    }
+
+    if (!table_ready) {
+        for (int i = 0; i < 256; i++) {
+            float c = i / 255.0f;
+            to_linear[i] = c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f);
+        }
+        table_ready = true;
+    }
+
+    // the part of the screen the view covers: all of it on one side, its shape
+    // (Doom 3's fov) on the other - cl.refdef's fov is what was drawn
+    float fx = 1, fy = 1;
+    const float tx = tanf(DEG2RAD(shot->view.fov_x) * 0.5f), ty = tanf(DEG2RAD(shot->view.fov_y) * 0.5f);
+    const float rx = tanf(DEG2RAD(cl.refdef.fov_x) * 0.5f), ry = tanf(DEG2RAD(cl.refdef.fov_y) * 0.5f);
+    if (tx > 0 && ty > 0 && rx > 0 && ry > 0) {
+        fx = min(1.0f, tx / rx);
+        fy = min(1.0f, ty / ry);
+    }
+    const int crop_w = max(1, (int)(w * fx + 0.5f)), crop_h = max(1, (int)(h * fy + 0.5f));
+    const int x0 = (w - crop_w) / 2, y0 = (h - crop_h) / 2;
+
+    // shrunk to the picture, each pixel the mean of those it covers in linear
+    // light; top row first (the screen's rows came bottom row first)
+    const int ow = shot->width, oh = shot->height;
+    byte *out = Z_Malloc(ow * oh * 4);
+    for (int y = 0; y < oh; y++) {
+        const int src_y = oh - 1 - y;   // bottom-up rows
+        const int sy0 = y0 + src_y * crop_h / oh;
+        const int sy1 = max(y0 + (src_y + 1) * crop_h / oh, sy0 + 1);
+        for (int x = 0; x < ow; x++) {
+            const int sx0 = x0 + x * crop_w / ow;
+            const int sx1 = max(x0 + (x + 1) * crop_w / ow, sx0 + 1);
+            float sum[3] = { 0, 0, 0 };
+            int n = 0;
+            for (int sy = sy0; sy < sy1 && sy < h; sy++) {
+                const byte *row = pixels + sy * stride + sx0 * 3;
+                for (int sx = sx0; sx < sx1 && sx < w; sx++, row += 3, n++)
+                    for (int c = 0; c < 3; c++)
+                        sum[c] += to_linear[row[c]];
+            }
+            byte *o = out + (y * ow + x) * 4;
+            for (int c = 0; c < 3; c++) {
+                float v = n ? sum[c] / n : 0;
+                v = v <= 0.0031308f ? v * 12.92f : 1.055f * powf(v, 1.0f / 2.4f) - 0.055f;
+                o[c] = (byte)max(0, min(255, (int)(v * 255.0f + 0.5f)));
+            }
+            o[3] = 255;
+        }
+    }
+    FS_FreeTempMem(pixels);
+
+    if (d3_show->integer)
+        Com_Printf("Doom 3 picture %s: %d frames, %d ms, %s\n", shot->path, d3.shot.frames,
+                   (int)(cls.realtime - d3.shot.start), d3.shot.elsewhere ? "its camera" : "the game's view");
+    d3.api->shot_done(shot->id, out, ow, oh);
+    Z_Free(out);
+    d3.shot.id = 0;
+}
+
+/*
+===============================================================================
+
+EFFECTS - the scene's particles and decals (d3e_quad_t, API 11) as flat
+pictures in the renderer's sprite pass (refdef_t.quads; vkpt transparency.c).
+Matt, 2026-11-28: "Also we are missing bullet impacts and bullet hole
+decales". A bullet's hole (textures/decals/bulleth02: GL_ZERO,
+GL_ONE_MINUS_SRC_COLOR) darkens the wall under it, its smoke puff
+(barrelpoof) blends by its alpha, its spark flash (boomboom3) adds light.
+The engine says which; it fades a decal by its colour (decalInfo: a bullet
+hole stays 10 s and fades for 1, as stock).
+
+d3_fx 0: none drawn.
+
+SMOKE AS GAS (d3_fx_flow, API 12). Matt, 11-28: "For these smoke effects can
+we use flow if flow particles are turned on. These old fake smoke effects
+don't look that great." Each particle of a smoke, steam or dust picture
+(d3_fx_smoky) is given to NVIDIA Flow instead, every frame, as a ball of gas
+where Doom 3 has it (R_FLOW_PUFF; vkpt flow.c FLOW_LAYER_D3_SMOKE): its size,
+how much it covers - a blended one's alpha, an added one's brightness - and
+its colour. The gas follows the effect as it was made and lingers behind it.
+Where Flow will not take it - off, not there, or its pool past
+pt_flow_d3_budget - the particle is drawn as before, that frame. Steam
+("this smoke, steam doesn't look to bad. We migth be able to leave this the
+way it is", same message) is told by its system's name (d3_fx_steam) and
+stays particles unless d3_fx_flow is 2. A steam vent named in
+d3_steam_systems is not its particles at all but Flow's own simulation of
+the vent (VENT STEAM, d3_steam).
+
+===============================================================================
+*/
+
+#define D3_MAX_QUADS        6144    // the engine's D3E_MAX_QUADS
+#define D3_MAX_WEAPON_QUADS 256     // on the view weapon: flashes, the plasma gun's canister flames
+#define D3_MAX_PUFFS        768     // flow.c's FLOW_MAX_PUFFS
+#define D3_FX_IMAGES        512     // the pictures a map's effects use
+#define D3_FX_IMAGE_HASH    256
+
+static cvar_t   *d3_fx;
+static cvar_t   *d3_fx_flow;        // 0 all particles, 1 smoke and dust as Flow gas, 2 and steam
+static cvar_t   *d3_fx_flow_size;   // a puff's radius, a share of its particle's half width
+static cvar_t   *d3_fx_flow_add;    // an added particle's coverage per unit of its brightness
+static cvar_t   *d3_fx_flow_shade;  // a blended one's lightness per unit of its brightness
+static cvar_t   *d3_fx_flow_coarse; // radius past which a puff goes on the coarse dust grid
+static cvar_t   *d3_fx_flow_dust;   // 1: those big puffs and Mars's blowing dust as Flow gas (WIND-BLOWN DUST); 0 Doom 3's particles
+static cvar_t   *d3_fx_blend_bright;    // a blended particle's colour times this (d3_fx_take)
+static cvar_t   *d3_fx_blend_color;     // 1: a blended particle is a colour over the view (R_QUAD_COLOR), 0 the old glow
+static cvar_t   *d3_fx_flow_rocket;         // 1: a rocket's blast a Flow fireball (D3 ROCKETS AS FLOW), 0 its particles
+static cvar_t   *d3_fx_spark_emit;          // 1: sparks light what is round them (EMISSIVE SPARKS), 0 not
+static cvar_t   *d3_fx_flow_rocket_radius;  // the fireball's ball of gas at the start, units
+static cvar_t   *d3_fx_flow_rocket_push;    // how fast it throws its gas out, units/s at its edge
+static cvar_t   *d3_fx_flow_rocket_burst;   // seconds it pours gas out
+static cvar_t   *d3_fx_depth_hack;          // a particle drawn its decl's depthHack nearer the view, times this (A PARTICLE'S DEPTH HACK); 0 where the game had it
+static cvar_t   *d3_wounds;                 // 1: the wounds on the bodies (WOUNDS); 0 none
+
+static struct {
+    r_quad_t    list[D3_MAX_QUADS];
+    int         num;
+    int         frame;              // the scene they came from (d3e_scene_t.frame), 0 none
+    int         skipped;            // without a picture, since the last d3_show line
+    // the scene's smoke for Flow (d3_fx_flow), each with the particle drawn
+    // in its place when Flow will not take it
+    r_flow_emit_t   puffs[D3_MAX_PUFFS];
+    r_quad_t        puff_quads[D3_MAX_PUFFS];
+    int             num_puffs;
+    int             as_gas;         // puffs Flow took on the last frame, for d3_show
+    // the view weapon's (D3E_QUADF_WEAPON): where the game put them, moved to
+    // the drawn view every frame as the gun is (d3_reframe)
+    int             weapon_index[D3_MAX_WEAPON_QUADS];     // into list
+    float           weapon_corner[D3_MAX_WEAPON_QUADS][4][3];
+    qhandle_t       weapon_image[D3_MAX_WEAPON_QUADS];
+    int             num_weapon;
+    int             deformed;       // D3E_QUAD_DEFORM quads of the last scene, for d3_show
+    struct {
+        char        path[MAX_QPATH];
+        qhandle_t   handle;         // 0: not there (asked once)
+        int         next;           // the hash chain, index + 1
+    }           images[D3_FX_IMAGES];
+    int         numimages;
+    int         hash[D3_FX_IMAGE_HASH];     // index + 1, 0 none
+} d3fx;
+
+// the pictures go with the registration (d3_clear_models: a new map, or the
+// renderer restarted)
+/*
+D3 ROCKETS AS FLOW. Matt, 2026-11-28: "Are we able to use a flow explosion for
+the rocket explosion. Are we able to make the flow explosion for doom3 rockets
+faster and more violent than the q2/q3 flow explosions?"
+
+A rocket that goes off becomes its explosion: the projectile's own render
+entity takes the particle model rocketExplosion.prt (idProjectile::Explode:
+2 units off what it hit, its time offset set to now) - the player's rockets,
+and the revenant's, Cyberdemon's and Guardian's. The first scene that has an
+entity there with a time offset not seen before hands Flow a fireball there
+(R_FLOW_BURST of fire, d3_fx_flow_rocket_*: its own radius, push and time),
+and while it burns the system's own fireball (boomboom) and smoke (barrelpoof)
+are left out - its shock ring (vpring3) stays. One Flow will not take is
+drawn as Doom 3 made it.
+*/
+#define D3_FX_ROCKETS       32
+
+static struct {
+    int     index;          // its render entity's slot, -1 free
+    float   time_offset;    // its shader_parms[4] (SHADERPARM_TIMEOFFSET)
+    vec3_t  origin;
+    int     time;           // the scene's game time it went off, ms
+    bool    flow;           // Flow took it
+} d3rockets[D3_FX_ROCKETS];
+static int d3rocket_next;
+
+static void d3_fx_rockets_clear(void)
+{
+    for (int i = 0; i < D3_FX_ROCKETS; i++)
+        d3rockets[i].index = -1;
+    d3rocket_next = 0;
+}
+
+// the view weapon is the plasma gun (models/md5/weapons/plasmagun_view/...)
+static bool d3_plasma_gun(const d3e_scene_t *scene)
+{
+    for (int i = 0; i < scene->num_entities; i++) {
+        const d3e_entity_t *ent = &scene->entities[i];
+        if ((ent->flags & D3E_ENT_WEAPON) && ent->model && Q_stristr(ent->model, "plasmagun"))
+            return true;
+    }
+    return false;
+}
+
+/* a model or a system name, path and extension aside, is one of Doom 3's
+   blasts Flow burns: a rocket's, a grenade's, a barrel's or an air tank's
+   (the defs' model_detonate). Matt, 2026-11-29: "Lets gid rid of all flow
+   effects in this besides the explosions from rocket launchers, grenades or
+   barrels." */
+static bool d3_fx_rocket_name(const char *name)
+{
+    static const char *const blasts[] = {
+        "rocketexplosion", "grenadeexplosion", "barrelexplosion", "airtankexplosion"
+    };
+    if (!name)
+        return false;
+    const char *base = strrchr(name, '/');
+    base = base ? base + 1 : name;
+    for (int i = 0; i < q_countof(blasts); i++) {
+        const size_t n = strlen(blasts[i]);
+        if (!Q_strncasecmp(base, blasts[i], n) && (base[n] == 0 || base[n] == '.'))
+            return true;
+    }
+    return false;
+}
+
+// the rockets that went off since the last scene, to Flow
+static void d3_fx_rockets(const d3e_scene_t *scene)
+{
+    for (int i = 0; i < scene->num_entities; i++) {
+        const d3e_entity_t *ent = &scene->entities[i];
+        if (ent->kind != D3E_MODEL_PARTICLE || !d3_fx_rocket_name(ent->model))
+            continue;
+        int k;
+        for (k = 0; k < D3_FX_ROCKETS; k++)
+            if (d3rockets[k].index == ent->index && d3rockets[k].time_offset == ent->shader_parms[4])
+                break;
+        if (k < D3_FX_ROCKETS)
+            continue;       // seen
+
+        k = d3rocket_next;
+        d3rocket_next = (d3rocket_next + 1) % D3_FX_ROCKETS;
+        d3rockets[k].index = ent->index;
+        d3rockets[k].time_offset = ent->shader_parms[4];
+        VectorCopy(ent->origin, d3rockets[k].origin);
+        d3rockets[k].time = scene->view.time;
+        d3rockets[k].flow = false;
+        // one already burning out when the map is shown (a save loaded in the
+        // middle of one) is left to its particles
+        const float age = scene->view.time * 0.001f + ent->shader_parms[4];
+        if (!d3_fx->integer || !d3_fx_flow_rocket->integer || !R_FlowEmit || age > 0.25f)
+            continue;
+
+        r_flow_emit_t emit = {
+            .kind = R_FLOW_BURST,
+            .style = R_FLOW_FIRE,
+            .scale = 1.0f,
+            .radius = max(d3_fx_flow_rocket_radius->value, 1.0f),
+            .expansion = max(d3_fx_flow_rocket_push->value, 0.0f),
+            .life = max(d3_fx_flow_rocket_burst->value, 0.01f),
+        };
+        VectorCopy(ent->origin, emit.origin);
+        VectorCopy(ent->origin, emit.end);
+        d3rockets[k].flow = (R_FlowEmit(&emit) & R_FLOW_DRAWN) != 0;
+    }
+}
+
+// a particle of a rocket blast that Flow burns in its place: its fireball or
+// its smoke, near one Flow took in the last few seconds
+static bool d3_fx_rocket_replaced(const d3e_quad_t *in, int now)
+{
+    if (in->kind != D3E_QUAD_PARTICLE || !d3_fx_rocket_name(in->system))
+        return false;
+    // its fireballs (a barrel's are barrelexpsmall) and smoke; the shock ring
+    // (vpring3) and a barrel's flat ground ring (barrelexpbase1) stay
+    if (!Q_stristr(in->image, "boomboom") && !Q_stristr(in->image, "barrelpoof") &&
+        !Q_stristr(in->image, "barrelexpsmall"))
+        return false;
+    vec3_t centre = { 0, 0, 0 };
+    for (int k = 0; k < 4; k++)
+        VectorAdd(centre, in->corner[k], centre);
+    VectorScale(centre, 0.25f, centre);
+    for (int k = 0; k < D3_FX_ROCKETS; k++) {
+        if (d3rockets[k].index < 0 || !d3rockets[k].flow)
+            continue;
+        const int age = now - d3rockets[k].time;
+        if (age >= 0 && age < 5000 && DistanceSquared(centre, d3rockets[k].origin) < 256.0f * 256.0f)
+            return true;
+    }
+    return false;
+}
+
+static void d3_wind_clear(void);
+static void d3_steam_clear(void);
+
+static void d3_fx_clear(void)
+{
+    d3fx.num = 0;
+    d3fx.num_puffs = 0;
+    d3fx.num_weapon = 0;
+    d3fx.frame = 0;
+    d3fx.numimages = 0;
+    memset(d3fx.hash, 0, sizeof(d3fx.hash));
+    d3_fx_rockets_clear();
+    d3_wind_clear();
+    d3_steam_clear();
+}
+
+// (name) is the engine's, no extension: "/doom3/<name>.tga", which the image
+// loader finds as a Doom 3 material's (common/d3material.c). The leading
+// slash keeps R_RegisterImage from putting "pics/" in front.
+// `linear`: a map of numbers, not colours - a heat haze's normal map and mask
+// (HEAT HAZE), never decoded from sRGB
+static qhandle_t d3_fx_image_as(const char *name, bool linear)
+{
+    char path[MAX_QPATH];
+
+    if (!name || !*name || Q_concat(path, sizeof(path), "/", d3.game, "/", name, ".tga") >= sizeof(path))
+        return 0;
+    const unsigned h = Com_HashString(path, D3_FX_IMAGE_HASH);
+    for (int i = d3fx.hash[h]; i; i = d3fx.images[i - 1].next)
+        if (!strcmp(d3fx.images[i - 1].path, path))
+            return d3fx.images[i - 1].handle;
+
+    int err = 0;
+    const qhandle_t handle = R_RegisterImage(path, IT_SPRITE, linear ? 0 : IF_SRGB, &err);
+    // once a picture (the cache below keeps the failure): Com_DPrintf is
+    // nothing in a release build, and a scorch went missing unseen (11-28)
+    if (!handle)
+        Com_WPrintf("Doom 3 effects: no picture %s (%s)\n", path + 1, Q_ErrorString(err));
+    if (d3fx.numimages < D3_FX_IMAGES) {
+        const int i = d3fx.numimages++;
+        Q_strlcpy(d3fx.images[i].path, path, sizeof(d3fx.images[i].path));
+        d3fx.images[i].handle = handle;
+        d3fx.images[i].next = d3fx.hash[h];
+        d3fx.hash[h] = i + 1;
+    }
+    return handle;
+}
+
+static qhandle_t d3_fx_image(const char *name)
+{
+    return d3_fx_image_as(name, false);
+}
+
+static byte d3_fx_byte(float v)
+{
+    const int b = (int)(v * 255.0f + 0.5f);
+    return (byte)max(0, min(255, b));
+}
+
+/*
+A smoke, steam or dust picture (SMOKE AS GAS): every one Doom 3's particle
+systems use, base and RoE - steam vents, the hangar hose, bullet and explosion
+smoke, falling and blowing dust (mars_city1's mc_blowdust past the window) -
+and not dust2bits (falling grit), blood clouds or the bio-scanner's beam.
+*/
+static bool d3_fx_smoky(const char *image)
+{
+    static const char *const prefixes[] = {
+        "smokepuff", "barrelpoof", "dustcloud", "blacksmokepuff", "murkycloud",
+        "sludgesmokepuff", "muzzlesmokepuff", "shotgunpuff", "bumpsmoke"
+    };
+    static const char *const names[] = { "dust", "dust2", "dust_a", "dust_sort10", "pfirebig_grey" };
+    const char *name = strrchr(image, '/');
+
+    name = name ? name + 1 : image;
+    for (int i = 0; i < (int)q_countof(prefixes); i++)
+        if (!Q_strncasecmp(name, prefixes[i], strlen(prefixes[i])))
+            return true;
+    for (int i = 0; i < (int)q_countof(names); i++)
+        if (!Q_stricmp(name, names[i]))
+            return true;
+    return false;
+}
+
+// steam, by its system's name: mc1_understeam, mc1_hangar_pipe (the hose),
+// mc1_topvent, mc1_hotgrate, delta2b_fridgefog, recyc_steam, mcu_whistletit (mc_underground's
+// cooling vents)...
+static bool d3_fx_steam(const char *system)
+{
+    static const char *const words[] = { "steam", "vent", "pipe", "fog", "mist", "vapo", "breath", "grate", "whistle" };
+
+    if (!system || !*system)
+        return false;
+    for (int i = 0; i < (int)q_countof(words); i++)
+        if (Q_stristr(system, words[i]))
+            return true;
+    return false;
+}
+
+/*
+WIND-BLOWN DUST (d3_fx_flow_dust 1). Matt, 2026-11-28: "Are we able to do a
+better flow simulation for the dust outside? it should martian dust blowing in
+the wind. It looks just kind of like floating blobby balls", and "if flow is
+able to do turbulant dust like dust clouds blowing in the window lets make it
+look like that. If it can't lets just use the stock effect."
+
+The blobs were the dust's particles laid as still balls of gas: no velocity, so
+what each left behind stood where it was laid while the particle flew on, and
+nothing in the air moved to curl it. Mars's dust systems (d3_fx_windy: the
+blowdust, grounddust and tiredust ones) are particles flying one way at 150 to
+800 units/s. Each one's velocity is measured here - the same particle in the
+last scene: the nearest of its system and about its size, no further off than
+it could have flown (d3_fx_flow_wind_max) - and given to Flow with it, with an
+id it keeps while it is the same particle, so Flow can push the air along with
+it and keep its lumps the same shape (vkpt flow.c WIND-BLOWN DUST). One that
+has just appeared takes its system's mean velocity.
+
+d3_fx_flow_dust 0: all of that dust, and any other puff past d3_fx_flow_coarse,
+are Doom 3's own particles - stock.
+*/
+#define D3_WIND_PUFFS   D3_MAX_PUFFS
+
+typedef struct {
+    vec3_t      origin;
+    vec3_t      velocity;
+    float       radius;
+    unsigned    system;     // its system's name, hashed
+    unsigned    id;
+    bool        taken;      // already the same particle as one of this scene
+} d3_wind_puff_t;
+
+static struct {
+    d3_wind_puff_t  last[D3_WIND_PUFFS];    // the last scene of an earlier game time
+    d3_wind_puff_t  now[D3_WIND_PUFFS];
+    int             num_last, num_now;
+    int             last_time, now_time;    // their game time, ms
+    unsigned        next_id;
+} d3wind;
+
+static cvar_t   *d3_fx_flow_wind_max;   // the fastest a dust particle is taken to fly, units/s
+
+static bool d3_fx_windy(const char *system)
+{
+    static const char *const words[] = { "blowdust", "grounddust", "tiredust" };
+
+    if (!system || !*system)
+        return false;
+    for (int i = 0; i < (int)q_countof(words); i++)
+        if (Q_stristr(system, words[i]))
+            return true;
+    return false;
+}
+
+static void d3_wind_clear(void)
+{
+    memset(&d3wind, 0, sizeof(d3wind));
+}
+
+// a new scene: the particles of the last game time are what this one's are
+// matched to; a scene at the same game time (drawn twice) matches the same
+static void d3_wind_begin(int time)
+{
+    if (time != d3wind.now_time) {
+        memcpy(d3wind.last, d3wind.now, sizeof(d3wind.now[0]) * d3wind.num_now);
+        d3wind.num_last = d3wind.num_now;
+        d3wind.last_time = d3wind.now_time;
+        d3wind.now_time = time;
+    }
+    d3wind.num_now = 0;
+    for (int i = 0; i < d3wind.num_last; i++)
+        d3wind.last[i].taken = false;
+}
+
+// the puff's velocity and id, from the same particle in the last scene, which
+// is taken to fly no faster than `fastest` units/s
+static void d3_wind_match(const char *system, r_flow_emit_t *puff, float fastest)
+{
+    const unsigned hash = Com_HashString(system, 0x80000000u);     // all 31 low bits
+    const float dt = 0.001f * (float)(d3wind.now_time - d3wind.last_time);
+    const bool timed = dt > 0.001f && dt < 0.25f;
+    // how far it could have gone; past a long pause only a little way, to keep its id
+    const float reach = timed ? fastest * dt + 1.0f : 0.25f * puff->radius;
+    vec3_t mean = { 0, 0, 0 };
+    int best = -1, seen = 0;
+    float best_d = reach;
+
+    for (int i = 0; i < d3wind.num_last; i++) {
+        const d3_wind_puff_t *w = &d3wind.last[i];
+        if (w->system != hash)
+            continue;
+        VectorAdd(mean, w->velocity, mean);
+        seen++;
+        if (w->taken || w->radius > 1.6f * puff->radius || puff->radius > 1.6f * w->radius)
+            continue;
+        const float d = Distance(w->origin, puff->origin);
+        if (d <= best_d) {
+            best_d = d;
+            best = i;
+        }
+    }
+
+    if (best >= 0) {
+        d3_wind_puff_t *w = &d3wind.last[best];
+        w->taken = true;
+        puff->id = w->id;
+        if (timed) {
+            // half way to what it flew this step: a step's wobble smoothed out
+            vec3_t flown;
+            VectorSubtract(puff->origin, w->origin, flown);
+            VectorScale(flown, 1.0f / dt, flown);
+            VectorAdd(flown, w->velocity, puff->velocity);
+            VectorScale(puff->velocity, 0.5f, puff->velocity);
+        } else {
+            VectorCopy(w->velocity, puff->velocity);
+        }
+    } else {
+        if (!++d3wind.next_id)
+            d3wind.next_id = 1;
+        puff->id = d3wind.next_id;
+        if (seen)
+            VectorScale(mean, 1.0f / seen, puff->velocity);
+        else
+            VectorClear(puff->velocity);
+    }
+    const float speed = VectorLength(puff->velocity);
+    if (speed > fastest)
+        VectorScale(puff->velocity, fastest / speed, puff->velocity);
+
+    if (d3wind.num_now < D3_WIND_PUFFS) {
+        d3_wind_puff_t *w = &d3wind.now[d3wind.num_now++];
+        VectorCopy(puff->origin, w->origin);
+        VectorCopy(puff->velocity, w->velocity);
+        w->radius = puff->radius;
+        w->system = hash;
+        w->id = puff->id;
+        w->taken = false;
+    }
+}
+
+// A particle as a puff of Flow gas (SMOKE AS GAS); false when it is not one
+static bool d3_fx_puff(const d3e_quad_t *in, r_flow_emit_t *puff)
+{
+    if (in->kind != D3E_QUAD_PARTICLE || !d3_fx_smoky(in->image))
+        return false;
+    if (d3_fx_flow->integer < 2 && d3_fx_steam(in->system))
+        return false;
+
+    vec3_t centre = { 0, 0, 0 }, a, b;
+    for (int k = 0; k < 4; k++)
+        VectorAdd(centre, in->corner[k], centre);
+    VectorScale(centre, 0.25f, centre);
+    VectorSubtract(in->corner[1], in->corner[0], a);
+    VectorSubtract(in->corner[2], in->corner[1], b);
+    const float half = 0.25f * (VectorLength(a) + VectorLength(b));
+
+    const float brightest = max(in->color[0], max(in->color[1], in->color[2]));
+    float thickness, shade;
+    switch (in->blend) {
+    case D3E_QUAD_ADD:          // light added: its brightness is how much shows
+        thickness = brightest * max(d3_fx_flow_add->value, 0.0f);
+        shade = 1.0f;
+        break;
+    case D3E_QUAD_BLEND:        // over what is behind by its alpha, at its colour
+        thickness = in->color[3];
+        shade = brightest * max(d3_fx_flow_shade->value, 0.0f);
+        break;
+    default:                    // darkening: black smoke
+        thickness = brightest;
+        shade = 0.1f;
+        break;
+    }
+    if (half <= 0.0f || thickness <= 1.0f / 255.0f)
+        return false;
+    /* The big blowing dust - mars_city1's mc_blowdust, dustcloud_opaque 1200
+       units across, red-brown 0.31 0.19 0.14: the only puffs past the coarse
+       radius - stays Doom 3's particles (d3_fx_flow_dust 0, live). Matt,
+       2026-11-28: "Lets not use the flow simulution for this redish/browish
+       dust. It looks wrong" - the coarse grid made it one round red-brown
+       blob behind the ship. The ship's blue-green haze is not Doom 3 smoke
+       (his volumetric lights on it, and additive glows), and stays. Mars's
+       blowing dust, any size (WIND-BLOWN DUST), likewise: with
+       d3_fx_flow_dust 1 it is Flow's wind-blown dust, on the coarse grid. */
+    const bool windy = d3_fx_windy(in->system);
+    if (!d3_fx_flow_dust->integer &&
+        (windy || half * max(d3_fx_flow_size->value, 0.05f) > d3_fx_flow_coarse->value))
+        return false;
+
+    memset(puff, 0, sizeof(*puff));
+    puff->kind = R_FLOW_PUFF;
+    puff->style = R_FLOW_FIRE;
+    puff->scale = 1.0f;
+    VectorCopy(centre, puff->origin);
+    puff->radius = half * max(d3_fx_flow_size->value, 0.05f);
+    puff->thickness = min(thickness, 1.0f);
+    puff->shade = max(0.0f, min(1.0f, shade));
+    if (brightest > 1e-4f)
+        VectorScale(in->color, 1.0f / brightest, puff->tint);
+    else
+        VectorSet(puff->tint, 1, 1, 1);
+    puff->coarse = windy || puff->radius > d3_fx_flow_coarse->value;
+    puff->wind = windy;
+    if (windy)
+        d3_wind_match(in->system, puff, max(d3_fx_flow_wind_max->value, 1.0f));
+    return true;
+}
+
+/*
+VENT STEAM (d3_steam 1, live). Matt, 2026-11-30, mc_underground's catwalk vents
+(mcu_whistletit): "Can we start over with this effect and do this steam
+simulation, it should be steam rising and coming out of the vent. There should
+be enough to see it and it should be granular enough to look good", and "this
+effect should be created out of whole cloth and really simulate what is
+supposed to be going on here". Before, the vents' particles went to Flow one
+by one as balls or lumps of gas, then each vent as one round nozzle: grey
+balls, some 5 ms, then nothing to see.
+
+A steam vent is a func_emitter whose particle system is named in
+d3_steam_systems ("*": any steam, vent or whistle system but the red pit
+haze). Its render entity is in every scene, standing still with its model's
+axes (the map's rotation), seen or not. What it does is read from its
+system's decl (particles/<file>.prt, once a map), its first stage:
+  - its mouth: where its particles start - the distribution round the
+    offset - padded by a quarter of their starting size each way, as they
+    start that big; a slot d3_steam_depth deep, d3_steam_out units out
+  - the way it blows: where a particle gets to over its life - its speed,
+    from and to, along the cone's axis, and its gravity
+  - how hard: that distance over the life, times d3_steam_speed
+  - its colour: the stage's, brightest channel 1
+It blows while it is on (shaderParm 8, the stop time, 0) and within
+d3_steam_range of the view, so the steam is there when you turn to it - and,
+with d3_steam_route 1 (live), only while there is a way to it from the view
+within that range through open portals (API 25 d3e_entity_t.route, d3e_scene.cpp
+THE WAY TO THE VIEW): Matt, 2026-12-02, Flow 1.7-2.3 ms GPU + ~1 ms CPU with
+nothing on screen, "There is a flow fire simulation in the next room behind the
+door". A shut door blocks the way; it opens as the door starts to move, so
+what is beyond gets going while it opens. 0: the straight line alone, as it
+was. Flow
+makes the steam (vkpt flow.c VENT STEAM), d3_steam_thick how much. The
+vent's own particles are not drawn while Flow takes it, and are when it will
+not (no Flow, its pool full).
+
+FIRE JETS (d3_fire 1, live). Matt, 2026-12-01, mc_underground's fire jets:
+"could we do a flow flame for these fire jets. I think the primary ray slowdown
+are these alpha effects. Flow should have a fire simulation that will create
+smoke too". Before, a jet was Doom 3's particles (firejet: three stages of
+fire pictures, two of smoke puffs) under the big dust cloud of firejetsmoke
+above it, 250 units across - all alpha the eye's rays go through. A jet is a
+func_emitter of a system in d3_fire_systems, taken as a vent is - on, within
+d3_steam_range - and given to Flow as R_FLOW_JET (vkpt flow.c FIRE JETS): its
+nozzle where the stage of its decl that throws its fire furthest starts (its
+offset; smoke stages, by their pictures' names, are not that stage), blowing
+along its model's z (the cone's axis) at that stage's speed times
+d3_fire_speed, as long as that stage's fire gets plus a quarter of its end
+size, its nozzle the distribution padded by a quarter of the start size, its
+tip d3_fire_width of the end size wide each way; d3_fire_thick how much. Flow
+burns it into smoke. While Flow has a jet its particles are not drawn, nor
+those of a system in d3_fire_smoke within d3_fire_smoke_range of it - the
+cloud Flow's smoke takes the place of; when Flow will not take it (no Flow,
+Doom 3's share of the pool full) both are drawn as they were. 0: Doom 3's
+particles (Matt, 11-30, of them: "looks perfect"). Rides on the vents' lists.
+*/
+#define D3_STEAM_DECLS  16
+#define D3_STEAM_VENTS  32
+#define D3_STEAM_QUADS  1024
+#define D3_STEAM_KEY    0x5d300000      // r_flow_emit_t.key: this + the vent's render entity slot
+#define D3_FIRE_KEY     0x5d400000      // a fire jet's: this + its render entity slot
+
+typedef struct {
+    char    name[64];       // the system, as d3e_quad_t.system gives it
+    bool    found;          // its decl was read
+    bool    jet;            // a fire jet's (FIRE JETS): the stage that throws fire furthest, not the first
+    vec3_t  dist;           // its distribution's half size along each model axis
+    vec3_t  offset;
+    float   speed[2];       // units/s along the cone's axis (model z), at birth and at death
+    float   size[2];        // a particle's size, at birth and at death
+    float   life;           // seconds
+    float   gravity;        // units/s^2 down its model's z, or the world's
+    bool    world_gravity;
+    vec3_t  color;
+} d3_steam_decl_t;
+
+typedef struct {
+    r_flow_emit_t           emit;
+    const d3_steam_decl_t   *decl;
+    float                   reach;  // how far from its mouth its particles get
+    bool                    drawn;  // Flow took it on the last frame
+    // a fire jet's smoke cloud (FIRE JETS, d3_fire_smoke): not given to Flow;
+    // `drawn` while a jet near it is Flow's, which hides its particles
+    bool                    follows;
+} d3_steam_vent_t;
+
+static struct {
+    d3_steam_decl_t decl[D3_STEAM_DECLS];
+    int             num_decls;
+    d3_steam_vent_t vent[D3_STEAM_VENTS];      // this scene's
+    int             num_vents;
+    // the scene's particles of the vents' systems, drawn unless a vent of
+    // theirs that Flow took is near
+    r_quad_t        quads[D3_STEAM_QUADS];
+    vec3_t          centre[D3_STEAM_QUADS];
+    const d3_steam_decl_t *quad_decl[D3_STEAM_QUADS];
+    int             num_quads;
+    int             as_gas, hidden;         // the last frame's, for d3_show
+} d3steam;
+
+static cvar_t   *d3_steam;          // 1: steam vents are Flow's simulation; 0 their particles
+static cvar_t   *d3_steam_systems;  // which: system names, or "*"
+static cvar_t   *d3_steam_range;    // units from the view a vent blows within
+static cvar_t   *d3_steam_route;    // 1: and a way to it within that, no shut door between (API 25)
+static cvar_t   *d3_steam_speed;    // its blow: its particles' average speed times this
+static cvar_t   *d3_steam_thick;    // how much steam, 1 as tuned
+static cvar_t   *d3_steam_out;      // its mouth this far out from where its particles start
+static cvar_t   *d3_steam_depth;    // the mouth's half depth along its blow, units
+static cvar_t   *d3_fire;           // 1: fire jets are Flow's fire (FIRE JETS); 0 their particles
+static cvar_t   *d3_fire_systems;   // which: system names
+static cvar_t   *d3_fire_smoke;     // the systems of their smoke clouds, hidden with them
+static cvar_t   *d3_fire_smoke_range;   // units from a jet Flow has that such a cloud is its
+static cvar_t   *d3_fire_speed;     // its blow: its fire's average speed times this
+static cvar_t   *d3_fire_thick;     // how much it burns, 1 as tuned
+static cvar_t   *d3_fire_width;     // its tip's half width: its fire's end size times this
+static cvar_t   *d3_fire_lamp;      // 1: a jet's lamp lights while Flow has the jet (FIRE JETS' LAMPS)
+static cvar_t   *d3_fire_lamps;     // words of a jet's lamp's material: "fire" (lights/roundfire2)
+static cvar_t   *d3_fire_lamp_reach;    // units from a jet's nozzle its lamp stands within
+
+static void d3_steam_clear(void)
+{
+    d3steam.num_decls = 0;
+    d3steam.num_vents = 0;
+    d3steam.num_quads = 0;
+}
+
+// a system made into a vent's steam (d3_steam_systems)
+static bool d3_steam_system(const char *system)
+{
+    static const char *const seps = " ,;";
+
+    if (!system || !*system)
+        return false;
+    for (const char *list = d3_steam_systems->string; *list; ) {
+        const size_t n = strcspn(list, seps);
+        if (n == 1 && *list == '*') {
+            if (!Q_stristr(system, "reddish") &&
+                (Q_stristr(system, "steam") || Q_stristr(system, "vent") || Q_stristr(system, "whistle")))
+                return true;
+        } else if (n && strlen(system) == n && !Q_strncasecmp(list, system, n)) {
+            return true;
+        }
+        list += n;
+        list += strspn(list, seps);
+    }
+    return false;
+}
+
+// a system named in `list` (FIRE JETS: d3_fire_systems, d3_fire_smoke)
+static bool d3_fire_listed(const cvar_t *list, const char *system)
+{
+    static const char *const seps = " ,;";
+
+    if (!system || !*system)
+        return false;
+    for (const char *s = list->string; *s; ) {
+        const size_t n = strcspn(s, seps);
+        if (n && strlen(system) == n && !Q_strncasecmp(s, system, n))
+            return true;
+        s += n;
+        s += strspn(s, seps);
+    }
+    return false;
+}
+
+static float d3_steam_number(const char **p)
+{
+    return (float)atof(COM_Parse(p));
+}
+
+// a stage's "<from> [to <to>]"; a table's name reads as 0
+static void d3_steam_parm(const char **p, float out[2])
+{
+    out[0] = out[1] = d3_steam_number(p);
+    const char *save = *p;
+    if (!Q_stricmp(COM_Parse(p), "to"))
+        out[1] = d3_steam_number(p);
+    else
+        *p = save;
+}
+
+// a stage of a particle decl, up to its "}": what VENT STEAM uses of it, and
+// its picture's name into `material`
+static void d3_steam_stage(d3_steam_decl_t *d, const char **p, char *material, size_t material_size)
+{
+    *material = 0;
+    VectorClear(d->dist);
+    VectorClear(d->offset);
+    d->speed[0] = d->speed[1] = 0.0f;
+    d->size[0] = d->size[1] = 4.0f;
+    d->life = 1.0f;
+    d->gravity = 0.0f;
+    d->world_gravity = false;
+    VectorSet(d->color, 1, 1, 1);
+
+    while (*p) {
+        const char *tok = COM_Parse(p);
+        if (!*tok || !strcmp(tok, "}"))
+            return;
+        if (!Q_stricmp(tok, "distribution")) {
+            COM_Parse(p);       // rect, cylinder or sphere: half sizes each way, near enough
+            for (int k = 0; k < 3; k++)
+                d->dist[k] = fabsf(d3_steam_number(p));
+        } else if (!Q_stricmp(tok, "offset")) {
+            for (int k = 0; k < 3; k++)
+                d->offset[k] = d3_steam_number(p);
+        } else if (!Q_stricmp(tok, "speed")) {
+            d3_steam_parm(p, d->speed);
+        } else if (!Q_stricmp(tok, "size")) {
+            d3_steam_parm(p, d->size);
+        } else if (!Q_stricmp(tok, "time")) {
+            d->life = d3_steam_number(p);
+        } else if (!Q_stricmp(tok, "gravity")) {
+            const char *save = *p;
+            if (!Q_stricmp(COM_Parse(p), "world"))
+                d->world_gravity = true;
+            else
+                *p = save;
+            d->gravity = d3_steam_number(p);
+        } else if (!Q_stricmp(tok, "color")) {
+            for (int k = 0; k < 3; k++)
+                d->color[k] = d3_steam_number(p);
+        } else if (!Q_stricmp(tok, "material")) {
+            Q_strlcpy(material, COM_Parse(p), material_size);
+        }
+        // anything else, and what follows it, is passed over
+    }
+}
+
+// decl `d->name` in one .prt file's text: "particle <name> { [keys] { stage } ... }".
+// A vent's first stage; a fire jet's (d->jet) the one of its fire - not a
+// smoke picture - that gets furthest over its life.
+static void d3_steam_parse(d3_steam_decl_t *d, const char *text)
+{
+    const char *p = text;
+    while (p) {
+        const char *tok = COM_Parse(&p);
+        if (!*tok)
+            return;
+        if (Q_stricmp(tok, "particle"))
+            continue;
+        if (Q_stricmp(COM_Parse(&p), d->name) || strcmp(COM_Parse(&p), "{"))
+            continue;
+        float best = -1.0f;
+        for (int depth = 1; p && depth > 0; ) {
+            tok = COM_Parse(&p);
+            if (!*tok)
+                break;
+            if (!strcmp(tok, "}")) {
+                depth--;
+            } else if (!strcmp(tok, "{")) {
+                d3_steam_decl_t stage = *d;
+                char material[MAX_QPATH];
+                d3_steam_stage(&stage, &p, material, sizeof(material));
+                if (!d->jet) {
+                    *d = stage;
+                    d->found = true;
+                    return;
+                }
+                const float reach = 0.5f * (stage.speed[0] + stage.speed[1]) * max(stage.life, 0.0f);
+                if (!Q_stristr(material, "smoke") && reach > best) {
+                    best = reach;
+                    *d = stage;
+                    d->found = true;
+                }
+            }
+        }
+        return;
+    }
+}
+
+// the decl of system `name`, read the first time it is asked for - a fire
+// jet's if `jet`; NULL when it is not there
+static const d3_steam_decl_t *d3_steam_decl(const char *name, bool jet)
+{
+    for (int i = 0; i < d3steam.num_decls; i++)
+        if (!Q_stricmp(d3steam.decl[i].name, name))
+            return d3steam.decl[i].found ? &d3steam.decl[i] : NULL;
+    if (d3steam.num_decls == D3_STEAM_DECLS)
+        return NULL;
+
+    d3_steam_decl_t *d = &d3steam.decl[d3steam.num_decls++];
+    memset(d, 0, sizeof(*d));
+    Q_strlcpy(d->name, name, sizeof(d->name));
+    d->jet = jet;
+    int count = 0;
+    void **list = FS_Doom3ListFiles(!strcmp(d3.game, "d3xp") ? 2 : 1, "particles", ".prt", &count);
+    for (int i = 0; i < count && !d->found; i++) {
+        char path[MAX_OSPATH];
+        void *buf = NULL;
+        if (Q_concat(path, sizeof(path), d3.game, "/", (const char *)list[i]) >= sizeof(path))
+            continue;
+        FS_LoadFile(path, &buf);
+        if (!buf)
+            continue;
+        if (Q_stristr(buf, name))
+            d3_steam_parse(d, buf);
+        FS_FreeFile(buf);
+    }
+    if (list)
+        FS_FreeList(list);
+    if (d->found)
+        Com_DPrintf("Doom 3 %s %s: distribution %.0f %.0f %.0f, offset %.0f %.0f %.0f, speed %.0f to %.0f, "
+                    "size %.0f to %.0f, life %.2f, gravity %.0f%s\n", jet ? "fire jet" : "steam vent", name,
+                    d->dist[0], d->dist[1], d->dist[2], d->offset[0], d->offset[1], d->offset[2],
+                    d->speed[0], d->speed[1], d->size[0], d->size[1], d->life, d->gravity,
+                    d->world_gravity ? " (world)" : "");
+    else
+        Com_WPrintf("Doom 3: no particle decl %s for its %s\n", name, jet ? "fire jet" : "steam vent");
+    return d->found ? d : NULL;
+}
+
+// a vent of system `d` where render entity `ent` stands, as Flow's steam
+static void d3_steam_vent(const d3e_entity_t *ent, const d3_steam_decl_t *d, d3_steam_vent_t *v)
+{
+    const float life = max(d->life, 0.1f);
+    vec3_t local, drift, blow, mouth;
+
+    // where a particle gets to over its life: along the cone's axis, and down
+    // its model's z or the world's
+    VectorSet(local, 0, 0, 0.5f * (d->speed[0] + d->speed[1]) * life);
+    if (!d->world_gravity)
+        local[2] -= d->gravity * life * life;
+    for (int k = 0; k < 3; k++)
+        drift[k] = local[0] * ent->axis[0][k] + local[1] * ent->axis[1][k] + local[2] * ent->axis[2][k];
+    if (d->world_gravity)
+        drift[2] -= d->gravity * life * life;
+    float distance = VectorNormalize2(drift, blow);
+    if (distance < 1.0f) {
+        // it only hangs there: its steam rises of itself
+        VectorSet(blow, 0, 0, 1);
+        distance = 0.0f;
+    }
+
+    // its mouth: where they start, padded by a quarter of their size
+    vec3_t half;
+    for (int k = 0; k < 3; k++)
+        half[k] = d->dist[k] + 0.25f * max(d->size[0], 0.0f);
+    VectorCopy(ent->origin, mouth);
+    for (int k = 0; k < 3; k++)
+        VectorMA(mouth, d->offset[k], ent->axis[k], mouth);
+    VectorMA(mouth, d3_steam_out->value, blow, mouth);
+
+    // its frame: the blow, the model axis the mouth is widest along with the
+    // blow taken out of it, and the one across both
+    r_flow_emit_t *e = &v->emit;
+    memset(e, 0, sizeof(*e));
+    VectorCopy(blow, e->axis[0]);
+    float best = -1.0f;
+    for (int k = 0; k < 3; k++) {
+        vec3_t across;
+        VectorMA(ent->axis[k], -DotProduct(ent->axis[k], blow), blow, across);
+        const float len = VectorNormalize(across);
+        if (len > 0.1f && half[k] * len > best) {
+            best = half[k] * len;
+            VectorCopy(across, e->axis[1]);
+        }
+    }
+    if (best < 0.0f) {
+        vec3_t up;
+        MakeNormalVectors(blow, e->axis[1], up);
+    }
+    CrossProduct(e->axis[0], e->axis[1], e->axis[2]);
+    e->half[0] = max(d3_steam_depth->value, 0.5f);
+    for (int j = 1; j < 3; j++) {
+        e->half[j] = 0.0f;
+        for (int k = 0; k < 3; k++)
+            e->half[j] += half[k] * fabsf(DotProduct(ent->axis[k], e->axis[j]));
+        e->half[j] = max(e->half[j], 1.0f);
+    }
+
+    e->kind = R_FLOW_STEAM;
+    e->style = R_FLOW_FIRE;
+    e->scale = 1.0f;
+    e->key = D3_STEAM_KEY + ent->index;
+    VectorCopy(mouth, e->origin);
+    e->speed = distance / life * max(d3_steam_speed->value, 0.0f);
+    e->thickness = max(d3_steam_thick->value, 0.0f);
+    const float peak = max(d->color[0], max(d->color[1], d->color[2]));
+    if (peak > 1e-4f)
+        VectorScale(d->color, 1.0f / peak, e->tint);
+    else
+        VectorSet(e->tint, 1, 1, 1);
+
+    v->decl = d;
+    v->reach = distance + 0.5f * max(d->size[0], d->size[1]) + max(half[0], max(half[1], half[2])) + 32.0f;
+    v->drawn = false;
+}
+
+// a fire jet of system `d` where render entity `ent` stands, as Flow's fire
+// (FIRE JETS)
+static void d3_fire_jet(const d3e_entity_t *ent, const d3_steam_decl_t *d, d3_steam_vent_t *v)
+{
+    const float life = max(d->life, 0.1f);
+    // as far as its fire gets, along the cone's axis; Flow's fire rises of itself
+    const float distance = max(0.5f * (d->speed[0] + d->speed[1]) * life, 0.0f);
+    const float end_size = max(max(d->size[0], d->size[1]), 0.0f);
+
+    r_flow_emit_t *e = &v->emit;
+    memset(e, 0, sizeof(*e));
+    VectorCopy(ent->axis[2], e->axis[0]);
+    if (VectorNormalize(e->axis[0]) < 0.1f)
+        VectorSet(e->axis[0], 0, 0, 1);
+    vec3_t up;
+    MakeNormalVectors(e->axis[0], e->axis[1], up);
+    CrossProduct(e->axis[0], e->axis[1], e->axis[2]);
+
+    // its nozzle: where they start
+    VectorCopy(ent->origin, e->origin);
+    for (int k = 0; k < 3; k++)
+        VectorMA(e->origin, d->offset[k], ent->axis[k], e->origin);
+    const float spread = max(d->dist[0], d->dist[1]);
+    e->half[0] = max(distance + 0.25f * end_size, 8.0f);
+    e->half[1] = max(spread + 0.25f * max(d->size[0], 0.0f), 1.0f);
+    e->half[2] = max(spread + max(d3_fire_width->value, 0.0f) * max(d->size[1], 0.0f), e->half[1]);
+
+    e->kind = R_FLOW_JET;
+    e->style = R_FLOW_FIRE;
+    e->scale = 1.0f;
+    e->key = D3_FIRE_KEY + ent->index;
+    e->speed = distance / life * max(d3_fire_speed->value, 0.0f);
+    e->thickness = max(d3_fire_thick->value, 0.0f);
+    VectorSet(e->tint, 1, 1, 1);
+
+    v->decl = d;
+    // its particles: every stage's, smoke too, near the nozzle and along it
+    v->reach = e->half[0] + 0.5f * end_size + 32.0f;
+    v->drawn = false;
+    v->follows = false;
+}
+
+// a fire jet's smoke cloud of system `d` where render entity `ent` stands
+// (FIRE JETS, d3_fire_smoke): its particles, hidden while a jet near it is Flow's
+static void d3_fire_smoke_cloud(const d3e_entity_t *ent, const d3_steam_decl_t *d, d3_steam_vent_t *v)
+{
+    memset(&v->emit, 0, sizeof(v->emit));
+    VectorCopy(ent->origin, v->emit.origin);
+    for (int k = 0; k < 3; k++)
+        VectorMA(v->emit.origin, d->offset[k], ent->axis[k], v->emit.origin);
+    v->decl = d;
+    v->reach = 0.5f * max(d->size[0], d->size[1]) + 0.5f * max(d->speed[0], d->speed[1]) * max(d->life, 0.0f)
+        + max(d->dist[0], max(d->dist[1], d->dist[2])) + 32.0f;
+    v->drawn = false;
+    v->follows = true;
+}
+
+// this scene's vents: on, near enough, of a system in d3_steam_systems; and
+// its fire jets and their smoke clouds, of d3_fire_systems and d3_fire_smoke
+static void d3_steam_take(const d3e_scene_t *scene)
+{
+    d3steam.num_vents = 0;
+    d3steam.num_quads = 0;
+    const bool steam = d3_steam->integer > 0, fire = d3_fire->integer > 0;
+    if ((!steam && !fire) || !R_FlowEmit)
+        return;
+    const float range = max(d3_steam_range->value, 0.0f);
+    for (int i = 0; i < scene->num_entities && d3steam.num_vents < D3_STEAM_VENTS; i++) {
+        const d3e_entity_t *ent = &scene->entities[i];
+        if (ent->kind != D3E_MODEL_PARTICLE || !ent->model || ent->shader_parms[8] != 0.0f)
+            continue;       // not a particle system, or stopped (SHADERPARM_PARTICLE_STOPTIME)
+        if (DistanceSquared(ent->origin, scene->view.origin) > range * range)
+            continue;
+        // no way to it, or a longer one: a shut door between (VENT STEAM)
+        if (d3_steam_route->integer && (ent->route < 0.0f || ent->route > range))
+            continue;
+        char name[64];
+        COM_StripExtension(name, COM_SkipPath(ent->model), sizeof(name));
+        if (steam && d3_steam_system(name)) {
+            const d3_steam_decl_t *decl = d3_steam_decl(name, false);
+            if (decl)
+                d3_steam_vent(ent, decl, &d3steam.vent[d3steam.num_vents++]);
+        } else if (fire && d3_fire_listed(d3_fire_systems, name)) {
+            const d3_steam_decl_t *decl = d3_steam_decl(name, true);
+            if (decl)
+                d3_fire_jet(ent, decl, &d3steam.vent[d3steam.num_vents++]);
+        } else if (fire && d3_fire_listed(d3_fire_smoke, name)) {
+            const d3_steam_decl_t *decl = d3_steam_decl(name, false);
+            if (decl)
+                d3_fire_smoke_cloud(ent, decl, &d3steam.vent[d3steam.num_vents++]);
+        }
+    }
+}
+
+// the vents and fire jets to Flow, and which smoke clouds go with the jets it took
+static void d3_steam_emit(void)
+{
+    d3steam.as_gas = d3steam.hidden = 0;
+    for (int v = 0; v < d3steam.num_vents; v++) {
+        d3_steam_vent_t *vent = &d3steam.vent[v];
+        if (vent->follows)
+            continue;
+        vent->drawn = R_FlowEmit && (R_FlowEmit(&vent->emit) & R_FLOW_DRAWN);
+        d3steam.as_gas += vent->drawn;
+    }
+    const float near = max(d3_fire_smoke_range->value, 0.0f);
+    for (int v = 0; v < d3steam.num_vents; v++) {
+        d3_steam_vent_t *cloud = &d3steam.vent[v];
+        if (!cloud->follows)
+            continue;
+        cloud->drawn = false;
+        for (int j = 0; j < d3steam.num_vents && !cloud->drawn; j++) {
+            const d3_steam_vent_t *jet = &d3steam.vent[j];
+            cloud->drawn = jet->drawn && jet->emit.kind == R_FLOW_JET &&
+                DistanceSquared(jet->emit.origin, cloud->emit.origin) < near * near;
+        }
+    }
+}
+
+/*
+FIRE JETS' LAMPS (d3_fire_lamp 1, live). Matt, 2026-12-02, of the Flow jets:
+"the fire is not casting any light". Doom 3 lights a jet with a lamp of its own
+beside it - mc_underground's tim_light_1, light_51529 and light_51555, all
+lights/roundfire2, a flickering orange - and with no glowing surface near it,
+it is one of the map's fill lights, which are dormant here (bsp_d3.c): its
+particles' own glow (an is_light quad is a light, transparency.c) was what lit
+the room, and while Flow has the jet those are not drawn. So the lamp is made
+a live light at load, as a bound one is (lightedit.c LE_D3BoundLights) - in
+the light editor, to move, retune or delete (mapdormant) - lit by the game's
+own level for it (LIVE LIGHTS: roundfire2's flicker) while Flow has a jet
+within d3_fire_lamp_reach of it, and dark while the jet is its particles, so
+the two never light it twice. A jet's lamp: a light with no fixture of its own,
+whose material holds a word of d3_fire_lamps, beside a func_emitter of a system
+in d3_fire_systems (bspd3light_t.emitter). 0: dark, as it was.
+*/
+static bool d3_path_has_word(const char *path, const char *words);
+
+bool CL_D3_LightFireLamp(int live)
+{
+    const bsp_t *bsp = cl.bsp;
+    if (live <= 0 || !bsp || !bsp->d3 || live > bsp->numd3lights || !d3_fire_lamps)
+        return false;
+    const bspd3light_t *l = &bsp->d3lights[live - 1];
+    return l->emitter[0] && !(l->flags & BSP_D3LIGHT_FIXTURE) &&
+           d3_fire_listed(d3_fire_systems, l->emitter) &&
+           d3_path_has_word(l->material, d3_fire_lamps->string);
+}
+
+bool CL_D3_FireLampLit(int live)
+{
+    if (!CL_D3_LightFireLamp(live))
+        return true;
+    if (!d3_fire_lamp->integer || !d3_fire->integer)
+        return false;
+    // the jets of the last scene (this frame's lights are added before it)
+    const bspd3light_t *l = &cl.bsp->d3lights[live - 1];
+    const float reach = max(d3_fire_lamp_reach->value, 0.0f);
+    for (int v = 0; v < d3steam.num_vents; v++) {
+        const d3_steam_vent_t *jet = &d3steam.vent[v];
+        if (jet->drawn && !jet->follows && jet->emit.kind == R_FLOW_JET &&
+            DistanceSquared(jet->emit.origin, l->origin) <= reach * reach)
+            return true;
+    }
+    return false;
+}
+
+// a vent of this scene is of the particle's system: its decl, or NULL
+static const d3_steam_decl_t *d3_steam_quad(const d3e_quad_t *in)
+{
+    if (in->kind != D3E_QUAD_PARTICLE || !in->system || !*in->system)
+        return NULL;
+    for (int i = 0; i < d3steam.num_vents; i++)
+        if (!Q_stricmp(d3steam.vent[i].decl->name, in->system))
+            return d3steam.vent[i].decl;
+    return NULL;
+}
+
+// particle `q` of the scene's is near a vent of its system that Flow took
+static bool d3_steam_hides(int q)
+{
+    for (int i = 0; i < d3steam.num_vents; i++) {
+        const d3_steam_vent_t *v = &d3steam.vent[i];
+        if (v->drawn && v->decl == d3steam.quad_decl[q] &&
+            DistanceSquared(v->emit.origin, d3steam.centre[q]) < v->reach * v->reach)
+            return true;
+    }
+    return false;
+}
+
+/*
+A PARTICLE'S DEPTH HACK (API 21, d3e_quad_t.depth_hack). Matt, 2026-12-01:
+"On Doom3 when you shoot a monster there should be a blood particle/sprite
+effect where your shot lands. With it missing it kind of removes a lot of the
+feedback in shooting." The blood was there - burstysquirt's droplets
+(bloodspray1/4, "blend blend"), ~10 a hit, measured with d3host on a fat
+zombie (alphalabs1) - but thrown from where the shot met the body's collision
+boxes, under the skin the host draws, and half of it inward. Its decl asks for
+it drawn 20 units nearer the view (depthHack 20), which Doom 3 did only for a
+.prt model's particles, never for its smoke system (which throws the blood);
+the engine gives the smoke's too (d3e_scene.cpp SmokeDepthHack).
+Here a particle is put where Doom 3's depth test put it, with its decl's
+depthHack times d3_fx_depth_hack (live; 0 = where the game had it), scaled
+about the eye so it covers the same part of the screen. Doom 3 (tr_light.cpp,
+tr_render.cpp RB_EnterModelDepthHack) took hack * (1 - ndc z) off clip z, its
+near plane 3 (r_znear): seen at d, that is drawn at d / (1 + hack/d +
+hack * 0.001 / 6) - about hack units nearer, never past the eye.
+*/
+#define D3_ZNEAR    3.0f    // Doom 3's r_znear
+static void d3_fx_pull(float corner[4][3], const float eye[3], float hack)
+{
+    if (hack <= 0.0f)
+        return;
+    vec3_t centre = { 0, 0, 0 };
+    for (int k = 0; k < 4; k++)
+        VectorAdd(centre, corner[k], centre);
+    VectorScale(centre, 0.25f, centre);
+    const float d = Distance(centre, eye);
+    if (d < 1.0f)
+        return;
+    const float f = 1.0f / (1.0f + hack / d + hack * 0.001f / (2.0f * D3_ZNEAR));
+    for (int k = 0; k < 4; k++)
+        for (int c = 0; c < 3; c++)
+            corner[k][c] = eye[c] + (corner[k][c] - eye[c]) * f;
+}
+
+/* AN EFFECT'S OWN ENTRY (r_quad_t system). Matt, 2026-12-01, the imp's
+   fireball: "The imp fireball is a smoke puff re colored. lets make it it's own
+   material or entry so I can make it emissive without making the smoke
+   emisisve." An added particle carries its system's name to the renderer,
+   whose picture then has an entry for that system alone (vkpt transparency.c
+   EFFECT MATERIALS). The engine's string is the scene's and gone next frame;
+   the renderer and 'mat' keep pointers, so each name is copied once, lower
+   case, and kept for the run. */
+#define D3_FX_SYSTEMS       1024
+#define D3_FX_SYSTEM_HASH   2048    // a power of two, over twice the names
+
+static struct {
+    char    name[D3_FX_SYSTEMS][64];
+    int     count;
+    int     slot[D3_FX_SYSTEM_HASH];    // 1 + its index in name[], 0 free
+} d3fxsys;
+
+static const char *d3_fx_system_name(const char *system)
+{
+    if (!system || !*system)
+        return NULL;
+    char lower[64];
+    size_t len = 0;
+    for (; system[len]; len++) {
+        if (len + 1 >= sizeof(lower))
+            return NULL;    // no decl's name is that long
+        lower[len] = Q_tolower(system[len]);
+    }
+    lower[len] = 0;
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < len; i++)
+        h = (h ^ (byte)lower[i]) * 16777619u;
+    for (uint32_t k = 0; k < D3_FX_SYSTEM_HASH; k++) {
+        int *slot = &d3fxsys.slot[(h + k) & (D3_FX_SYSTEM_HASH - 1)];
+        if (!*slot) {
+            if (d3fxsys.count >= D3_FX_SYSTEMS)
+                return NULL;    // the picture's own entry, as before
+            memcpy(d3fxsys.name[d3fxsys.count], lower, len + 1);
+            *slot = ++d3fxsys.count;
+            return d3fxsys.name[*slot - 1];
+        }
+        if (!strcmp(d3fxsys.name[*slot - 1], lower))
+            return d3fxsys.name[*slot - 1];
+    }
+    return NULL;
+}
+
+/*
+===============================================================================
+
+THE BLOODY MELT (2026-12-02)
+
+Matt: "enemies should have a gibbing effect where instead of their bodies
+burning up they kind of bloodly melt away. Lets implement that too." A dead
+monster burns away in Doom 3 (THE BURN AWAY, vkpt main.c): from the moment
+the game sets its shaderParm 7, its skin is eaten away over ~3 s with fire
+at the hole's edge, the game's burn_imp smoke system throws smoke, an orange
+glow and embers, and the body is removed. With d3_melt 1 it melts instead:
+ - it goes from the top down, sinking into its blood (entity_t d3_melt: the
+   floor it lies on and its height; pt_d3_melt_height), the edge wet blood
+   in place of the fire and the skin ahead of it wet (pt_d3_melt_wet);
+ - blood drips off it where it is melting, down to that floor (Doom 3's
+   blooddrop, a colour over the view as its blood particles are;
+   d3_melt_drips);
+ - a pool spreads under it on the floor (Doom 3's bloodpool01_jim as a
+   stain: the floor's albedo multiplied toward dark red by the pool's
+   shape, R_QUAD_STAIN), staying d3_melt_pool_time seconds after the body
+   is gone, then fading;
+ - burn_imp's smoke, glow and embers (barrelpoof, rocketbacklit, ember_small)
+   near a melting body are left out - the smoke system's particles name no
+   system, so by picture and place.
+The floor is the map's collision, from the engine (floor_below, API 23): the
+map Quake II stands in has none. The timing is the burn's: the game removes
+the body when it always did. 0: Doom 3's burn.
+
+===============================================================================
+*/
+
+#define D3_MELTS            32
+#define D3_MELT_DROPS       512
+#define D3_MELT_POOL_GROW   4.0f    // seconds the pool takes to spread
+#define D3_MELT_FADE        5.0f    // and to fade, once its time is up
+#define D3_MELT_GRAVITY     800.0f
+#define D3_MELT_DOWN        3.2f    // seconds the level takes from the top to the floor (the burn's 0.3 a second)
+#define D3_MELT_FIRE_LINGER 2.5f    // burn_imp's particles live 2 s
+
+typedef struct {
+    bool    used;
+    int     entity_num, index;
+    float   start;          // game seconds the melt began (its shaderParm 7)
+    float   seen;           // game seconds the body was last drawn melting
+    vec3_t  mins, maxs;     // its joints' box, last seen
+    vec3_t  floor, normal;  // the pool's middle on the floor, and the floor's normal
+    float   z0, height;     // the melt's level: the floor, and the body's top above it
+    float   radius;         // the pool's full size
+    float   angle;          // its turn
+    float   drip_time;      // game seconds the drops were made up to
+} d3_melt_t;
+
+typedef struct {
+    vec3_t  org, vel;
+    float   size, floor_z;
+} d3_melt_drop_t;
+
+static struct {
+    d3_melt_t       melt[D3_MELTS];
+    d3_melt_drop_t  drop[D3_MELT_DROPS];
+    int             num_drops;
+    float           time;           // game seconds of the last scene moved on to
+    char            map[MAX_QPATH];
+    r_quad_t        quads[D3_MELTS + D3_MELT_DROPS];
+    int             num_quads;
+    int             fire_hidden;    // burn_imp's quads left out, the last scene
+} d3melt;
+
+static void d3_melt_clear(void)
+{
+    memset(d3melt.melt, 0, sizeof(d3melt.melt));
+    d3melt.num_drops = 0;
+    d3melt.num_quads = 0;
+}
+
+// a new map, or a load (the game's time jumping back, or far on): none kept
+static void d3_melt_begin(const d3e_scene_t *scene)
+{
+    const float now = scene->view.time * 0.001f;
+    if (Q_stricmp(d3melt.map, d3.map) || now < d3melt.time || now - d3melt.time > 5.0f) {
+        d3_melt_clear();
+        Q_strlcpy(d3melt.map, d3.map, sizeof(d3melt.map));
+        d3melt.time = now;
+    }
+}
+
+// joint j of a posed entity, in the world
+static void d3_melt_joint(const d3e_entity_t *ent, int j, vec3_t out)
+{
+    const float *m = ent->joints + j * 12;
+    for (int c = 0; c < 3; c++)
+        out[c] = ent->origin[c] + m[3] * ent->axis[0][c] + m[7] * ent->axis[1][c] + m[11] * ent->axis[2][c];
+}
+
+// a burning monster drawn this scene (entity e): it melts instead
+static void d3_melt_note(const d3e_scene_t *scene, const d3e_entity_t *ent, entity_t *e)
+{
+    if (!d3_melt->integer || ent->kind != D3E_MODEL_MD5 || !ent->joints || ent->num_joints <= 0)
+        return;
+    const float now = scene->view.time * 0.001f;
+
+    vec3_t mins = { 1e9f, 1e9f, 1e9f }, maxs = { -1e9f, -1e9f, -1e9f }, p;
+    for (int j = 0; j < ent->num_joints; j++) {
+        d3_melt_joint(ent, j, p);
+        for (int c = 0; c < 3; c++) {
+            mins[c] = min(mins[c], p[c]);
+            maxs[c] = max(maxs[c], p[c]);
+        }
+    }
+
+    d3_melt_t *m = NULL;
+    for (int i = 0; i < D3_MELTS && !m; i++) {
+        d3_melt_t *k = &d3melt.melt[i];
+        if (k->used && k->entity_num == ent->entity_num && k->index == ent->index)
+            m = k;
+    }
+    if (!m) {
+        // a free one, else the pool whose body went longest ago
+        for (int i = 0; i < D3_MELTS; i++) {
+            d3_melt_t *k = &d3melt.melt[i];
+            if (!k->used) {
+                m = k;
+                break;
+            }
+            if (!m || k->seen < m->seen)
+                m = k;
+        }
+        memset(m, 0, sizeof(*m));
+        m->used = true;
+        m->entity_num = ent->entity_num;
+        m->index = ent->index;
+        m->start = ent->shader_parms[7];
+        m->drip_time = now;
+        // the floor under its middle, from above its top down past its bottom
+        vec3_t from, hit, normal;
+        from[0] = (mins[0] + maxs[0]) * 0.5f;
+        from[1] = (mins[1] + maxs[1]) * 0.5f;
+        from[2] = maxs[2] + 8.0f;
+        if (d3.api->floor_below && d3.api->floor_below(from, maxs[2] - mins[2] + 72.0f, hit, normal) &&
+            normal[2] > 0.3f) {
+            VectorCopy(hit, m->floor);
+            VectorCopy(normal, m->normal);
+        } else {
+            VectorSet(m->floor, from[0], from[1], mins[2] - 4.0f);
+            VectorSet(m->normal, 0, 0, 1);
+        }
+        m->z0 = m->floor[2];
+        const float half = max(maxs[0] - mins[0], maxs[1] - mins[1]) * 0.5f;
+        m->radius = max(18.0f, min(56.0f, half + 10.0f));
+        m->angle = frand() * 2.0f * M_PI;
+    }
+    m->seen = now;
+    VectorCopy(mins, m->mins);
+    VectorCopy(maxs, m->maxs);
+    // its top only grows: a body settling melts on from where it was
+    m->height = max(m->height, max(maxs[2] + 6.0f - m->z0, 8.0f));
+    e->d3_melt = true;
+    e->d3_melt_z0 = m->z0;
+    e->d3_melt_height = m->height;
+
+    // blood running off it where it melts now: the level coming down from
+    // its top to the floor in the burn's time
+    const float into = now - m->start;
+    const float rate = 60.0f * max(d3_melt_drips->value, 0.0f);
+    if (rate > 0.0f && into >= 0.0f && into < D3_MELT_DOWN + 0.3f && now > m->drip_time) {
+        const float since = min(now - m->drip_time, 0.1f);
+        const int count = (int)(since * rate + frand());
+        const float front = m->z0 + m->height * (1.0f - min(into / D3_MELT_DOWN, 1.0f));
+        for (int k = 0; k < count && d3melt.num_drops < D3_MELT_DROPS; k++) {
+            // a joint at the melting level, or as near it as four tries come
+            vec3_t at, best;
+            float best_z = -1e9f;
+            for (int t = 0; t < 4; t++) {
+                d3_melt_joint(ent, (int)(frand() * ent->num_joints) % ent->num_joints, at);
+                if (best_z < front - 8.0f ? at[2] > best_z : (at[2] >= front - 8.0f && at[2] < best_z)) {
+                    VectorCopy(at, best);
+                    best_z = at[2];
+                }
+            }
+            d3_melt_drop_t *d = &d3melt.drop[d3melt.num_drops++];
+            VectorSet(d->org, best[0] + crand() * 3.0f, best[1] + crand() * 3.0f, best[2] + crand() * 2.0f);
+            VectorSet(d->vel, crand() * 25.0f, crand() * 25.0f, frand() * 40.0f - 5.0f);
+            d->size = 0.8f + frand() * 1.4f;
+            d->floor_z = m->floor[2] + 0.5f;
+        }
+    }
+    m->drip_time = now;
+}
+
+// one of burn_imp's particles near a melting body: left out (d3_fx_take)
+static bool d3_melt_hides(const d3e_quad_t *in, float now)
+{
+    if (!d3_melt->integer || in->kind != D3E_QUAD_PARTICLE || !in->image)
+        return false;
+    const char *base = strrchr(in->image, '/');
+    base = base ? base + 1 : in->image;
+    if (Q_stricmp(base, "barrelpoof") && Q_stricmp(base, "rocketbacklit") && Q_stricmp(base, "ember_small"))
+        return false;
+    vec3_t c;
+    VectorClear(c);
+    for (int k = 0; k < 4; k++)
+        VectorAdd(c, in->corner[k], c);
+    VectorScale(c, 0.25f, c);
+    for (int i = 0; i < D3_MELTS; i++) {
+        const d3_melt_t *m = &d3melt.melt[i];
+        if (!m->used || now - m->seen > D3_MELT_FIRE_LINGER || now < m->start - 0.1f)
+            continue;
+        if (c[0] > m->mins[0] - 56 && c[0] < m->maxs[0] + 56 && c[1] > m->mins[1] - 56 && c[1] < m->maxs[1] + 56 &&
+            c[2] > m->mins[2] - 32 && c[2] < m->maxs[2] + 96) {
+            d3melt.fire_hidden++;
+            return true;
+        }
+    }
+    return false;
+}
+
+// the drops fallen on, and the drops and the pools as quads, facing the view
+// (axis: forward, left, up)
+static void d3_melt_frame(const d3e_scene_t *scene)
+{
+    const float now = scene->view.time * 0.001f;
+    const float dt = min(max(now - d3melt.time, 0.0f), 0.1f);
+    d3melt.time = now;
+    d3melt.num_quads = 0;
+    if (!d3_melt->integer) {
+        d3_melt_clear();
+        return;
+    }
+
+    // the drops fall to the floor they came off over, and are gone there
+    for (int i = 0; i < d3melt.num_drops; ) {
+        d3_melt_drop_t *d = &d3melt.drop[i];
+        d->vel[2] -= D3_MELT_GRAVITY * dt;
+        VectorMA(d->org, dt, d->vel, d->org);
+        if (d->org[2] <= d->floor_z) {
+            *d = d3melt.drop[--d3melt.num_drops];
+            continue;
+        }
+        i++;
+    }
+
+    // the pools on the floor, spreading as the body goes, fading in the end
+    const qhandle_t pool = d3_fx_image("textures/decals/bloodpool01_jim");
+    const float keep = max(d3_melt_pool_time->value, 0.0f);
+    for (int i = 0; i < D3_MELTS; i++) {
+        d3_melt_t *m = &d3melt.melt[i];
+        if (!m->used)
+            continue;
+        float alpha = 1.0f;
+        if (now - m->seen > keep) {
+            alpha = 1.0f - (now - m->seen - keep) / D3_MELT_FADE;
+            if (alpha <= 0.0f) {
+                m->used = false;
+                continue;
+            }
+        }
+        if (!pool)
+            continue;
+        float g = min(max((now - m->start) / D3_MELT_POOL_GROW, 0.0f), 1.0f);
+        g = g * g * (3.0f - 2.0f * g);
+        const float r = m->radius * (0.2f + 0.8f * g);
+        // two ways along the floor, turned by its angle
+        vec3_t s, t, ref = { 1, 0, 0 };
+        if (fabsf(m->normal[0]) > 0.9f)
+            VectorSet(ref, 0, 1, 0);
+        CrossProduct(m->normal, ref, s);
+        VectorNormalize(s);
+        CrossProduct(m->normal, s, t);
+        vec3_t a, b, mid;
+        const float cs = cosf(m->angle) * r, sn = sinf(m->angle) * r;
+        for (int c = 0; c < 3; c++) {
+            a[c] = s[c] * cs + t[c] * sn;
+            b[c] = t[c] * cs - s[c] * sn;
+        }
+        VectorMA(m->floor, 0.3f, m->normal, mid);
+        r_quad_t *q = &d3melt.quads[d3melt.num_quads++];
+        memset(q, 0, sizeof(*q));
+        // the picture's (0, 1), (0, 0), (1, 0), (1, 1) corners
+        for (int c = 0; c < 3; c++) {
+            q->corner[0][c] = mid[c] - a[c] - b[c];
+            q->corner[1][c] = mid[c] - a[c] + b[c];
+            q->corner[2][c] = mid[c] + a[c] + b[c];
+            q->corner[3][c] = mid[c] + a[c] - b[c];
+        }
+        q->image = pool;
+        q->rgba = (77u << 24) | (6u << 16) | (5u << 8) | 0xffu;     // the floor times dark red, linear
+        q->alpha = alpha;
+        q->blend = DECAL_DARKEN;
+        q->flags = R_QUAD_FILTER | R_QUAD_STAIN;
+    }
+
+    // the drops: blood, a colour over the view (as Doom 3's blood particles,
+    // R_QUAD_COLOR), drawn long along their fall
+    const qhandle_t drop = d3melt.num_drops ? d3_fx_image("textures/particles/blooddrop") : 0;
+    if (!drop)
+        return;
+    const float *fwd = scene->view.axis[0], *left = scene->view.axis[1], *up = scene->view.axis[2];
+    const float bright = max(0.0f, d3_fx_blend_bright->value);
+    const byte b8 = d3_fx_byte(bright);
+    for (int i = 0; i < d3melt.num_drops && d3melt.num_quads < D3_MELTS + D3_MELT_DROPS; i++) {
+        const d3_melt_drop_t *d = &d3melt.drop[i];
+        vec3_t a, b, along;
+        VectorScale(left, d->size, a);
+        VectorScale(up, d->size, b);
+        VectorMA(d->vel, -DotProduct(d->vel, fwd), fwd, along);
+        const float len = VectorNormalize(along);
+        if (len > 1.0f) {
+            VectorScale(along, d->size * (1.0f + len / 250.0f), b);
+            CrossProduct(fwd, along, a);
+            VectorNormalize(a);
+            VectorScale(a, d->size, a);
+        }
+        r_quad_t *q = &d3melt.quads[d3melt.num_quads++];
+        memset(q, 0, sizeof(*q));
+        for (int c = 0; c < 3; c++) {
+            q->corner[0][c] = d->org[c] - a[c] - b[c];
+            q->corner[1][c] = d->org[c] - a[c] + b[c];
+            q->corner[2][c] = d->org[c] + a[c] + b[c];
+            q->corner[3][c] = d->org[c] + a[c] - b[c];
+        }
+        q->image = drop;
+        q->rgba = ((uint32_t)b8 << 24) | ((uint32_t)b8 << 16) | ((uint32_t)b8 << 8) | 0xffu;
+        q->alpha = 1.0f;
+        q->blend = DECAL_BLEND;
+        q->flags = R_QUAD_COLOR;
+    }
+}
+
+// the scene's quads as the renderer's, once a scene; its smoke as puffs for
+// Flow, given every frame (CL_D3_RenderView)
+static void d3_fx_take(const d3e_scene_t *scene)
+{
+    if (scene->frame == d3fx.frame)
+        return;
+    d3fx.frame = scene->frame;
+    d3fx.num = 0;
+    d3fx.num_puffs = 0;
+    d3fx.num_weapon = 0;
+    d3fx.deformed = 0;
+    d3melt.fire_hidden = 0;
+    d3_fx_rockets(scene);
+    d3_wind_begin(scene->view.time);
+    d3_steam_take(scene);
+    if (!scene->quads)
+        return;
+
+    // only where Flow can be: not on renderers without it
+    const bool gas = d3_fx_flow->integer > 0 && R_FlowEmit;
+
+    for (int i = 0; i < scene->num_quads && d3fx.num < D3_MAX_QUADS; i++) {
+        const d3e_quad_t *in = &scene->quads[i];
+        if (d3_fx_rocket_replaced(in, scene->view.time))
+            continue;       // Flow's fireball burns in its place (D3 ROCKETS AS FLOW)
+        if (d3_melt_hides(in, scene->view.time * 0.001f))
+            continue;       // a melting body's burn smoke and embers (THE BLOODY MELT)
+        /* HEAT HAZE (API 20; Matt, 2026-11-29: "Doom3 has an effect that shows
+           something is hot if the air around is kind of wavy", "I was thinking
+           bending the primary rays"): not drawn - the renderer bends the eye's
+           rays through it (R_QUAD_HAZE; vkpt transparency.c vkpt_haze_fill_ubo,
+           primary_rays.rgen bend_through_haze, pt_heat_haze). Its normal map and
+           mask are numbers, loaded linear. */
+        if (in->blend == D3E_QUAD_HAZE) {
+            const qhandle_t normals = d3_fx_image_as(in->image, true);
+            if (!normals) {
+                d3fx.skipped++;
+                continue;
+            }
+            r_quad_t *out = &d3fx.list[d3fx.num++];
+            memset(out, 0, sizeof(*out));
+            memcpy(out->corner, in->corner, sizeof(out->corner));
+            out->image = normals;
+            out->mask = in->mask && *in->mask ? d3_fx_image_as(in->mask, true) : 0;
+            memcpy(out->haze, in->haze, sizeof(out->haze));
+            out->flags = R_QUAD_HAZE;
+            if (in->flags & D3E_QUADF_ST) {
+                out->flags |= R_QUAD_ST;
+                memcpy(out->st, in->st, sizeof(out->st));
+            }
+            out->rgba = 0xffffffffu;
+            out->alpha = 1.0f;
+            out->blend = DECAL_ADD;
+            continue;
+        }
+        const qhandle_t image = d3_fx_image(in->image);
+        if (!image) {
+            d3fx.skipped++;
+            continue;
+        }
+        r_quad_t *out = &d3fx.list[d3fx.num];
+        const d3_steam_decl_t *steam = NULL;
+        if (d3steam.num_quads < D3_STEAM_QUADS && (steam = d3_steam_quad(in)) != NULL) {
+            // a vent's (VENT STEAM): drawn unless Flow takes the vent
+            const int q = d3steam.num_quads++;
+            d3steam.quad_decl[q] = steam;
+            VectorClear(d3steam.centre[q]);
+            for (int k = 0; k < 4; k++)
+                VectorAdd(d3steam.centre[q], in->corner[k], d3steam.centre[q]);
+            VectorScale(d3steam.centre[q], 0.25f, d3steam.centre[q]);
+            out = &d3steam.quads[q];
+        } else if (gas && d3fx.num_puffs < D3_MAX_PUFFS && d3_fx_puff(in, &d3fx.puffs[d3fx.num_puffs]))
+            out = &d3fx.puff_quads[d3fx.num_puffs++];
+        else
+            d3fx.num++;
+        memcpy(out->corner, in->corner, sizeof(out->corner));
+        // nearer the view by its decl's depthHack (A PARTICLE'S DEPTH HACK):
+        // a shot's blood out of the body it starts in. Not a vent's steam, and
+        // not on the gun (moved to the drawn gun below)
+        if (in->kind == D3E_QUAD_PARTICLE && !steam && !(in->flags & D3E_QUADF_WEAPON))
+            d3_fx_pull(out->corner, scene->view.origin, in->depth_hack * d3_fx_depth_hack->value);
+        out->image = image;
+        out->system = NULL;
+        // its corners' own texture coordinates (API 14): a frame of a strip
+        out->flags = 0;
+        if (in->flags & D3E_QUADF_ST) {
+            out->flags = R_QUAD_ST | ((in->flags & D3E_QUADF_CLAMP) ? R_QUAD_CLAMP : 0);
+            memcpy(out->st, in->st, sizeof(out->st));
+        }
+        if (in->kind == D3E_QUAD_DEFORM)
+            d3fx.deformed++;
+        // on the view weapon: moved with the gun every frame (CL_D3_RenderView)
+        if ((in->flags & D3E_QUADF_WEAPON) && out == &d3fx.list[d3fx.num - 1] &&
+            d3fx.num_weapon < D3_MAX_WEAPON_QUADS) {
+            const int w = d3fx.num_weapon++;
+            d3fx.weapon_index[w] = d3fx.num - 1;
+            d3fx.weapon_image[w] = image;
+            memcpy(d3fx.weapon_corner[w], in->corner, sizeof(in->corner));
+        }
+        /* A BLENDED PARTICLE IS A COLOUR, NOT A LIGHT: dust, or smoke not taken
+           as gas, laid over the view at its alpha (R_QUAD_COLOR; the sprite
+           path drew it as a glow - mars_city1's red-brown mc_blowdust came out
+           white puffs 13 times as bright as the sky behind them, 11-29). Its
+           colour times d3_fx_blend_bright (live; the shader takes it to the
+           2.2). Added glows and decals stay. */
+        float bright = 1.0f;
+        if (in->kind == D3E_QUAD_PARTICLE && in->blend == D3E_QUAD_BLEND && d3_fx_blend_color->integer) {
+            out->flags |= R_QUAD_COLOR;
+            bright = max(0.0f, d3_fx_blend_bright->value);
+        }
+        out->rgba = ((uint32_t)d3_fx_byte(in->color[0] * bright) << 24) |
+                    ((uint32_t)d3_fx_byte(in->color[1] * bright) << 16) |
+                    ((uint32_t)d3_fx_byte(in->color[2] * bright) << 8) | 0xffu;
+        // an added or darkening one carries its fade in its colour; a blended
+        // one in its alpha
+        switch (in->blend) {
+        case D3E_QUAD_ADD:
+            out->blend = DECAL_ADD;
+            out->alpha = 1.0f;
+            /* an added particle - fire, sparks - drawn as Doom 3 added it, by
+               its picture's material: brightness, tint, the light it casts,
+               hidden ('mat' on it; vkpt transparency.c EFFECT MATERIALS).
+               Matt, 2026-11-30, the pipe fire: "not emissive and I am unable
+               to edit it the material editor so it looks wrong". Not a spark
+               system's: the sparks keep the look and the light they were
+               given on 11-29 (EMISSIVE SPARKS, below) */
+            if (in->kind == D3E_QUAD_PARTICLE && !(in->system && Q_stristr(in->system, "spark"))) {
+                out->flags |= R_QUAD_FX;
+                // and its system's entry for the picture (AN EFFECT'S OWN ENTRY)
+                out->system = d3_fx_system_name(in->system);
+            }
+            break;
+        case D3E_QUAD_BLEND:
+            out->blend = DECAL_BLEND;
+            out->alpha = max(0.0f, min(1.0f, in->color[3]));
+            break;
+        default:
+            out->blend = DECAL_DARKEN;
+            out->alpha = 1.0f;
+            break;
+        }
+        /* EMISSIVE SPARKS (Matt, 2026-11-29: "these spark particles should
+           give off light", "Can we make the sparks emissive?"): an added
+           particle of a spark system (sparks.prt, the broken lamps' fx/sparks)
+           lights what is round it, at its colour (R_QUAD_EMIT; vkpt
+           transparency.c vkpt_build_quad_lights, pt_spark_lights). */
+        if (in->kind == D3E_QUAD_PARTICLE && in->blend == D3E_QUAD_ADD && in->system &&
+            Q_stristr(in->system, "spark") && d3_fx_spark_emit->integer)
+            out->flags |= R_QUAD_EMIT;
+    }
+}
+
+/*
+WOUNDS (API 21, d3e_wound_t). Matt, 2026-12-01: "I believe doom3 monsters
+get blood spots on the actual monster where you shoot them. That should be
+implemented." Doom 3 projects one onto the body a shot hits (the damage
+def's mtr_wound_flesh: textures/decals/hurt02, 20 units across, along the
+shot through the whole body - GL_DST_COLOR GL_ZERO, what is under it times
+the picture: a dark hole in a reddened ring). The engine gives each wound's
+triangles as the .md5mesh's own vertices with their (s, t) in it; here they
+are put on the body's pose as it is drawn this frame - its joints, smoothed
+or not (e.joints), skinned as the renderer skins it (MD5_SkinVertices, the
+GL renderer's own) - so the wound stays on the skin as the body moves, and
+laid D3_WOUND_LIFT off it toward the view as a quad of the sprite pass, its
+last corner doubled. A wound multiplies (R_QUAD_FILTER): the renderer puts
+it on the albedo of the skin under it, as the blood splats' darkening is
+(pt_decal_filter). d3_wounds 0: none (live).
+*/
+#define D3_MAX_WOUND_QUADS  4096
+#define D3_MAX_WOUND_POSES  1024
+#define D3_WOUND_LIFT       0.3f
+
+static struct {
+    r_quad_t    quads[D3_MAX_WOUND_QUADS];
+    int         num;
+    int         next;                           // the scene's next wound: they come in entity order
+    float       pose[D3_MAX_WOUND_POSES * 12];  // R_ComputeIQMTransforms' bone matrices
+} d3wound;
+
+static void d3_wounds_begin(void)
+{
+    d3wound.num = 0;
+    d3wound.next = 0;
+}
+
+static void d3_wounds_put(const d3e_wound_t *list, int count, const entity_t *e);
+
+// scene entity i's wounds, on its pose as drawn (e)
+static void d3_wounds_add(const d3e_scene_t *scene, int i, const entity_t *e)
+{
+    // past those of the entities not drawn before it
+    while (d3wound.next < scene->num_wounds && scene->wounds[d3wound.next].entity < i)
+        d3wound.next++;
+    const int first = d3wound.next;
+    while (d3wound.next < scene->num_wounds && scene->wounds[d3wound.next].entity == i)
+        d3wound.next++;
+    d3_wounds_put(scene->wounds + first, d3wound.next - first, e);
+}
+
+// wounds on the body drawn as e (its pose, place and turn)
+static void d3_wounds_put(const d3e_wound_t *list, int count, const entity_t *e)
+{
+    if (count <= 0 || !d3_wounds->integer || !e->joints)
+        return;
+
+    const model_t *model = MOD_ForHandle(e->model);
+    const iqm_model_t *iqm = model ? model->iqmData : NULL;
+    if (!iqm || !iqm->positions || !iqm->meshes || iqm->num_poses > D3_MAX_WOUND_POSES ||
+        !R_ComputeIQMTransforms(iqm, e, d3wound.pose))
+        return;
+    // model space is X forward, Y left, Z up (entities.c CL_ModelToWorld)
+    vec3_t f, r, u;
+    AngleVectors(e->angles, f, r, u);
+    const float scale = e->scale ? e->scale : 1.0f;
+
+    for (int w = 0; w < count && d3wound.num < D3_MAX_WOUND_QUADS; w++) {
+        const d3e_wound_t *in = &list[w];
+        if (in->mesh < 0 || in->mesh >= (int)iqm->num_meshes)
+            continue;
+        const iqm_mesh_t *mesh = &iqm->meshes[in->mesh];
+        vec3_t p[3], vn[3];
+        bool ok = true;
+        for (int k = 0; k < 3 && ok; k++) {
+            if (in->vert[k] < 0 || (uint32_t)in->vert[k] >= mesh->num_vertexes) {
+                ok = false;
+                break;
+            }
+            vec3_t local, local_n;
+            MD5_SkinVertices(iqm, d3wound.pose, mesh->first_vertex + in->vert[k], 1, local, local_n);
+            VectorScale(local, scale, local);
+            VectorCopy(e->origin, p[k]);
+            VectorMA(p[k],  local[0], f, p[k]);
+            VectorMA(p[k], -local[1], r, p[k]);
+            VectorMA(p[k],  local[2], u, p[k]);
+            VectorScale(f, local_n[0], vn[k]);
+            VectorMA(vn[k], -local_n[1], r, vn[k]);
+            VectorMA(vn[k],  local_n[2], u, vn[k]);
+        }
+        if (!ok)
+            continue;
+        const qhandle_t image = d3_fx_image(in->image);
+        if (!image)
+            continue;
+        // off the skin, toward the side the view sees
+        vec3_t a, b, n, mid, to;
+        VectorSubtract(p[1], p[0], a);
+        VectorSubtract(p[2], p[0], b);
+        CrossProduct(a, b, n);
+        if (VectorNormalize(n) < 1e-6f)
+            continue;
+        VectorAdd(p[0], p[1], mid);
+        VectorAdd(mid, p[2], mid);
+        VectorScale(mid, 1.0f / 3.0f, mid);
+        VectorSubtract(cl.refdef.vieworg, mid, to);
+        if (DotProduct(n, to) < 0)
+            VectorInverse(n);
+
+        /* Each corner off the skin along ITS OWN normal (the vertex's, skinned
+           and welded smooth: model_md5.c, outward - measured 12-01, 91% of
+           h2's head and 71-75% of whole bodies point away from the middle),
+           so the triangles of a wound that share a corner share its lifted
+           point too. Lifted along each triangle's own normal, neighbours on a
+           curve parted along every shared edge - a ray through the crack
+           met the bare skin, untinted - and crossed in hollows (tinted
+           twice): the body's triangles drawn in light lines over every wound
+           (Matt, 12-01: "I can see the triangles on the model"). A vertex
+           with no normal, or one pointing away from the side the view sees
+           of its triangle, keeps the triangle's. */
+        vec3_t lift[3];
+        for (int k = 0; k < 3; k++) {
+            if (VectorNormalize(vn[k]) > 0.5f && DotProduct(vn[k], n) > 0.0f)
+                VectorCopy(vn[k], lift[k]);
+            else
+                VectorCopy(n, lift[k]);
+        }
+
+        r_quad_t *q = &d3wound.quads[d3wound.num++];
+        memset(q, 0, sizeof(*q));
+        for (int k = 0; k < 4; k++) {
+            const int c = min(k, 2);
+            VectorMA(p[c], D3_WOUND_LIFT, lift[c], q->corner[k]);
+            q->st[k][0] = in->st[c][0];
+            q->st[k][1] = in->st[c][1];
+        }
+        q->image = image;
+        q->flags = R_QUAD_ST | ((in->flags & D3E_QUADF_CLAMP) ? R_QUAD_CLAMP : 0);
+        q->rgba = ((uint32_t)d3_fx_byte(in->color[0]) << 24) | ((uint32_t)d3_fx_byte(in->color[1]) << 16) |
+                  ((uint32_t)d3_fx_byte(in->color[2]) << 8) | 0xffu;
+        q->alpha = 1.0f;
+        switch (in->blend) {
+        case D3E_QUAD_FILTER:
+            q->blend = DECAL_DARKEN;
+            q->flags |= R_QUAD_FILTER;
+            break;
+        case D3E_QUAD_ADD:
+            q->blend = DECAL_ADD;
+            break;
+        case D3E_QUAD_BLEND:
+            q->blend = DECAL_BLEND;
+            q->alpha = max(0.0f, min(1.0f, in->color[3]));
+            break;
+        default:
+            q->blend = DECAL_DARKEN;
+            break;
+        }
+    }
+}
+
+/*
+The view and the entities of the game's last scene, in place of Quake II's
+(V_RenderView, after its fov). The fov is the game's vertical one, widened
+to our screen; the entities replace Quake II's own (its player and gun).
+*/
+/*
+===============================================================================
+
+KEPT BODIES (d3_keep_bodies, live). Matt, 2026-12-01: "add an option to not
+despawn the humanoid bodies and turn that on for me so just the monsters have
+the burn up effect and the humanoids don't". Doom 3 takes every dead monster
+away (script/ai_monster_base.script state_Dead: burn if its def says
+"burnaway", wait 3 s, remove()), zombies and Z-Secs too. Its scripts are not
+changed for it: a savegame holds their checksum, and a save made with other
+scripts will not load (idProgram::Restore) - so the game still takes the body
+away, and here the last of it stays drawn: its model, skin, pose and wounds
+as the game last had them, where it lay, with no collision. A humanoid is a body
+whose model's path holds a word of d3_keep_bodies_models (zombies, the
+commandos, the fat zombie, the bony one, people, heads). It is dead when it
+burns (shaderParm 7 set - its burn is not drawn: humanoids do not burn while
+this is on) or lies: its joints within d3_keep_bodies_height units up and
+down. A head goes with a body kept in the same frame within 96 units of it.
+At most d3_keep_bodies_max, the oldest going first; gone with the map, or a
+load (the game's time jumping). 0: the game's way - taken away, burning first
+where its def says so.
+===============================================================================
+*/
+#define D3_BODIES       256
+#define D3_BODY_TEXT    128
+
+typedef struct {
+    bool            used, kept, head;
+    int             index;          // its render slot while the game had it
+    int             seen;           // the scene frame it was last in
+    int             kept_at;        // the scene frame it was kept in
+    unsigned        order;          // kept: in what order, the oldest first to go
+    d3e_entity_t    ent;            // as last seen, its strings and joints our own
+    char            model[D3_BODY_TEXT], skin[D3_BODY_TEXT], shader[D3_BODY_TEXT];
+    float           *joints;
+    int             alloc_joints;
+    d3e_wound_t     *wounds;        // its wounds (WOUNDS), their images' names after them
+    int             num_wounds, alloc_wounds;
+} d3_body_t;
+
+static struct {
+    d3_body_t       body[D3_BODIES];
+    unsigned        order;
+    int             time;           // the last scene's game time, ms
+    char            map[MAX_QPATH];
+} d3bodies;
+
+static cvar_t   *d3_keep_bodies;
+static cvar_t   *d3_keep_bodies_models;
+static cvar_t   *d3_keep_bodies_height;
+static cvar_t   *d3_keep_bodies_max;
+
+static void d3_body_free(d3_body_t *b)
+{
+    Z_Free(b->joints);
+    Z_Free(b->wounds);
+    memset(b, 0, sizeof(*b));
+}
+
+static void d3_bodies_clear(void)
+{
+    for (int i = 0; i < D3_BODIES; i++)
+        if (d3bodies.body[i].used || d3bodies.body[i].joints || d3bodies.body[i].wounds)
+            d3_body_free(&d3bodies.body[i]);
+    d3bodies.order = 0;
+}
+
+// (path) holds a word of (words): "zombie, commando" - space, comma or ;
+static bool d3_path_has_word(const char *path, const char *words)
+{
+    static const char *const seps = " ,;";
+    if (!path || !*path || !words)
+        return false;
+    for (const char *s = words; *s; ) {
+        const size_t n = strcspn(s, seps);
+        if (n && n < 64) {
+            char word[64];
+            memcpy(word, s, n);
+            word[n] = 0;
+            if (Q_stristr(path, word))
+                return true;
+        }
+        s += n;
+        s += strspn(s, seps);
+    }
+    return false;
+}
+
+// a humanoid's model: its path holds a word of d3_keep_bodies_models
+static bool d3_body_humanoid(const char *model)
+{
+    return d3_path_has_word(model, d3_keep_bodies_models->string);
+}
+
+// lying down: its joints within d3_keep_bodies_height units up and down
+static bool d3_body_lying(const d3e_entity_t *ent)
+{
+    if (!ent->joints || ent->num_joints <= 0)
+        return false;
+    float lo = 1e9f, hi = -1e9f;
+    for (int j = 0; j < ent->num_joints; j++) {
+        const float *m = ent->joints + j * 12;
+        const float z = ent->origin[2] + m[3] * ent->axis[0][2] + m[7] * ent->axis[1][2] + m[11] * ent->axis[2][2];
+        lo = min(lo, z);
+        hi = max(hi, z);
+    }
+    return hi - lo < max(d3_keep_bodies_height->value, 1.0f);
+}
+
+/*
+GIBBED: Doom 3's way, kept bodies or not. Matt, 2026-12-02: "when monsters are
+gibbed they are suppose to do a think where they turn into a bloody skelton
+and fade out", "I just want to do what the base game is doing ... aside from
+the option I have set to not have the humanoid bodies disapear unless they are
+gibbed". Gib (AFEntity.cpp idAFEntity_Gibbable::Gib, SpawnGibs) sets the
+body's shaderParm 7 to the game's time and gives the very same time to every
+piece it makes - its skeleton (model_gib: a second entity, a copy of the
+body's), the gib items (models/gibs/*_pork) and gib AFs (models/md5/gibs) -
+and removes them all 4 s later; the flesh's parm7 stage burns it off the
+bloody skeleton (dsecurity: 1.5 a second), the skeleton's after it
+(skeleton01: 0.3). A death's burn (the def's "burnaway") sets the body's
+parm 7 alone. noShadow, which Gib sets too, will not do: the Z-Secs and the
+chaingun commando have it from their defs, and the commando burns. So a body
+is gibbed when a piece - a model named gib or skeleton - within
+D3_GIB_REACH carries its parm 7.
+*/
+#define D3_GIB_PIECES   64
+#define D3_GIB_REACH    512.0f
+
+static struct {
+    int     count;
+    int     index[D3_GIB_PIECES];       // scene entity
+    float   parm7[D3_GIB_PIECES];
+    vec3_t  origin[D3_GIB_PIECES];
+} d3gibs;
+
+static void d3_gib_pieces_find(const d3e_scene_t *scene)
+{
+    d3gibs.count = 0;
+    for (int i = 0; i < scene->num_entities && d3gibs.count < D3_GIB_PIECES; i++) {
+        const d3e_entity_t *ent = &scene->entities[i];
+        if ((ent->kind != D3E_MODEL_MD5 && ent->kind != D3E_MODEL_STATIC) || !ent->model ||
+            ent->shader_parms[7] < D3_MAX_MODE)
+            continue;
+        if (!Q_stristr(ent->model, "gib") && !Q_stristr(ent->model, "skeleton"))
+            continue;
+        d3gibs.index[d3gibs.count] = i;
+        d3gibs.parm7[d3gibs.count] = ent->shader_parms[7];
+        VectorCopy(ent->origin, d3gibs.origin[d3gibs.count]);
+        d3gibs.count++;
+    }
+}
+
+// scene entity i (ent) was gibbed: a piece of it is in the scene (d3_gib_pieces_find)
+static bool d3_gibbed(const d3e_entity_t *ent, int i)
+{
+    if (ent->shader_parms[7] < D3_MAX_MODE)
+        return false;
+    for (int k = 0; k < d3gibs.count; k++) {
+        if (d3gibs.index[k] == i || fabsf(d3gibs.parm7[k] - ent->shader_parms[7]) > 0.0005f)
+            continue;
+        if (Distance(d3gibs.origin[k], ent->origin) <= D3_GIB_REACH)
+            return true;
+    }
+    return false;
+}
+
+// a humanoid in this scene (entity i): kept track of while it looks dead
+// (`dead`), let go of when it does not
+static void d3_body_note(const d3e_scene_t *scene, int i_ent, bool dead)
+{
+    const d3e_entity_t *ent = &scene->entities[i_ent];
+    const int frame = scene->frame;
+    d3_body_t *b = NULL, *free_slot = NULL;
+    for (int i = 0; i < D3_BODIES; i++) {
+        d3_body_t *s = &d3bodies.body[i];
+        if (s->used && !s->kept && s->index == ent->index) {
+            // its slot another's now (Doom 3 hands a freed one to the next
+            // entity): the one it was went this frame
+            if (Q_stricmp(s->model, ent->model)) {
+                s->index = -1;
+                continue;
+            }
+            b = s;
+            break;
+        }
+        if (!s->used && !free_slot)
+            free_slot = s;
+    }
+    if (!dead) {
+        if (b)
+            d3_body_free(b);
+        return;
+    }
+    if (!b) {
+        if (!free_slot)
+            return;
+        b = free_slot;
+        b->used = true;
+        b->index = ent->index;
+    }
+    if (ent->num_joints > b->alloc_joints) {
+        Z_Free(b->joints);
+        b->joints = Z_Malloc(ent->num_joints * 12 * sizeof(float));
+        b->alloc_joints = ent->num_joints;
+    }
+    memcpy(b->joints, ent->joints, ent->num_joints * 12 * sizeof(float));
+    b->ent = *ent;
+    Q_strlcpy(b->model, ent->model, sizeof(b->model));
+    Q_strlcpy(b->skin, ent->skin ? ent->skin : "", sizeof(b->skin));
+    Q_strlcpy(b->shader, ent->shader ? ent->shader : "", sizeof(b->shader));
+    b->ent.model = b->model;
+    b->ent.skin = b->skin[0] ? b->skin : NULL;
+    b->ent.shader = b->shader[0] ? b->shader : NULL;
+    b->ent.joints = b->joints;
+    b->ent.index = -2;              // no screen of a live entity's is its
+    b->ent.shader_parms[7] = 0;     // no burn, no mode
+    b->ent.flags &= ~(D3E_ENT_IN_VIEW | D3E_ENT_NO_SHADOW);
+    b->head = Q_stristr(b->model, "head") != NULL;
+    b->seen = frame;
+
+    // its wounds, to go on with it (they come in entity order)
+    int first = 0, count = 0;
+    while (first < scene->num_wounds && scene->wounds[first].entity < i_ent)
+        first++;
+    while (first + count < scene->num_wounds && scene->wounds[first + count].entity == i_ent)
+        count++;
+    if (count > b->alloc_wounds) {
+        Z_Free(b->wounds);
+        b->wounds = Z_Malloc(count * (sizeof(d3e_wound_t) + MAX_QPATH));
+        b->alloc_wounds = count;
+    }
+    char *images = (char *)(b->wounds + b->alloc_wounds);
+    for (int w = 0; w < count; w++) {
+        const d3e_wound_t *in = &scene->wounds[first + w];
+        b->wounds[w] = *in;
+        Q_strlcpy(images + w * MAX_QPATH, in->image ? in->image : "", MAX_QPATH);
+        b->wounds[w].image = images + w * MAX_QPATH;
+    }
+    b->num_wounds = count;
+}
+
+// after a scene's entities: the bodies the game took away since are kept
+static void d3_bodies_end(int frame)
+{
+    // the bodies first, then the heads that go with them
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < D3_BODIES; i++) {
+            d3_body_t *b = &d3bodies.body[i];
+            if (!b->used || b->kept || b->seen == frame || b->head != (pass == 1))
+                continue;
+            const d3_body_t *with = NULL;
+            if (b->head) {
+                for (int j = 0; j < D3_BODIES && !with; j++) {
+                    const d3_body_t *o = &d3bodies.body[j];
+                    if (o->used && o->kept && !o->head && o->kept_at == frame &&
+                        Distance(o->ent.origin, b->ent.origin) < 96.0f)
+                        with = o;
+                }
+                if (!with) {
+                    d3_body_free(b);
+                    continue;
+                }
+            }
+            b->kept = true;
+            b->kept_at = frame;
+            b->order = with ? with->order : ++d3bodies.order;   // a head goes with its body
+        }
+    }
+
+    // no more than d3_keep_bodies_max, bodies and heads together
+    const int most = Cvar_ClampInteger(d3_keep_bodies_max, 0, D3_BODIES);
+    for (;;) {
+        int count = 0;
+        d3_body_t *oldest = NULL;
+        for (int i = 0; i < D3_BODIES; i++) {
+            d3_body_t *b = &d3bodies.body[i];
+            if (!b->used || !b->kept)
+                continue;
+            count++;
+            if (!oldest || b->order < oldest->order)
+                oldest = b;
+        }
+        if (count <= most || !oldest)
+            break;
+        d3_body_free(oldest);
+    }
+}
+
+// the kept bodies, drawn where they lay
+static void d3_bodies_draw(int frame, float time)
+{
+    for (int i = 0; i < D3_BODIES; i++) {
+        d3_body_t *b = &d3bodies.body[i];
+        if (!b->used || !b->kept)
+            continue;
+        const d3_model_t *m = d3_model_for(&b->ent);
+        if (!m->handle)
+            continue;
+        entity_t e;
+        memset(&e, 0, sizeof(e));
+        e.model = m->handle;
+        VectorCopy(b->ent.origin, e.origin);
+        VectorCopy(e.origin, e.oldorigin);
+        d3_axis_to_angles(b->ent.axis, e.angles);
+        e.alpha = 1;
+        e.scale = 1;
+        e.id = 16383 - i;       // clear of the live entities' 1 + slot
+        e.joints = b->joints;
+        e.num_joints = b->ent.num_joints;
+        d3_entity_remap(&b->ent, frame, time, &e);
+        e.d3_tint = d3sl_entity_tint(&b->ent);
+        V_AddEntity(&e);
+        d3_wounds_put(b->wounds, b->num_wounds, &e);
+    }
+}
+
+// a new map, or a load (the game's time jumping): none kept
+static void d3_bodies_begin(const d3e_scene_t *scene)
+{
+    if (Q_stricmp(d3bodies.map, d3.map) || scene->view.time < d3bodies.time ||
+        scene->view.time - d3bodies.time > 5000 || !d3_keep_bodies->integer) {
+        bool any = false;
+        for (int i = 0; i < D3_BODIES && !any; i++)
+            any = d3bodies.body[i].used;
+        if (any)
+            d3_bodies_clear();
+        Q_strlcpy(d3bodies.map, d3.map, sizeof(d3bodies.map));
+    }
+    d3bodies.time = scene->view.time;
+}
+
+/*
+===============================================================================
+
+KEPT CASINGS (d3_keep_brass, live). Matt, 2026-12-02: "can we have the bullet
+and shell casings stay on the ground and not disapear". A gun's spent casing
+is an idDebris (def/debris.def debris_brass, weapon_shotgun.def
+debris_shotgunbrass): "fuse" 3, "detonate_on_fuse" 1 - three seconds after it
+is thrown the game hides it and takes it away (game/Projectile.cpp idDebris::
+Launch, Explode). Its def is not changed to keep it: every casing would stay
+one of the game's entities, 4096 at most with the map's own, and a long fight
+would end the game on "no free entities". As a body is (KEPT BODIES), the last
+of it stays drawn instead: its model where it lay, with no collision (a kick
+does not move it). A casing is a static model whose path holds a word of
+d3_keep_brass_models; one the game takes away is kept - every model the
+engine has is in its scene each frame, in view or not (d3e_scene.cpp), so one
+missing is gone. At most d3_keep_brass_max, the oldest going first; gone with
+the map, or a load (the game's time jumping). 0: Doom 3's way.
+===============================================================================
+*/
+#define D3_BRASS_LIVE   256     // the game's still: in the air, or on the ground under 3 s
+#define D3_BRASS        2048    // kept, a ring: the oldest written over
+#define D3_BRASS_ID     12288   // entity_t.id of kept slot 0: clear of the bodies' 16128 up
+
+typedef struct {
+    bool            used;
+    int             index;      // live: its render slot (d3e_entity_t.index)
+    int             seen;       // live: the scene frame it was last in
+    d3e_entity_t    ent;        // as last seen, its strings our own
+    char            model[D3_BODY_TEXT], skin[D3_BODY_TEXT];
+} d3_casing_t;
+
+static struct {
+    d3_casing_t     live[D3_BRASS_LIVE];
+    d3_casing_t     kept[D3_BRASS];
+    int             next;       // the kept slot the next one takes
+    int             count;      // kept, D3_BRASS at most
+    int             time;       // the last scene's game time, ms
+    char            map[MAX_QPATH];
+} d3brass;
+
+static cvar_t   *d3_keep_brass;
+static cvar_t   *d3_keep_brass_models;
+static cvar_t   *d3_keep_brass_max;
+
+static void d3_brass_clear(void)
+{
+    for (int i = 0; i < D3_BRASS_LIVE; i++)
+        d3brass.live[i].used = false;
+    d3brass.next = d3brass.count = 0;
+}
+
+// (c)'s strings its own again, after a copy
+static void d3_brass_own(d3_casing_t *c)
+{
+    c->ent.model = c->model;
+    c->ent.skin = c->skin[0] ? c->skin : NULL;
+    c->ent.shader = NULL;
+    c->ent.joints = NULL;
+    c->ent.num_joints = 0;
+}
+
+// a live one gone: kept where it lay
+static void d3_brass_keep(d3_casing_t *c)
+{
+    d3_casing_t *k = &d3brass.kept[d3brass.next];
+    *k = *c;
+    d3_brass_own(k);
+    k->used = true;
+    k->index = -2;                  // no screen of a live entity's is its
+    k->ent.index = -2;
+    k->ent.flags &= ~(D3E_ENT_IN_VIEW | D3E_ENT_NO_SHADOW);
+    d3brass.next = (d3brass.next + 1) % D3_BRASS;
+    d3brass.count = min(d3brass.count + 1, D3_BRASS);
+    c->used = false;
+}
+
+// a casing in this scene (the game's): kept track of
+static void d3_brass_note(const d3e_scene_t *scene, const d3e_entity_t *ent)
+{
+    d3_casing_t *c = NULL, *free_slot = NULL;
+    for (int i = 0; i < D3_BRASS_LIVE; i++) {
+        d3_casing_t *s = &d3brass.live[i];
+        if (!s->used) {
+            if (!free_slot)
+                free_slot = s;
+            continue;
+        }
+        if (s->index != ent->index)
+            continue;
+        // its slot another's now (Doom 3 hands a freed one to the next
+        // entity, in the same tic): the one it was went
+        if (Q_stricmp(s->model, ent->model)) {
+            d3_brass_keep(s);
+            if (!free_slot)
+                free_slot = s;
+            continue;
+        }
+        c = s;
+        break;
+    }
+    if (!c) {
+        if (!free_slot)
+            return;
+        c = free_slot;
+        c->used = true;
+        c->index = ent->index;
+    }
+    c->ent = *ent;
+    Q_strlcpy(c->model, ent->model, sizeof(c->model));
+    Q_strlcpy(c->skin, ent->skin ? ent->skin : "", sizeof(c->skin));
+    d3_brass_own(c);
+    c->seen = scene->frame;
+}
+
+// after a scene's entities: the casings the game took away since are kept
+static void d3_brass_end(int frame)
+{
+    for (int i = 0; i < D3_BRASS_LIVE; i++) {
+        d3_casing_t *c = &d3brass.live[i];
+        if (c->used && c->seen != frame)
+            d3_brass_keep(c);
+    }
+}
+
+// the kept casings, the newest d3_keep_brass_max, where they lay
+static void d3_brass_draw(int frame, float time)
+{
+    const int most = min(Cvar_ClampInteger(d3_keep_brass_max, 0, D3_BRASS), d3brass.count);
+    for (int n = 0; n < most; n++) {
+        const int slot = (d3brass.next - 1 - n + 2 * D3_BRASS) % D3_BRASS;
+        d3_casing_t *k = &d3brass.kept[slot];
+        if (!k->used)
+            continue;
+        const d3_model_t *m = d3_model_for(&k->ent);
+        if (!m->handle)
+            continue;
+        entity_t e;
+        memset(&e, 0, sizeof(e));
+        e.model = m->handle;
+        VectorCopy(k->ent.origin, e.origin);
+        VectorCopy(e.origin, e.oldorigin);
+        d3_axis_to_angles(k->ent.axis, e.angles);
+        e.alpha = 1;
+        e.scale = 1;
+        e.id = D3_BRASS_ID + slot;
+        d3_entity_remap(&k->ent, frame, time, &e);
+        e.d3_tint = d3sl_entity_tint(&k->ent);
+        V_AddEntity(&e);
+    }
+}
+
+// a new map, or a load (the game's time jumping): none kept
+static void d3_brass_begin(const d3e_scene_t *scene)
+{
+    if (Q_stricmp(d3brass.map, d3.map) || scene->view.time < d3brass.time ||
+        scene->view.time - d3brass.time > 5000 || !d3_keep_brass->integer) {
+        if (d3brass.count || d3brass.next)
+            d3_brass_clear();
+        else
+            for (int i = 0; i < D3_BRASS_LIVE; i++)
+                d3brass.live[i].used = false;
+        Q_strlcpy(d3brass.map, d3.map, sizeof(d3brass.map));
+    }
+    d3brass.time = scene->view.time;
+}
+
+void CL_D3_RenderView(void)
+{
+    if (!CL_D3_Active())
+        return;
+
+    const d3e_scene_t *scene = d3.api->scene();
+    if (!scene->has_view)
+        return;
+
+    d3_frame_t game_view, view;
+    VectorCopy(scene->view.origin, game_view.origin);
+    memcpy(game_view.axis, scene->view.axis, sizeof(game_view.axis));
+    const float frac = d3_view_smooth(scene, &view);
+
+    VectorCopy(view.origin, cl.refdef.vieworg);
+    d3_axis_to_angles(view.axis, cl.refdef.viewangles);
+    // and the directions everything after aims along (screen.c, blood_film.c,
+    // the light editor's commands): still Quake II's player's until now
+    AngleVectors(cl.refdef.viewangles, cl.v_forward, cl.v_right, cl.v_up);
+    if (d3_show->integer == 3) {
+        vec3_t raw;
+        d3_axis_to_angles(game_view.axis, raw);
+        Com_Printf("D3VIEW %d %.3f %.2f %.2f %.2f %.2f raw %.2f yaw %.3f frac %.3f\n", scene->frame, Sys_Microseconds() * 0.001,
+                   view.origin[0], view.origin[1], view.origin[2], cl.refdef.viewangles[YAW],
+                   scene->view.origin[1], raw[YAW], frac);
+    }
+    if (scene->view.fov_y > 1 && scene->view.fov_y < 179) {
+        cl.refdef.fov_y = scene->view.fov_y;
+        cl.refdef.fov_x = V_CalcFov(cl.refdef.fov_y, cl.refdef.height, cl.refdef.width);
+    }
+
+    // a picture the game wants of a view: drawn in this frame's place when it
+    // is somewhere else, with no gun and the player's body seen
+    const bool shot_elsewhere = d3_shot_view(scene) != NULL;
+    // and photo mode holds no gun either - its hands, its flashes and glows -
+    // unless 'mat author' paints it (client.h NO GUN IN PHOTO MODE); its lights
+    // (the flashlight's beam, a flash) stay
+    const bool no_gun = shot_elsewhere || cl_photo_no_gun;
+
+    r_numentities = 0;
+    d3_numremap = 0;
+    if (!d3_draw_entities->integer)
+        return;
+
+    // room for this frame's in-between poses, before any is pointed at
+    int lerp_used = 0;
+    if (frac >= 0 && d3_smooth_joints->integer) {
+        int need = 0;
+        for (int i = 0; i < scene->num_entities; i++)
+            if (scene->entities[i].kind == D3E_MODEL_MD5 && scene->entities[i].joints)
+                need += max(0, scene->entities[i].num_joints) * 12;
+        if (need > d3.lerpjoints_alloc) {
+            d3.lerpjoints_alloc = max(need, d3.lerpjoints_alloc * 2);
+            Z_Free(d3.lerpjoints);
+            d3.lerpjoints = Z_Malloc(d3.lerpjoints_alloc * sizeof(float));
+        }
+    }
+
+    int drawn = 0, md5 = 0, baked = 0, undrawn = 0;
+    bool traced = false;
+    // the map's lights now, before the models they colour (LIGHTS' OWN LAMPS);
+    // the one below then finds this scene's already read
+    d3sl_update(scene);
+    d3sl.numtints = 0;
+    d3_wounds_begin();
+    d3_bodies_begin(scene);
+    d3_brass_begin(scene);
+    d3_melt_begin(scene);
+    if (d3_keep_bodies->integer)
+        d3_gib_pieces_find(scene);
+    const bool keep_brass = d3_keep_brass->integer && !shot_elsewhere;
+    for (int i = 0; i < scene->num_entities; i++) {
+        const d3e_entity_t *ent = &scene->entities[i];
+        if (ent->kind != D3E_MODEL_MD5 && ent->kind != D3E_MODEL_STATIC)
+            continue;   // particles, beams, sprites: not yet
+        if (!ent->model || !ent->model[0])
+            continue;
+        if (ent->kind == D3E_MODEL_MD5 && (!ent->joints || ent->num_joints <= 0))
+            continue;   // never posed: it would stand in its bind pose
+        if (no_gun && (ent->flags & D3E_ENT_WEAPON))
+            continue;   // a picture's camera holds no gun, nor photo mode's
+
+        // burning away (THE BURN AWAY, vkpt main.c): shaderParm 7 the time it
+        // started, past the modes' 1 to 7 - but a humanoid's not while its body
+        // is kept (KEPT BODIES)
+        const bool humanoid_model = d3_keep_bodies->integer && ent->kind == D3E_MODEL_MD5 &&
+            !(ent->flags & (D3E_ENT_WEAPON | D3E_ENT_NOT_IN_VIEW)) && d3_body_humanoid(ent->model);
+        // a gibbed humanoid is not kept, and burns as Doom 3's (GIBBED, above);
+        // one kept already is let go
+        const bool gibbed = humanoid_model && d3_gibbed(ent, i);
+        const bool humanoid = humanoid_model && !gibbed;
+        const bool burning = ent->shader_parms[7] >= D3_MAX_MODE && !humanoid;
+        if (humanoid_model && !shot_elsewhere) {
+            const bool head = Q_stristr(ent->model, "head") != NULL;
+            const bool dead = head || (ent->num_joints >= 20 &&
+                                       (ent->shader_parms[7] >= D3_MAX_MODE || d3_body_lying(ent)));
+            d3_body_note(scene, i, dead && !gibbed);
+        }
+        // a casing the game has (KEPT CASINGS): to stay when it goes
+        if (keep_brass && ent->kind == D3E_MODEL_STATIC && !(ent->flags & D3E_ENT_WEAPON) &&
+            d3_path_has_word(ent->model, d3_keep_brass_models->string))
+            d3_brass_note(scene, ent);
+
+        const d3_model_t *m = d3_model_for(ent);
+        if (!m->handle) {
+            undrawn++;
+            continue;
+        }
+        if (m->baked_count && d3_is_baked(m, ent->origin)) {
+            baked++;
+            continue;
+        }
+
+        entity_t e;
+        memset(&e, 0, sizeof(e));
+        e.model = m->handle;
+        float axis[3][3];
+        if (ent->flags & D3E_ENT_WEAPON) {
+            // on the view: it goes where the view is drawn
+            d3_reframe(&game_view, &view, ent->origin, ent->axis, e.origin, axis);
+            d3_axis_to_angles(axis, e.angles);
+        } else if (frac >= 0 && d3_entity_smooth(ent, frac, e.origin, axis)) {
+            d3_axis_to_angles(axis, e.angles);
+            if (d3_show->integer == 3 && ent->entity_num == 0 && ent->kind == D3E_MODEL_MD5)
+                Com_Printf("D3ENT %d %.2f raw %.2f\n", scene->frame, e.origin[1], ent->origin[1]);
+        } else {
+            VectorCopy(ent->origin, e.origin);
+            d3_axis_to_angles(ent->axis, e.angles);
+        }
+        VectorCopy(e.origin, e.oldorigin);
+        e.alpha = 1;
+        e.scale = 1;
+        /* Stable while it lives: its render world slot. The renderer finds an
+           instance's last frame by id + model (vkpt entity_hash_t, 14 bits of
+           id), so no two may share one: "& 0x3ffe" gave slots 2k and 2k+1 the
+           same id, and of two crates spawned together one was redrawn from the
+           other's history - a smear (Matt, 2026-11-27, mars_city1). */
+        e.id = 1 + ent->index % 16383;
+        if (ent->flags & D3E_ENT_WEAPON)
+            e.flags |= RF_WEAPONMODEL;
+        // your own body and head (Doom 3 hides them from your view): seen only
+        // by shadow and bounce rays - unless photo mode's camera has moved off
+        // (CL_PlayerModel third person), where they are drawn like anyone's, as
+        // the Quake games' player is (Matt, 2026-11-28)
+        if ((ent->flags & D3E_ENT_NOT_IN_VIEW) && CL_PlayerModel() != CL_PLAYER_MODEL_THIRD_PERSON &&
+            !shot_elsewhere)
+            e.flags |= RF_VIEWERMODEL;
+        if (ent->kind == D3E_MODEL_MD5) {
+            e.joints = ent->joints;
+            e.num_joints = ent->num_joints;
+            if (frac >= 0 && d3_smooth_joints->integer && d3.lerpjoints &&
+                lerp_used + ent->num_joints * 12 <= d3.lerpjoints_alloc &&
+                d3_joints_smooth(ent, frac, d3.lerpjoints + lerp_used)) {
+                e.joints = d3.lerpjoints + lerp_used;
+                lerp_used += ent->num_joints * 12;
+            }
+            // d3_show 3: one model that moves, its middle joint drawn and as the scene has it
+            if (d3_show->integer == 3 && !traced && !(ent->flags & D3E_ENT_WEAPON) && ent->num_joints > 20 &&
+                ent->index >= 0 && ent->index < d3.numentpos && d3.entpos[1][ent->index].num_joints == ent->num_joints) {
+                const int j = ent->num_joints / 2 * 12;
+                const float *prev = d3.jointpool[1] + d3.entpos[1][ent->index].joints_at + j;
+                const float *raw = ent->joints + j;
+                if (fabsf(prev[3] - raw[3]) + fabsf(prev[7] - raw[7]) + fabsf(prev[11] - raw[11]) > 0.01f) {
+                    traced = true;
+                    Com_Printf("D3JOINT %d %.3f ent %d frac %.2f drawn %.3f %.3f %.3f raw %.3f %.3f %.3f\n", scene->frame,
+                               Sys_Microseconds() * 0.001, ent->entity_num, frac, e.joints[j + 3], e.joints[j + 7],
+                               e.joints[j + 11], raw[3], raw[7], raw[11]);
+                }
+            }
+            md5++;
+        }
+        d3_entity_remap(ent, scene->frame, scene->view.time * 0.001f, &e);
+        // its colour now, for its "colored" glows (LIVE LIGHTS) - a light's
+        // own lamp's flickering with it (LIGHTS' OWN LAMPS)
+        e.d3_tint = d3sl_entity_tint(ent);
+        if (burning && !(e.flags & (RF_VIEWERMODEL | RF_WEAPONMODEL))) {
+            e.d3_burning = true;
+            e.d3_burn_time = scene->view.time * 0.001f - ent->shader_parms[7];
+            d3_melt_note(scene, ent, &e);   // melting instead (THE BLOODY MELT)
+        }
+        // its wounds, on the pose it is drawn in (WOUNDS) - not on your own
+        // hidden body or the gun
+        if (ent->kind == D3E_MODEL_MD5 && !(e.flags & (RF_VIEWERMODEL | RF_WEAPONMODEL)))
+            d3_wounds_add(scene, i, &e);
+        V_AddEntity(&e);
+        drawn++;
+    }
+
+    // the humanoids the game took away this frame, kept where they lay
+    if (!shot_elsewhere)
+        d3_bodies_end(scene->frame);
+    d3_bodies_draw(scene->frame, scene->view.time * 0.001f);
+    // ...and the casings (KEPT CASINGS)
+    if (keep_brass)
+        d3_brass_end(scene->frame);
+    if (d3_keep_brass->integer)
+        d3_brass_draw(scene->frame, scene->view.time * 0.001f);
+
+    /* DOOM 3'S FLASHLIGHT (d3_flashlight): the view weapon's projected light
+       (d3e_light_t) as Q2RTX's flashlight beam, from where Doom 3 puts it
+       (the flashlight model's lens), along its aim, a little ahead so the
+       model does not shade it - and riding the drawn view as the weapon does.
+       A gun's flash (a point light) is not drawn. Doom 3's lights were all
+       left out (the emissives light the world), and the flashlight with them
+       (Matt, 2026-11-28: "The flashlight isn't casting light"). */
+    for (int i = 0; d3_flashlight->integer && !shot_elsewhere && i < scene->num_lights; i++) {
+        const d3e_light_t *l = &scene->lights[i];
+        vec3_t dir;
+        VectorCopy(l->target, dir);
+        if (l->point || VectorNormalize(dir) < 1.0f)
+            continue;
+        const float axis[3][3] = { { dir[0], dir[1], dir[2] } };
+        float drawn_axis[3][3];
+        vec3_t org, at;
+        VectorMA(l->origin, 8.0f, dir, at);
+        d3_reframe(&game_view, &view, at, axis, org, drawn_axis);
+        // Doom 3's width: its frustum's half-width at the target (flashTarget
+        // 1280, flashRight and flashUp 640: 26.6 degrees), and its picture
+        // (d3_beam_profile); 0 = Q2RTX's 90 degrees
+        float half = 0;
+        qhandle_t profile = 0;
+        if (d3_flashlight_beam->integer) {
+            const float along = VectorLength(l->target);
+            const float across = max(VectorLength(l->right), VectorLength(l->up));
+            if (along > 1.0f && across > 0.0f) {
+                half = atanf(across / along);
+                profile = d3_beam_profile(l->shader, half);
+            }
+            if (!profile)
+                half = 0;
+        }
+        // its shadow rays pass through the player's body and gun (Doom 3:
+        // g_showPlayerShadow 0)
+        V_AddFlashlightAt(org, drawn_axis[0], l->color[0], l->color[1], l->color[2],
+                          0xD3F10000u | (uint32_t)(l->id & 0xffff), RAD2DEG(half), profile);
+    }
+
+    /* A GUN'S FLASH OF LIGHT (d3_muzzle_light): the view weapon's point light
+       (d3e_light_t, idWeapon's muzzleFlash: the plasma gun's 0.18 0.70 0.82 at
+       radius 120, a quarter of a second a shot) as a light of Q2RTX's, as bright
+       as its material makes it this frame (shade: weapons.mtr muzzleflash fades
+       it by its table) - the blue the plasma gun throws on the floor and walls
+       as it fires (Matt, 2026-11-28, stock's #97). Its intensity is the light's
+       radius times d3_muzzle_light; 0 = none (as before). Live. */
+    const bool plasma_gun = d3_plasma_gun(scene);
+    const bool plasma_light = plasma_gun && d3_plasma_light->integer;
+    for (int i = 0; d3_muzzle_light->value > 0 && !shot_elsewhere && !plasma_light && i < scene->num_lights; i++) {
+        const d3e_light_t *l = &scene->lights[i];
+        if (!l->point || !l->id)
+            continue;   // (API 15: id 0 is a glow's, below)
+        if (max(l->shade[0], max(l->shade[1], l->shade[2])) <= 1.0f / 255.0f)
+            continue;
+        vec3_t org;
+        d3_reframe_point(&game_view, &view, l->origin, org);
+        const float radius = (l->radius[0] + l->radius[1] + l->radius[2]) * (1.0f / 3.0f);
+        V_AddLight(org, radius * d3_muzzle_light->value, l->shade[0], l->shade[1], l->shade[2]);
+        V_SetLightCarried();    // no shadow of the player's own gun or body
+    }
+
+    /* THE PLASMA GUN'S LIGHT FROM WHAT GLOWS (d3_plasma_light 1, live). Matt,
+       2026-11-28: "Instead of spawning a dynamic light when the plasma gun
+       fires can we just make the blue and plasma balls emissive and let the
+       light come from that instead." Its flash's light (above) is left out, and
+       the light comes from:
+         - each ball in flight (the projectile's plasma_bolt.lwo, drawn as two
+           added sprites): a sphere light the size of its core where it is,
+           as strong as the flash was at its peak (120 x 1.5 from a sphere of
+           radius 10) times d3_plasma_ball_light - so it goes down the hall
+           with the ball and is gone where it bursts. Stock gives a ball no
+           light at all (its def's light keys are commented out).
+         - the canisters: Doom 3's nozzle glow (API 15, at the gun's vent joint,
+           dimmed for a moment after each shot) as a small sphere light there,
+           times d3_plasma_canister_light on the same scale.
+       Sphere lights are radiance: the same power from a smaller one takes the
+       square of the radii more. The colour is the gun's own (weapon_plasmagun
+       flashColor and nozzleGlowColor, 0.18 0.70 0.82). */
+    // (a ball keeps its light when the gun is put away; the canisters are the
+    // gun's)
+    if (d3_plasma_light->integer) {
+        static const vec3_t plasma = { 0.18f, 0.70f, 0.82f };
+        const float flash_peak = 120.0f * 1.5f;     // V_AddLight's intensity, from a sphere of radius 10
+        const float ball = max(d3_plasma_ball_light->value, 0.0f);
+        const float ball_radius = 4.0f;
+        for (int i = 0; ball > 0 && i < scene->num_entities; i++) {
+            const d3e_entity_t *ent = &scene->entities[i];
+            if (!ent->model || !Q_stristr(ent->model, "plasma_bolt"))
+                continue;
+            V_AddSphereLight(ent->origin, flash_peak * ball * (10.0f / ball_radius) * (10.0f / ball_radius),
+                             plasma[0], plasma[1], plasma[2], ball_radius);
+        }
+        const float canister = max(d3_plasma_canister_light->value, 0.0f);
+        const float canister_radius = 2.0f;
+        for (int i = 0; canister > 0 && plasma_gun && !shot_elsewhere && i < scene->num_lights; i++) {
+            const d3e_light_t *l = &scene->lights[i];
+            if (l->id || !l->shader || !Q_stristr(l->shader, "plasmaglow"))
+                continue;
+            if (max(l->shade[0], max(l->shade[1], l->shade[2])) <= 1.0f / 255.0f)
+                continue;
+            vec3_t org;
+            d3_reframe_point(&game_view, &view, l->origin, org);
+            V_AddSphereLight(org, flash_peak * canister * (10.0f / canister_radius) * (10.0f / canister_radius),
+                             l->shade[0], l->shade[1], l->shade[2], canister_radius);
+        }
+    }
+
+    // the map's lights as the game has them now (SCRIPTED LIGHTS, LIVE
+    // LIGHTS), and the lights that ride things
+    d3sl_update(scene);
+    d3sl_give_renderer();
+    d3sl_add_bound(scene);
+
+    // the particles and decals (EFFECTS above): world-space, as the game left
+    // them; its smoke given to Flow again this frame, and drawn as particles
+    // after the rest where Flow will not have it
+    d3_fx_take(scene);
+    // the view weapon's flashes and glows (API 14), where the gun is drawn this
+    // frame; none in a picture's camera, which holds no gun
+    for (int i = 0; i < d3fx.num_weapon; i++) {
+        r_quad_t *q = &d3fx.list[d3fx.weapon_index[i]];
+        q->image = no_gun ? 0 : d3fx.weapon_image[i];
+        for (int k = 0; k < 4; k++)
+            d3_reframe_point(&game_view, &view, d3fx.weapon_corner[i][k], q->corner[k]);
+    }
+    if (d3_fx->integer) {
+        int nquads = d3fx.num;
+        d3fx.as_gas = 0;
+        for (int i = 0; i < d3fx.num_puffs; i++) {
+            if (R_FlowEmit && (R_FlowEmit(&d3fx.puffs[i]) & R_FLOW_DRAWN)) {
+                d3fx.as_gas++;
+                continue;
+            }
+            if (nquads < D3_MAX_QUADS)
+                d3fx.list[nquads++] = d3fx.puff_quads[i];
+        }
+        // the vents' steam (VENT STEAM) and the fire jets (FIRE JETS), and
+        // their particles where Flow will not take them
+        d3_steam_emit();
+        for (int q = 0; q < d3steam.num_quads && nquads < D3_MAX_QUADS; q++) {
+            if (d3_steam_hides(q))
+                d3steam.hidden++;
+            else
+                d3fx.list[nquads++] = d3steam.quads[q];
+        }
+        // the wounds on the bodies (WOUNDS), as their bodies are drawn this frame
+        for (int q = 0; q < d3wound.num && nquads < D3_MAX_QUADS; q++)
+            d3fx.list[nquads++] = d3wound.quads[q];
+        // melting bodies' drips and pools (THE BLOODY MELT)
+        d3_melt_frame(scene);
+        for (int q = 0; q < d3melt.num_quads && nquads < D3_MAX_QUADS; q++)
+            d3fx.list[nquads++] = d3melt.quads[q];
+        if (nquads) {
+            cl.refdef.num_quads = nquads;
+            cl.refdef.quads = d3fx.list;
+        }
+    }
+
+    if (d3_show->integer && cls.realtime - d3.show_time >= 1000) {
+        d3.show_time = cls.realtime;
+        Com_Printf("Doom 3 scene %d: view (%.0f %.0f %.0f), %d entities: %d drawn (%d md5), "
+                   "%d baked, %d without a model, %d models; %d GUIs seen, %d screens given, %d unmatched; "
+                   "%d effect quads (%d drawn, %d without a picture, %d of %d smoke as Flow gas, "
+                   "%d deformed, %d on the gun; %d of %d steam vents and fire jets as Flow, %d of their particles hidden)\n",
+                   scene->frame, scene->view.origin[0], scene->view.origin[1], scene->view.origin[2],
+                   scene->num_entities, drawn, md5, baked, undrawn, d3.nummodels,
+                   scene->num_guis, d3.guis_given, d3.guis_unmatched,
+                   scene->num_quads, d3fx.num, d3fx.skipped, d3fx.as_gas, d3fx.num_puffs,
+                   d3fx.deformed, d3fx.num_weapon, d3steam.as_gas, d3steam.num_vents, d3steam.hidden);
+        // each steam vent (VENT STEAM) and fire jet (FIRE JETS): its mouth
+        // and blow, and where its own particles are this scene, drawn or not
+        for (int v = 0; v < d3steam.num_vents && v < 8; v++) {
+            const d3_steam_vent_t *vent = &d3steam.vent[v];
+            const r_flow_emit_t *e = &vent->emit;
+            vec3_t mean = { 0, 0, 0 };
+            int n = 0;
+            for (int q = 0; q < d3steam.num_quads; q++) {
+                if (d3steam.quad_decl[q] == vent->decl &&
+                    DistanceSquared(d3steam.centre[q], e->origin) < vent->reach * vent->reach) {
+                    VectorAdd(mean, d3steam.centre[q], mean);
+                    n++;
+                }
+            }
+            if (n)
+                VectorScale(mean, 1.0f / n, mean);
+            Com_Printf("  %s %s: mouth (%.0f %.0f %.0f) blows (%.2f %.2f %.2f) at %.0f units/s, "
+                       "%.0f x %.0f, %s; %d of its particles, round (%.0f %.0f %.0f)\n",
+                       vent->follows ? "jet smoke" : e->kind == R_FLOW_JET ? "fire jet" : "steam vent",
+                       vent->decl->name, e->origin[0], e->origin[1], e->origin[2],
+                       e->axis[0][0], e->axis[0][1], e->axis[0][2], e->speed,
+                       2.0f * e->half[1], 2.0f * e->half[2], vent->drawn ? "Flow" : "particles",
+                       n, mean[0], mean[1], mean[2]);
+        }
+        d3.guis_given = d3.guis_unmatched = 0;
+        d3fx.skipped = 0;
+    }
+}
+
+/*
+===============================================================================
+
+JOINTS - lights riding a model the game moves (lightedit.c "attach": the
+dropship's headlights, Matt 2026-11-28: "The spot lights you attached to ship
+should be editable in the light editor tool")
+
+===============================================================================
+*/
+
+// (model)'s joint names, from its .md5mesh's joints block, once a model; NULL
+// for a model that is no .md5mesh or has none
+static const d3_jointnames_t *d3_joint_names(const char *model)
+{
+    char key[MAX_QPATH * 2];
+    d3_model_name(key, sizeof(key), model);
+    for (int i = 0; i < d3.numjointnames; i++)
+        if (!strcmp(d3.jointnames[i].model, key))
+            return d3.jointnames[i].num ? &d3.jointnames[i] : NULL;
+
+    if (d3.numjointnames == d3.allocjointnames) {
+        d3.allocjointnames = max(8, d3.allocjointnames * 2);
+        d3.jointnames = Z_Realloc(d3.jointnames, sizeof(d3_jointnames_t) * d3.allocjointnames);
+    }
+    d3_jointnames_t *jn = &d3.jointnames[d3.numjointnames++];
+    memset(jn, 0, sizeof(*jn));
+    Q_strlcpy(jn->model, key, sizeof(jn->model));
+
+    char path[MAX_OSPATH];
+    char *text = NULL;
+    if (Q_stricmp(COM_FileExtension(key), ".md5mesh") ||
+        Q_concat(path, sizeof(path), d3.game, "/", key) >= sizeof(path) ||
+        FS_LoadFile(path, (void **)&text) < 0 || !text)
+        return NULL;
+
+    // joints { "name" parent ( x y z ) ( qx qy qz ) ... }
+    const char *s = strstr(text, "joints");
+    s = s ? strchr(s, '{') : NULL;
+    int alloc = 0;
+    while (s && *++s) {
+        while (*s && *s != '"' && *s != '}')
+            s++;
+        if (*s != '"')
+            break;
+        const char *name = ++s;
+        while (*s && *s != '"')
+            s++;
+        if (!*s)
+            break;
+        if (jn->num == alloc) {
+            alloc = max(32, alloc * 2);
+            jn->names = Z_Realloc(jn->names, sizeof(jn->names[0]) * alloc);
+        }
+        const size_t len = min((size_t)(s - name), sizeof(jn->names[0]) - 1);
+        memcpy(jn->names[jn->num], name, len);
+        jn->names[jn->num][len] = 0;
+        jn->num++;
+        while (*s && *s != '\n')    // the rest of the line: its parent and pose
+            s++;
+        if (!*s)
+            break;
+    }
+    FS_FreeFile(text);
+    return jn->num ? jn : NULL;
+}
+
+static int d3_joint_index(const d3_jointnames_t *jn, const char *joint)
+{
+    for (int i = 0; jn && i < jn->num; i++)
+        if (!Q_stricmp(jn->names[i], joint))
+            return i;
+    return -1;
+}
+
+// (ent)'s joint (j) in the world: its origin and its axes, rows (d3engine.h
+// JOINT: model-space point = M * (joint-space point, 1))
+static void d3_joint_world(const d3e_entity_t *ent, int j, vec3_t origin, vec3_t axis[3])
+{
+    const float *m = ent->joints + j * 12;
+    VectorCopy(ent->origin, origin);
+    for (int r = 0; r < 3; r++)
+        VectorMA(origin, m[r * 4 + 3], ent->axis[r], origin);
+    for (int c = 0; c < 3; c++) {
+        VectorClear(axis[c]);
+        for (int r = 0; r < 3; r++)
+            VectorMA(axis[c], m[r * 4 + c], ent->axis[r], axis[c]);
+    }
+}
+
+int CL_D3_JointPoses(const char *model, const char *joint, vec3_t *origins, vec3_t (*axes)[3], int max_poses)
+{
+    if (!CL_D3_Active() || !model || !model[0])
+        return 0;
+    const d3e_scene_t *scene = d3.api->scene();
+    if (!scene->has_view)
+        return 0;
+    char key[MAX_QPATH * 2], name[MAX_QPATH * 2];
+    d3_model_name(key, sizeof(key), model);
+    int count = 0;
+    for (int i = 0; i < scene->num_entities && count < max_poses; i++) {
+        const d3e_entity_t *ent = &scene->entities[i];
+        if (ent->kind != D3E_MODEL_MD5 || !ent->joints || ent->num_joints <= 0 || !ent->model)
+            continue;
+        d3_model_name(name, sizeof(name), ent->model);
+        if (strcmp(name, key))
+            continue;
+        const int j = d3_joint_index(d3_joint_names(key), joint);
+        if (j < 0 || j >= ent->num_joints)
+            continue;
+        d3_joint_world(ent, j, origins[count], axes[count]);
+        count++;
+    }
+    return count;
+}
+
+bool CL_D3_NearestJoint(const vec3_t point, const char *joint, char *model, size_t size)
+{
+    if (!CL_D3_Active())
+        return false;
+    const d3e_scene_t *scene = d3.api->scene();
+    float best = -1;
+    for (int i = 0; i < scene->num_entities; i++) {
+        const d3e_entity_t *ent = &scene->entities[i];
+        if (ent->kind != D3E_MODEL_MD5 || !ent->joints || ent->num_joints <= 0 || !ent->model)
+            continue;
+        const d3_jointnames_t *jn = d3_joint_names(ent->model);
+        if (!joint || !joint[0]) {
+            // no joint named: the nearest such model's joints, listed
+            const float d = Distance(point, ent->origin);
+            if (jn && (best < 0 || d < best)) {
+                best = d;
+                Q_strlcpy(model, jn->model, size);
+            }
+            continue;
+        }
+        const int j = d3_joint_index(jn, joint);
+        if (j < 0 || j >= ent->num_joints)
+            continue;
+        vec3_t origin, axis[3];
+        d3_joint_world(ent, j, origin, axis);
+        const float d = Distance(point, origin);
+        if (best < 0 || d < best) {
+            best = d;
+            d3_model_name(model, size, ent->model);
+        }
+    }
+    if (best >= 0 && (!joint || !joint[0])) {
+        const d3_jointnames_t *jn = d3_joint_names(model);
+        Com_Printf("%s, %d joints:\n", model, jn ? jn->num : 0);
+        for (int i = 0; jn && i < jn->num; i++)
+            Com_Printf("%s%s", jn->names[i], (i % 6 == 5 || i == jn->num - 1) ? "\n" : "  ");
+    }
+    return best >= 0;
+}
+
+/*
+===============================================================================
+
+COMMANDS - for test scripts, which cannot press keys
+
+===============================================================================
+*/
+
+// d3_cmd <text>: a line for Doom 3's console ("god", "noclip", "getviewpos")
+static void D3_Cmd_f(void)
+{
+    char cmd[MAX_STRING_CHARS];
+    if (!CL_D3_Active()) {
+        Com_Printf("Doom 3's game is not running\n");
+        return;
+    }
+    Q_concat(cmd, sizeof(cmd), Cmd_RawArgs(), "\n");
+    d3.api->command(cmd);
+}
+
+// d3_key <key> <1|0>: a key pressed or let go, as if typed (Quake II key names)
+static void D3_Key_f(void)
+{
+    if (Cmd_Argc() != 3) {
+        Com_Printf("Usage: %s <key> <1|0>\n", Cmd_Argv(0));
+        return;
+    }
+    int key = Key_StringToKeynum(Cmd_Argv(1));
+    if (key < 0 || !CL_D3_Active()) {
+        Com_Printf("no such key, or Doom 3's game is not running\n");
+        return;
+    }
+    if (key >= 'A' && key <= 'Z')
+        key += 'a' - 'A';
+    d3e_input_t in = { D3E_INPUT_KEY, key, atoi(Cmd_Argv(2)) ? 1 : 0 };
+    d3.api->input(&in);
+    d3.held[key & 255] = in.down;
+    if (in.down)
+        d3.any_held = true;
+}
+
+// d3_turn <dx> [dy]: mouse motion, in counts (sent in steps, as a mouse would)
+static void D3_Turn_f(void)
+{
+    if (Cmd_Argc() < 2 || !CL_D3_Active()) {
+        Com_Printf("Usage: %s <dx> [dy] (in Doom 3's game)\n", Cmd_Argv(0));
+        return;
+    }
+    int dx = atoi(Cmd_Argv(1)), dy = Cmd_Argc() > 2 ? atoi(Cmd_Argv(2)) : 0;
+    while (dx || dy) {
+        d3e_input_t in = { D3E_INPUT_MOUSE };
+        in.dx = dx > 40 ? 40 : dx < -40 ? -40 : dx;
+        in.dy = dy > 40 ? 40 : dy < -40 ? -40 : dy;
+        d3.api->input(&in);
+        dx -= in.dx;
+        dy -= in.dy;
+    }
+}
+
+// d3_skip: Escape as the game takes it (skips a cinematic)
+static void D3_Skip_f(void)
+{
+    if (CL_D3_Active())
+        Com_Printf("Doom 3: escape %s\n", d3.api->escape() ? "taken" : "not taken");
+}
+
+static const cmdreg_t c_d3[] = {
+    { "d3_cmd", D3_Cmd_f },
+    { "d3_key", D3_Key_f },
+    { "d3_turn", D3_Turn_f },
+    { "d3_skip", D3_Skip_f },
+    { NULL }
+};
+
+void CL_D3_Init(void)
+{
+    Cmd_Register(c_d3);
+    d3_game = Cvar_Get("d3_game", "1", CVAR_ARCHIVE);
+    d3_engine_dir = Cvar_Get("d3_engine_dir", "d3engine", 0);
+    d3_draw_entities = Cvar_Get("d3_draw_entities", "1", 0);
+    d3_show = Cvar_Get("d3_show", "0", 0);
+    d3_smooth = Cvar_Get("d3_smooth", "1", 0);
+    d3_smooth_joints = Cvar_Get("d3_smooth_joints", "1", 0);
+    d3_flashlight = Cvar_Get("d3_flashlight", "1", 0);
+    d3_flashlight_beam = Cvar_Get("d3_flashlight_beam", "1", 0);
+    d3_muzzle_light = Cvar_Get("d3_muzzle_light", "1.5", CVAR_ARCHIVE);
+    d3_mouse_pace = Cvar_Get("d3_mouse_pace", "1", 0);
+    // BURN DELAY (Matt, 2026-12-02: "before the imp bodies burn up I think
+    // there needs to be a slight delay so it doesn't happen right as soon as
+    // they hit the floor"): seconds on top of each def's "burnaway" (the
+    // imp's 0.5); 0 = as Doom 3. Live for monsters spawned after a change.
+    // Default 0 since 2026-12-02 (Matt: "The default should be exactly what
+    // doom3 does"); his 1 is archived in his config.
+    d3_burn_delay = Cvar_Get("d3_burn_delay", "0", CVAR_ARCHIVE);
+    // THE BLOODY MELT, off by default since 2026-12-02 (Matt, playing it: "the
+    // imps are not burning away. they are bleeding away into a blood spot. You
+    // had them burning away before correctly. I just wanted it delayed a little
+    // tiny bit") - a death burns away as Doom 3's, later by d3_burn_delay
+    d3_melt = Cvar_Get("d3_melt", "0", CVAR_ARCHIVE);
+    d3_melt_drips = Cvar_Get("d3_melt_drips", "1", 0);
+    d3_melt_pool_time = Cvar_Get("d3_melt_pool_time", "90", 0);
+    d3_gui = Cvar_Get("d3_gui", "1", 0);
+    d3_shots = Cvar_Get("d3_shots", "1", 0);
+    d3_shot_settle = Cvar_Get("d3_shot_settle", "0.5", 0);
+    d3_fx = Cvar_Get("d3_fx", "1", 0);
+    // SMOKE AS GAS: read as each scene's effects come in. Steam stays
+    // particles at 1 (Matt thought it might); 2 gives it to Flow too.
+    // Default 0 = Doom 3's own particles (Matt, 2026-11-29: "This flow smoke
+    // or whatever it is doesn't look good and costs 6ms. Just put the stock
+    // effect back") - nvidia flow 6.2 ms on mc_underground's red haze.
+    // It was 3 (steam alone) for the vents (11-29); their steam is VENT STEAM
+    // now (d3_steam), and nothing else of this was wanted.
+    d3_fx_flow = Cvar_Get("d3_fx_flow", "0", CVAR_ARCHIVE);
+    // A smoke picture's cloud is about the middle 60% of its square.
+    d3_fx_flow_size = Cvar_Get("d3_fx_flow_size", "0.6", 0);
+    // Added smoke is faint (steam's smokepuff at 0.01-0.1) and shows by
+    // piling up; a blended one's colour is what Doom 3's dark rooms show, so
+    // its gas, lit as ours is, is made lighter than that.
+    d3_fx_flow_add = Cvar_Get("d3_fx_flow_add", "4", 0);
+    d3_fx_flow_shade = Cvar_Get("d3_fx_flow_shade", "3", 0);
+    d3_fx_flow_coarse = Cvar_Get("d3_fx_flow_coarse", "150", 0);
+    d3_fx_flow_dust = Cvar_Get("d3_fx_flow_dust", "0", CVAR_ARCHIVE);
+    // VENT STEAM, all live: mc_underground's catwalk vents, which Matt asked
+    // for (2026-11-30); "*" for every steam, vent or whistle system. Their
+    // particles drift out at some 22 units/s on average (mcu_whistletit,
+    // 90 units over 4.1 s), and so does the steam: what carries it out now is
+    // the new volume the vent puts out (pt_flow_d3_steam_expand) - blown at
+    // 77 units/s through the open grille it came out as a fog round the vent
+    // (Matt, 12-01). The mouth 8 units deep each way: at 1.5 the pressure
+    // solve took the push back and the steam stayed in the louvres (vkpt
+    // flow.c VENT STEAM). The steam starts where Doom 3's particles do -
+    // inside the vent, 16 units behind the louvres - and is held by the walls
+    // (Matt, 12-01: "it should start inside the vent and float out"), so
+    // d3_steam_out 0.
+    d3_steam = Cvar_Get("d3_steam", "1", CVAR_ARCHIVE);
+    d3_steam_systems = Cvar_Get("d3_steam_systems", "mcu_whistletit", 0);
+    d3_steam_range = Cvar_Get("d3_steam_range", "1536", 0);
+    d3_steam_route = Cvar_Get("d3_steam_route", "1", 0);
+    d3_steam_speed = Cvar_Get("d3_steam_speed", "1", 0);
+    d3_steam_thick = Cvar_Get("d3_steam_thick", "1", 0);
+    d3_steam_out = Cvar_Get("d3_steam_out", "0", 0);
+    d3_steam_depth = Cvar_Get("d3_steam_depth", "8", 0);
+    // FIRE JETS, all live (Matt, 2026-12-01: "could we do a flow flame for
+    // these fire jets"): mc_underground's firejet, its smoke cloud above it
+    // (func_emitter_2 at 908 1040 262, 86 units from firejet1's nozzle) hidden
+    // with it. firejet's furthest fire stage: 86 to 129 units/s for 0.9 s,
+    // 9 to 71.5 across - a flame some 115 units long, 25 each way at its tip.
+    d3_fire = Cvar_Get("d3_fire", "1", CVAR_ARCHIVE);
+    d3_fire_systems = Cvar_Get("d3_fire_systems", "firejet", 0);
+    // FIRE JETS' LAMPS: the map's lamp for a jet, live while Flow has it. Off:
+    // the flame lights the room itself now (vkpt flow.c A FIRE JET'S LIGHT,
+    // pt_flow_d3_jet_light) - Matt, 2026-12-02: "the actual effect should be
+    // emissive not add a point light"
+    d3_fire_lamp = Cvar_Get("d3_fire_lamp", "0", 0);
+    d3_fire_lamps = Cvar_Get("d3_fire_lamps", "fire", 0);
+    d3_fire_lamp_reach = Cvar_Get("d3_fire_lamp_reach", "192", 0);
+    d3_fire_smoke = Cvar_Get("d3_fire_smoke", "firejetsmoke", 0);
+    d3_fire_smoke_range = Cvar_Get("d3_fire_smoke_range", "192", 0);
+    d3_fire_speed = Cvar_Get("d3_fire_speed", "1", 0);
+    d3_fire_thick = Cvar_Get("d3_fire_thick", "1", 0);
+    d3_fire_width = Cvar_Get("d3_fire_width", "0.3", 0);
+    d3_fx_spark_emit = Cvar_Get("d3_fx_spark_emit", "1", 0);
+    d3_fx_blend_bright = Cvar_Get("d3_fx_blend_bright", "1", 0);
+    d3_fx_blend_color = Cvar_Get("d3_fx_blend_color", "1", 0);
+    d3_fx_depth_hack = Cvar_Get("d3_fx_depth_hack", "1", 0);
+    d3_wounds = Cvar_Get("d3_wounds", "1", CVAR_ARCHIVE);
+    // KEPT BODIES: the humanoids' bodies stay (and do not burn)
+    d3_keep_bodies = Cvar_Get("d3_keep_bodies", "0", CVAR_ARCHIVE);
+    d3_keep_bodies_models = Cvar_Get("d3_keep_bodies_models",
+        "monsters/zombies monsters/zcc monsters/zct monsters/zfat monsters/skeleton characters/ chars/ heads/", 0);
+    d3_keep_bodies_height = Cvar_Get("d3_keep_bodies_height", "36", 0);
+    d3_keep_bodies_max = Cvar_Get("d3_keep_bodies_max", "64", 0);
+    // KEPT CASINGS: the guns' spent casings stay where they fell (Matt, 12-02).
+    // Default 0 = Doom 3's ("The default should be exactly what doom3 does");
+    // his 1 is archived in his config.
+    d3_keep_brass = Cvar_Get("d3_keep_brass", "0", CVAR_ARCHIVE);
+    d3_keep_brass_models = Cvar_Get("d3_keep_brass_models", "weapons/shell", 0);
+    d3_keep_brass_max = Cvar_Get("d3_keep_brass_max", "1024", CVAR_ARCHIVE);
+    // Mars's blowing dust flies at 150-800 units/s (mc_blowdust,
+    // comm1_blowdust, monorail_blowdust_1, commo2_grounddust)
+    d3_fx_flow_wind_max = Cvar_Get("d3_fx_flow_wind_max", "1000", 0);
+    // Quake II's rocket is radius 24, push 350, 0.12 s (pt_flow_radius,
+    // pt_flow_expansion, pt_flow_burst): Doom 3's a bigger, harder, shorter
+    // shove, and its maps' fire burns out sooner (pt_flow_d3_cooling)
+    // the one Flow kept (Matt, 2026-11-29: "besides the explosions from rocket
+    // launchers, grenades or barrels"): rocket, grenade, barrel, air tank
+    d3_fx_flow_rocket = Cvar_Get("d3_fx_flow_rocket", "1", CVAR_ARCHIVE);
+    d3_fx_flow_rocket_radius = Cvar_Get("d3_fx_flow_rocket_radius", "30", 0);
+    d3_fx_flow_rocket_push = Cvar_Get("d3_fx_flow_rocket_push", "800", 0);
+    d3_fx_flow_rocket_burst = Cvar_Get("d3_fx_flow_rocket_burst", "0.08", 0);
+    d3_timed = Cvar_Get("d3_timed", "1", 0);
+    d3_plasma_light = Cvar_Get("d3_plasma_light", "1", 0);
+    d3_plasma_ball_light = Cvar_Get("d3_plasma_ball_light", "1", CVAR_ARCHIVE);
+    // 0: the canisters cast no light (Matt, 2026-11-29: "I wanted the muzzle
+    // flash dynamic light from the plasma gun gone and replaced with just
+    // emissive plasma projectiles. It looks like the muzzle flash dynamic light
+    // is on all the time now" - this, at 0.25, lit the gun white, always)
+    d3_plasma_canister_light = Cvar_Get("d3_plasma_canister_light", "0", 0);
+    d3_scripted_lights = Cvar_Get("d3_scripted_lights", "1", 0);
+    // LIGHTS' OWN LAMPS: a light's own model flickers with it (0: its colour only)
+    d3_lamp_flicker = Cvar_Get("d3_lamp_flicker", "1", 0);
+    d3_flicker_depth = Cvar_Get("d3_flicker_depth", "2", 0);
+    // 0 since 2026-11-29: lights the light editor never saw (LIGHTS THAT RIDE)
+    d3_bound_light = Cvar_Get("d3_bound_light", "0", 0);
+    d3_bound_light_size = Cvar_Get("d3_bound_light_size", "20", 0);
+    for (int i = 0; i < D3_MODEL_HASH; i++)
+        d3.hash[i] = -1;
+}

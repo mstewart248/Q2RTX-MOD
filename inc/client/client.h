@@ -135,6 +135,12 @@ bool SCR_ParseColor(const char *s, color_t *color);
 
 float V_CalcFov(float fov_x, float width, float height);
 
+// Doom 3's own savegames as the slots of the save menu while it is played
+// (client doom3.c, server save.c): a slot's label (Z_Malloc'd) or NULL, and a
+// save or load handed to its engine - false = not done
+char *CL_D3_SaveInfo(const char *game, const char *slot);
+bool CL_D3_SaveGame(const char *game, const char *slot, bool load);
+
 #else // USE_CLIENT
 
 #define CL_Init()                       (void)0
@@ -155,6 +161,9 @@ float V_CalcFov(float fov_x, float width, float height);
 
 #define SCR_BeginLoadingPlaque()        (void)0
 #define SCR_EndLoadingPlaque()          (void)0
+
+#define CL_D3_SaveInfo(game, slot)      NULL
+#define CL_D3_SaveGame(game, slot, load) false
 
 #endif // !USE_CLIENT
 

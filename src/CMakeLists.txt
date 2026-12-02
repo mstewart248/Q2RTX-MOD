@@ -185,6 +185,7 @@ SET(SRC_CLIENT
 	client/mapfog.c
 	client/effects.c
 	client/blood_film.c
+	client/doom3.c
 	client/entities.c
 	client/footsteps.c
 	client/gtv.c
@@ -209,6 +210,7 @@ SET(SRC_CLIENT
 	client/tent.c
 	client/view.c
 	client/ui/demos.c
+	client/ui/doom3ui.c
 	client/ui/menu.c
 	client/ui/playerconfig.c
 	client/ui/playermodels.c
@@ -263,6 +265,9 @@ SET(HEADERS_SERVER
 
 SET(SRC_COMMON
 	common/bsp.c
+	common/bsp_d3.c
+	common/d3material.c
+	common/d3model.c
 	common/bsp_q1.c
 	common/bsp_q3.c
 	common/cmd.c

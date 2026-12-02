@@ -223,8 +223,8 @@ begin singleplayer
     action hard "skill 2; deathmatch 0; coop 0; maxclients 1; newgame"
     action nightmare "skill 3; deathmatch 0; coop 0; maxclients 1; newgame"
     blank
-    action "load game..." pushmenu loadgame
-    action "save game..." pushmenu savegame
+    action "load game..." "set _ui_save_game auto; pushmenu loadgame"
+    action "save game..." "set _ui_save_game auto; pushmenu savegame"
 end
 
 begin loadgame

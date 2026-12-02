@@ -62,6 +62,11 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 //   radius             a spotlight's radius AT its target, default 64 - which
 //                      with the distance to the target makes the cone
 //
+// A Doom 3 map's fill lights - its light entities that no glowing surface
+// stands for (bsp_d3.c) - come in the same way, written as Quake III's: a
+// light of radius r as "light" r^2 * 32 / 7500, so its reach here is r.
+// Dormant, as the rest: lit by cl_dynamic_lights or the light editor.
+//
 
 #include "client.h"
 
@@ -178,6 +183,7 @@ typedef struct {
     int     style;
     int     q1_style;       // Quake 1 "style": 1-31 animate, 32+ the game switches
     int     spawnflags;
+    int     d3light;        // a Doom 3 map's light ("_d3light", LIVE LIGHTS)
     bool    has_origin;
     bool    has_color;
     bool    has_cone;
@@ -220,7 +226,9 @@ static bool CL_IsDynamicLightEntity(const entkeys_t *ent)
     if (cl.bsp && cl.bsp->q1)
         return CL_IsQ1KexLight(ent) ||
             (!Q_strncasecmp(ent->classname, "light", 5) && (!ent->classname[5] || ent->classname[5] == '_'));
-    return cl.bsp && cl.bsp->q3 && !strcmp(ent->classname, "light");
+    // Quake III's, and a Doom 3 map's fill lights (bsp_d3.c build_entity_string
+    // writes them in these keys)
+    return cl.bsp && (cl.bsp->q3 || cl.bsp->d3) && !strcmp(ent->classname, "light");
 }
 
 typedef struct {
@@ -298,6 +306,8 @@ static bool CL_ParseEntityBlock(const char **data, entkeys_t *out)
             out->vol_scale = atof(token);
         else if (!strcmp(key, "spawnflags"))
             out->spawnflags = atoi(token);
+        else if (!strcmp(key, "_d3light"))
+            out->d3light = atoi(token);
         else if (!strcmp(key, "angle")) {
             out->angle = atof(token);
             out->has_angle = true;
@@ -470,6 +480,7 @@ void CL_LoadDynamicLights(void)
         VectorCopy(ent.origin, dl->origin);
         VectorCopy(ent.color, dl->color);
         dl->style = ent.style;
+        dl->d3light = ent.d3light;
         dl->switch_index = switch_index;
         dl->vol_scale = ent.vol_scale;
         dl->q1_brightness = q1_brightness;
@@ -519,6 +530,10 @@ void CL_LoadDynamicLights(void)
         // their aim entity is still placed deliberately, so they are spots
         // with an engine default rather than point lights.
         dl->cone_angle = ent.has_cone ? ent.cone_angle : 0.0f;
+
+        // where it stood as the map started (CL_RideDynamicLights)
+        VectorCopy(dl->origin, dl->spawn_origin);
+        VectorCopy(dl->direction, dl->spawn_direction);
 
         cl_num_dynamiclights++;
     }
@@ -584,6 +599,7 @@ void CL_AddDynamicLightsToScene(void)
     if (!emit_unadopted)
         return;
 
+    CL_RideDynamicLights();
     for (int i = 0; i < cl_num_dynamiclights; i++) {
         const cdynamiclight_t *dl = &cl_dynamiclights[i];
         // a Quake 1 light is on the light editor's scale (cdynamiclight_t)
@@ -602,6 +618,19 @@ void CL_AddDynamicLightsToScene(void)
         if (dl->style)
             intensity *= CL_LightStyleValue(dl->style);
 
+        // a Doom 3 light: as the game has it now (LIVE LIGHTS)
+        vec3_t color;
+        VectorCopy(dl->color, color);
+        if (dl->d3light) {
+            vec3_t rgb;
+            CL_D3_LiveLight(dl->d3light, rgb);
+            const float peak = max(rgb[0], max(rgb[1], rgb[2]));
+            intensity *= peak;
+            if (peak > 0.0f)
+                for (int k = 0; k < 3; k++)
+                    color[k] *= rgb[k] / peak;
+        }
+
         if (intensity <= 0.0f)
             continue;
 
@@ -612,11 +641,11 @@ void CL_AddDynamicLightsToScene(void)
             // V_AddSpotLight takes half angles from the axis; the inner one
             // gives the cone a soft edge instead of a hard circle
             V_AddSpotLight(dl->origin, dl->direction, intensity,
-                           dl->color[0], dl->color[1], dl->color[2],
+                           color[0], color[1], color[2],
                            half, half * 0.75f);
         } else {
             V_AddSphereLight(dl->origin, intensity,
-                             dl->color[0], dl->color[1], dl->color[2],
+                             color[0], color[1], color[2],
                              dl->emitter_radius > 0.0f ? dl->emitter_radius : DLIGHT_EMITTER_RADIUS);
         }
 
@@ -626,6 +655,28 @@ void CL_AddDynamicLightsToScene(void)
 
         // a map light, not a flash: the fog keeps it on the long history
         V_MarkLightFixture();
+    }
+}
+
+/*
+=================
+CL_RideDynamicLights
+
+A Doom 3 light bound to something - a lift's lamp, a skull's fire - where
+the game has it now (doom3.c LIGHTS THAT RIDE): its marker, its pick and
+what a replacement inherits follow it. Every other light stays where it
+was made. Cheap enough to run more than once a frame.
+=================
+*/
+void CL_RideDynamicLights(void)
+{
+    for (int i = 0; i < cl_num_dynamiclights; i++) {
+        cdynamiclight_t *dl = &cl_dynamiclights[i];
+        if (!dl->d3light)
+            continue;
+        CL_D3_LightRide(dl->d3light, dl->spawn_origin, dl->origin, 0);
+        if (CL_D3_LightRide(dl->d3light, dl->spawn_direction, dl->direction, RIDE_DIR))
+            VectorNormalize(dl->direction);
     }
 }
 

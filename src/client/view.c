@@ -279,6 +279,15 @@ void V_SetLightId(uint32_t id)
 	r_dlights[r_numdlights - 1].id = id;
 }
 
+// the light most recently added is carried by the player (dlight_t.carried)
+void V_SetLightCarried(void)
+{
+	if (r_numdlights <= 0)
+		return;
+
+	r_dlights[r_numdlights - 1].carried = true;
+}
+
 // whether the game's trigger_flashlight state says the light is on
 static bool V_MapFlashlight(void)
 {
@@ -347,6 +356,37 @@ void V_Flashlight(void)
         V_AddSpotLightTexEmission(light_pos, view_dir, cl_flashlight_intensity->value, 1.f, 1.f, 1.f, 90.0f, flashlight_profile_tex);
     } else {
         // Flashlight is VKPT only
+    }
+}
+
+/*
+Q2RTX's flashlight beam (its profile texture, cl_flashlight_intensity) from
+(org) along (dir): Doom 3's flashlight (client/doom3.c, d3_flashlight).
+
+(id) is who it is from frame to frame (dlight_t.id, V_SetLightId): a light
+without one is known by where it is, and a beam carried by someone walking is
+somewhere new each frame - a new light to ReSTIR every frame, its samples of
+the last frame dropped, so it all but went out while walking and came back on
+standing still (Matt, 2026-11-29: "the flashlight light disapears when I walk
+and comes back when I stop").
+*/
+void V_AddFlashlightAt(const vec3_t org, const vec3_t dir, float r, float g, float b, uint32_t id,
+                       float width_angle, qhandle_t profile)
+{
+    if (!CL_PathTraced())
+        return;
+    const int before = r_numdlights;
+    // (width_angle, profile) a beam of the game's own (Doom 3's, doom3.c
+    // d3_beam_profile); 0 = Q2RTX's flashlight
+    if (width_angle <= 0 || !profile) {
+        width_angle = 90.0f;
+        profile = flashlight_profile_tex;
+    }
+    V_AddSpotLightTexEmission(org, dir, cl_flashlight_intensity->value, r, g, b, width_angle, profile);
+    if (r_numdlights > before) {
+        if (id)
+            V_SetLightId(id);
+        V_SetLightCarried();    // the player's own: no shadow of his body or gun
     }
 }
 
@@ -749,6 +789,14 @@ void V_RenderView(void)
             cl.refdef.fov_x = cl.fov_x;
             cl.refdef.fov_y = V_CalcFov(cl.refdef.fov_x, cl.refdef.width, cl.refdef.height);
         }
+
+        // Doom 3's game (doom3.c): its camera and its entities, in place of ours,
+        // and its particles and decals (refdef_t.quads: none unless it sets them)
+        cl.refdef.num_quads = 0;
+        cl.refdef.quads = NULL;
+        cl.refdef.num_d3_lights = 0;    // and its map lights as they are now (LIVE LIGHTS)
+        cl.refdef.d3_lights = NULL;
+        CL_D3_RenderView();
 
         // a levelshot (levelshot.c): the map's intermission camera, Quake III's fov
         CL_LevelshotView(cl.refdef.vieworg, cl.refdef.viewangles, cl.refdef.width,

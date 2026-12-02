@@ -25,6 +25,8 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 
 #include "common/bsp.h"
 #include "common/q3shader.h"
+#include "common/d3material.h"
+#include "common/d3model.h"
 #include "common/cmd.h"
 #include "common/cmodel.h"
 #include "common/common.h"
@@ -1270,7 +1272,9 @@ static void Com_AttractNext_f(void)
                                         attract_demos[next]));
 }
 
-static void Com_StartAttractLoop(void)
+// started: false = no demos installed. now = at start-up, run at once;
+// otherwise (the attract command) next in the command buffer
+static bool Com_StartAttractLoop(bool now)
 {
     static const char *const base_demos[] = {
         "demo1", "demo2"
@@ -1341,11 +1345,29 @@ static void Com_StartAttractLoop(void)
 
     if (!attract_count) {
         Com_DPrintf("No demos installed, skipping the attract loop\n");
-        return;
+        return false;
     }
 
+    if (!now) {
+        Cbuf_InsertText(&cmd_buffer, "map idlog.cin; set nextserver attract_next\n");
+        return true;
+    }
     Cbuf_AddText(&cmd_buffer, "map idlog.cin; set nextserver attract_next\n");
     Cbuf_Execute(&cmd_buffer);
+    return true;
+}
+
+/*
+"attract": the attract loop from its start again - the logo, then the demos,
+the openers first - wherever the player is. Doom 3's QUIT CURRENT GAME and
+EXIT come back to it (client/doom3.c; Matt, 2026-12-02: "Exit game in the
+doom menu should have restarted the attract mode"). With no demos installed
+a game that is up is left for the main menu instead.
+*/
+static void Com_Attract_f(void)
+{
+    if (!Com_StartAttractLoop(false))
+        Cbuf_InsertText(&cmd_buffer, "disconnect\n");
 }
 #endif
 
@@ -1404,6 +1426,7 @@ void Qcommon_Init(int argc, char **argv)
     cl_paused = Cvar_Get("cl_paused", "0", CVAR_ROM);
     cl_attract_random = Cvar_Get("cl_attract_random", "1", CVAR_ARCHIVE);
     Cmd_AddCommand("attract_next", Com_AttractNext_f);
+    Cmd_AddCommand("attract", Com_Attract_f);
 #else
     dedicated = Cvar_Get("dedicated", "1", CVAR_ROM);
 #endif
@@ -1499,6 +1522,8 @@ void Qcommon_Init(int argc, char **argv)
     BSP_Init();
     CM_Init();
     Q3Shader_Init();
+    D3Material_Init();
+    D3Model_Init();
     SV_Init();
     Com_StartupMark("server");
     CL_Init();
@@ -1543,7 +1568,7 @@ void Qcommon_Init(int argc, char **argv)
         }
 #if USE_CLIENT
         else if (!COM_DEDICATED) {
-            Com_StartAttractLoop();
+            Com_StartAttractLoop(true);
         }
 #endif
     }

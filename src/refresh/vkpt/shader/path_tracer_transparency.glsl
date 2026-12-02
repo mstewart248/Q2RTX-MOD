@@ -57,6 +57,12 @@ void blend_fogs(in RayPayloadEffects rp, float t1, float t2, inout vec4 accumula
 	}
 }
 
+// pt_decal_filter: one more darkening decal's multiply (RayPayloadEffects.decal_filter)
+void update_payload_filter(inout RayPayloadEffects rp, vec3 m)
+{
+	rp.decal_filter = packUnorm4x8(vec4(unpackUnorm4x8(rp.decal_filter).rgb * clamp(m, vec3(0), vec3(1)), 1.0));
+}
+
 void update_payload_transparency(inout RayPayloadEffects rp, vec4 color, float hitT)
 {
 	vec4 accumulated_color = unpackHalf4x16(rp.transparency);
@@ -99,9 +105,40 @@ void update_payload_dominant(inout RayPayloadEffects rp, float alpha, float hitT
 	}
 }
 
+// pt_d3_glow: one more Doom 3 added particle, in the display's values
+// (RayPayloadEffects.d3_glow)
+void update_payload_d3glow(inout RayPayloadEffects rp, vec3 shown)
+{
+	vec4 sum = unpackHalf4x16(rp.d3_glow);
+	sum.rgb = min(sum.rgb + max(shown, vec3(0)), vec3(64.0));
+	rp.d3_glow = packHalf4x16(sum);
+}
+
+/* Doom 3's added particles as Doom 3's screen had them: their sum in the
+   display's values, clipped at 1 (four dim orange fire puffs saturate red: a
+   solid orange-yellow core, dim fringes), and then the light the exposure
+   shows as that - tone_mapping_apply.comp's Reinhard (scaled = 2^(bias - 2)
+   lum / adapted) solved for lum, on the luminance so the hue stays - times
+   pt_d3_glow. Not fogged: they glow through it. */
+vec3 d3_glow_radiance(in RayPayloadEffects rp)
+{
+	vec3 g = unpackHalf4x16(rp.d3_glow).rgb;
+	if (max(g.r, max(g.g, g.b)) <= 0.0 || global_ubo.pt_d3_glow <= 0.0)
+		return vec3(0);
+	vec3 shown = pow(clamp(g, vec3(0), vec3(1)), vec3(2.2));
+	float lum_shown = luminance(shown);
+	if (lum_shown <= 0.0)
+		return vec3(0);
+	float m = min(lum_shown, 0.97);
+	float lum = global_ubo.prev_adapted_luminance * exp2(2.0 - global_ubo.tm_exposure_bias) * m / (1.0 - m);
+	return shown * (lum / lum_shown) * global_ubo.pt_d3_glow;
+}
+
 vec4 get_payload_transparency(in RayPayloadEffects rp)
 {
-	return unpackHalf4x16(rp.transparency);
+	vec4 t = unpackHalf4x16(rp.transparency);
+	t.rgb += d3_glow_radiance(rp);
+	return t;
 }
 
 vec4 get_payload_transparency_with_fog(in RayPayloadEffects rp, float t_max)
@@ -123,6 +160,7 @@ vec4 get_payload_transparency_with_fog(in RayPayloadEffects rp, float t_max)
 
 	blend_fogs(rp, 0, current_dist, accumulator);
 
+	accumulator.rgb += d3_glow_radiance(rp);
 	return accumulator;
 }
 

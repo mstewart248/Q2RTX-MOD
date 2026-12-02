@@ -57,6 +57,12 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 
 #define MAX_FOG_VOLUMES 16  // the "fog" command's boxes, then a Quake III map's fog brushes (fog.c)
 
+// HEAT HAZE (transparency.c vkpt_haze_fill_ubo, primary_rays.rgen
+// bend_through_haze): the Doom 3 heat-haze quads the eye's rays are bent
+// through a frame, the nearest first, each HAZE_QUAD_VEC4S vec4s of the UBO
+#define MAX_HAZE_QUADS 32
+#define HAZE_QUAD_VEC4S 6
+
 /* QUAKE III CODE, COMPILED IN OR OUT (spec_q3, global_ubo.h). The specialization
    constant every shader with Quake III code reads; the C side passes it with this
    id (vkpt_spec_q3_info, and the D3D12 ".spec_..._7_0" variants). */
@@ -275,6 +281,31 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 // Per entity, from ModelInstance.texture_flags, as TEXTURE_FLAG_Q3_QUAD.
 #define TEXTURE_FLAG_CLOAK           0x00000020
 
+// A DOOM 3 EYE ("deform eyeBall", models.c d3_eyeball_texcoords), per face of a
+// skinned model: instance_geometry.comp lays the iris on each frame from the
+// posed eye, as Doom 3's R_EyeballDeform did. An eyeball face carries the
+// offsets of its turning-point and looking-at triangles (signed, in faces, bits
+// 8-15 and 16-23); those two MARKER faces are not drawn, and the turning
+// point's first texture coordinate holds the stage's centerScale.
+#define TEXTURE_FLAG_D3_EYE          0x00000040
+#define TEXTURE_FLAG_D3_EYE_MARKER   0x00000080
+#define TEXTURE_FLAG_D3_EYE_BITS     0x00ffffc0
+
+// A DOOM 3 LIGHT'S FIXTURE (bsp_d3.c light_pass, mface_t.d3light; LIVE LIGHTS),
+// per face of a Doom 3 map's world and brush models: it glows as its light is
+// lit now, LightBuffer.d3_lights[index] - rgb against the light's _color,
+// which the client reads from the engine every frame (refdef_t.d3_lights).
+// The index is in bits 8-18; only a skinned model's eye uses those bits
+// otherwise (TEXTURE_FLAG_D3_EYE_BITS), never on the same face.
+#define TEXTURE_FLAG_D3_LIGHT        0x80000000
+#define TEXTURE_FLAG_D3_LIGHT_SHIFT  8
+// ... the index is an entity's colour (entity_t.d3_tint), for its "colored"
+// glows only (MATERIAL_W13_D3_COLORED): a model the game draws, from its
+// instance (ModelInstance.texture_flags), never over a face's own light
+#define TEXTURE_FLAG_D3_TINT         0x40000000
+#define TEXTURE_FLAG_D3_LIGHT_BITS   (TEXTURE_FLAG_D3_LIGHT | TEXTURE_FLAG_D3_TINT | ((MAX_D3_LIGHTS - 1) << TEXTURE_FLAG_D3_LIGHT_SHIFT))
+#define MAX_D3_LIGHTS                2048       // bsp.h BSP_D3_MAX_LIVE_LIGHTS
+
 // Scroll rate in texture widths per second, for the N64 scroll flags above.
 // Matches GL_ScrollSpeed() in the rerelease-derived q2repro renderer, which
 // uses 1.6 for plain SURF_FLOWING, 0.5 for SURF_FLOWING on a warped surface,
@@ -284,6 +315,27 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #define MATERIAL_LIGHT_STYLE_MASK    0x0003f000
 #define MATERIAL_LIGHT_STYLE_SHIFT   12
 #define MATERIAL_INDEX_MASK          0x00000fff
+
+// word 13 of a material's row in the material table (vertex_buffer.c): a
+// picture redrawn in place where nothing moves - a Doom 3 GUI screen - which
+// asks DLSS-RR to trust the current frame (primary_rays.rgen)
+#define MATERIAL_W13_LIVE_PICTURE    0x00010000
+// bit 17: a Doom 3 decal that multiplies what is under it (stains, an eye's
+// iris): the camera ray goes through it and multiplies the albedo of what it
+// reaches (primary_rays.rgen skip_multiply_decals, pt_d3_decal_multiply)
+#define MATERIAL_W13_MULTIPLY_DECAL  0x00020000
+// bit 18: a Doom 3 material that casts no shadow ("noshadows": decals, glows).
+// As kind TRANSPARENT, the shadow rays that cross it (trace_caustic_ray) go on
+// at full strength (pt_d3_no_shadow)
+#define MATERIAL_W13_NO_SHADOW       0x00040000
+// word 13: a Doom 3 glow its entity colours ("colored", parm0-2), which an
+// engine-drawn model's instance tints (TEXTURE_FLAG_D3_TINT)
+#define MATERIAL_W13_D3_COLORED      0x00080000
+// bit 20: a multiply decal with a surface of its own (material.c
+// MAT_DecalHasSurface): its roughness, metallic, specular and normal go over
+// the floor's where it covers it (primary_rays.rgen skip_multiply_decals,
+// pt_d3_decal_surface)
+#define MATERIAL_W13_DECAL_SURFACE   0x00100000
 
 #define CHECKERBOARD_FLAG_PRIMARY    1
 #define CHECKERBOARD_FLAG_REFLECTION 2

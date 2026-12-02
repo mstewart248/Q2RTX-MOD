@@ -1,0 +1,203 @@
+
+# instance of doom3/particles/swirlyball2/duffyboltver3_white
+# alphalabs1, created at (-736 3514 47)
+# Inherits everything from doom3/particles/swirlyball2/duffyboltver3_white; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/particles/swirlyball2/duffyboltver3_white#e465a5a2:
+#	texture_base doom3/textures/particles/duffyboltver3_white.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 0
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/textures/sfx/chiglass1blue
+# alphalabs1, created at (-569 3509 53)
+# Inherits everything from doom3/textures/sfx/chiglass1blue; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/sfx/chiglass1blue#e465a5a2:
+#	texture_base d3prog/ab981b9b*W.wal
+#	texture_metallic d3prog/ab981b9b*C1.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0.35
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind GLASS
+#	is_light 0
+#	double_sided 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	caustic 1
+
+# instance of doom3/particles/enpro_plasma_tube_blue_small/dustcloud
+# alphalabs1, created at (-2294 3421 368)
+# the model standing at (-2275 3453 268) - keyed on that spot
+# Inherits everything from doom3/particles/enpro_plasma_tube_blue_small/dustcloud; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/particles/enpro_plasma_tube_blue_small/dustcloud#f27e4d27:
+#	texture_base doom3/textures/particles/dustcloud.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 0
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/textures/sfx/chiglass1blue
+# alphalabs1, created at (-2408 3281 319)
+# the model standing at (-2275 3453 268) - keyed on that spot
+# Inherits everything from doom3/textures/sfx/chiglass1blue; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/sfx/chiglass1blue#f27e4d27:
+#	texture_base d3prog/ab981b9b*W.wal
+#	texture_metallic d3prog/ab981b9b*C1.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0.35
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind GLASS
+#	is_light 0
+#	double_sided 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/textures/sfx/chiglass1blue
+# alphalabs1, created at (-2422 3260 314)
+# the model standing at (-2525 3453 268) - keyed on that spot
+# Inherits everything from doom3/textures/sfx/chiglass1blue; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/sfx/chiglass1blue#30e01a8a:
+#	texture_base d3prog/ab981b9b*W.wal
+#	texture_metallic d3prog/ab981b9b*C1.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	caustic 1
+#	metalness_factor 0.35
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind GLASS
+#	is_light 0
+#	double_sided 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/sterlightdecalred
+# alphalabs1, created at (-770 2626 245)
+# on brush entity *19 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/base_light/sterlightdecalred; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/sterlightdecalred#bc2d3c40:
+#	texture_base doom3/textures/base_light/sterlightdecal_d.tga
+#	texture_normals doom3/textures/base_light/sterlightdecal_local.tga
+#	texture_roughness d3prog/0b470109.tga
+#	texture_emissive doom3/textures/base_light/sterlightdecalred_add.tga
+#	texture_mask doom3/textures/base_light/sterlightdecal_d*M3.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 20
+	light_factor 20
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_wall/lfwall2
+# alphalabs1, created at (-565 3671 63)
+# Inherits everything from doom3/textures/base_wall/lfwall2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_wall/lfwall2#355ef1e8:
+#	texture_base doom3/textures/base_wall/lfwall2.tga
+#	texture_normals doom3/textures/base_wall/lfwall2_local.tga
+#	texture_roughness d3prog/10dafab4.tga
+#	texture_metallic materialDev/doom3/textures/base_wall/lfwall2_metal.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/textures/base_wall/skpanelt
+# alphalabs1, created at (-642 3631 41)
+# Inherits everything from doom3/textures/base_wall/skpanelt; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_wall/skpanelt#46c19f24:
+#	texture_base doom3/textures/base_wall/skpanelt_d.tga
+#	texture_normals doom3/textures/base_wall/skpanelt_local.tga
+#	texture_roughness d3prog/db13c21a.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/models/mapobjects/lab/destab/epdbell
+# alphalabs1, created at (-626 3550 43)
+# Inherits everything from doom3/models/mapobjects/lab/destab/epdbell; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/lab/destab/epdbell#28c83456:
+#	texture_base doom3/models/mapobjects/lab/destab/epdbell_d.tga
+#	texture_normals d3prog/30925e64.tga
+#	texture_roughness d3prog/2b054bae.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1

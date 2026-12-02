@@ -802,6 +802,17 @@ extern cvar_t    *cl_thirdperson_range;
 // never did - quitting from photo mode came back in third person.
 extern bool      cl_photo_third_person;
 
+// NO GUN IN PHOTO MODE (Matt, 2026-12-02, Doom 3: "in photo mode I am seeing the
+// first person view hands and weapon. This should go away unless I am using mat
+// view_weapon author ... it should not [show up in the reflections/shadows]").
+// True while photo mode's free camera is up (vkpt/freecam.c), unless 'mat
+// author' is painting one of the gun's materials (MAT_AuthorEditingGun): the
+// view weapon - Quake II's (entities.c CL_AddViewWeapon), Doom 3's hands and
+// gun with their flashes and glows (doom3.c) - is then not in the scene at all,
+// so no ray, shadow or reflection meets it. Before, Quake II's gun went once
+// the camera moved (third person) and Doom 3's never did.
+extern bool      cl_photo_no_gun;
+
 // The player-model mode to draw with: the setting, or third person while photo
 // mode asks for it. Everything that DRAWS reads this; only the menu, the gun
 // setting sent to the server and the config read the cvar itself.
@@ -1110,8 +1121,12 @@ void V_SetLightVolumetricScale(float scale);
 void V_MarkLightFixture(void);
 // gives the light most recently added an identity that holds while it moves. See V_SetLightId in view.c.
 void V_SetLightId(uint32_t id);
+// the light most recently added is carried by the player: its shadows ignore his body and gun. See dlight_t.carried.
+void V_SetLightCarried(void);
 void V_AddSpotLight(const vec3_t org, const vec3_t dir, float intensity, float r, float g, float b, float width_angle, float falloff_angle);
 void V_AddLightStyle(int style, float value);
+void V_AddFlashlightAt(const vec3_t org, const vec3_t dir, float r, float g, float b, uint32_t id,
+                       float width_angle, qhandle_t profile);
 
 //
 // dynamiclights.c
@@ -1143,6 +1158,17 @@ typedef struct {
     float   q1_light;
     float   emitter_radius; // the emitter's size a replacement inherits; 0 = the default
 
+    // a Doom 3 map's light (bsp_d3.c "_d3light": bsp_t.d3lights index + 1), 0
+    // none: it, and a replacement of it, are as lit as the game has it now
+    // (doom3.c LIVE LIGHTS, CL_D3_LiveLight)
+    int     d3light;
+    // where it stood as the map started: the link a replacement keeps, and
+    // what a Doom 3 light that rides something (doom3.c LIGHTS THAT RIDE) is
+    // carried from - origin and direction are where it is now
+    // (CL_RideDynamicLights), the same for every other light
+    vec3_t  spawn_origin;
+    vec3_t  spawn_direction;
+
     // [light editor] a replacement light stands in for this entity. Owned by
     // lightedit.c, which is also what clears it.
     bool    replaced;
@@ -1150,6 +1176,7 @@ typedef struct {
 
 int CL_NumDynamicLights(void);
 cdynamiclight_t *CL_GetDynamicLight(int index);
+void CL_RideDynamicLights(void);     // Doom 3 lights that ride things: where they are now
 
 // Whether the game currently has this light switched on. A replacement light
 // inherits its entity's switchability, so lightedit.c needs to ask.
@@ -1613,6 +1640,54 @@ void CL_LevelshotFrame(void);
 bool CL_LevelshotActive(void);      // a shot is being set up: no HUD, gun or own body
 bool CL_LevelshotView(vec3_t origin, vec3_t angles, float width, float height,
                       float *fov_x, float *fov_y);
+
+//
+// doom3.c - Doom 3's own game (the Doom 3 DLLs) on Doom 3 maps
+//
+void CL_D3_Init(void);
+void CL_D3_Shutdown(void);
+void CL_D3_MapLoaded(void);         // CL_PrepRefresh: start it / tell it the map
+void CL_D3_Disconnect(void);
+void CL_D3_Frame(void);             // before the screen is drawn
+void CL_D3_RenderView(void);        // V_RenderView: its camera and entities
+bool CL_D3_Active(void);
+float CL_D3_SpectrumLevel(int n);                // how lit a Doom 3 spectrum's lights are now, 0 none
+float CL_D3_ScriptedLevel(int style);           // how lit a Doom 3 scripted light style's lights are now, 1 unknown
+bool CL_D3_LiveLight(int live, vec3_t rgb);     // a Doom 3 map light ("_d3light") now, rgb against its _color (LIVE LIGHTS)
+// LIGHTS THAT RIDE (doom3.c): a point placed against a bound Doom 3 light as the
+// map stood to where it is now; RIDE_BACK the other way, RIDE_DIR a direction
+#define RIDE_BACK   1
+#define RIDE_DIR    2
+bool CL_D3_LightRide(int live, const vec3_t in, vec3_t out, int how);
+bool CL_D3_LightBound(int live);            // it rides something (bspd3light_t BOUND)
+bool CL_D3_LightOnLamp(int live);           // ... a swinging fixture or a desk lamp (ON_LAMP)
+bool CL_D3_LightFireLamp(int live);         // a fire jet's lamp (doom3.c FIRE JETS' LAMPS)
+bool CL_D3_FireLampLit(int live);           // ...that lights now: Flow has its jet; true for any other
+const char *CL_D3_LightName(int live);      // its entity name, or NULL
+bool CL_D3_StyleSound(int style, float *sound);  // a Doom 3 light style's sound, as the engine hears it            // this map is Doom 3's game: no Quake II HUD
+bool CL_D3_Waiting(void);           // SCR_DrawActive: its game has drawn no view of this map yet, or no 2D over one (black)
+bool CL_D3_ShotCovers(void);        // SCR_DrawActive: a picture's view is drawn this frame, under black
+void CL_D3_ShotFrame(void);         // after each frame is drawn: a picture taken from it goes to the game
+bool CL_D3_Command(const char *line);   // CL_ForwardToServer: true = Doom 3's console took it
+bool CL_D3_KeyEvent(unsigned key, bool down);   // true: the game took it
+bool CL_D3_Escape(void);            // true: a cinematic skipped, the PDA put away
+bool CL_D3_MouseMove(int dx, int dy);           // true: the game took it
+bool CL_D3_DrawScreen(int width, int height);  // SCR_Draw2D: its HUD, PDA...; true = drawn (its own crosshair)
+bool CL_D3_DrawLoading(int width, int height); // SCR_DrawActive: its loading screen while a map loads; true = drawn
+bool CL_D3_Loading(void);           // SCR_DrawLoading: its loading screen is up (no Quake II plaque over it)
+// Doom 3's own menus on a page of ours (ui/doom3ui.c)
+bool CL_D3_MenuOpen(const char *game);          // the page's push: "doom3" / "d3xp"; false = not opened
+void CL_D3_MenuClosed(void);                    // its pop
+bool CL_D3_MenuKey(unsigned key, bool down);    // false = not the engine's: the page is left
+void CL_D3_MenuChar(int ch);
+bool CL_D3_MenuDraw(float width, float height, float mx, float my, bool our_pointer);  // false = done, close it
+const char *CL_D3_GameMenu(void);   // Doom 3's game is played: the page Escape opens ("doom3"/"doom3xp"), else NULL
+// lightedit.c "attach": joint (joint) of every .md5mesh (model) in the scene,
+// in the world - origin and axes (rows) - at most max; how many
+int CL_D3_JointPoses(const char *model, const char *joint, vec3_t *origins, vec3_t (*axes)[3], int max_poses);
+// the model of the scene's nearest .md5mesh with joint (joint) to (point); no
+// joint: the nearest one's, its joints printed
+bool CL_D3_NearestJoint(const vec3_t point, const char *joint, char *model, size_t size);
 
 //
 // lightedit.c

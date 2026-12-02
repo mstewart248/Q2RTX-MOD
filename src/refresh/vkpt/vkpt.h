@@ -667,6 +667,7 @@ typedef struct bsp_mesh_s {
 
 	bool q3;	// a Quake III Arena map: the material tools save into baseq3/
 	bool q1;	// a Quake 1 map: textures animate at 5 frames a second, files go in id1/
+	bool d3;	// a Doom 3 map: no hull round it, the void behind its walls (pt_sun_needs_sky)
 
 	byte sky_visibility[VIS_MAX_BYTES];
 	// clusters that actually CONTAIN sky geometry, as opposed to sky_visibility
@@ -690,6 +691,12 @@ typedef struct bsp_mesh_s {
 	   happens for primitives that did not come from a BSP face.
 	   See build_face_instance_hashes in bsp_mesh.c. */
 	uint32_t *prim_instance_hash;
+
+	/* The BSP face each primitive came from, -1 none - kept only for a map
+	   that bakes model files into the world (bsp_t.d3facesrc, NULL else): the
+	   crosshair's file and triangle there, for 'mat split_face_emissive' on a
+	   baked desk lamp (main.c process_render_feedback). */
+	int32_t *prim_face;
 } bsp_mesh_t;
 
 void bsp_mesh_create_from_bsp(bsp_mesh_t *wm, bsp_t *bsp, const char* map_name);
@@ -770,6 +777,12 @@ typedef struct EntityUploadInfo
 	uint32_t blood_prim_offset;
 	uint32_t blood_prim_count;
 	bool weapon_left_handed;
+	// a mesh of the gun in hand is cut out by a mask (a Doom 3 gun's display):
+	// its instance takes the masked hit (vkpt_pt_append_dynamic_instances)
+	bool weapon_masked;
+	// a see-through model mesh is cut out by a mask (a Doom 3 spectacle lens):
+	// the see-through models' instance takes the masked hit too
+	bool transparent_masked;
 } EntityUploadInfo;
 
 typedef struct reference_mode_s
@@ -897,9 +910,10 @@ void vkpt_compute_extents(void);
    VkAccelerationStructureInstanceKHR - and so as D3D12_RAYTRACING_INSTANCE_DESC. */
 const void *vkpt_pt_instance_list(uint32_t *count);
 /* The ranges of the light staging buffer an upload copies (WHAT THE LIGHT AND IQM
-   UPLOADS COPY, vertex_buffer.c): 1 or 2, at the same offset in both buffers.
+   UPLOADS COPY, vertex_buffer.c): 1 to 3, at the same offset in both buffers.
    Call once per upload - the first after a reset is the whole buffer. */
-uint32_t vkpt_light_upload_regions(uint64_t offsets[2], uint64_t sizes[2]);
+#define VKPT_LIGHT_UPLOAD_REGIONS   3
+uint32_t vkpt_light_upload_regions(uint64_t offsets[VKPT_LIGHT_UPLOAD_REGIONS], uint64_t sizes[VKPT_LIGHT_UPLOAD_REGIONS]);
 /* The light and IQM staging buffers were (re)created: the next uploads are whole. */
 void vkpt_upload_ranges_reset(void);
 void vkpt_upload_ranges_new_map(void);
@@ -934,8 +948,8 @@ void vkpt_model_vbo_stage(int index, uint8_t *staging, size_t size);
 void vkpt_model_vbo_mark_uploaded(int index, bool present);
 /* A static model's geometries' TLAS instance masks, flags and SBT offsets. */
 void vkpt_model_vbo_set_instance_flags(int index);
-/* The slots, one per r_models entry below MAX_MODELS (vertex_buffer.c). */
-extern model_vbo_t model_vertex_data[MAX_MODELS];
+/* The slots, one per r_models entry (MAX_RMODELS, vertex_buffer.c). */
+extern model_vbo_t model_vertex_data[MAX_RMODELS];
 
 /* vkpt_pt_create_toplevel's dynamic BLASes, in the order they join the instance list. */
 typedef enum {
@@ -994,8 +1008,15 @@ image_t *vkpt_fake_emissive_texture(image_t *image, int bright_threshold_int);
 image_t *vkpt_alpha_mask_texture(image_t *image, int func);
 image_t *vkpt_colour_mask_texture(image_t *image, int threshold);
 image_t *vkpt_solid_texture(image_t *image, const char *tag, byte r, byte g, byte b);
+image_t *vkpt_tinted_texture(image_t *image, byte r, byte g, byte b);
+image_t *vkpt_recoloured_texture(image_t *image, byte r, byte g, byte b, byte share);
+image_t *vkpt_glow_core_texture(image_t *image, byte percent);
 image_t *vkpt_solid_texture_named(image_t *like, imagetype_t type, const char *name, byte r, byte g, byte b);
 void vkpt_extract_emissive_texture_info(image_t *image);
+bool vkpt_triangle_emission(const image_t *img, const float *ta, const float *tb, const float *tc, vec3_t out);
+// a material's loaded models' light polys made again ('mat is_light'); how many models (models.c)
+int vkpt_models_relight(const struct pbr_material_s *mat);
+bool vkpt_world_uses_material(const struct pbr_material_s *mat);	// main.c: on a world surface (or an instance of it)
 void vkpt_fold_emissive_alpha(image_t *image);
 void vkpt_textures_prefetch(void);
 void vkpt_find_permanent_images(void);
@@ -1160,8 +1181,13 @@ void vkpt_sharc_resolve(VkCommandBuffer cmd_buf);
 void vkpt_caustics_clear(VkCommandBuffer cmd_buf);
 void vkpt_caustics_resolve(VkCommandBuffer cmd_buf);
 void vkpt_vertex_buffer_invalidate_static_model_vbos(int material_index);
+// model slot (index)'s buffers and BLASes let go, both renderers: the next frame
+// uploads the model again (a Doom 3 model made again with its split faces)
+void vkpt_vertex_buffer_invalidate_model_vbo(int index);
 VkResult vkpt_vertex_buffer_upload_models(void);
 void vkpt_light_buffer_reset_counts(void);
+int vkpt_light_list_size(int cluster);   // a cluster's light list, as last built; -1 not known
+void vkpt_light_pins(int* base, int* slots); // LIGHT PINS (pt_light_pin): this frame's table, for the UBO
 VkResult vkpt_light_buffer_upload_to_staging(bool render_world, bsp_mesh_t *bsp_mesh, bsp_t* bsp, int num_model_lights, light_poly_t* transformed_model_lights, const float* sky_radiance);
 
 // caustics.c - pt_caustics 2's emitters (shader/caustics.h)
@@ -1281,6 +1307,10 @@ VkResult vkpt_asvgf_gradient_reproject(VkCommandBuffer cmd_buf);
 uint32_t vkpt_screen_image_profile(void);
 // image_is_active, for the D3D12 renderer's G-buffer (textures.c)
 bool vkpt_screen_image_active(int index, uint32_t profile);
+// an image has its GPU image (one registered mid-frame gets it next frame; textures.c)
+bool vkpt_texture_on_gpu(const image_t *image);
+// the D3D12 renderer's answer to it, by image index (d3d12/textures.c); NULL = Vulkan's
+extern bool (*vkpt_texture_on_gpu_hook)(int index);
 
 VkResult vkpt_bloom_initialize(void);
 VkResult vkpt_bloom_destroy(void);
@@ -1563,6 +1593,10 @@ bool vkpt_blood_blas_refit_on(void);
 bool vkpt_blood_blas_may_refit(int frame_idx, uint32_t prim_offset, uint32_t prim_count, bool fast_build);
 void vkpt_blood_blas_refitted(int frame_idx, uint32_t prim_offset, uint32_t prim_count);
 void vkpt_build_beam_lights(light_poly_t* light_list, int* num_lights, int max_lights, bsp_t* bsp, entity_t* entities, int num_entites, float adapted_luminance, int* light_entity_ids, int* num_light_entities);
+// Doom 3's heat haze quads into the UBO (transparency.c, HEAT HAZE)
+void vkpt_haze_fill_ubo(QVKUniformBuffer_t* ubo);
+// Doom 3's sparks as light polygons (transparency.c, EMISSIVE SPARKS)
+void vkpt_build_quad_lights(light_poly_t* light_list, int* num_lights, int max_lights, bsp_t* bsp, float adapted_luminance, int* light_entity_ids);
 bool vkpt_build_cylinder_light(light_poly_t* light_list, int* num_lights, int max_lights, bsp_t* bsp, vec3_t begin, vec3_t end, vec3_t color, float radius, entity_hash_t hash, int* light_entity_ids);
 bool get_triangle_off_center(const float* positions, float* center, float* anti_center, float offset);
 
@@ -1730,6 +1764,15 @@ typedef struct maliasmesh_s {
 	struct pbr_material_s *materials[MAX_ALIAS_SKINS];
     int             numskins;
 	bool            handedness;
+	// a Doom 3 eye (models.c d3_eyeball_texcoords): its two marker triangles
+	// and the stage's centerScale, for instance_geometry.comp (TEXTURE_FLAG_D3_EYE)
+	bool            d3_eye;
+	int             d3_eye_origin_tri, d3_eye_focus_tri;
+	float           d3_eye_scale[2];
+	// a Doom 3 model file's mesh (MOD_LoadD3Mesh_RTX): each triangle's number in
+	// the file, which split faces are named by ('mat split_face_emissive'); NULL
+	// for every other model
+	int             *d3_file_tris;
 } maliasmesh_t;
 
 // needed for model.c
@@ -1850,6 +1893,11 @@ void MAT_AuthorCursorMove(float dx, float dy);             // the mouse, when it
 bool MAT_AuthorMouseOverPanel(void);                       // the right button is panning the map view
 void MAT_AuthorFillUBO(QVKUniformBuffer_t *ubo);           // prepare_ubo
 void MAT_AuthorReadback(const ReadbackBuffer *readback);   // process_render_feedback
+// the flat face of (mesh) that its triangle (seed) is on, grown as the F lock
+// grows one: (sel)[t] = 1 for each of its triangles; how many ('mat split_face_emissive')
+int MAT_AuthorMeshFace(const maliasmesh_t *mesh, int seed, byte *sel);
+// ...and of (numtris) triangles given by their corners (pos: 9 floats each, uv: 6)
+int MAT_AuthorTriFace(const float *pos, const float *uv, int numtris, int seed, byte *sel);
 // re-read the live textures saved since they were read (reload_textures, mat reload)
 int IMG_ReloadModified(const char *filter, bool force, bool verbose);
 byte *IMG_ReadPixels_RTX(int *width, int *height, int *rowbytes);
@@ -1859,6 +1907,14 @@ int MOD_LoadMD2_RTX(model_t *model, const void *rawdata, size_t length, const ch
 int MOD_LoadMD3_RTX(model_t* model, const void* rawdata, size_t length, const char* mod_name);
 int MOD_LoadIQM_RTX(model_t *model, const void *rawdata, size_t length, const char* mod_name);
 int MOD_LoadMD5_RTX(model_t *model, const void *rawdata, size_t length, const char* mod_name);
+int MOD_LoadD3Mesh_RTX(model_t *model, const void *rawdata, size_t length, const char* mod_name);
+// every loaded Doom 3 model file whose split faces (MAT_FaceSplitSignature)
+// changed since it loaded, made again in its own slot - the same handle - and
+// uploaded again; how many ('mat split_face_emissive', 'mat reload')
+int vkpt_d3_models_resplit(void);
+// the world bakes model file (name) where an entity stands (bsp_t.d3filemodels):
+// a split of it reaches the world only by building it again (main.c)
+bool vkpt_world_bakes_d3_model(const char *name);
 void MOD_Reference_RTX(model_t *model);
 // Ray against an alias model's real triangles - see inc/refresh/models.h.
 bool MOD_TraceMesh_RTX(const model_t *model, const mod_pose_t *pose,

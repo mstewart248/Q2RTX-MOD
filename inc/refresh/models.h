@@ -126,13 +126,22 @@ typedef struct iqm_mesh_s
 	uint32_t first_influence, num_influences;
 } iqm_mesh_t;
 
+/* light_poly_t.style: a light style (0-255) in the low 16 bits, and above
+   them the Doom 3 light a fixture stands for (bsp_t.d3lights index + 1,
+   mface_t.d3light; LIVE LIGHTS), whose level now copy_light takes from
+   refdef_t.d3_lights. Every site that makes a light already sets the style,
+   so the light rides along without a field each of them would have to set. */
+#define LIGHT_POLY_STYLE(style)         ((style) & 0xffff)
+#define LIGHT_POLY_D3LIGHT(style)       ((int)((unsigned)(style) >> 16))
+#define LIGHT_POLY_MAKE_STYLE(style, d3light)   (((style) & 0xffff) | ((int)(d3light) << 16))
+
 typedef struct light_poly_s {
 	float positions[9]; // 3x vec3_t
 	vec3_t off_center;
 	vec3_t color;
 	struct pbr_material_s* material;
 	int cluster;
-	int style;
+	int style;          // LIGHT_POLY_STYLE / LIGHT_POLY_D3LIGHT
 	float emissive_factor;
 	int type;
 	// For DYNLIGHT_SPOT only: which emission profile positions[4] and positions[5]
@@ -225,9 +234,24 @@ typedef struct model_s {
 
 	int num_light_polys;
 	light_poly_t* light_polys;
+	// the block extract_model_lights (vkpt models.c) made light_polys in -
+	// Z_Malloc'd, not the hunk, so 'mat is_light' can make them again on a
+	// model already loaded (vkpt_models_relight); freed with the model
+	// (MOD_FreeUnused, MOD_FreeAll). NULL: none, or not this model's to free
+	// (q3deform.c's own).
+	void* light_mem;
+	// A skeletal model's light polys (an .md5 or .iqm with blend weights): each
+	// one's three vertexes in iqmData's arrays, posed every frame as the mesh
+	// is drawn (vkpt main.c skinned_model_lights). NULL for any other model.
+	uint32_t* light_poly_verts;
 } model_t;
 
-extern model_t      r_models[];
+// Registration may hold a whole extra map's models alive while the next map
+// loads, and a Doom 3 map alone registers ~600-1000 (models.c). Each renderer
+// sizes its per-model arrays by this, not the protocol's MAX_MODELS.
+#define MAX_RMODELS     (MAX_MODELS * 4)
+
+extern model_t      r_models[MAX_RMODELS];
 extern int          r_numModels;
 
 extern int registration_sequence;
@@ -400,6 +424,8 @@ extern int (*MOD_LoadMD3)(model_t *model, const void *rawdata, size_t length, co
 #endif
 extern int(*MOD_LoadIQM)(model_t* model, const void* rawdata, size_t length, const char* mod_name);
 extern int(*MOD_LoadMD5)(model_t* model, const void* rawdata, size_t length, const char* mod_name);
+// Doom 3's .lwo / .ase (common/d3model.c), path traced renderers only; NULL elsewhere
+extern int(*MOD_LoadD3Mesh)(model_t* model, const void* rawdata, size_t length, const char* mod_name);
 extern void (*MOD_Reference)(model_t *model);
 
 #endif // MODELS_H

@@ -27,6 +27,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "common/cvar.h"
 #include "common/files.h"
 #include "common/bsp.h"
+#include "common/d3material.h"
 #include "../client/client.h"
 #include "refresh/images.h"
 #include "refresh/models.h"
@@ -2200,6 +2201,555 @@ static int try_load_image_candidate(image_t *image, const char *orig_name, size_
     return ret;
 }
 
+/*
+=================================================================
+
+DOOM 3 IMAGE PROGRAMS
+
+A Doom 3 material names some images as programs over others -
+heightmap(textures/x_h, 4), addnormals(textures/x_local, heightmap(...)),
+makealpha(textures/glass/glass1) - which Doom 3 computes as it loads them.
+common/d3material.c names each one "d3prog/<hash>.tga" and keeps its text;
+the pixels are made here. Written from what the programs do, not from Doom
+3's source. d3rough() is ours: a roughness map from a Doom 3 specular map.
+
+Normal maps are Doom 3's _local convention, which is ours: x along the
+texture's s, y along t - DOWN the image (normal-map-green-convention) - so a
+height rising down the image tilts the normal up it, y negative.
+
+=================================================================
+*/
+
+typedef struct {
+    int     w, h;
+    byte    *rgba;      // Z_Malloc (stb's too: stb.c STBI_MALLOC)
+} d3pic_t;
+
+// d3rough()'s curve (d3prog_eval): the roughness of a black specular texel, of
+// a white one, and the specular texel pt_d3_roughness is the roughness of -
+// the median of mars_city1's
+#define D3ROUGH_DULL    0.90f
+#define D3ROUGH_GLOSS   0.10f
+#define D3ROUGH_MEDIAN  0.16f
+
+/* pt_d3_roughness: how rough a typical Doom 3 surface is (d3rough). Live: a
+   change makes every d3rough() image again (IMG_RemakeD3Rough, the renderer's
+   changed callback). */
+cvar_t *IMG_D3RoughnessCvar(void)
+{
+    static cvar_t *cvar;
+    if (!cvar)
+        cvar = Cvar_Get("pt_d3_roughness", "0.32", CVAR_ARCHIVE);
+    return cvar;
+}
+
+static void d3pic_alloc(d3pic_t *p, int w, int h)
+{
+    p->w = w;
+    p->h = h;
+    p->rgba = Z_Malloc((size_t)w * h * 4);
+}
+
+static void d3pic_free(d3pic_t *p)
+{
+    Z_Free(p->rgba);
+    p->rgba = NULL;
+}
+
+static bool d3pic_solid(d3pic_t *p, byte r, byte g, byte b, byte a)
+{
+    d3pic_alloc(p, 1, 1);
+    p->rgba[0] = r;
+    p->rgba[1] = g;
+    p->rgba[2] = b;
+    p->rgba[3] = a;
+    return true;
+}
+
+// a file, <game>/<path> - .tga first, as Doom 3 looks - or one Doom 3 makes
+static bool d3pic_load(const char *game, const char *path, d3pic_t *out)
+{
+    static const char *const exts[] = { ".tga", ".jpg", ".png" };
+
+    if (path[0] == '_' || path[0] == '$') {
+        if (!strcmp(path, "_flat"))
+            return d3pic_solid(out, 128, 128, 255, 255);
+        if (!strcmp(path, "_black"))
+            return d3pic_solid(out, 0, 0, 0, 255);
+        return d3pic_solid(out, 255, 255, 255, 255);    // _white, _default...
+    }
+
+    for (int i = 0; i < q_countof(exts); i++) {
+        char name[MAX_OSPATH];
+        void *data = NULL;
+        int w, h, c;
+
+        if (Q_concat(name, sizeof(name), game, "/", path, exts[i]) >= sizeof(name))
+            return false;
+        int len = FS_LoadFile(name, &data);
+        if (!data)
+            continue;
+        byte *pixels = stbi_load_from_memory(data, len, &w, &h, &c, 4);
+        FS_FreeFile(data);
+        if (!pixels)
+            continue;
+        out->w = w;
+        out->h = h;
+        out->rgba = pixels;
+        return true;
+    }
+    Com_DPrintf("Doom 3 image %s/%s: not found\n", game, path);
+    return false;
+}
+
+static inline byte d3_byte(float v)
+{
+    return v <= 0 ? 0 : v >= 255 ? 255 : (byte)(v + 0.5f);
+}
+
+static inline void d3_decode_normal(const byte *c, vec3_t n)
+{
+    n[0] = c[0] / 127.5f - 1.0f;
+    n[1] = c[1] / 127.5f - 1.0f;
+    n[2] = c[2] / 127.5f - 1.0f;
+}
+
+static inline void d3_encode_normal(vec3_t n, byte *c)
+{
+    if (VectorNormalize(n) < 1e-6f)
+        VectorSet(n, 0, 0, 1);
+    for (int k = 0; k < 3; k++)
+        c[k] = d3_byte(n[k] * 127.5f + 127.5f);
+    c[3] = 255;
+}
+
+static inline float d3_height(const d3pic_t *p, int x, int y)
+{
+    x = ((x % p->w) + p->w) % p->w;     // the image tiles
+    y = ((y % p->h) + p->h) % p->h;
+    const byte *c = p->rgba + ((size_t)y * p->w + x) * 4;
+    return (c[0] + c[1] + c[2]) * (1.0f / (3 * 255));
+}
+
+static void d3_heightmap(const d3pic_t *in, float scale, d3pic_t *out)
+{
+    d3pic_alloc(out, in->w, in->h);
+    for (int y = 0; y < in->h; y++) {
+        for (int x = 0; x < in->w; x++) {
+            vec3_t n;
+            n[0] = -(d3_height(in, x + 1, y) - d3_height(in, x - 1, y)) * 0.5f * scale;
+            n[1] = -(d3_height(in, x, y + 1) - d3_height(in, x, y - 1)) * 0.5f * scale;
+            n[2] = 1;
+            d3_encode_normal(n, out->rgba + ((size_t)y * in->w + x) * 4);
+        }
+    }
+}
+
+// (b) at (a)'s size, nearest
+static inline const byte *d3_sample(const d3pic_t *b, const d3pic_t *a, int x, int y)
+{
+    int bx = (int)((int64_t)x * b->w / a->w);
+    int by = (int)((int64_t)y * b->h / a->h);
+    return b->rgba + ((size_t)by * b->w + bx) * 4;
+}
+
+// the detail of both: tilts add, and a flat (b) leaves (a) as it is
+static void d3_addnormals(const d3pic_t *a, const d3pic_t *b, d3pic_t *out)
+{
+    d3pic_alloc(out, a->w, a->h);
+    for (int y = 0; y < a->h; y++) {
+        for (int x = 0; x < a->w; x++) {
+            vec3_t na, nb, n;
+            d3_decode_normal(a->rgba + ((size_t)y * a->w + x) * 4, na);
+            d3_decode_normal(d3_sample(b, a, x, y), nb);
+            n[0] = na[0] + nb[0];
+            n[1] = na[1] + nb[1];
+            n[2] = na[2] * nb[2];
+            d3_encode_normal(n, out->rgba + ((size_t)y * a->w + x) * 4);
+        }
+    }
+}
+
+static void d3_smoothnormals(const d3pic_t *a, d3pic_t *out)
+{
+    d3pic_alloc(out, a->w, a->h);
+    for (int y = 0; y < a->h; y++) {
+        for (int x = 0; x < a->w; x++) {
+            vec3_t sum = { 0, 0, 0 };
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    int sx = ((x + dx) % a->w + a->w) % a->w;
+                    int sy = ((y + dy) % a->h + a->h) % a->h;
+                    vec3_t n;
+                    d3_decode_normal(a->rgba + ((size_t)sy * a->w + sx) * 4, n);
+                    VectorAdd(sum, n, sum);
+                }
+            }
+            d3_encode_normal(sum, out->rgba + ((size_t)y * a->w + x) * 4);
+        }
+    }
+}
+
+typedef struct {
+    const char  *p;
+    const char  *game;
+    int         depth;
+} d3prog_parse_t;
+
+static bool d3prog_number(d3prog_parse_t *P, float *v)
+{
+    char *stop;
+    *v = strtof(P->p, &stop);
+    if (stop == P->p)
+        return false;
+    P->p = stop;
+    return true;
+}
+
+/* d3hair: a hair card Doom 3 multiplied over the scalp (blend filter: dark
+   strands on white) as a cut-out card instead (d3material.c). A strand is
+   where the multiply darkened by at least 30% (luminance <= 0.7 - head02's
+   hair keeps 29% of its texels), its colour the texel multiplied by itself,
+   as Doom 3 made the scalp under it that much darker again.
+
+   OUTLINES (Matt, 2026-11-28, #73: "It looks better but still wrong because
+   of the outlines" - a light ring round every strand). Measured on
+   head02/hair.tga, two causes:
+     - a strand's edge is its soft fade into the white, and squared it stayed
+       light: sRGB 107 at the edges against 37 inside. Over the dark scalp
+       Doom 3 darkened those texels only a little, which read as dark hair;
+       drawn as the card's own colour they were a pale rim. So no strand is
+       lighter than the middle of the strands (the median inside them).
+     - the cut-away texels kept the image's white (sRGB 233), and bilinear
+       filtering and every smaller mip pull it into the edges. They take the
+       strands' mean colour instead: the edges filter to hair, not white. */
+static void d3_hair_card(byte *rgba, int w, int h)
+{
+    const size_t count = (size_t)w * h;
+    byte *strand = Z_Malloc(count);
+    for (size_t i = 0; i < count; i++) {
+        const byte *c = rgba + i * 4;
+        strand[i] = LUMINANCE(c[0], c[1], c[2]) <= 0.7f * 255;
+    }
+
+    // the strands' insides (every neighbour a strand too): their colour,
+    // squared - the brightness histogram for the median, and the mean
+    int hist[256] = { 0 };
+    double sum[3] = { 0, 0, 0 };
+    int inside = 0;
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            const size_t i = (size_t)y * w + x;
+            if (!strand[i] || (x > 0 && !strand[i - 1]) || (x < w - 1 && !strand[i + 1]) ||
+                (y > 0 && !strand[i - w]) || (y < h - 1 && !strand[i + w]))
+                continue;
+            const byte *c = rgba + i * 4;
+            float sq[3];
+            for (int k = 0; k < 3; k++) {
+                sq[k] = c[k] * c[k] * (1.0f / 255);
+                sum[k] += sq[k];
+            }
+            hist[min(255, (int)LUMINANCE(sq[0], sq[1], sq[2]))]++;
+            inside++;
+        }
+    }
+    int cap = 255;
+    byte fill[3] = { 0, 0, 0 };
+    if (inside) {
+        for (int k = 0, seen = 0; k < 256; k++) {
+            seen += hist[k];
+            if (seen * 2 >= inside) {
+                cap = max(k, 1);
+                break;
+            }
+        }
+        for (int k = 0; k < 3; k++)
+            fill[k] = (byte)Q_rint(sum[k] / inside);
+    }
+
+    for (size_t i = 0; i < count; i++) {
+        byte *c = rgba + i * 4;
+        if (!strand[i]) {
+            c[0] = fill[0];
+            c[1] = fill[1];
+            c[2] = fill[2];
+            c[3] = 0;
+            continue;
+        }
+        float sq[3];
+        for (int k = 0; k < 3; k++)
+            sq[k] = c[k] * c[k] * (1.0f / 255);
+        const float l = LUMINANCE(sq[0], sq[1], sq[2]);
+        const float scale = l > cap ? cap / l : 1.0f;
+        for (int k = 0; k < 3; k++)
+            c[k] = (byte)Q_rint(sq[k] * scale);
+        c[3] = 255;
+    }
+    Z_Free(strand);
+}
+
+static bool d3prog_eval(d3prog_parse_t *P, d3pic_t *out)
+{
+    char word[MAX_OSPATH];
+    size_t n = 0;
+
+    while (*P->p && *P->p != '(' && *P->p != ',' && *P->p != ')') {
+        if (n + 1 < sizeof(word))
+            word[n++] = *P->p;
+        P->p++;
+    }
+    word[n] = 0;
+    if (*P->p != '(')
+        return d3pic_load(P->game, word, out);
+    P->p++;
+    if (++P->depth > 16)
+        return false;
+
+    d3pic_t a = { 0 }, b = { 0 };
+    bool ok = d3prog_eval(P, &a);
+
+    if (ok && !strcmp(word, "heightmap")) {
+        float scale = 1;
+        ok = *P->p++ == ',' && d3prog_number(P, &scale);
+        if (ok)
+            d3_heightmap(&a, scale, out);
+    } else if (ok && !strcmp(word, "d3uvscale")) {
+        /* d3uvscale(<image>, su, sv): a stage's "scale su, sv" (d3material.c),
+           which multiplied that stage's texture coordinates - the picture as the
+           stage laid it, so the material's one set of coordinates reads it the
+           same. lab/vent_spiral's ribs are its normal map at scale 8,1 (Matt
+           2026-11-28: the duct's normal map "looks wrong"); unscaled they ran
+           round it as a few long diagonal seams. Repeats are copied texel for
+           texel, up to D3UV_MAX texels a side (past it, fewer texels a repeat:
+           the 16,16 glass would be 64 MB at 4096). */
+        float su = 1, sv = 1;
+        ok = *P->p++ == ',' && d3prog_number(P, &su) && *P->p++ == ',' && d3prog_number(P, &sv);
+        if (ok) {
+#define D3UV_MAX 2048
+            const float fu = fabsf(su) > 1 ? fabsf(su) : 1, fv = fabsf(sv) > 1 ? fabsf(sv) : 1;
+            int w = (int)ceilf(a.w * fu), h = (int)ceilf(a.h * fv);
+            w = w < 1 ? 1 : w > D3UV_MAX ? max(a.w, D3UV_MAX) : w;
+            h = h < 1 ? 1 : h > D3UV_MAX ? max(a.h, D3UV_MAX) : h;
+            d3pic_alloc(out, w, h);
+            for (int y = 0; y < h; y++) {
+                float t = (y + 0.5f) / h * sv;
+                t -= floorf(t);
+                const int sy = min((int)(t * a.h), a.h - 1);
+                for (int x = 0; x < w; x++) {
+                    float s = (x + 0.5f) / w * su;
+                    s -= floorf(s);
+                    const int sx = min((int)(s * a.w), a.w - 1);
+                    memcpy(out->rgba + ((size_t)y * w + x) * 4, a.rgba + ((size_t)sy * a.w + sx) * 4, 4);
+                }
+            }
+#undef D3UV_MAX
+        }
+    } else if (ok && (!strcmp(word, "addnormals") || !strcmp(word, "add"))) {
+        ok = *P->p++ == ',' && d3prog_eval(P, &b);
+        if (ok && word[3] == 'n') {
+            d3_addnormals(&a, &b, out);
+        } else if (ok) {
+            d3pic_alloc(out, a.w, a.h);
+            for (int y = 0; y < a.h; y++)
+                for (int x = 0; x < a.w; x++) {
+                    const byte *ca = a.rgba + ((size_t)y * a.w + x) * 4, *cb = d3_sample(&b, &a, x, y);
+                    byte *co = out->rgba + ((size_t)y * a.w + x) * 4;
+                    for (int k = 0; k < 4; k++)
+                        co[k] = (byte)min(ca[k] + cb[k], 255);
+                }
+        }
+    } else if (ok && !strcmp(word, "smoothnormals")) {
+        d3_smoothnormals(&a, out);
+    } else if (ok) {
+        // the ones that change (a) where it is
+        float v[4] = { 1, 1, 1, 1 };
+        if (!strcmp(word, "scale")) {
+            for (int i = 0; i < 4 && *P->p == ','; i++) {
+                P->p++;
+                d3prog_number(P, &v[i]);
+            }
+        } else if (!strcmp(word, "downsize")) {
+            // Doom 3's memory saving: kept at full size
+            if (*P->p == ',') {
+                P->p++;
+                d3prog_number(P, &v[0]);
+            }
+        } else if (!strcmp(word, "d3rough")) {
+            // d3rough(<specular>, 1): a polished surface's (v[0] = 1)
+            v[0] = 0;
+            if (*P->p == ',') {
+                P->p++;
+                d3prog_number(P, &v[0]);
+            }
+            // the curve's steepness (v[1]), from pt_d3_roughness: the one curve
+            // from D3ROUGH_DULL down to D3ROUGH_GLOSS through it at the median
+            float mid = IMG_D3RoughnessCvar()->value;
+            mid = mid < D3ROUGH_GLOSS + 0.01f ? D3ROUGH_GLOSS + 0.01f : mid > D3ROUGH_DULL - 0.01f ? D3ROUGH_DULL - 0.01f : mid;
+            v[1] = -logf((mid - D3ROUGH_GLOSS) / (D3ROUGH_DULL - D3ROUGH_GLOSS)) / D3ROUGH_MEDIAN;
+        } else if (strcmp(word, "invertalpha") && strcmp(word, "invertcolor") && strcmp(word, "makeintensity") &&
+                   strcmp(word, "makealpha") && strcmp(word, "d3cover") && strcmp(word, "d3hair")) {
+            Com_DPrintf("Doom 3 image program %s(): not known, the image as it is\n", word);
+        }
+
+        const size_t count = (size_t)a.w * a.h;
+        for (size_t i = 0; i < count; i++) {
+            byte *c = a.rgba + i * 4;
+            if (!strcmp(word, "scale")) {
+                for (int k = 0; k < 4; k++)
+                    c[k] = d3_byte(c[k] * v[k]);
+            } else if (!strcmp(word, "invertalpha")) {
+                c[3] = 255 - c[3];
+            } else if (!strcmp(word, "invertcolor")) {
+                c[0] = 255 - c[0];
+                c[1] = 255 - c[1];
+                c[2] = 255 - c[2];
+            } else if (!strcmp(word, "makeintensity")) {
+                c[1] = c[2] = c[3] = c[0];
+            } else if (!strcmp(word, "makealpha")) {
+                c[3] = (byte)((c[0] + c[1] + c[2]) / 3);
+                c[0] = c[1] = c[2] = 255;
+            } else if (!strcmp(word, "d3rough")) {
+                /* Doom 3 has one shininess for everything and says how much shine
+                   in the specular map: a bright one is a polished surface, a dark
+                   one a dull one.
+
+                   The first curve, 0.92 - 0.62 sqrt(s), put half of mars_city1's
+                   specular texels (s 0.09..0.24) at roughness 0.58..0.75: every
+                   surface the same dull sheen (Matt, 2026-11-27: "everything is
+                   set to the same roughness"). The second, 0.18 + 0.82 exp(-4.2 s),
+                   spread them but still left 57% of mars_city1's faces at
+                   0.5..0.7, the washroom tiles at 0.63: "everything looked the
+                   same roughness ... bias this towards less rough. Stuff like
+                   the bathroom tiles should have some specularity" (Matt, later
+                   that day). Doom 3's own highlight (exponent 16) is about that
+                   wide, but its specular map was the highlight's BRIGHTNESS, two
+                   to five times a dielectric's 4%, which a sharper lobe stands
+                   in for.
+
+                   So now one curve from D3ROUGH_DULL (s 0: Doom 3 drew no shine)
+                   down to D3ROUGH_GLOSS, through pt_d3_roughness at the median
+                   texel. At 0.40: s 0.05 -> 0.69, 0.1 -> 0.53, 0.16 -> 0.40 (the
+                   tiles 0.41), 0.24 -> 0.28, 0.33 -> 0.21, 0.5 -> 0.14, 1 ->
+                   0.10. 0.60 is close to the second curve. Default 0.32: "a
+                   little tiny bit less rough. If they were at .5 I would go to
+                   .4" (Matt, seeing 0.40) - 0.8 of it.
+
+                   A polished one (v[0] = 1: a reflection map over it, d3material.c
+                   shiny) runs 0.30 at s 0 down to 0.07: the reflection Doom 3
+                   painted on says it is glossy whatever its specular map. */
+                float s = LUMINANCE(c[0], c[1], c[2]) * (1.0f / 255);
+                float r = v[0] > 0 ? 0.06f + 0.24f * expf(-4.2f * s)
+                        : D3ROUGH_GLOSS + (D3ROUGH_DULL - D3ROUGH_GLOSS) * expf(-v[1] * s);
+                r = r < 0.02f ? 0.02f : r > 1.0f ? 1.0f : r;
+                c[0] = c[1] = c[2] = (byte)Q_rint(r * 255);
+                c[3] = 255;
+            } else if (!strcmp(word, "d3cover")) {
+                /* A colour added over what is behind it, as a blended one:
+                   coverage (alpha) = its brightest channel, the colour left as
+                   it is - premultiplied (vkpt q3stages.c
+                   vkpt_q3_build_overlay_program), so what covers is the colour
+                   Doom 3 added, and black lets everything through. */
+                byte a = max(c[0], max(c[1], c[2]));
+                c[3] = a;
+            }
+        }
+        // a hair card: the whole picture at once (d3_hair_card)
+        if (!strcmp(word, "d3hair"))
+            d3_hair_card(a.rgba, a.w, a.h);
+        *out = a;
+        a.rgba = NULL;
+    }
+
+    if (ok)
+        ok = *P->p++ == ')';
+    if (!ok && out->rgba)
+        d3pic_free(out);
+    d3pic_free(&a);
+    d3pic_free(&b);
+    P->depth--;
+    return ok;
+}
+
+// find_or_load_image's maker of "d3prog/<hash>.tga": (image)'s name is set
+static int load_d3_program(image_t *image, imagetype_t type, imageflags_t flags, byte **pic)
+{
+    char text[1024];
+    d3pic_t out = { 0 };
+
+    if (!D3Material_ImageProgram(image->name, text, sizeof(text)))
+        return Q_ERR(ENOENT);
+    char *bar = strchr(text, '|');
+    if (!bar)
+        return Q_ERR(ENOENT);
+    *bar = 0;
+
+    d3prog_parse_t P = { bar + 1, text, 0 };
+    if (!d3prog_eval(&P, &out)) {
+        Com_DPrintf("Doom 3 image program %s: %s could not be made\n", image->name, bar + 1);
+        return Q_ERR(ENOENT);
+    }
+
+    const size_t size = (size_t)out.w * out.h * 4;
+    byte *pixels = IMG_AllocPixels(size);
+    memcpy(pixels, out.rgba, size);
+    bool alpha = false;
+    for (size_t i = 3; i < size && !alpha; i += 4)
+        alpha = pixels[i] != 255;
+
+    image->type = type;
+    image->flags = flags | (alpha ? IF_TRANSPARENT : IF_OPAQUE);
+    image->registration_sequence = registration_sequence;
+    image->upload_width = image->width = out.w;
+    image->upload_height = image->height = out.h;
+    image->pixel_format = PF_R8G8B8A8_UNORM;
+    // no such file: the program's name in 'mat print', nothing to reload
+    Q_strlcpy(image->filepath, image->name, sizeof(image->filepath));
+    image->last_modified = 0;
+    d3pic_free(&out);
+
+    *pic = pixels;
+    return Q_ERR_SUCCESS;
+}
+
+/*
+=================
+IMG_RemakeD3Rough
+
+Makes every live d3rough() image (a Doom 3 surface's roughness) again, in its
+own slot, after pt_d3_roughness changed; (edited) puts each one's new pixels
+on the GPU. Returns how many.
+=================
+*/
+int IMG_RemakeD3Rough(void (*edited)(image_t *image))
+{
+    char text[1024];
+    image_t *image;
+    int i, count = 0;
+
+    for (i = 1, image = r_images + 1; i < r_numImages; i++, image++) {
+        if (!image->registration_sequence || Q_strncasecmp(image->name, "d3prog/", 7))
+            continue;
+        if (!D3Material_ImageProgram(image->name, text, sizeof(text)))
+            continue;
+        const char *bar = strchr(text, '|');
+        if (!bar || Q_strncasecmp(bar + 1, "d3rough(", 8))
+            continue;
+
+        byte *pic = NULL;
+        const int sequence = image->registration_sequence;
+        if (load_d3_program(image, image->type, image->flags & ~(IF_TRANSPARENT | IF_OPAQUE), &pic) != Q_ERR_SUCCESS)
+            continue;
+        image->registration_sequence = sequence;
+        if (image->pix_data && image->pix_data != pic)
+            IMG_FreePixels(image->pix_data);
+        image->pix_data = pic;
+        if (edited)
+            edited(image);
+        count++;
+    }
+    return count;
+}
+
 // finds or loads the given image, adding it to the hash table.
 // exact_file: IMG_FindFile's lookup - an image of the same name read from a
 // file of another format is not this one, and a new image is loaded beside it
@@ -2260,6 +2810,11 @@ static int find_or_load_image(const char *name, size_t len,
        <name>.png still wins as before. */
     if (!Q_strncasecmp(name, Q1_TEXTURE_PREFIX, Q1_TEXTURE_PREFIX_LEN))
         override_textures = 0;
+    /* Nor for a Doom 3 one (common/d3material.c): a Quake II override of the
+       same base name is another picture. */
+    const bool d3_program = !Q_strncasecmp(name, "d3prog/", 7);
+    if (d3_program || D3Material_IsName(name))
+        override_textures = 0;
 
     if(override_textures)
     {
@@ -2294,6 +2849,14 @@ static int find_or_load_image(const char *name, size_t len,
        weapons/v_shotg/skin.tga belongs to Q2RTX's tris.md3 there and comes
        out as camouflage on the md2's UVs. A substitute is still taken when
        there is no original at all. */
+    // a Doom 3 image program: made, there is no file
+    if (ret < 0 && d3_program) {
+        memcpy(image->name, name, len + 1);
+        image->baselen = len - 4;
+        pic = NULL;
+        ret = load_d3_program(image, type, flags, &pic);
+    }
+
     if (ret < 0 && type != IT_PIC && classic_assets() &&
         !(flags & (IF_EXACT | IF_SRC_MASK)))
     {

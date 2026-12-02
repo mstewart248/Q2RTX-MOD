@@ -194,6 +194,15 @@ static const char *const q1_episodes[] = {
 static cvar_t *fs_quake1;
 static cvar_t *fs_quake1_games;
 
+// DOOM 3 (add_doom3_paths): <basedir>/base and <basedir>/d3xp. Its pk4s name
+// files up to 169 characters (the dds/ copies are named by image program, the
+// md5anim paths run deep), so they keep names up to this long - one byte of
+// packfile_t.namelen. fs_doom3 / fs_doom3_xp: 1 when that game's paks are there.
+#define D3_MAX_NAME         256
+static cvar_t *fs_doom3;
+static cvar_t *fs_doom3_xp;
+static void free_doom3_paths(void);
+
 typedef struct searchpath_s {
     struct searchpath_s *next;
     pack_t      *pack;        // only one of filename / pack will be used
@@ -1693,12 +1702,207 @@ fail:
     return ret;
 }
 
+/*
+DOOM 3 LOOKUPS. Doom 3's files are not on the search path at all: its
+textures/, models/, sound/, materials/ and maps/ would answer for names the
+other games use (Quake III has a textures/base_wall/ too), and Doom 3 plays by
+itself (Matt, 2026-11-27: "There doesn't have to be any mixing with any of the
+three other games"). Its paths sit in two lists of their own, reached only by
+prefix:
+
+  "doom3/<path>"  Doom 3's copy: <basedir>/base loose, then its pk4s
+  "d3xp/<path>"   Resurrection of Evil's: <basedir>/d3xp loose and pk4s,
+                  then Doom 3's, which the expansion is built on
+
+and one alias, so the server, client and levelshots load a Doom 3 map the way
+they load any other: "maps/d3/<map>.bsp" is base's maps/game/<map>.proc,
+"maps/d3xp/<map>.bsp" Resurrection of Evil's (common/bsp_d3.c reads it).
+*/
+static searchpath_t *fs_doom3_paths;    // base, highest priority first
+static searchpath_t *fs_d3xp_paths;     // d3xp alone; base is searched after it
+
+static int64_t doom3_open_in(file_t *file, const searchpath_t *list, const char *name, size_t namelen)
+{
+    char        fullpath[MAX_OSPATH];
+    unsigned    hash = FS_HashPath(name, 0);
+    int         valid = PATH_NOT_CHECKED;
+    int64_t     ret;
+
+    for (const searchpath_t *search = list; search; search = search->next) {
+        if (search->pack) {
+            pack_t *pak = search->pack;
+
+            if ((file->mode & FS_TYPE_MASK) == FS_TYPE_REAL)
+                continue;
+            if (namelen >= D3_MAX_NAME)
+                continue;
+            for (packfile_t *entry = pak->file_hash[hash & (pak->hash_size - 1)]; entry; entry = entry->hash_next) {
+                if (entry->namelen == namelen && !FS_pathcmp(pak->names + entry->nameofs, name))
+                    return open_from_pack(file, pak, entry);
+            }
+        } else {
+            if ((file->mode & FS_TYPE_MASK) == FS_TYPE_PAK)
+                continue;
+            if (valid == PATH_NOT_CHECKED)
+                valid = FS_ValidatePath(name);
+            if (valid == PATH_INVALID)
+                continue;
+            if (Q_concat(fullpath, sizeof(fullpath), search->filename, "/", name) >= sizeof(fullpath))
+                return Q_ERR(ENAMETOOLONG);
+            ret = open_from_disk(file, fullpath);
+            if (ret != Q_ERR(ENOENT))
+                return ret;
+        }
+    }
+    return valid == PATH_INVALID ? Q_ERR_INVALID_PATH : Q_ERR(ENOENT);
+}
+
+// which Doom 3 list a name asks for: 1 = "doom3/", 2 = "d3xp/", 0 = neither;
+// (*rest) is the name without it
+static int doom3_prefix(const char *name, size_t namelen, const char **rest)
+{
+    if (namelen > 6 && !Q_strncasecmp(name, "doom3/", 6)) {
+        *rest = name + 6;
+        return 1;
+    }
+    if (namelen > 5 && !Q_strncasecmp(name, "d3xp/", 5)) {
+        *rest = name + 5;
+        return 2;
+    }
+    return 0;
+}
+
+/*
+Doom 3's paths run past MAX_QPATH, the longest name a model or image may have
+("doom3/models/md5/monsters/zombies/zsec_machinegun/zsecmachinegun.md5mesh" is
+72). FS_Doom3ShortName gives such a name a short one, "<game>/~<hash>.<ext>",
+kept here so opening the short name opens the long one (doom3_open_file_read).
+The extension stays, for the loaders that go by it.
+*/
+typedef struct {
+    unsigned    hash;
+    char        *name;      // after its "doom3/" or "d3xp/"
+} doom3_alias_t;
+
+static doom3_alias_t *doom3_aliases;
+static int doom3_numaliases, doom3_allocaliases;
+
+static unsigned doom3_alias_hash(const char *s)
+{
+    unsigned h = 2166136261u;
+    for (; *s; s++) {
+        int c = Q_tolower(*s == '\\' ? '/' : *s);
+        h = (h ^ (unsigned)c) * 16777619u;
+    }
+    return h;
+}
+
+size_t FS_Doom3ShortName(const char *name, char *out, size_t size)
+{
+    size_t len = strlen(name);
+    const char *rest, *ext;
+    char prefix[8];
+
+    if (len < MAX_QPATH || !doom3_prefix(name, len, &rest))
+        return Q_strlcpy(out, name, size);
+
+    size_t plen = min((size_t)(rest - name), sizeof(prefix) - 1);
+    memcpy(prefix, name, plen);
+    prefix[plen] = 0;
+    ext = COM_FileExtension(rest);
+    if (strlen(ext) > 16)
+        ext = "";
+    unsigned h = doom3_alias_hash(rest);
+
+    int i;
+    for (i = 0; i < doom3_numaliases; i++)
+        if (doom3_aliases[i].hash == h && !Q_stricmp(doom3_aliases[i].name, rest))
+            break;
+    if (i == doom3_numaliases) {
+        if (doom3_numaliases == doom3_allocaliases) {
+            doom3_allocaliases = max(64, doom3_allocaliases * 2);
+            doom3_aliases = Z_Realloc(doom3_aliases, sizeof(doom3_alias_t) * doom3_allocaliases);
+        }
+        doom3_aliases[i].hash = h;
+        doom3_aliases[i].name = Z_CopyString(rest);
+        doom3_numaliases++;
+    }
+    return Q_snprintf(out, size, "%s~%08x%s", prefix, h, ext);
+}
+
+// a short name's long one (after the prefix), or NULL
+static const char *doom3_alias_find(const char *rest)
+{
+    unsigned h;
+    if (rest[0] != '~' || sscanf(rest + 1, "%8x", &h) != 1)
+        return NULL;
+    for (int i = 0; i < doom3_numaliases; i++)
+        if (doom3_aliases[i].hash == h) {
+            // the extension must agree: "~<hash>.md5anim" is not the mesh
+            if (Q_stricmp(COM_FileExtension(rest), COM_FileExtension(doom3_aliases[i].name)))
+                return NULL;
+            return doom3_aliases[i].name;
+        }
+    return NULL;
+}
+
+// a Doom 3 name (or the map alias): true, the result in (*ret)
+static bool doom3_open_file_read(file_t *file, const char *normalized, size_t namelen, int64_t *ret)
+{
+    char        alias[MAX_OSPATH];
+    const char  *rest;
+    int         game;
+
+    // "maps/d3/<map>.bsp" -> "doom3/maps/game/<map>.proc", "maps/d3xp/..." -> "d3xp/..."
+    if (namelen > 12 && !Q_strncasecmp(normalized, "maps/d3", 7) &&
+        !Q_stricmp(normalized + namelen - 4, ".bsp")) {
+        const char *map = NULL, *prefix = NULL;
+        if (!Q_strncasecmp(normalized + 7, "/", 1)) {
+            map = normalized + 8;
+            prefix = "doom3";
+        } else if (!Q_strncasecmp(normalized + 7, "xp/", 3)) {
+            map = normalized + 10;
+            prefix = "d3xp";
+        }
+        if (map && !strchr(map, '/')) {
+            size_t len = Q_concat(alias, sizeof(alias), prefix, "/maps/game/", map);
+            if (len >= sizeof(alias) || len < 4)
+                return false;
+            memcpy(alias + len - 4, ".proc", 6);
+            normalized = alias;
+            namelen = len + 1;
+        }
+    }
+
+    game = doom3_prefix(normalized, namelen, &rest);
+    if (!game)
+        return false;
+
+    namelen -= rest - normalized;
+    const char *longname = doom3_alias_find(rest);
+    if (longname) {
+        rest = longname;
+        namelen = strlen(longname);
+    }
+    if (game == 2) {
+        *ret = doom3_open_in(file, fs_d3xp_paths, rest, namelen);
+        if (*ret != Q_ERR(ENOENT) && *ret != Q_ERR_INVALID_PATH)
+            return true;
+    }
+    *ret = doom3_open_in(file, fs_doom3_paths, rest, namelen);
+    return true;
+}
+
 static int64_t open_file_read(file_t *file, const char *normalized, size_t namelen)
 {
     size_t  skip;
-    int     code = q1_episode_prefix(normalized, namelen, &skip);
+    int     code;
     int64_t ret;
 
+    if (doom3_open_file_read(file, normalized, namelen, &ret))
+        return ret;
+
+    code = q1_episode_prefix(normalized, namelen, &skip);
     if (!code)
         return open_file_read_in(file, normalized, namelen, 0);
 
@@ -2619,6 +2823,10 @@ static bool parse_extra_data(pack_t *pack, packfile_t *file, int xtra_size)
     return false;
 }
 
+// The longest entry name a zip keeps, plus its terminator. MAX_QPATH for every
+// game's paks; Doom 3's pk4s load with D3_MAX_NAME instead (add_doom3_packs).
+static size_t zip_max_name = MAX_QPATH;
+
 static bool get_file_info(pack_t *pack, packfile_t *file, char *name, size_t *len, bool zip64)
 {
     unsigned comp_mtd, comp_len, file_len, name_size, xtra_size, comm_size, file_pos;
@@ -2645,7 +2853,7 @@ static bool get_file_info(pack_t *pack, packfile_t *file, char *name, size_t *le
     comm_size = RL16(&header[32]);
     file_pos  = RL32(&header[42]);
 
-    if (!file_len || !comp_len || !name_size || name_size >= MAX_QPATH) {
+    if (!file_len || !comp_len || !name_size || name_size >= zip_max_name) {
         goto skip; // skip directories and empty files
     }
 
@@ -2774,7 +2982,7 @@ static pack_t *load_zip_file(const char *packfile)
     }
 
 // allocate the pack
-    pack = pack_alloc(fp, FS_ZIP, packfile, num_files_cd, num_files_cd * MAX_QPATH);
+    pack = pack_alloc(fp, FS_ZIP, packfile, num_files_cd, num_files_cd * zip_max_name);
 
 // parse the directory
     file = pack->files;
@@ -3955,6 +4163,7 @@ static void free_all_paths(void)
     }
 
     fs_searchpaths = NULL;
+    free_doom3_paths();
 }
 
 static void free_game_paths(void)
@@ -4249,8 +4458,182 @@ static void add_quake1_paths(void)
     Cvar_SetByVar(fs_quake1_games, games, FROM_CODE);
 }
 
+/*
+DOOM 3 DATA (Matt, 2026-11-27): the original Doom 3 - not the BFG Edition,
+whose data is repacked into formats of its own - as Steam installs it:
+<basedir>/base/pak000..pak008.pk4 and <basedir>/d3xp/pak000..pak001.pk4
+(Resurrection of Evil). Zips with long names (D3_MAX_NAME). The game*.pk4
+hold only the 32-bit game libraries and are skipped.
+
+They go in fs_doom3_paths / fs_d3xp_paths, never on fs_searchpaths: only a
+"doom3/" or "d3xp/" name reaches them (doom3_open_file_read). Within a game,
+later paks override earlier ones and the loose directory overrides them all,
+as in Doom 3.
+*/
+static int add_doom3_packs(const char *dir, searchpath_t **list)
+{
+    int count = 0;
+#if USE_ZLIB
+    char            path[MAX_OSPATH];
+    listfiles_t     list_files;
+
+    memset(&list_files, 0, sizeof(list_files));
+    list_files.filter = ".pk4";
+    Sys_ListFiles_r(&list_files, dir, 0);
+    qsort(list_files.files, list_files.count, sizeof(list_files.files[0]), pakcmp);
+
+    zip_max_name = D3_MAX_NAME;
+    for (int i = 0; i < list_files.count; i++) {
+        const char *base = COM_SkipPath(list_files.files[i]);
+        if (Q_strncasecmp(base, "pak", 3) || strchr(list_files.files[i], '/')) {
+            Z_Free(list_files.files[i]);
+            continue;   // game0x.pk4: a game library; and nothing from subfolders
+        }
+        if (Q_concat(path, sizeof(path), dir, "/", list_files.files[i]) < sizeof(path)) {
+            pack_t *pack = load_zip_file(path);
+            if (pack) {
+                searchpath_t *search = FS_Malloc(sizeof(searchpath_t));
+                search->mode = FS_PATH_BASE | FS_PATH_GAME;
+                search->filename[0] = 0;
+                search->pack = pack_get(pack);
+                search->next = *list;
+                *list = search;
+                count++;
+            } else {
+                Com_EPrintf("Couldn't load %s: %s\n", path, Com_GetLastError());
+            }
+        }
+        Z_Free(list_files.files[i]);
+    }
+    zip_max_name = MAX_QPATH;
+    Z_Free(list_files.files);
+#endif
+    return count;
+}
+
+static int add_doom3_game(const char *name, searchpath_t **list)
+{
+    char    dir[MAX_OSPATH];
+    int     count;
+
+    if (Q_concat(dir, sizeof(dir), sys_basedir->string, "/", name) >= sizeof(dir) || !Sys_IsDir(dir))
+        return 0;
+
+    count = add_doom3_packs(dir, list);
+    if (count) {
+        // the loose directory last, so it is searched first
+        size_t len = strlen(dir);
+        searchpath_t *search = FS_Malloc(sizeof(searchpath_t) + len);
+        search->mode = FS_PATH_BASE | FS_PATH_GAME;
+        search->pack = NULL;
+        memcpy(search->filename, dir, len + 1);
+        search->next = *list;
+        *list = search;
+        Com_Printf("Doom 3 data (%s): %d pk4 file(s) in %s\n", name, count, dir);
+    }
+    return count;
+}
+
+static void free_doom3_paths(void)
+{
+    searchpath_t *path, *next;
+
+    for (path = fs_doom3_paths; path; path = next) {
+        next = path->next;
+        free_search_path(path);
+    }
+    for (path = fs_d3xp_paths; path; path = next) {
+        next = path->next;
+        free_search_path(path);
+    }
+    fs_doom3_paths = fs_d3xp_paths = NULL;
+}
+
+static void add_doom3_paths(void)
+{
+    int base, xp = 0;
+
+    free_doom3_paths();
+    base = add_doom3_game("base", &fs_doom3_paths);
+    if (base)   // the expansion needs the game under it
+        xp = add_doom3_game("d3xp", &fs_d3xp_paths);
+    Cvar_SetByVar(fs_doom3, base ? "1" : "0", FROM_CODE);
+    Cvar_SetByVar(fs_doom3_xp, xp ? "1" : "0", FROM_CODE);
+}
+
+/*
+Doom 3's files under (dir), by extension: the names, without "doom3/" or
+"d3xp/", of every file in the game's paks and loose directory whose path
+starts with (dir) and ends in (ext) - each name once, in no particular order.
+(game) 1 = Doom 3, 2 = Resurrection of Evil (its own files and Doom 3's).
+Free with FS_FreeList. *count_p gets how many.
+*/
+void **FS_Doom3ListFiles(int game, const char *dir, const char *ext, int *count_p)
+{
+    void            **list = NULL;
+    int             count = 0, alloc = 0;
+    size_t          dirlen = strlen(dir), extlen = strlen(ext);
+    const searchpath_t *lists[2] = { game == 2 ? fs_d3xp_paths : NULL, fs_doom3_paths };
+
+    for (int l = 0; l < 2; l++) {
+        for (const searchpath_t *search = lists[l]; search; search = search->next) {
+            if (search->pack) {
+                const pack_t *pack = search->pack;
+                for (unsigned i = 0; i < pack->num_files; i++) {
+                    const packfile_t *file = &pack->files[i];
+                    const char *s = pack->names + file->nameofs;
+                    if (file->namelen <= dirlen + extlen || Q_strncasecmp(s, dir, dirlen) ||
+                        Q_stricmp(s + file->namelen - extlen, ext))
+                        continue;
+                    bool dup = false;
+                    for (int k = 0; k < count && !dup; k++)
+                        dup = !Q_stricmp(list[k], s);
+                    if (dup)
+                        continue;
+                    if (count + 1 >= alloc) {
+                        alloc = alloc ? alloc * 2 : 64;
+                        list = Z_Realloc(list, sizeof(void *) * alloc);
+                    }
+                    list[count++] = FS_CopyString(s);
+                }
+            } else {
+                listfiles_t lf;
+                char path[MAX_OSPATH];
+                memset(&lf, 0, sizeof(lf));
+                lf.filter = ext;
+                if (Q_concat(path, sizeof(path), search->filename, "/", dir) >= sizeof(path) || !Sys_IsDir(path))
+                    continue;
+                Sys_ListFiles_r(&lf, path, 0);
+                for (int i = 0; i < lf.count; i++) {
+                    char full[MAX_OSPATH];
+                    Q_concat(full, sizeof(full), dir, "/", (char *)lf.files[i]);
+                    FS_NormalizePath(full);
+                    bool dup = false;
+                    for (int k = 0; k < count && !dup; k++)
+                        dup = !Q_stricmp(list[k], full);
+                    if (!dup) {
+                        if (count + 1 >= alloc) {
+                            alloc = alloc ? alloc * 2 : 64;
+                            list = Z_Realloc(list, sizeof(void *) * alloc);
+                        }
+                        list[count++] = FS_CopyString(full);
+                    }
+                    Z_Free(lf.files[i]);
+                }
+                Z_Free(lf.files);
+            }
+        }
+    }
+
+    if (list)
+        list[count] = NULL;
+    *count_p = count;
+    return list;
+}
+
 static void setup_base_paths(void)
 {
+    add_doom3_paths();
     add_quake1_paths();
     add_quake3_paths();
     add_rerelease_players();
@@ -4525,6 +4908,8 @@ void FS_Init(void)
     fs_quake3 = Cvar_Get("fs_quake3", "0", CVAR_ROM);
     fs_quake3_ta = Cvar_Get("fs_quake3_ta", "0", CVAR_ROM);
     fs_quake1 = Cvar_Get("fs_quake1", "0", CVAR_ROM);
+    fs_doom3 = Cvar_Get("fs_doom3", "0", CVAR_ROM);
+    fs_doom3_xp = Cvar_Get("fs_doom3_xp", "0", CVAR_ROM);
     fs_quake1_games = Cvar_Get("fs_quake1_games", "", CVAR_ROM);
 
     // get the game cvar and start the filesystem

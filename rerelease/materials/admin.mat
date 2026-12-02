@@ -1,0 +1,20 @@
+
+# instance of doom3/textures/particles/smokepuff
+# admin, created at (-690 286 87)
+# Inherits everything from doom3/textures/particles/smokepuff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/particles/smokepuff#1456b70c:
+#	texture_base doom3/textures/particles/smokepuff.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 0
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1

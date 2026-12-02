@@ -2239,6 +2239,7 @@ bool CTF_HasHaste(edict_t *ent);
 void SP_info_player_team1(edict_t *self);
 void SP_info_player_team2(edict_t *self);
 void CTF_AddTeamScore(int team, int points);    // Team Arena's scores (g_ta.c)
+void CTF_CaptureSound(edict_t *ent, int team, bool score_line);    // ... and their sound
 bool CTF_FlagInGame(const gitem_t *item);
 void CTF_DropCarriedFlag(edict_t *ent);         // the personal teleporter's drop
 
@@ -2295,6 +2296,9 @@ edict_t *TA_Obelisk(int team);
 bool TA_EnemyObelisk(const edict_t *self, const edict_t *ent);
 int TA_SkullTeam(const edict_t *ent);
 const char *TA_StatusBar(const char *dm_statusbar);
+// Quake III's sounds (sound/teamplay, ...) to one player / a team's (g_ctf.c's too)
+void TA_LocalSound(edict_t *ent, const char *sound);
+void TA_TeamSound(int team, const char *sound);
 // Team Arena's HUD and voice chats (client hud_q3.c)
 void TA_AddLocation(edict_t *ent);
 void TA_RunFrame(void);
@@ -2654,6 +2658,7 @@ struct gclient_s {
     float       q3_haste_accum;         // Haste's extra weapon thinks
     edict_t     *q3_jumppad;            // the pad touched last, and when:
     int         q3_jumppad_framenum;    // it thumps once per jump
+    float       q3_pad_gravity;         // a too-fast pad's flight: its gravity scale, 0 none (g_q3.c)
 
     // Team Arena (g_ta.c): the persistent powerup held - the item on the map,
     // hidden while it is carried and back on its spot at the holder's death -

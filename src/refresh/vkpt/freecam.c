@@ -62,6 +62,7 @@ void vkpt_freecam_reset()
 		return;
 
 	cl_photo_third_person = false;
+	cl_photo_no_gun = false;
 	freecam_active = false;
 	freecam_moved = false;
 }
@@ -244,12 +245,22 @@ void vkpt_freecam_update(float frame_time)
 	   for the camera to fly round, and leaves the body to the viewer-model pass,
 	   which prepare_entities then skips. Decided every frame, so picking another
 	   material goes third person again, and picking the gun's brings it back. */
+	const bool editing_gun = MAT_AuthorEditingGun();
 	const bool third_person = freecam_moved
 		&& cl_player_model->integer != CL_PLAYER_MODEL_DISABLED
-		&& !MAT_AuthorEditingGun();
+		&& !editing_gun;
 	if (third_person != cl_photo_third_person)
 	{
 		cl_photo_third_person = third_person;
+		vkpt_reset_accumulation();
+	}
+
+	/* No gun in photo mode, moved or not, but while it is being painted (client.h
+	   NO GUN IN PHOTO MODE). The client's entities for this frame are already
+	   made, so the first frame still has it: the picture starts again without. */
+	if (!editing_gun != cl_photo_no_gun)
+	{
+		cl_photo_no_gun = !editing_gun;
 		vkpt_reset_accumulation();
 	}
 

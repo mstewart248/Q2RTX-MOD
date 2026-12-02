@@ -1,0 +1,295 @@
+
+# instance of doom3/models/mapobjects/lights/cagelight/cagelight#ffba47
+# mars_city2, created at (-589 -1784 372)
+# Inherits everything from doom3/models/mapobjects/lights/cagelight/cagelight#ffba47; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/lights/cagelight/cagelight#ffba47#811230b8:
+#	texture_base doom3/models/mapobjects/lights/cagelight/cagelight_d.tga
+#	texture_normals d3prog/16d656ea.tga
+#	texture_roughness d3prog/40880943.tga
+#	texture_emissive doom3/models/mapobjects/lights/cagelight/cagelight_add*G50*Cffba47.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/particles/smokepuff
+# mars_city2, created at (-1526 -2742 250)
+# Inherits everything from doom3/textures/particles/smokepuff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/particles/smokepuff#ca79b89c:
+#	texture_base doom3/textures/particles/smokepuff.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 0
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/models/mapobjects/swinglights/swinglighttex2
+# mars_city2, created at (-1803 -3258 252)
+# the model standing at (-1701 -3201 349) - keyed on that spot
+# Inherits everything from doom3/models/mapobjects/swinglights/swinglighttex2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/swinglights/swinglighttex2#4d30a75e:
+#	texture_base doom3/models/mapobjects/swinglights/work/swinglighttex2.tga
+#	texture_normals doom3/models/mapobjects/swinglights/work/swinglighttex2_local.tga
+#	texture_emissive doom3/models/mapobjects/swinglights/work/swinglighttex2_add.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight3#e8f2ff
+# mars_city2, created at (-688 -1771 372)
+# Inherits everything from doom3/textures/base_light/striplight3#e8f2ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3#e8f2ff#14caecc3:
+#	texture_base doom3/textures/base_light/striplight3_d.tga
+#	texture_normals doom3/textures/base_light/striplight3_local.tga
+#	texture_roughness d3prog/49362049.tga
+#	texture_emissive doom3/textures/base_light/striplight3_add*G50*Ce8f2ff.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+	light_factor 2
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/models/mapobjects/doors/mcitydoorframeglow#a5ffff
+# mars_city2, created at (-810 -1595 196)
+# Inherits everything from doom3/models/mapobjects/doors/mcitydoorframeglow#a5ffff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/doors/mcitydoorframeglow#a5ffff#d8c24cf9:
+#	texture_base doom3/models/mapobjects/doors/mcitydoorframeglow*G50*Ra5ffffff*K.wal
+#	texture_emissive doom3/models/mapobjects/doors/mcitydoorframeglow*G50*Ra5ffffff.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+#	light_factor 1
+#	kind TRANSPARENT
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/models/mapobjects/doors/mcitydoorframeglow#ffe8cc
+# mars_city2, created at (-802 -1613 196)
+# Inherits everything from doom3/models/mapobjects/doors/mcitydoorframeglow#ffe8cc; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/doors/mcitydoorframeglow#ffe8cc#fdb919a6:
+#	texture_base doom3/models/mapobjects/doors/mcitydoorframeglow*G50*Rffe8ccff*K.wal
+#	texture_emissive doom3/models/mapobjects/doors/mcitydoorframeglow*G50*Rffe8ccff.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+#	light_factor 1
+#	kind TRANSPARENT
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/mcity/mcitya12_2
+# mars_city2, created at (-977 -1327 400)
+# Inherits everything from doom3/textures/mcity/mcitya12_2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/mcity/mcitya12_2#ae123e78:
+#	texture_base doom3/textures/mcity/mcitya12_d.tga
+#	texture_normals doom3/textures/mcity/mcitya12_local.tga
+#	texture_roughness d3prog/9b3dfa50.tga
+#	texture_emissive doom3/textures/mcity/mcitya12_2_add.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/models/mapobjects/doors/mcitydoorframeglow#fff2de
+# mars_city2, created at (-1105 -1794 236)
+# Inherits everything from doom3/models/mapobjects/doors/mcitydoorframeglow#fff2de; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/doors/mcitydoorframeglow#fff2de#6e4f406b:
+#	texture_base doom3/models/mapobjects/doors/mcitydoorframeglow*G50*Rfff2deff*K.wal
+#	texture_emissive doom3/models/mapobjects/doors/mcitydoorframeglow*G50*Rfff2deff.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.1
+#	light_factor 1
+#	kind TRANSPARENT
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/models/mapobjects/doors/mcitydoorframeglow#ffe8cc
+# mars_city2, created at (-1026 -1771 212)
+# Inherits everything from doom3/models/mapobjects/doors/mcitydoorframeglow#ffe8cc; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/doors/mcitydoorframeglow#ffe8cc#4c39b7ca:
+#	texture_base doom3/models/mapobjects/doors/mcitydoorframeglow*G50*Rffe8ccff*K.wal
+#	texture_emissive doom3/models/mapobjects/doors/mcitydoorframeglow*G50*Rffe8ccff.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.1
+#	light_factor 1
+#	kind TRANSPARENT
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/models/mapobjects/doors/mcitydoorframeglow#ffe8cc
+# mars_city2, created at (-938 -1769 196)
+# Inherits everything from doom3/models/mapobjects/doors/mcitydoorframeglow#ffe8cc; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/doors/mcitydoorframeglow#ffe8cc#6f232000:
+#	texture_base doom3/models/mapobjects/doors/mcitydoorframeglow*G50*Rffe8ccff*K.wal
+#	texture_emissive doom3/models/mapobjects/doors/mcitydoorframeglow*G50*Rffe8ccff.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.1
+#	light_factor 1
+#	kind TRANSPARENT
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/gottubelight
+# mars_city2, created at (-1016 -1820 204)
+# the model standing at (-928 -1792 356) - keyed on that spot
+# Inherits everything from doom3/textures/base_light/gottubelight; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/gottubelight#a6a95b9e:
+#	texture_base doom3/textures/base_light/gottubelight_d.tga
+#	texture_normals doom3/textures/base_light/gottubelight_local.tga
+#	texture_roughness d3prog/4623000e.tga
+#	texture_emissive doom3/textures/base_light/gottubelight_add.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 0.1
+
+# instance of doom3/models/mapobjects/lights/cagelight/cagelight#ffb329
+# mars_city2, created at (-1037 -1798 334)
+# Inherits everything from doom3/models/mapobjects/lights/cagelight/cagelight#ffb329; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/lights/cagelight/cagelight#ffb329#054dd126:
+#	texture_base doom3/models/mapobjects/lights/cagelight/cagelight_d.tga
+#	texture_normals d3prog/16d656ea.tga
+#	texture_roughness d3prog/40880943.tga
+	texture_emissive materialDev/doom3/models/mapobjects/lights/cagelight/cagelight_d_emit.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 4
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/sterlightdecal#eefaff
+# mars_city2, created at (-930 -1794 196)
+# Inherits everything from doom3/textures/base_light/sterlightdecal#eefaff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/sterlightdecal#eefaff#2d02f3cf:
+#	texture_base doom3/textures/base_light/sterlightdecal_d.tga
+#	texture_normals doom3/textures/base_light/sterlightdecal_local.tga
+#	texture_roughness d3prog/0b470109.tga
+#	texture_emissive doom3/textures/base_light/sterlightdecal_add*G50*Ceefaff.wal
+#	texture_mask doom3/textures/base_light/sterlightdecal_d*M3.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1

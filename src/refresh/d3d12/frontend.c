@@ -40,7 +40,7 @@ Borrowed now:
 #include "system/system.h"      // Sys_Milliseconds (NGX's start)
 
 // bindings.c sizes primitive_buffers[] without the engine headers
-typedef char d3d12_max_models_agree[(D3D12_MAX_MODELS == MAX_MODELS) ? 1 : -1];
+typedef char d3d12_max_models_agree[(D3D12_MAX_MODELS == MAX_RMODELS) ? 1 : -1];
 // world.c builds BLASes from 9 floats per primitive
 typedef char d3d12_prim_positions_are_9_floats[(sizeof(prim_positions_t) == 9 * sizeof(float)) ? 1 : -1];
 
@@ -1166,7 +1166,7 @@ void d3d12_frontend_shutdown(void)
     vkpt_unload_world();
     // the model slots' CPU half, so the next renderer uploads every model
     // again (world.c lets go of the buffers at its shutdown)
-    for (int i = 0; i < MAX_MODELS; i++)
+    for (int i = 0; i < MAX_RMODELS; i++)
         vkpt_model_vbo_clear(i);
     Z_Free(light_counts);
     light_counts = NULL;
@@ -1279,7 +1279,7 @@ void d3d12_frontend_upload_models(void)
     char names[256] = "";
 
     bool changed = false;
-    for (int i = 0; i < MAX_MODELS; i++) {
+    for (int i = 0; i < MAX_RMODELS; i++) {
         switch (vkpt_model_vbo_action(i)) {
         case VKPT_MODEL_VBO_KEEP:
             continue;
@@ -1791,9 +1791,13 @@ void d3d12_frontend_register_functions(void)
 #endif
     MOD_LoadIQM = MOD_LoadIQM_RTX;
     MOD_LoadMD5 = MOD_LoadMD5_RTX;
+    MOD_LoadD3Mesh = MOD_LoadD3Mesh_RTX;
     MOD_Reference = MOD_Reference_RTX;
     MOD_TraceMesh = MOD_TraceMesh_RTX;
     MOD_BloodSkinSplat = vkpt_blood_skin_splat;   // vkpt/blood_skin.c, shared
+    // Doom 3's GUI screens: material.c's, shared
+    R_D3GuiUpdate = vkpt_d3_gui_update;
+    R_D3Material = vkpt_d3_material;
     // R_FlowEmit: explosions, rockets, the BFG and the railgun into Flow (nothing
     // until flow.c has a grid)
     vkpt_flow_register();

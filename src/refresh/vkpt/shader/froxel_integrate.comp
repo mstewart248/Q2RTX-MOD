@@ -61,6 +61,12 @@ dependence on slice thickness entirely.
 #define VERTEX_READONLY 1
 #include "vertex_buffer.h"
 
+// PT_PRIMARY_DIST, for pt_fog_froxel_no_leak - the same set the scatter pass
+// and god_rays_filter read it through
+#extension GL_EXT_samplerless_texture_functions : enable
+#define GLOBAL_TEXTURES_DESC_SET_IDX 3
+#include "global_textures.h"
+
 #include "froxel_shared.h"
 
 // 0 and 1 on this set are the shadow map and the fog TLAS (god_rays_shared.h).
@@ -108,6 +114,43 @@ double-weights the border cells; in x and y they are off the edge of the screen
 anyway, and in z they are the near and far planes.
 =================
 */
+/*
+pt_fog_froxel_no_leak - THE BLUR MUST NOT CARRY THE NEXT ROOM ONTO THE WALL.
+
+A column whose pixels all stop at a wall has its cells past the wall still lit
+by the room behind it (froxel_scatter.comp keeps a wholly hidden cell's true
+point, see froxel_unhide_light_point). The 3x3x3 blur below took the slice just
+past the wall into the cell the wall crosses at a quarter of its z weight, and
+the wall's pixels read that cell. So a visible cell leaves out every neighbour
+whose near face is past what EITHER column sees - its own surface or the
+neighbour's - and averages the rest. A cell no pixel sees (behind the wall, or
+only through glass) keeps the full blur, as before.
+
+g_hid holds, per column of the (2r+1)^2 neighbourhood, the slice coordinate past
+which no pixel of that column can see: the deepest of five PT_PRIMARY_DIST taps
+across its footprint, plus the scatter pass's 4-unit clearance.
+*/
+#define FROXEL_NO_LEAK_MAX_SIDE 7   // 2 * the radius clamp below + 1
+float g_hid[FROXEL_NO_LEAK_MAX_SIDE * FROXEL_NO_LEAK_MAX_SIDE];
+bool  g_no_leak = false;
+
+float froxel_column_hidden_slice(ivec2 col)
+{
+	// field-relative, as god_rays_filter reads the grid back
+	int field_width = max(global_ubo.pt_field_offset, 1);
+	const vec2 taps[5] = vec2[5](vec2(0.5),
+		vec2(0.25, 0.25), vec2(0.75, 0.25), vec2(0.25, 0.75), vec2(0.75, 0.75));
+	float reach = 0.0;
+	for (int i = 0; i < 5; i++)
+	{
+		vec2 screen_uv = (vec2(col) + taps[i]) / vec2(FROXEL_GRID_X, FROXEL_GRID_Y);
+		ivec2 pix = clamp(ivec2(screen_uv * vec2(field_width, global_ubo.height)),
+		                  ivec2(0), ivec2(field_width - 1, global_ubo.height - 1));
+		reach = max(reach, texelFetch(TEX_PT_PRIMARY_DIST, pix, 0).r);
+	}
+	return FROXEL_DEPTH_TO_SLICE(max(reach + 4.0, FROXEL_NEAR));
+}
+
 vec4 load_scatter(ivec2 column, int z)
 {
 	// Undo the store-time pre-multiply, so the integration below works in the
@@ -149,6 +192,11 @@ vec4 load_scatter(ivec2 column, int z)
 	   replaced, so the default renders exactly as before. */
 	radius = min(radius, 3);
 
+	// pt_fog_froxel_no_leak: a cell some pixel sees leaves out hidden neighbours
+	int side = 2 * radius + 1;
+	float hid_c = g_no_leak ? g_hid[radius * side + radius] : 0.0;
+	bool gate = g_no_leak && float(z) <= hid_c;
+
 	vec4 sum = vec4(0);
 	float wsum = 0.0;
 
@@ -161,6 +209,11 @@ vec4 load_scatter(ivec2 column, int z)
 				ivec3 c = clamp(ivec3(column, z) + ivec3(dx, dy, dz),
 				                ivec3(0),
 				                ivec3(FROXEL_GRID_X - 1, FROXEL_GRID_Y - 1, FROXEL_GRID_Z - 1));
+
+				// past what this column or that one sees: the room behind the
+				// wall, left out (the centre always passes, so wsum > 0)
+				if (gate && float(c.z) > min(hid_c, g_hid[(dy + radius) * side + (dx + radius)]))
+					continue;
 
 				float w = float(radius + 1 - abs(dx))
 				        * float(radius + 1 - abs(dy))
@@ -195,6 +248,22 @@ void main()
 	   result while a view is on screen. */
 	if (global_ubo.pt_fog_froxel_debug > 0.0)
 		return;
+
+	// pt_fog_froxel_no_leak: how deep each column of the blur's neighbourhood
+	// sees, once per column rather than per cell (see g_hid)
+	{
+		int radius = min(int(global_ubo.pt_fog_froxel_filter), 3);
+		g_no_leak = global_ubo.pt_fog_froxel_no_leak != 0.0 && radius > 0;
+		if (g_no_leak)
+		{
+			int side = 2 * radius + 1;
+			for (int dy = -radius; dy <= radius; dy++)
+				for (int dx = -radius; dx <= radius; dx++)
+					g_hid[(dy + radius) * side + (dx + radius)] = froxel_column_hidden_slice(
+						clamp(column + ivec2(dx, dy), ivec2(0),
+						      ivec2(FROXEL_GRID_X - 1, FROXEL_GRID_Y - 1)));
+		}
+	}
 
 	vec3 accum_inscatter = vec3(0);
 	float dbg_scat_sum = 0.0;   /* what this pass READS out of the scatter volume */

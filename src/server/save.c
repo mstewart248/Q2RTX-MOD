@@ -30,6 +30,93 @@ cvar_t *sv_savedir = NULL;
  * Savegame logic may be less "safe", but in practice, this usually works fine.
  * Still, allow it as an option for cautious people. */
 cvar_t *sv_force_enhanced_savegames = NULL;
+static cvar_t *sv_save_per_game;
+
+/*
+EACH GAME ITS OWN SAVE SLOTS (Matt, 2026-12-02: "save games in doom3 don't
+seem to working correctly. They seem to start me off at the beginning of the
+map. Also can each game have sperate save slots? If I am playing Doom3 I
+should only see Doom3 saves").
+
+Doom 3's saves were Quake II's: the server's state on the stand-in map Quake
+II follows the engine to (d3/<map>), with none of Doom 3's game in it, so
+loading one put the engine on that map afresh (client doom3.c
+CL_D3_MapLoaded). Doom 3 and Resurrection of Evil now keep the engine's own
+savegames (d3save/<base|d3xp>/savegames - the ones its own Load Game lists):
+a slot saved or loaded there is its saveGame / loadGame (CL_D3_SaveGame), the
+Auto Save slot its newest autosave, Quick its QuickSave. Quake II no longer
+writes its autosave on those maps either (SV_NoSaveGames): that worthless one
+is what overwrote save0.
+
+The rest keep the server's: Quake II's slots stay save/<slot>, Quake 1's are
+save/quake1/<slot>, Quake III's save/quake3/<slot> (sv_save_per_game 1; 0 =
+one set of slots for those three, as before). A slot is named "<game>/<slot>"
+- the save menu's always are (ui/script.c: the game of the page it was opened
+from, or the one being played) - or bare: the game being played. A bare slot
+can never be one of those names: save/quake1 under Quake II's name would wipe
+every Quake 1 save in it (wipe_save_dir is recursive).
+*/
+static const char *const save_games[] = { "quake2", "quake1", "quake3", "doom3", "d3xp" };
+
+typedef struct {
+    const char  *game;              // one of save_games
+    char        slot[MAX_QPATH];    // its name in that game's slots
+    char        dir[MAX_QPATH];     // under sv_savedir (not Doom 3's)
+} save_slot_t;
+
+static bool save_game_is_doom3(const char *game)
+{
+    return !strcmp(game, "doom3") || !strcmp(game, "d3xp");
+}
+
+// the game being played, whose slots a bare name means: Quake II's with none
+static const char *SV_SaveGamePlaying(void)
+{
+    if (sv.state != ss_game || Cvar_VariableInteger("sv_q1demo"))
+        return "quake2";
+    if (!Q_strncasecmp(sv.name, "d3/", 3))
+        return "doom3";
+    if (!Q_strncasecmp(sv.name, "d3xp/", 5))
+        return "d3xp";
+    if (Cvar_VariableInteger("sv_q1vm") || !Q_strncasecmp(sv.name, "q1/", 3))
+        return "quake1";
+    if (sv.cm.cache && sv.cm.cache->q3)
+        return "quake3";
+    return "quake2";
+}
+
+// "<game>/<slot>" or a bare slot: false = not one
+static bool parse_save_slot(const char *arg, save_slot_t *s)
+{
+    const char *slash = strchr(arg, '/');
+
+    s->game = NULL;
+    if (slash) {
+        for (int i = 0; i < q_countof(save_games); i++) {
+            if (strlen(save_games[i]) == (size_t)(slash - arg) &&
+                !Q_strncasecmp(arg, save_games[i], slash - arg))
+                s->game = save_games[i];
+        }
+        if (!s->game)
+            return false;
+        arg = slash + 1;
+    } else {
+        s->game = SV_SaveGamePlaying();
+    }
+
+    for (int i = 0; i < q_countof(save_games); i++) {
+        if (!Q_stricmp(arg, save_games[i]))
+            return false;
+    }
+    if (!COM_IsPath(arg) || Q_strlcpy(s->slot, arg, sizeof(s->slot)) >= sizeof(s->slot))
+        return false;
+
+    if (!sv_save_per_game->integer || !strcmp(s->game, "quake2") || save_game_is_doom3(s->game))
+        Q_strlcpy(s->dir, s->slot, sizeof(s->dir));
+    else if (Q_concat(s->dir, sizeof(s->dir), s->game, "/", s->slot) >= sizeof(s->dir))
+        return false;
+    return true;
+}
 
 static int write_server_file(bool autosave)
 {
@@ -256,7 +343,7 @@ fail:
     return -1;
 }
 
-char *SV_GetSaveInfo(const char *dir)
+char *SV_GetSaveInfo(const char *arg)
 {
     char        name[MAX_QPATH], date[MAX_QPATH];
     size_t      len;
@@ -264,8 +351,15 @@ char *SV_GetSaveInfo(const char *dir)
     int         autosave, year;
     time_t      t;
     struct tm   *tm;
+    save_slot_t slot;
 
-    if (Q_snprintf(name, MAX_QPATH, "%s/%s/server.ssv", sv_savedir->string, dir) >= MAX_QPATH)
+    // the slots of the game the menu shows (EACH GAME ITS OWN SAVE SLOTS)
+    if (!parse_save_slot(arg, &slot))
+        return NULL;
+    if (save_game_is_doom3(slot.game))
+        return CL_D3_SaveInfo(slot.game, slot.slot);
+
+    if (Q_snprintf(name, MAX_QPATH, "%s/%s/server.ssv", sv_savedir->string, slot.dir) >= MAX_QPATH)
         return NULL;
 
     if (read_binary_file(name))
@@ -465,6 +559,11 @@ int SV_NoSaveGames(void)
     if (Cvar_VariableInteger("sv_q1demo"))
         return 1;
 
+    // Doom 3's stand-in map: its game is the engine's, which keeps its own
+    // saves and autosaves (EACH GAME ITS OWN SAVE SLOTS, above)
+    if (save_game_is_doom3(SV_SaveGamePlaying()))
+        return 1;
+
     return 0;
 }
 
@@ -539,15 +638,20 @@ void SV_AutoSaveEnd(void)
         return;
     }
 
+    // the autosave slot of the game being played (EACH GAME ITS OWN SAVE SLOTS)
+    save_slot_t slot;
+    if (!parse_save_slot(SAVE_AUTO, &slot))
+        return;
+
     // clear whatever savegames are there
-    if (wipe_save_dir(SAVE_AUTO)) {
-        Com_EPrintf("Couldn't wipe '%s' directory.\n", SAVE_AUTO);
+    if (wipe_save_dir(slot.dir)) {
+        Com_EPrintf("Couldn't wipe '%s' directory.\n", slot.dir);
         return;
     }
 
     // copy off the level to the autosave slot
-    if (copy_save_dir(SAVE_CURRENT, SAVE_AUTO)) {
-        Com_EPrintf("Couldn't write '%s' directory.\n", SAVE_AUTO);
+    if (copy_save_dir(SAVE_CURRENT, slot.dir)) {
+        Com_EPrintf("Couldn't write '%s' directory.\n", slot.dir);
         return;
     }
 }
@@ -600,11 +704,17 @@ static void SV_Loadgame_f(void)
         return;
     }
 
-    dir = Cmd_Argv(1);
-    if (!COM_IsPath(dir)) {
+    // the slot of its game (EACH GAME ITS OWN SAVE SLOTS): Doom 3's is its own
+    save_slot_t slot;
+    if (!parse_save_slot(Cmd_Argv(1), &slot)) {
         Com_Printf("Bad savedir.\n");
         return;
     }
+    if (save_game_is_doom3(slot.game)) {
+        CL_D3_SaveGame(slot.game, slot.slot, true);
+        return;
+    }
+    dir = slot.dir;
 
     // make sure the server files exist
     if (!FS_FileExistsEx(va("%s/%s/server.ssv", sv_savedir->string, dir), FS_TYPE_REAL | FS_PATH_GAME) ||
@@ -646,6 +756,24 @@ static void SV_Savegame_f(void)
         return;
     }
 
+    if (Cmd_Argc() != 2) {
+        Com_Printf("Usage: %s <directory>\n", Cmd_Argv(0));
+        return;
+    }
+
+    // the slot of its game (EACH GAME ITS OWN SAVE SLOTS): Doom 3's is its
+    // engine's, which says itself when it cannot (dead, no game)
+    save_slot_t slot;
+    if (!parse_save_slot(Cmd_Argv(1), &slot)) {
+        Com_Printf("Bad savedir.\n");
+        return;
+    }
+    if (save_game_is_doom3(slot.game)) {
+        CL_D3_SaveGame(slot.game, slot.slot, false);
+        return;
+    }
+    dir = slot.dir;
+
     // don't bother saving if we can't read them back!
     if (sv_force_enhanced_savegames->integer && !(g_features->integer & GMF_ENHANCED_SAVEGAMES)) {
         Com_Printf("Game does not support enhanced savegames.\n");
@@ -659,17 +787,6 @@ static void SV_Savegame_f(void)
 
     if (sv_maxclients->integer == 1 && svs.client_pool[0].edict->client->ps.stats[STAT_HEALTH] <= 0) {
         Com_Printf("Can't savegame while dead!\n");
-        return;
-    }
-
-    if (Cmd_Argc() != 2) {
-        Com_Printf("Usage: %s <directory>\n", Cmd_Argv(0));
-        return;
-    }
-
-    dir = Cmd_Argv(1);
-    if (!COM_IsPath(dir)) {
-        Com_Printf("Bad savedir.\n");
         return;
     }
 
@@ -742,4 +859,5 @@ void SV_RegisterSavegames(void)
     Cmd_Register(c_savegames);
 	sv_savedir = Cvar_Get("sv_savedir", "save", 0);
 	sv_force_enhanced_savegames = Cvar_Get("sv_force_enhanced_savegames", "0", 0);
+	sv_save_per_game = Cvar_Get("sv_save_per_game", "1", 0);
 }

@@ -147,6 +147,38 @@ jobs:
       - name: Build Win32 dedicated server
         run: cmake --build ${{ github.workspace }}/build-win32 --config ${{ env.BUILD_TYPE }}
 
+      # THE DOOM 3 ENGINE (Single Player -> "doom 3", with the player's own Doom 3
+      # pk4s in base/ and d3xp/; README-FIRST 1f). d3engine.dll, base.dll and
+      # d3xp.dll are dhewm3 1.5.5's engine and game code (GPLv3, kept in DLLs of
+      # their own, never in q2rtx.exe) with this project's platform layer and
+      # renderer bridge (src/doom3), built by dhewm3's own CMake project with
+      # src/doom3/d3engine.cmake as its CMAKE_PROJECT_INCLUDE. dhewm3 is not in
+      # this repository: it is checked out at the 1.5.5 tag into extern/dhewm3,
+      # where a local tree has it, and never edited. The engine links the SDL2
+      # the game build above made (the Release config). Its POST_BUILD copies the
+      # three DLLs into d3engine/, where q2rtx.exe loads them from.
+      - name: Checkout dhewm3 1.5.5
+        uses: actions/checkout@v3
+        with:
+          repository: dhewm/dhewm3
+          ref: 1.5.5
+          path: extern/dhewm3
+
+      - name: Configure Doom 3 engine
+        shell: bash
+        run: |
+          W="$(pwd -W 2>/dev/null || pwd)"
+          cmake -S extern/dhewm3/neo -B build-d3engine -A x64 \
+            -DCMAKE_PROJECT_INCLUDE="$W/src/doom3/d3engine.cmake" \
+            -DCORE=OFF -DDEDICATED=OFF -DBASE=ON -DD3XP=ON -DIMGUI=OFF -DTOOLS=OFF -DSDL2=ON -DSDL3=OFF \
+            -DSDL2_INCLUDE_DIR="$W/extern/SDL2/include" \
+            "-DSDL2_LIBRARY=$W/build-x64/extern/SDL2/Release/SDL2-static.lib;winmm;imm32;version;setupapi;cfgmgr32" \
+            -DOPENAL_INCLUDE_DIR="$W/extern/openal-soft/include" \
+            -DOPENAL_LIBRARY="$W/build-x64/extern/openal-soft/Release/OpenAL32.lib"
+
+      - name: Build Doom 3 engine
+        run: cmake --build build-d3engine --config RelWithDebInfo --target d3engine base d3xp
+
       # q2rtx_media.pkz (861 MiB) and blue_noise.pkz (96 MiB) are stock Quake II
       # RTX data. They are over, or near, GitHub's 100 MB per-file limit and
       # cannot be rebuilt from this repository, so they live as assets on the
@@ -162,6 +194,7 @@ jobs:
           fail=0
           for f in q2rtx.exe q2rtxded.exe baseq2/gamex86_64.dll phonon.dll \
                    nvflow.dll nvflowext.dll \
+                   d3engine/d3engine.dll d3engine/base.dll d3engine/d3xp.dll extern/dhewm3/COPYING.txt \
                    extern/steamaudio/include/phonon.h extern/flow/include/nvflowext/NvFlowExt.h \
                    baseq2/q2rtx_media.pkz baseq2/blue_noise.pkz baseq2/shaders.pkz; do
             if [ -s "$f" ]; then echo "ok   $f ($(du -h "$f" | cut -f1))"

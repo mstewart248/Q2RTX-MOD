@@ -1744,8 +1744,8 @@ static void ct_capture_light(const light_poly_t *src, ct_light_t *l)
 	}
 
 	float style = 1.f;
-	if (src->style > 0 && src->style < MAX_LIGHTSTYLES)
-		style = scene.light_styles[src->style];
+	if (LIGHT_POLY_STYLE(src->style) > 0 && LIGHT_POLY_STYLE(src->style) < MAX_LIGHTSTYLES)
+		style = scene.light_styles[LIGHT_POLY_STYLE(src->style)];
 	// copy_light: light_factor scales only the light cast, not the look
 	const float mat_scale = src->material ? src->material->emissive_factor * src->material->light_factor : 1.f;
 	VectorScale(src->color, mat_scale * style, l->radiance);

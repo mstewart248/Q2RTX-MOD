@@ -29,9 +29,11 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "refresh/refresh.h"
 #include "refresh/images.h"
 #include "refresh/models.h"
+#include "format/iqm.h"	// IQM_MAX_JOINTS: a skeletal model's light polys, see skinned_model_lights
 #include "system/hunk.h"
 #include "common/cpuprof.h"	// CPUPROF_WAITED: the profiler's CPU frame time
 #include "common/q3shader.h"	// a Quake III map's sky, see q3_sky_faces
+#include "common/d3material.h"	// a Doom 3 map's sky, see d3_sky_faces
 #include "vkpt.h"
 #include "jobs.h"	// vkpt_parallel_threads: the CPU workers started at map load
 #include "material.h"
@@ -130,6 +132,7 @@ cvar_t *cvar_pt_light_full_panels = NULL;
 cvar_t *cvar_pt_light_style_reach = NULL;
 cvar_t *cvar_pt_bsp_sky_lights = NULL;
 cvar_t *cvar_pt_q1_sky_lights = NULL;
+cvar_t *cvar_pt_d3_sky_lights = NULL;
 cvar_t *cvar_pt_q1_sky_brightness = NULL;
 cvar_t *cvar_pt_q1_sky_light = NULL;
 cvar_t *cvar_pt_q1_sky_fog = NULL;
@@ -264,6 +267,42 @@ UBO_CVAR_LIST
 #undef UBO_CVAR_DO
 
 static bsp_t *bsp_world_model;
+
+/* A material on a surface of the world - a brush model's too, or an instance
+   of it there ("<name>#<hash>"): what a 'mat' edit reloads the map for
+   (material.c). One only models wear needs no reload. */
+bool vkpt_world_uses_material(const pbr_material_t *mat)
+{
+	if (!bsp_world_model || !mat)
+		return false;
+	const char *hash = strchr(mat->name, '#');
+	const size_t len = hash ? (size_t)(hash - mat->name) : strlen(mat->name);
+	for (int i = 0; i < bsp_world_model->numtexinfo; i++) {
+		const pbr_material_t *m = bsp_world_model->texinfo[i].material;
+		if (!m)
+			continue;
+		if (m == mat)
+			return true;
+		const char *mhash = strchr(m->name, '#');
+		const size_t mlen = mhash ? (size_t)(mhash - m->name) : strlen(m->name);
+		if (mlen == len && !Q_strncasecmp(m->name, mat->name, len))
+			return true;
+	}
+	return false;
+}
+
+/* The world bakes model file (name) where an entity stands (bsp_t.d3filemodels,
+   "doom3/models/...lwo"): a split of its faces reaches those faces only when
+   the world is built again (SPLIT FACES ON WHAT IS BAKED, bsp_mesh.c). */
+bool vkpt_world_bakes_d3_model(const char *name)
+{
+	if (!bsp_world_model || !bsp_world_model->d3filemodels || !name || !name[0])
+		return false;
+	for (int i = 0; i < bsp_world_model->numd3filemodels; i++)
+		if (!Q_stricmp(bsp_world_model->d3filemodels[i], name))
+			return true;
+	return false;
+}
 
 static bool temporal_frame_valid = false;
 
@@ -835,6 +874,9 @@ const char *vk_requested_instance_extensions[] = {
 #endif
 };
 
+// VK_EXT_swapchain_colorspace was found and enabled on the instance (init_vulkan)
+static bool inst_swapchain_colorspace = false;
+
 const char *vk_requested_device_extensions_common[] = {
 	VK_KHR_SWAPCHAIN_EXTENSION_NAME,
 	// DLSS Frame Generation needs vkCmdPushDescriptorSetKHR. Without this the FG
@@ -1075,6 +1117,37 @@ qvkDestroyDebugUtilsMessengerEXT(
 		return VK_SUCCESS;
 	}
 	return VK_ERROR_EXTENSION_NOT_PRESENT;
+}
+
+static const char *color_space_name(VkColorSpaceKHR cs)
+{
+	switch (cs) {
+	case VK_COLOR_SPACE_SRGB_NONLINEAR_KHR:          return "SRGB_NONLINEAR";
+	case VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT:    return "EXTENDED_SRGB_LINEAR (scRGB)";
+	case VK_COLOR_SPACE_EXTENDED_SRGB_NONLINEAR_EXT: return "EXTENDED_SRGB_NONLINEAR";
+	case VK_COLOR_SPACE_HDR10_ST2084_EXT:            return "HDR10_ST2084";
+	case VK_COLOR_SPACE_BT2020_LINEAR_EXT:           return "BT2020_LINEAR";
+	case VK_COLOR_SPACE_DISPLAY_P3_NONLINEAR_EXT:    return "DISPLAY_P3_NONLINEAR";
+	case VK_COLOR_SPACE_PASS_THROUGH_EXT:            return "PASS_THROUGH";
+	default:                                         return NULL;
+	}
+}
+
+/* Issue #33: "no supported surface format" told us nothing about what the driver DID
+   offer, so every report needed a vulkaninfo round trip. Print the list, plus whether
+   the colour-space extension was on, which together settle it from one screenshot. */
+static void log_surface_formats(const VkSurfaceFormatKHR fmts[], uint32_t num)
+{
+	Com_Printf("Surface formats the driver offers (%u, VK_EXT_swapchain_colorspace %s):\n",
+		num, inst_swapchain_colorspace ? "enabled" : "NOT available");
+	for (uint32_t i = 0; i < num; i++) {
+		const char *cs = color_space_name(fmts[i].colorSpace);
+		if (cs)
+			Com_Printf("  %s / %s\n", qvk_format_to_string(fmts[i].format), cs);
+		else
+			Com_Printf("  %s / color space %d\n", qvk_format_to_string(fmts[i].format), (int)fmts[i].colorSpace);
+	}
+	Com_Printf("HDR needs R16G16B16A16_SFLOAT / EXTENDED_SRGB_LINEAR. vid_rtx 3 (D3D12) presents HDR through DXGI instead.\n");
 }
 
 static bool pick_surface_format_hdr(picked_surface_format_t* picked_fmt, const VkSurfaceFormatKHR avail_surface_formats[], size_t num_avail_surface_formats)
@@ -1955,6 +2028,7 @@ create_swapchain(void)
 		qvk.surf_is_hdr = surface_format_found;
 		if(!surface_format_found) {
 			Com_WPrintf("HDR was requested but no supported surface format was found.\n");
+			log_surface_formats(avail_surface_formats, num_formats);
 			Cvar_SetByVar(cvar_hdr, "0", FROM_CODE);
 			}
 	} else {
@@ -2393,11 +2467,28 @@ init_vulkan(void)
 	}
 
 	int num_inst_ext_combined = qvk.num_sdl2_extensions + LENGTH(vk_requested_instance_extensions);
-	char **ext = alloca(sizeof(char *) * num_inst_ext_combined);
+	char **ext = alloca(sizeof(char *) * (num_inst_ext_combined + 1));
 	memcpy(ext, qvk.sdl2_extensions, qvk.num_sdl2_extensions * sizeof(*qvk.sdl2_extensions));
 	memcpy(ext + qvk.num_sdl2_extensions, vk_requested_instance_extensions, sizeof(vk_requested_instance_extensions));
 
 	get_vk_extension_list(NULL, &qvk.num_extensions, &qvk.extensions); /* valid here? */
+
+	/* VK_EXT_swapchain_colorspace (issue #33). The HDR swapchain's colour space,
+	   VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT, belongs to this instance extension, and
+	   the spec only lets a driver return it from vkGetPhysicalDeviceSurfaceFormatsKHR
+	   when the extension is ENABLED. It never was - upstream never enabled it either -
+	   and it worked only because NVIDIA listed scRGB regardless. A driver that follows
+	   the spec lists sRGB alone, and vid_hdr 1 then fails with "no supported surface
+	   format" while Windows HDR is plainly on. Asked for only when the loader lists it:
+	   an unknown instance extension fails vkCreateInstance outright. */
+	inst_swapchain_colorspace = false;
+	for (int i = 0; i < qvk.num_extensions; i++) {
+		if (!strcmp(qvk.extensions[i].extensionName, VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME)) {
+			ext[num_inst_ext_combined++] = VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME;
+			inst_swapchain_colorspace = true;
+			break;
+		}
+	}
 	Com_Printf("Supported Vulkan instance extensions: \n");
 	for(int i = 0; i < qvk.num_extensions; i++) {
 		int requested = 0;
@@ -3706,6 +3797,9 @@ static uint32_t model_entity_ids[2][MAX_MODEL_INSTANCES];
 // placed model: the gun in hand, a brush entity)
 static vec3_t   model_instance_origin[2][MAX_MODEL_INSTANCES];
 static uint32_t model_instance_material[2][MAX_MODEL_INSTANCES];
+// ...and its model handle and mesh, for 'mat split_face_emissive' (mat_model_pick)
+static int      model_instance_model[2][MAX_MODEL_INSTANCES];
+static int      model_instance_mesh[2][MAX_MODEL_INSTANCES];
 // ...and for a brush entity (a door, a platform, a lift), its inline model + 1;
 // 0 = not one. Cleared every frame (prepare_entities), set by process_bsp_entity.
 static uint16_t model_instance_bsp_model[2][MAX_MODEL_INSTANCES];
@@ -3779,7 +3873,8 @@ static pbr_material_t const * get_mesh_skin_material(const entity_t* entity, con
 		&& mesh->materials[wanted])
 		skinnum = wanted;
 
-	return mesh->materials[skinnum];
+	// a Doom 3 entity's skin and GUI screens
+	return MAT_Remapped(entity, mesh->materials[skinnum]);
 }
 
 /* The skin's material - or this placed model's own instance of it, where a .mat
@@ -3966,6 +4061,87 @@ uint32_t vkpt_mesh_material_id(const entity_t* entity, const model_t* model, con
 	return compute_mesh_material_flags(entity, model, mesh, is_viewer_weapon, false, alpha);
 }
 
+/* a Doom 3 entity's colour now (entity_t.d3_tint, refdef_t.d3_lights), as the
+   flags its instance carries: its "colored" glows are tinted by it (LIVE LIGHTS) */
+static uint32_t d3_tint_flags(const entity_t* entity)
+{
+	const refdef_t* fd = vkpt_refdef.fd;
+	if (!fd || !fd->d3_lights || entity->d3_tint <= 0 || entity->d3_tint > min(fd->num_d3_lights, MAX_D3_LIGHTS))
+		return 0;
+	return TEXTURE_FLAG_D3_LIGHT | TEXTURE_FLAG_D3_TINT | ((uint32_t)(entity->d3_tint - 1) << TEXTURE_FLAG_D3_LIGHT_SHIFT);
+}
+
+/*
+THE BURN AWAY (pt_d3_burn 1, live). Matt, 2026-12-01: "the bodies are supposed
+to have disintegration effect and not just disapear". A dead Doom 3 monster
+burns: the game sets its shaderParm 7 to the time (idAI::Event_Burn, the
+"burnaway" seconds after it falls) and takes the body away 3 s later; its
+skin's material eats it away in that time (monsters.mtr: a stage that draws
+nothing, alpha-tested at 0.05 + 0.3 * (time - parm7) against imp_dis, cuts
+the skin out where that picture's alpha is under it; a second, behind it,
+draws the picture itself where the alpha is at or over 0.3 * (time - parm7)
+- the fire at the edge of the hole, eating in). The client gives the seconds
+(entity_t.d3_burn_time); each mesh whose material has the burn
+(pbr_material_t.image_burn) carries in its instance the picture, bit 31 for
+its fire, and the two levels now - the cut and the edge - and goes to the
+masked pass, where pt_logic_masked lets rays through under the edge, and
+get_material makes the band between a glow of the picture's colour
+(pt_d3_burn_glow). A mesh burned away to the last of its fire is left out.
+0: whole until the game takes it away, as before. Worked out, not seen.
+*/
+#define D3_BURN_FIRE    (1u << 31)
+/* THE BLOODY MELT (client doom3.c d3_melt; Matt, 2026-12-02: "enemies should
+have a gibbing effect where instead of their bodies burning up they kind of
+bloodly melt away"): the same cut, but mixed with the height over the floor
+(ModelInstance melt_z0, melt_height; pt_d3_melt_height) so it goes from the
+top down, and wet blood at its edge in place of the fire (pt_d3_melt_wet). */
+#define D3_BURN_MELT    (1u << 30)
+static cvar_t* cvar_pt_d3_burn;
+
+// the material `material_id` of a burning entity's mesh, if it burns away
+static const pbr_material_t* d3_burn_material(const entity_t* entity, uint32_t material_id)
+{
+	if (!entity->d3_burning)
+		return NULL;
+	if (!cvar_pt_d3_burn)
+		cvar_pt_d3_burn = Cvar_Get("pt_d3_burn", "1", 0);
+	if (!cvar_pt_d3_burn->integer)
+		return NULL;
+	const pbr_material_t* m = MAT_ForIndex((int)(material_id & MATERIAL_INDEX_MASK));
+	if (!m || !m->image_burn || !m->burn_cuts || m->image_burn <= r_images)
+		return NULL;
+	return m;
+}
+
+// its levels now: the skin is cut out under `cut`, and its fire shows from `edge` up to that
+static void d3_burn_levels(const pbr_material_t* m, const entity_t* entity, float* cut, float* edge)
+{
+	const float t = max(entity->d3_burn_time, 0.f);
+	*cut = m->burn_cut + m->burn_rate * t;
+	*edge = m->burn_fire ? min(m->burn_edge + m->burn_rate * t, *cut) : *cut;
+	// melting: a band of wet blood at the edge whether or not it had fire
+	if (entity->d3_melt)
+		*edge = max(min(*edge, *cut - 0.05f), 0.f);
+}
+
+static void d3_burn_instance(ModelInstance* instance, const entity_t* entity, uint32_t material_id)
+{
+	const pbr_material_t* m = d3_burn_material(entity, material_id);
+	if (!m)
+		return;
+	float cut, edge;
+	d3_burn_levels(m, entity, &cut, &edge);
+	instance->instance_pad0 = (uint32_t)(m->image_burn - r_images) |
+		(entity->d3_melt ? D3_BURN_MELT : m->burn_fire ? D3_BURN_FIRE : 0u);
+	instance->instance_pad1 = *(const uint32_t*)&cut;
+	instance->instance_pad2 = *(const uint32_t*)&edge;
+	if (entity->d3_melt)
+	{
+		instance->melt_z0 = entity->d3_melt_z0;
+		instance->melt_height = max(entity->d3_melt_height, 1.f);
+	}
+}
+
 static void fill_model_instance(ModelInstance* instance, const entity_t* entity, const model_t* model, const maliasmesh_t* mesh,
 	const float* transform, uint32_t material_id, int instance_index, int iqm_matrix_index)
 {
@@ -4050,10 +4226,16 @@ static void fill_model_instance(ModelInstance* instance, const entity_t* entity,
 	// the blue shell off) - not on glass, which takes no shell either
 	instance->texture_flags = (q3_quad_look(entity) && !MAT_IsKind(material_id, MATERIAL_KIND_GLASS))
 		? TEXTURE_FLAG_Q3_QUAD : 0;
+	// a Doom 3 entity's colour, for its "colored" glows (LIVE LIGHTS)
+	instance->texture_flags |= d3_tint_flags(entity);
 	// the invisibility powerup: water all over (compute_mesh_material_flags)
 	if (entity->flags & RF_CLOAK)
 		instance->texture_flags |= TEXTURE_FLAG_CLOAK;
 	instance->instance_pad0 = instance->instance_pad1 = instance->instance_pad2 = 0;
+	instance->melt_z0 = instance->melt_height = 0.f;
+	instance->melt_pad0 = instance->melt_pad1 = 0;
+	// a dead Doom 3 monster burning away (THE BURN AWAY), or melting (THE BLOODY MELT)
+	d3_burn_instance(instance, entity, material_id);
 
 	// If this is a static wall light model, the renderer creates a custom set of light polys
 	// for this model. Mark the material with the light flag to avoid double contribution and noise
@@ -4126,6 +4308,12 @@ add_dlights(const dlight_t* dlights, int num_dlights, light_poly_t* light_list, 
 			// dynamic_light entity key reaches the light buffer intact. Left at
 			// the unset sentinel by V_AddSphereLight for everything else.
 			light->volumetric_scale = dlight->volumetric_scale;
+			// window[] is a stained-glass tile's for DYNLIGHT_WINDOW only; a
+			// sphere or spot light uses window[0] to say the player carries it
+			// (dlight_t.carried, V_SetLightCarried: Doom 3's flashlight and gun
+			// flashes) - its shadow rays then skip the player's own body and gun.
+			light->window[0] = dlight->carried ? 1.f : 0.f;
+			light->window[1] = light->window[2] = 0.f;
 
 			switch (dlight->light_type) {
 			case DLIGHT_SPHERE:
@@ -4249,9 +4437,19 @@ static void transform_window_light(const light_poly_t* src, const float* m, ligh
 	dst->spot_emission_profile = flip2;
 }
 
+/* remap: the entity's material swaps apply (MAT_RemappedLight, SWAPPED LIGHTS) -
+   not to polys made from the swapped material already (d3_screen_model_lights).
+   pt_light_d3_remap 0: the model's own material, as before (a Doom 3 door's
+   unlocked lock light cast its locked red). Live. */
+static cvar_t* cvar_pt_light_d3_remap;
+
 static void instance_model_lights(int num_light_polys, const light_poly_t* light_polys, const float* transform, entity_hash_t hash,
-	const entity_t* entity)
+	const entity_t* entity, bool remap)
 {
+	if (!cvar_pt_light_d3_remap)
+		cvar_pt_light_d3_remap = Cvar_Get("pt_light_d3_remap", "1", 0);
+	remap = remap && entity && entity->material_remap && cvar_pt_light_d3_remap->integer;
+
 	// a placed model's instance (get_mesh_material) casts its own light_factor;
 	// its light polys mostly share one material, so one lookup does them all
 	const pbr_material_t* last_base = NULL;
@@ -4291,12 +4489,24 @@ static void instance_model_lights(int num_light_polys, const light_poly_t* light
 		// Copy the other light properties
 		VectorCopy(src_light->color, dst_light->color);
 		dst_light->material = src_light->material;
-		if (entity && src_light->material && src_light->material->has_entity_instances
+		// the material the entity draws there now, and its glow (SWAPPED LIGHTS)
+		if (remap && src_light->material)
+		{
+			const pbr_material_t* swapped = MAT_Remapped(entity, src_light->material);
+			if (swapped != src_light->material)
+			{
+				if (!MAT_RemappedLight(src_light->material, swapped, src_light->color, dst_light->color))
+					continue;
+				dst_light->material = (pbr_material_t*)swapped;
+			}
+		}
+		// as get_mesh_material: that material's instance for where the model stands
+		if (entity && dst_light->material && dst_light->material->has_entity_instances
 			&& !(entity->flags & RF_WEAPONMODEL))
 		{
-			if (src_light->material != last_base)
+			if (dst_light->material != last_base)
 			{
-				last_base = src_light->material;
+				last_base = dst_light->material;
 				last_material = MAT_EntityInstance(last_base, entity->origin);
 			}
 			if (last_material)
@@ -4361,6 +4571,106 @@ static const light_poly_t *model_light_polys(const model_t *model, const entity_
 	if (frame < 0)
 		frame += model->numframes;
 	return model->light_polys + (size_t)frame * model->num_light_polys;
+}
+
+/* A DOOM 3 SCREEN ON A MODEL, MADE A LIGHT ('mat is_light 1' on a door's
+   panel, the crane's: Matt, 2026-11-29, "is_light is not working on any of
+   screens/panels"). The mesh's own material is the model's GUI stand-in
+   (textures/common/entitygui2), no light, so the model made no light polys
+   for it as it loaded; the entity swaps its screen's "<material>@<slot>" onto
+   it as it draws (MAT_Remapped). So that mesh's triangles are made lights here,
+   every frame, for that entity: white, shining the screen's picture now in
+   copy_light (material.c SCREENS AS LIGHTS). A screen is a few triangles. Not
+   a skeletal model's (its bind pose is not where it is drawn). */
+#define D3_SCREEN_LIGHT_TRIS    64
+static void d3_screen_model_lights(const entity_t *entity, const model_t *model, int entity_index)
+{
+	if (!entity->material_remap || model->type != MOD_ALIAS || !model->meshes || model->iqmData
+	    || (entity->flags & (RF_WEAPONMODEL | RF_VIEWERMODEL)) || !bsp_world_model)
+		return;
+
+	light_poly_t polys[D3_SCREEN_LIGHT_TRIS];
+	int count = 0;
+	int frame = model->numframes > 1 ? entity->frame % model->numframes : 0;
+	if (frame < 0)
+		frame += model->numframes;
+	for (int m = 0; m < model->nummeshes && count < D3_SCREEN_LIGHT_TRIS; m++)
+	{
+		const maliasmesh_t *mesh = model->meshes + m;
+		const pbr_material_t *base = mesh->numskins ? mesh->materials[0] : NULL;
+		const pbr_material_t *mat = MAT_Remapped(entity, base);
+		if (!base || !mat || mat == base || mat->d3_gui_slot1 <= 0 || !(mat->flags & MATERIAL_FLAG_LIGHT)
+		    || !mesh->indices || !mesh->positions)
+			continue;
+		const vec3_t *pos = mesh->positions + (size_t)frame * mesh->numverts;
+		for (int tri = 0; tri < mesh->numtris && count < D3_SCREEN_LIGHT_TRIS; tri++)
+		{
+			light_poly_t *light = polys + count;
+			memset(light, 0, sizeof(*light));
+			for (int k = 0; k < 3; k++)
+				VectorCopy(pos[mesh->indices[tri * 3 + k]], light->positions + k * 3);
+			if (!get_triangle_off_center(light->positions, light->off_center, NULL, 1.f))
+				continue;
+			light->cluster = -1;
+			light->material = (pbr_material_t *)mat;
+			light->volumetric_scale = LIGHT_VOLUMETRIC_SCALE_UNSET;
+			VectorSet(light->color, 1.f, 1.f, 1.f);
+			light->emissive_factor = 1.f;
+			light->type = DYNLIGHT_POLYGON;
+			count++;
+		}
+	}
+	if (!count)
+		return;
+
+	float transform[16];
+	create_entity_matrix(transform, (entity_t *)entity, false);
+	entity_hash_t hash;
+	hash.entity = entity_index + 1;
+	hash.model = (~entity->model) ^ 0x100;  // apart from the model's own light polys
+	hash.mesh = 0;
+	hash.bsp = 0;
+	instance_model_lights(count, polys, transform, hash, entity, false);
+}
+
+/* A skeletal model's light polys where its joints put them this frame
+   (models.c extract_model_lights: light_poly_verts) - each vertex skinned as
+   the mesh's is drawn (MD5_SkinVertices, with the bone matrices
+   R_ComputeIQMTransforms makes for the draw), into a scratch copy that the
+   caller instances at once. A Doom 3 swinging lamp's tube lights the room
+   from where it hangs now (Matt, 2026-11-28, #104). pt_light_skinned 0: none
+   (as before, when a skeletal model had no lights at all). Live. */
+static const light_poly_t *skinned_model_lights(const model_t *model, const entity_t *entity)
+{
+	static cvar_t *cvar_pt_light_skinned;
+	static light_poly_t *scratch;
+	static int scratch_size;
+	static float pose[IQM_MAX_JOINTS * 12];
+
+	if (!cvar_pt_light_skinned)
+		cvar_pt_light_skinned = Cvar_Get("pt_light_skinned", "1", 0);
+	if (!cvar_pt_light_skinned->integer)
+		return NULL;
+
+	const iqm_model_t *iqm = model->iqmData;
+	if (!iqm || !iqm->num_poses || iqm->num_poses > IQM_MAX_JOINTS)
+		return model->light_polys;      // the bind pose
+
+	R_ComputeIQMTransforms(iqm, entity, pose);
+	if (scratch_size < model->num_light_polys)
+	{
+		scratch = Z_Realloc(scratch, sizeof(light_poly_t) * model->num_light_polys);
+		scratch_size = model->num_light_polys;
+	}
+	for (int i = 0; i < model->num_light_polys; i++)
+	{
+		light_poly_t *dst = scratch + i;
+		*dst = model->light_polys[i];
+		for (int k = 0; k < 3; k++)
+			MD5_SkinVertices(iqm, pose, model->light_poly_verts[i * 3 + k], 1, dst->positions + k * 3, NULL);
+		get_triangle_off_center(dst->positions, dst->off_center, NULL, 1.f);
+	}
+	return scratch;
 }
 
 static const mat4 g_identity_transform = {
@@ -4458,11 +4768,23 @@ static void process_bsp_entity(const entity_t* entity, int* instance_count)
 	mi->render_prim_offset = model->geometry.prim_offsets[0];
 	mi->blood_skin = 0;
 	mi->blood_r = mi->blood_g = mi->blood_b = 0.f;
-	mi->texture_flags = 0;
+	mi->texture_flags = d3_tint_flags(entity);    // a Doom 3 entity's colour (LIVE LIGHTS)
 	mi->instance_pad0 = mi->instance_pad1 = mi->instance_pad2 = 0;
+	mi->melt_z0 = mi->melt_height = 0.f;
+	mi->melt_pad0 = mi->melt_pad1 = 0;
 
 	const int first_model_light = num_model_lights;
-	instance_model_lights(model->num_light_polys, model->light_polys, transform, hash, NULL);
+	instance_model_lights(model->num_light_polys, model->light_polys, transform, hash, NULL, false);
+	// and the light its "colored" glows cast, in its colour
+	if (mi->texture_flags & TEXTURE_FLAG_D3_TINT)
+	{
+		for (int i = first_model_light; i < num_model_lights; i++)
+		{
+			light_poly_t *light = model_lights + i;
+			if (light->material && light->material->d3_colored && !LIGHT_POLY_D3LIGHT(light->style))
+				light->style = LIGHT_POLY_MAKE_STYLE(LIGHT_POLY_STYLE(light->style), entity->d3_tint);
+		}
+	}
 	if (q1_alternate)
 		q1_alternate_model_lights(first_model_light);
 
@@ -4484,6 +4806,13 @@ static void process_bsp_entity(const entity_t* entity, int* instance_count)
 #define MESH_FILTER_OPAQUE 2
 #define MESH_FILTER_MASKED 4
 #define MESH_FILTER_ALL 7
+
+/* A SEE-THROUGH MODEL MESH CUT OUT BY A MASK this frame (a Doom 3 spectacle
+   lens, material.c d3_lens_mask: Swann's sunglasses were two dark rectangles).
+   The see-through models' instance was forced opaque, so no mask on it was
+   ever asked; with such a mesh it takes the masked hit, which accepts every
+   hit on a material with no mask (pt_transparent_masked, live). */
+static bool transparent_mesh_masked;
 
 static void process_regular_entity(
 	const entity_t* entity, 
@@ -4540,8 +4869,10 @@ static void process_regular_entity(
 	// model's BLASes are split by those - none of them holds it as transparent -
 	// so it takes the animated path, which goes by the kind given here.
 	const bool cloak = (entity->flags & RF_CLOAK) != 0;
+	// a burning Doom 3 body (THE BURN AWAY) goes to the masked pass mesh by
+	// mesh, which a static model's BLASes, split as uploaded, cannot
 	bool use_static_blas = vkpt_model_is_static(model) && (mesh_filter != MESH_FILTER_ALL) && !cloak
-		&& static_layout_fits_skin(entity, model);
+		&& !entity->d3_burning && static_layout_fits_skin(entity, model);
 
 	const model_vbo_t* vbo = vkpt_get_model_vbo(model);
 
@@ -4552,7 +4883,13 @@ static void process_regular_entity(
 	   offset 0 - a valid-looking pointer into a buffer that does not exist. */
 	if (!vbo || !vbo->present)      // either backend's buffer (vkpt_model_vbo_mark_uploaded)
 	{
-		if (warn_once_for_model(model, 1))
+		/* Registered during this frame (Doom 3's models, as the game first
+		   shows them): uploaded at the start of the next - not worth a
+		   warning, which named some 240 models at every Doom 3 map's start. */
+		const int index = (int)(model - r_models);
+		const bool uploads_next = index >= 0 && index < MAX_RMODELS
+			&& vkpt_model_vbo_action(index) == VKPT_MODEL_VBO_UPLOAD;
+		if (!uploads_next && warn_once_for_model(model, 1))
 			Com_WPrintf("Model '%s' has no vertex buffer and will not be drawn.\n",
 				model->name);
 		return;
@@ -4627,7 +4964,23 @@ static void process_regular_entity(
 		pbr_material_t const* layout_material = use_static_blas ? mesh->materials[0] : get_mesh_material(entity, model, mesh);
 		const bool transparent_kind = cloak || (layout_material && MAT_IsTransparent(layout_material->flags));
 
-		if (MAT_IsMasked(material_id) && !transparent_kind)
+		// burning away (THE BURN AWAY): cut out as a mask is, and once even its
+		// fire has gone, not there at all
+		bool burning = false;
+		if (!use_static_blas && !transparent_kind)
+		{
+			const pbr_material_t* burn = d3_burn_material(entity, material_id);
+			if (burn)
+			{
+				float cut, edge;
+				d3_burn_levels(burn, entity, &cut, &edge);
+				if (edge > 1.f)
+					continue;
+				burning = true;
+			}
+		}
+
+		if ((MAT_IsMasked(material_id) || burning) && !transparent_kind)
 		{
 			if (contains_masked)
 				*contains_masked = true;
@@ -4642,6 +4995,15 @@ static void process_regular_entity(
 
 			if(!(mesh_filter & MESH_FILTER_TRANSPARENT))
 				continue;
+
+			// cut out by a mask: the see-through models' instance takes the
+			// masked hit this frame (prepare_entities, transparent_masked)
+			if (!use_static_blas && (mesh_filter == MESH_FILTER_TRANSPARENT))
+			{
+				const pbr_material_t* cut = MAT_ForIndex((int)(material_id & MATERIAL_INDEX_MASK));
+				if (cut && cut->image_mask)
+					transparent_mesh_masked = true;
+			}
 		}
 		else
 		{
@@ -4667,6 +5029,8 @@ static void process_regular_entity(
 		VectorCopy(entity->origin, model_instance_origin[entity_frame_num][current_instance_index]);
 		model_instance_material[entity_frame_num][current_instance_index] =
 			is_viewer_weapon ? 0 : (material_id & MATERIAL_INDEX_MASK);
+		model_instance_model[entity_frame_num][current_instance_index] = entity->model;
+		model_instance_mesh[entity_frame_num][current_instance_index] = i;
 		
 		ModelInstance* mi = uniform_instance_buffer->model_instances + current_instance_index;
 
@@ -4736,10 +5100,23 @@ static void process_regular_entity(
    has moved it stays on the short history for the rest of its life (cent->id is new
    for every life of an entity), so a monster that starts walking switches once, not
    back and forth. The viewer's weapon and the muzzle flashes are never fixtures.
-   pt_fog_model_light_fixtures 0 = the old rule, every model light short. Live. */
+   pt_fog_model_light_fixtures 0 = the old rule, every model light short. Live.
+
+   A LAMP THAT SWINGS IS STILL A FIXTURE (Matt, 2026-12-01, a Doom 3 hanging
+   fluorescent swinging on its chain: "These swinging lights should have the
+   longer froxel history"). Its glowing tube's light polys left the 8 units on
+   the first swing and rode the short history - grain around it - for the rest
+   of the map. Now a model light stays a fixture while it ROAMS no farther than
+   pt_fog_model_light_roam (96) from where it first appeared AND never moves
+   faster than MODEL_LIGHT_FIXTURE_SPEED: a swing of a few dozen units, slowly.
+   A monster walking off, or anything thrown or fired - which starts fast -
+   still goes short, once. The cost of the long history on a lamp that swings:
+   its glow in the fog follows it ~1.7 s behind, as a placed light riding a
+   mover's does. pt_fog_model_light_roam 8 = the old rule. Live. */
 #define MODEL_LIGHT_FIXTURE_SLOTS   1024    // a power of two
 #define MODEL_LIGHT_FIXTURE_PROBES  32
 #define MODEL_LIGHT_FIXTURE_DIST    8.f     // world units; an item's bob stays inside
+#define MODEL_LIGHT_FIXTURE_SPEED   400.f   // world units a second; a swing is far slower
 #define MODEL_LIGHT_FIXTURE_STALE   60      // frames unseen before a slot is reused
 
 static struct {
@@ -4747,19 +5124,26 @@ static struct {
 	bool        moved;
 	unsigned    last_frame;
 	vec3_t      origin;     // where it first appeared
+	vec3_t      last_origin;
+	float       last_time;
 } model_light_fixtures[MODEL_LIGHT_FIXTURE_SLOTS];
 static unsigned model_light_fixture_frame = MODEL_LIGHT_FIXTURE_STALE + 1;
 static cvar_t *cvar_pt_fog_model_light_fixtures;
+static cvar_t *cvar_pt_fog_model_light_roam;
 
 static bool
 model_light_is_fixture(const entity_t *entity)
 {
 	if (!cvar_pt_fog_model_light_fixtures)
+	{
 		cvar_pt_fog_model_light_fixtures = Cvar_Get("pt_fog_model_light_fixtures", "1", 0);
+		cvar_pt_fog_model_light_roam = Cvar_Get("pt_fog_model_light_roam", "96", 0);
+	}
 	if (!cvar_pt_fog_model_light_fixtures->integer || entity->id <= 0)
 		return false;
 
 	const unsigned frame = model_light_fixture_frame;
+	const float now = vkpt_refdef.fd ? vkpt_refdef.fd->time : 0.f;
 	int free_slot = -1;
 
 	// its own slot if it has one, else the first stale one along the probe
@@ -4769,10 +5153,22 @@ model_light_is_fixture(const entity_t *entity)
 		if (model_light_fixtures[s].id == entity->id)
 		{
 			model_light_fixtures[s].last_frame = frame;
-			if (!model_light_fixtures[s].moved &&
-				DistanceSquared(entity->origin, model_light_fixtures[s].origin) >
-					MODEL_LIGHT_FIXTURE_DIST * MODEL_LIGHT_FIXTURE_DIST)
-				model_light_fixtures[s].moved = true;
+			if (!model_light_fixtures[s].moved)
+			{
+				const float roam = max(cvar_pt_fog_model_light_roam->value, MODEL_LIGHT_FIXTURE_DIST);
+				if (DistanceSquared(entity->origin, model_light_fixtures[s].origin) > roam * roam)
+					model_light_fixtures[s].moved = true;
+
+				// a swing is slow; a shot, a gib, a running monster is not (the
+				// old 8 units had no need to ask)
+				const float dt = now - model_light_fixtures[s].last_time;
+				if (roam > MODEL_LIGHT_FIXTURE_DIST && dt > 0.f
+					&& Distance(entity->origin, model_light_fixtures[s].last_origin) > MODEL_LIGHT_FIXTURE_SPEED * dt)
+					model_light_fixtures[s].moved = true;
+
+				VectorCopy(entity->origin, model_light_fixtures[s].last_origin);
+				model_light_fixtures[s].last_time = now;
+			}
 			return !model_light_fixtures[s].moved;
 		}
 		if (free_slot < 0 && (model_light_fixtures[s].id == 0 ||
@@ -4787,6 +5183,8 @@ model_light_is_fixture(const entity_t *entity)
 	model_light_fixtures[free_slot].moved = false;
 	model_light_fixtures[free_slot].last_frame = frame;
 	VectorCopy(entity->origin, model_light_fixtures[free_slot].origin);
+	VectorCopy(entity->origin, model_light_fixtures[free_slot].last_origin);
+	model_light_fixtures[free_slot].last_time = now;
 	return true;
 }
 
@@ -4889,13 +5287,33 @@ prepare_entities(EntityUploadInfo* upload_info)
 				hash.bsp = (!is_viewer_weapon && model->model_class != MCLASS_FLASH &&
 					(deform || model_light_is_fixture(entity))) ? 1 : 0;
 
-				instance_model_lights(model->num_light_polys, model_light_polys(model, entity), transform, hash, entity);
+				const light_poly_t *polys = model->light_poly_verts ? skinned_model_lights(model, entity)
+				                                                    : model_light_polys(model, entity);
+				if (polys)
+				{
+					const int first_model_light = num_model_lights;
+					instance_model_lights(model->num_light_polys, polys, transform, hash, entity, true);
+					// a Doom 3 model's "colored" glows: the light in its colour now (LIVE LIGHTS)
+					if (d3_tint_flags(entity))
+					{
+						for (int k = first_model_light; k < num_model_lights; k++)
+						{
+							light_poly_t *light = model_lights + k;
+							if (light->material && light->material->d3_colored && !LIGHT_POLY_D3LIGHT(light->style))
+								light->style = LIGHT_POLY_MAKE_STYLE(LIGHT_POLY_STYLE(light->style), entity->d3_tint);
+						}
+					}
+				}
 			}
+
+			// a Doom 3 screen swapped onto it and made a light (a door's panel)
+			d3_screen_model_lights(entity, model, i);
 		}
 	}
 
 	upload_info->opaque_prim_count = num_instanced_prim;
 	upload_info->transparent_prim_offset = num_instanced_prim;
+	transparent_mesh_masked = false;
 	
 	for (int i = 0; i < transparent_model_num; i++)
 	{
@@ -4907,6 +5325,12 @@ prepare_entities(EntityUploadInfo* upload_info)
 	}
 
 	upload_info->transparent_prim_count = num_instanced_prim - upload_info->transparent_prim_offset;
+	{
+		static cvar_t* pt_transparent_masked;
+		if (!pt_transparent_masked)
+			pt_transparent_masked = Cvar_Get("pt_transparent_masked", "1", 0);
+		upload_info->transparent_masked = transparent_mesh_masked && pt_transparent_masked->integer;
+	}
 	upload_info->masked_prim_offset = num_instanced_prim;
 
 	for (int i = 0; i < masked_model_num; i++)
@@ -4943,17 +5367,30 @@ prepare_entities(EntityUploadInfo* upload_info)
 	upload_info->viewer_weapon_prim_offset = num_instanced_prim;
 
 	upload_info->weapon_left_handed = false;
-	
+
+	/* A MASKED MESH ON THE GUN IN HAND (pt_weapon_masked). The gun's instance
+	   was forced opaque, so no mask on it was ever asked: a Doom 3 machine gun's
+	   ammo display - a GUI quad cut out where the GUI draws nothing (material.c
+	   apply_d3_gui) - showed its whole quad, a black frame round the display
+	   (Matt, 2026-11-28: "There is a black border around it"). With such a mesh
+	   the instance takes the masked hit, as your own body's does; a gun with
+	   none - every Quake II one - stays on the opaque hit and costs nothing. */
+	static cvar_t* pt_weapon_masked;
+	if (!pt_weapon_masked)
+		pt_weapon_masked = Cvar_Get("pt_weapon_masked", "1", 0);
+	bool weapon_masked = false;
+
 	for (int i = 0; i < viewer_weapon_num; i++)
 	{
 		const entity_t* entity = vkpt_refdef.fd->entities + viewer_weapon_indices[i];
 		const model_t* model = MOD_ForHandle(entity->model);
 		process_regular_entity(entity, model, true, false, &model_instance_idx, &instance_idx, &num_instanced_prim,
-			MESH_FILTER_ALL, NULL, NULL, &iqm_matrix_offset, qvk.iqm_matrices_shadow);
+			MESH_FILTER_ALL, NULL, &weapon_masked, &iqm_matrix_offset, qvk.iqm_matrices_shadow);
 
 		if (entity->flags & RF_LEFTHAND)
 			upload_info->weapon_left_handed = true;
 	}
+	upload_info->weapon_masked = weapon_masked && pt_weapon_masked->integer;
 
 	upload_info->viewer_weapon_prim_count = num_instanced_prim - upload_info->viewer_weapon_prim_offset;
 	upload_info->explosions_prim_offset = num_instanced_prim;
@@ -5260,6 +5697,11 @@ process_render_feedback(ref_feedback_t *feedback, mleaf_t* viewleaf, bool* sun_v
 		vkpt_readback(&readback);
 		vkpt_flow_stats(&readback);
 		MAT_AuthorReadback(&readback);
+		{
+			float d;
+			memcpy(&d, &readback.view_distance, sizeof(d));
+			feedback->view_distance = (d > 0.f && d == d) ? d : 1e30f;
+		}
 		if (readback.material != ~0u)
 		{
 			int material_id = readback.material & MATERIAL_INDEX_MASK;
@@ -5282,6 +5724,29 @@ process_render_feedback(ref_feedback_t *feedback, mleaf_t* viewleaf, bool* sun_v
 		   readback.primitive index the world primitive buffer - see the field's
 		   note in vertex_buffer.h. */
 		feedback->view_prim_instance_hash = 0;
+		mat_model_pick.baked_model[0] = 0;
+		mat_model_pick.baked_tri = -1;
+
+		/* a model file baked into the world where an entity stands - Doom 3's
+		   func_static, mars_city1's desk lamp: the file and its triangle, for
+		   'mat split_face_emissive' (SPLIT FACES ON WHAT IS BAKED, bsp_mesh.c) */
+		if (readback.instance == ~0u && readback.primitive != ~0u
+			&& vkpt_refdef.bsp_mesh_world_loaded && vkpt_refdef.bsp_mesh_world.prim_face
+			&& readback.primitive < vkpt_refdef.bsp_mesh_world.num_primitives
+			&& bsp_world_model && bsp_world_model->d3facesrc)
+		{
+			const int32_t f = vkpt_refdef.bsp_mesh_world.prim_face[readback.primitive];
+			if (f >= 0 && f < bsp_world_model->numfaces)
+			{
+				const bspd3facesrc_t *src = &bsp_world_model->d3facesrc[f];
+				if (src->model > 0 && src->model <= (uint32_t)bsp_world_model->numd3filemodels)
+				{
+					Q_strlcpy(mat_model_pick.baked_model, bsp_world_model->d3filemodels[src->model - 1],
+						sizeof(mat_model_pick.baked_model));
+					mat_model_pick.baked_tri = src->tri;
+				}
+			}
+		}
 
 		if (readback.instance == ~0u && readback.primitive != ~0u
 			&& vkpt_refdef.bsp_mesh_world_loaded
@@ -5297,6 +5762,7 @@ process_render_feedback(ref_feedback_t *feedback, mleaf_t* viewleaf, bool* sun_v
 		   both entity frames for one drawn with the material it saw. */
 		feedback->view_on_model = false;
 		VectorClear(feedback->view_model_origin);
+		mat_model_pick.model = 0;
 		if (readback.instance != ~0u && readback.instance < MAX_MODEL_INSTANCES && readback.material != ~0u)
 		{
 			const uint32_t seen = readback.material & MATERIAL_INDEX_MASK;
@@ -5308,6 +5774,14 @@ process_render_feedback(ref_feedback_t *feedback, mleaf_t* viewleaf, bool* sun_v
 					feedback->view_on_model = true;
 					VectorCopy(model_instance_origin[slot][readback.instance], feedback->view_model_origin);
 					feedback->view_prim_instance_hash = MAT_EntityInstanceHash(feedback->view_model_origin);
+					// the triangle: readback.primitive counts from the mesh's first
+					// (vertex_buffer.h instance_prim)
+					if (readback.primitive != ~0u)
+					{
+						mat_model_pick.model = model_instance_model[slot][readback.instance];
+						mat_model_pick.mesh = model_instance_mesh[slot][readback.instance];
+						mat_model_pick.tri = (int)readback.primitive;
+					}
 					break;
 				}
 			}
@@ -5354,6 +5828,25 @@ process_render_feedback(ref_feedback_t *feedback, mleaf_t* viewleaf, bool* sun_v
 				feedback->view_brush_model = model_idx;
 				break;
 			}
+		}
+
+		/* 'mat decal': the multiply decal the crosshair's ray went through
+		   (primary_rays.rgen skip_multiply_decals), and its group of BSP faces
+		   when it is the world's, as above */
+		mat_decal_pick.material_index = -1;
+		mat_decal_pick.prim_instance_hash = 0;
+		mat_decal_pick.distance = 1e30f;
+		if (readback.decal_material != ~0u)
+		{
+			mat_decal_pick.material_index = (int)(readback.decal_material & MATERIAL_INDEX_MASK);
+			float d;
+			memcpy(&d, &readback.decal_distance, sizeof(d));
+			mat_decal_pick.distance = (d > 0.f && d == d) ? d : 1e30f;
+			if (readback.decal_instance == ~0u && readback.decal_primitive != ~0u
+				&& vkpt_refdef.bsp_mesh_world_loaded
+				&& vkpt_refdef.bsp_mesh_world.prim_instance_hash
+				&& readback.decal_primitive < vkpt_refdef.bsp_mesh_world.num_primitives)
+				mat_decal_pick.prim_instance_hash = vkpt_refdef.bsp_mesh_world.prim_instance_hash[readback.decal_primitive];
 		}
 
 		Q_strlcpy(feedback->view_material, view_material, sizeof(feedback->view_material));
@@ -5910,8 +6403,12 @@ evaluate_reference_mode(reference_mode_t* ref_mode)
 		ref_mode->enable_accumulation = true;
 		ref_mode->enable_denoiser = false;
 		ref_mode->rr_denoiser = false;
-		// The reference gets at least two bounces, and as many as gameplay uses.
-		ref_mode->num_bounce_rays = max(2, min(8, round(cvar_pt_num_bounce_rays->value)));
+		// The reference gets at least two bounces, and as many as gameplay uses -
+		// but none when they are set to none (Matt, 2026-11-28: "I am seeing
+		// bounced light when I set pt_num_bounce_rays to 0"): 0 lights a photo
+		// with direct light only, as it does the game.
+		ref_mode->num_bounce_rays = cvar_pt_num_bounce_rays->value == 0.f ? 0
+			: max(2, min(8, round(cvar_pt_num_bounce_rays->value)));
 		/* pt_accumulation_keep_averaging (default 1): a plain average of every frame
 		   since the photo started, so the image keeps settling for as long as it is
 		   left. pt_accumulation_rendering_framenum is then only when the progress text
@@ -6471,12 +6968,22 @@ prepare_ubo(refdef_t *fd, mleaf_t* viewleaf, const reference_mode_t* ref_mode, c
 			   0.27 for the unit1_ sky. tim_hell's clouds average 1 .10 .02. Only
 			   under the map's own sky: getFogColorMap keeps the physical sky's
 			   medium white whatever this says. pt_fog_sky_color 0 = the white
-			   medium, for an A/B. */
+			   medium, for an A/B.
+			   NOT ON DOOM 3 MAPS (Matt, 2026-11-30, a white ceiling strip with
+			   a pink cloud round it: "inside the level the fog should be a
+			   neutral white that mostly takes the color of the light"). Doom
+			   3's sky cube is Mars, so every level's haze came out red and
+			   white lamps lit it pink - indoors, where the sky is never seen.
+			   White there: outdoors the haze still goes Mars-red, from the
+			   sky's own light. pt_fog_sky_color 2 = the sky's colour on Doom 3
+			   too (the old way), live. */
 			static cvar_t *cvar_pt_fog_sky_color;
 			if (!cvar_pt_fog_sky_color)
 				cvar_pt_fog_sky_color = Cvar_Get("pt_fog_sky_color", "1", CVAR_ARCHIVE);
 			const float sky_peak = max(avg_envmap_color[0], max(avg_envmap_color[1], avg_envmap_color[2]));
-			if (cvar_pt_fog_sky_color->integer && mf.no_map_fog && sky_peak > 1e-3f) {
+			const bool d3_map = vkpt_refdef.bsp_mesh_world_loaded && vkpt_refdef.bsp_mesh_world.d3;
+			if (cvar_pt_fog_sky_color->integer && (!d3_map || cvar_pt_fog_sky_color->integer >= 2)
+				&& mf.no_map_fog && sky_peak > 1e-3f) {
 				ubo->fog_color_r = avg_envmap_color[0] / sky_peak;
 				ubo->fog_color_g = avg_envmap_color[1] / sky_peak;
 				ubo->fog_color_b = avg_envmap_color[2] / sky_peak;
@@ -6785,6 +7292,26 @@ prepare_ubo(refdef_t *fd, mleaf_t* viewleaf, const reference_mode_t* ref_mode, c
 #define UBO_CVAR_DO(name, default_value) ubo->name = cvar_##name->value;
 	UBO_CVAR_LIST
 #undef UBO_CVAR_DO
+
+	// pt_sun_needs_sky (global_ubo.h): 1 is Doom 3 maps only, the ones with no
+	// hull round them; 2 every map
+	ubo->pt_sun_needs_sky = (cvar_pt_sun_needs_sky->integer >= 2
+		|| (cvar_pt_sun_needs_sky->integer == 1 && vkpt_refdef.bsp_mesh_world_loaded && vkpt_refdef.bsp_mesh_world.d3))
+		? 1.f : 0.f;
+
+	// pt_fog_d3_sky_tint (global_ubo.h): a Doom 3 map's haze is white inside
+	// and the sky's red out under it - only on Doom 3 maps, and only under
+	// pt_fog_sky_color 1 (0 = white everywhere, 2 = the sky's colour
+	// everywhere, as the medium above is set); 0 everywhere else
+	{
+		static cvar_t *fog_sky_color;
+		if (!fog_sky_color)
+			fog_sky_color = Cvar_Get("pt_fog_sky_color", "1", CVAR_ARCHIVE);
+		const bool d3_map = vkpt_refdef.bsp_mesh_world_loaded && vkpt_refdef.bsp_mesh_world.d3;
+		if (!d3_map || fog_sky_color->integer != 1 || ubo->fog_enable == 0)
+			ubo->pt_fog_d3_sky_tint = 0.f;
+		ubo->pt_fog_d3_sky_tint = max(ubo->pt_fog_d3_sky_tint, 0.f);
+	}
 
 	/* QUAKE 1 WATER, LESS MURKY (Matt, 2026-11-25): "I usually use .35 but that's
 	   way too dark on quake 1 levels because they don't put a lot of light
@@ -7562,6 +8089,8 @@ vkpt_prepare_frame(refdef_t *fd, int waterLevel, vkpt_frame_prep_t *prep)
 		// the Flow plasma beams', as the rail's beam above (pt_flow_heatbeam_light);
 		// before Flow's own lights, so the smoke's probes see them
 		vkpt_flow_beam_lights(model_lights, &num_model_lights, MAX_MODEL_LIGHTS, bsp_world_model, light_entity_ids[entity_frame_num]);
+		// Doom 3's sparks (r_quad_t R_QUAD_EMIT, pt_spark_lights)
+		vkpt_build_quad_lights(model_lights, &num_model_lights, MAX_MODEL_LIGHTS, bsp_world_model, prev_adapted_luminance, light_entity_ids[entity_frame_num]);
 		add_dlights(vkpt_refdef.fd->dlights, vkpt_refdef.fd->num_dlights, model_lights, &num_model_lights, MAX_MODEL_LIGHTS, bsp_world_model, light_entity_ids[entity_frame_num]);
 		// 'mat author''s flashlight, at the free camera (moved there above, by
 		// vkpt_freecam_update); before Flow's, which must stay the last lights
@@ -7605,12 +8134,59 @@ vkpt_prepare_frame(refdef_t *fd, int waterLevel, vkpt_frame_prep_t *prep)
 	// otherwise overwrite it), and before the UBO is uploaded to staging.
 	ubo->fog_num_model_lights = num_model_lights;
 	ubo->fog_num_bmodel_lights = num_bmodel_lights;
+	// Doom 3's heat haze, for the eye's rays to bend through (pt_heat_haze)
+	vkpt_haze_fill_ubo(ubo);
 
 	// How long the frame just rendered took, for the froxel grid's temporal
 	// blend. Same fallback the tone mapper uses below: fd->time stops advancing
 	// while the game is paused, and a blend weight derived from a zero delta
 	// would freeze the volume at whatever it happened to be holding.
 	ubo->fog_frame_time = (frame_time > 0.f) ? frame_time : frame_wallclock_time;
+
+	/* THE FOG AFTER A CAMERA CUT - pt_fog_froxel_cut (Matt, 2026-12-01: "when I do
+	   a camera cut the fog is really slow to converge until I start moving the
+	   camera again").
+
+	   The froxel grid blends each cell with LAST frame's volume at that point, at
+	   pt_fog_froxel_history 0.99 - about 1.7 s. After a cut, every cell whose new
+	   position still lands inside the old view's frustum fetches the OLD VIEW's
+	   fog from there and keeps 99% of it, so the new shot fades in over seconds.
+	   Moving the camera hides it: cells pushed outside the old frustum fail the
+	   reprojection and start from this frame. Nothing ever told the grid that the
+	   history was void - RTX Remix resets its volumetrics on exactly this
+	   (resetHistory), Q2RTX had no reset path at all.
+
+	   So: a cut restarts the count, and the blend keeps at most n/(n+1) of the
+	   history n frames after it - the cut frame is this frame alone, then a plain
+	   running mean (1/2, 2/3, ...) until it reaches the normal weight. A cut is a
+	   new map, a jump of more than 192 units in one frame, or the view turning
+	   more than 45 degrees in one frame (a Doom 3 cinematic's next shot, a
+	   teleport, a respawn). A false alarm - a hard flick - only restarts the mean,
+	   on cells that mostly failed the reprojection anyway. Both renderers (this is
+	   the shared frame prep). 0 = the old blend. */
+	if (render_world)
+	{
+		static cvar_t *cvar_pt_fog_froxel_cut = NULL;
+		static vec3_t cut_prev_org, cut_prev_fwd;
+		static const bsp_t *cut_prev_world = NULL;
+		static float frames_since_cut = 0.f;
+		if (!cvar_pt_fog_froxel_cut)
+			cvar_pt_fog_froxel_cut = Cvar_Get("pt_fog_froxel_cut", "1", 0);
+
+		vec3_t fwd;
+		AngleVectors(fd->viewangles, fwd, NULL, NULL);
+		const bool cut = cut_prev_world != bsp_world_model
+		              || Distance(fd->vieworg, cut_prev_org) > 192.f
+		              || DotProduct(fwd, cut_prev_fwd) < 0.7071f;
+		frames_since_cut = cut ? 0.f : (frames_since_cut < 1e6f ? frames_since_cut + 1.f : 1e6f);
+		VectorCopy(fd->vieworg, cut_prev_org);
+		VectorCopy(fwd, cut_prev_fwd);
+		cut_prev_world = bsp_world_model;
+
+		ubo->fog_history_frames = cvar_pt_fog_froxel_cut->integer ? frames_since_cut : 1e6f;
+	}
+	else
+		ubo->fog_history_frames = 1e6f;
 
 	// THE UNDERWATER SCREEN WARP - strength only; the warp itself lives in
 	// water_warp.glsl and is applied to the primary ray in primary_rays.rgen.
@@ -7730,6 +8306,8 @@ vkpt_prepare_frame(refdef_t *fd, int waterLevel, vkpt_frame_prep_t *prep)
 			sky_radiance[i] *= tint[i];
 	}
 	vkpt_light_buffer_upload_to_staging(render_world, &vkpt_refdef.bsp_mesh_world, bsp_world_model, num_model_lights, model_lights, sky_radiance);
+	// LIGHT PINS (vertex_buffer.c): where the table the lists were staged with is
+	vkpt_light_pins(&ubo->light_pin_base, &ubo->light_pin_slots);
 
 	float shadowmap_view_proj[16];
 	float shadowmap_depth_scale;
@@ -9319,6 +9897,8 @@ retry:;
 	SCR_SetHudAlpha(1.f);
 }
 
+static void grab_view_record(VkCommandBuffer cmd_buf);    // R_GrabView, below
+
 void
 R_EndFrame_RTX(void)
 {
@@ -9783,6 +10363,9 @@ R_EndFrame_RTX(void)
 			else
 				vkpt_final_blit_filtered(cmd_buf);
 		}
+
+		// a picture of the 3D view alone, before the 2D goes over it (R_GrabView)
+		grab_view_record(cmd_buf);
 
 		frame_ready = false;
 	}
@@ -10611,6 +11194,13 @@ vkpt_init_frontend(void)
 	   happen to hit it. Read at map load. */
 	cvar_pt_q1_sky_lights = Cvar_Get("pt_q1_sky_lights", "1", 0);
 
+	/* 1 = a Doom 3 map's sky faces are all sky lights, so the path tracer aims
+	   at the sky through a window and whatever passes in front of it (the
+	   intro's ship over mars_city1) shades the room: bsp_d3.c marks them
+	   SURF_SKY and nothing else does. 0 = the sky lights only through rays
+	   that happen to hit it (as before 2026-11-28). Read at map load. */
+	cvar_pt_d3_sky_lights = Cvar_Get("pt_d3_sky_lights", "1", 0);
+
 	/* A QUAKE 1 SKY'S THREE SETTINGS, the environment menu's "quake sky"
 	   rows (shown while sky_q1_active, i.e. sky type "rerelease" on a Quake 1
 	   map). Any other sky type shows the Q2RTX sky it names and these do
@@ -11154,6 +11744,172 @@ IMG_ReadPixels_RTX(int *width, int *height, int *rowbytes)
 	return pixels;
 }
 
+/*
+THE 3D VIEW ALONE (R_GrabView / IMG_ReadGrabbedView, inc/refresh/images.h).
+Doom 3 wants pictures of views for files - an objective's camera shot on the
+HUD, a savegame's preview - and client/doom3.c draws them as frames of their
+own, under a black screen. So the grab is of the swapchain image just after
+the 3D reached it and before the 2D (that black, the HUD) is drawn over it:
+recorded into this frame's command buffer (R_EndFrame_RTX), into the
+screenshot image, and read once the frame is done. An HDR (scRGB) swapchain
+comes back tone mapped to SDR with the UI's white, as D3D12's readback does.
+*/
+static bool grab_view_wanted, grab_view_ready;
+
+static bool
+grab_view_format_ok(void)
+{
+	return qvk.surf_format.format == VK_FORMAT_B8G8R8A8_SRGB ||
+	       qvk.surf_format.format == VK_FORMAT_R8G8B8A8_SRGB ||
+	       qvk.surf_format.format == VK_FORMAT_R16G16B16A16_SFLOAT;
+}
+
+static void
+R_GrabView_RTX(void)
+{
+	grab_view_wanted = true;
+	grab_view_ready = false;
+}
+
+// R_EndFrame_RTX: the 3D is on the swapchain image (PRESENT_SRC_KHR, as both
+// final blits leave it) and no 2D yet
+static void
+grab_view_record(VkCommandBuffer cmd_buf)
+{
+	if (!grab_view_wanted || !grab_view_format_ok())
+		return;
+	grab_view_wanted = false;
+
+	VkImage swap_chain_image = qvk.swap_chain_images[qvk.current_swap_chain_image_index];
+	VkImageSubresourceRange subresource_range = {
+		.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+		.baseMipLevel = 0,
+		.levelCount = 1,
+		.baseArrayLayer = 0,
+		.layerCount = 1
+	};
+
+	IMAGE_BARRIER(cmd_buf,
+		.image = swap_chain_image,
+		.subresourceRange = subresource_range,
+		.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+		.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
+		.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+		.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
+	);
+	IMAGE_BARRIER(cmd_buf,
+		.image = qvk.screenshot_image,
+		.subresourceRange = subresource_range,
+		.srcAccessMask = VK_ACCESS_HOST_READ_BIT,
+		.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+		.oldLayout = VK_IMAGE_LAYOUT_GENERAL,
+		.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
+	);
+
+	VkImageCopy img_copy_region = {
+		.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+		.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+		.extent = { qvk.extent_unscaled.width, qvk.extent_unscaled.height, 1 }
+	};
+	vkCmdCopyImage(cmd_buf,
+		swap_chain_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+		qvk.screenshot_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+		1, &img_copy_region);
+
+	IMAGE_BARRIER(cmd_buf,
+		.image = swap_chain_image,
+		.subresourceRange = subresource_range,
+		.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
+		.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+		.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+		.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
+	);
+	IMAGE_BARRIER(cmd_buf,
+		.image = qvk.screenshot_image,
+		.subresourceRange = subresource_range,
+		.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+		.dstAccessMask = VK_ACCESS_HOST_READ_BIT,
+		.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+		.newLayout = VK_IMAGE_LAYOUT_GENERAL
+	);
+
+	grab_view_ready = true;
+}
+
+static byte *
+IMG_ReadGrabbedView_RTX(int *width, int *height, int *rowbytes)
+{
+	if (!grab_view_ready)
+		return NULL;
+	grab_view_ready = false;
+
+	// the frame that recorded the copy has been submitted: wait for it
+	vkQueueWaitIdle(qvk.queue_graphics);
+
+	VkImageSubresource subresource = {
+		.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+		.arrayLayer = 0,
+		.mipLevel = 0
+	};
+	VkSubresourceLayout subresource_layout;
+	vkGetImageSubresourceLayout(qvk.device, qvk.screenshot_image, &subresource, &subresource_layout);
+
+	void *device_data;
+	_VK(vkMapMemory(qvk.device, qvk.screenshot_image_memory, 0, qvk.screenshot_image_memory_size, 0, &device_data));
+
+	const int w = qvk.extent_unscaled.width, h = qvk.extent_unscaled.height;
+	const int pitch = w * 3;
+	byte *pixels = FS_AllocTempMem(pitch * h);
+
+	// scRGB: the UI's white (ui_hdr_nits) is 1.0
+	float white = 1.f;
+	if (qvk.surf_format.format == VK_FORMAT_R16G16B16A16_SFLOAT)
+	{
+		float nits, saturation, video_gamma;
+		vkpt_draw_ui_hdr_params(&nits, &saturation, &video_gamma);
+		white = 80.f / max(nits, 1.f);
+	}
+
+	for (int row = 0; row < h; row++)
+	{
+		const byte *src_row = (const byte *)device_data + subresource_layout.offset + subresource_layout.rowPitch * row;
+		byte *dst_row = pixels + pitch * (h - row - 1);
+
+		for (int col = 0; col < w; col++, dst_row += 3)
+		{
+			switch (qvk.surf_format.format)
+			{
+			case VK_FORMAT_B8G8R8A8_SRGB:
+				dst_row[0] = src_row[col * 4 + 2];
+				dst_row[1] = src_row[col * 4 + 1];
+				dst_row[2] = src_row[col * 4 + 0];
+				break;
+			case VK_FORMAT_R8G8B8A8_SRGB:
+				dst_row[0] = src_row[col * 4 + 0];
+				dst_row[1] = src_row[col * 4 + 1];
+				dst_row[2] = src_row[col * 4 + 2];
+				break;
+			default:	// VK_FORMAT_R16G16B16A16_SFLOAT
+				for (int c = 0; c < 3; c++)
+				{
+					float v = halfToFloat(((const uint16_t *)src_row)[col * 4 + c]) * white;
+					v = isfinite(v) ? max(0.f, min(1.f, v)) : 0.f;
+					v = v <= 0.0031308f ? v * 12.92f : 1.055f * powf(v, 1.f / 2.4f) - 0.055f;
+					dst_row[c] = (byte)(v * 255.f + 0.5f);
+				}
+				break;
+			}
+		}
+	}
+
+	vkUnmapMemory(qvk.device, qvk.screenshot_image_memory);
+
+	*width = w;
+	*height = h;
+	*rowbytes = pitch;
+	return pixels;
+}
+
 float *
 IMG_ReadPixelsHDR_RTX(int *width, int *height)
 {
@@ -11651,6 +12407,143 @@ static byte *q1_sky_faces(const char *sky, const char *const suf[6], int *out_si
 	return data;
 }
 
+/*
+A DOOM 3 SKY ("&<material>", CL_D3Sky): the cube map of the material's texgen
+skybox stage (d3material_t sky_cube), as six RGBA faces in R_SetSky_RTX's
+order, *out_size square. NULL if a face is missing or the faces' sizes differ.
+
+Doom 3 looks its sky up with the world direction from the eye (texgen
+skybox: vertex - view origin) in a GL cube map, and puts a cameraCubeMap's
+six shots into GL's +x -x +y -y +z -z faces turned and flipped as it loads
+them: forward, up and down transposed; back transposed, then mirrored left
+to right and top to bottom; left mirrored top to bottom; right left to right.
+A cubeMap's _px .. _nz go in as they are. This cube is sampled with the
+direction's .xzy (env_map_seen), so rather than shuffle faces each of its
+texels is filled from the Doom 3 texel its direction lands on - the two
+layouts differ by a mirror, which maps texel centres onto texel centres, so
+this is exact. The stage's colour is multiplied in (commoutside's .75), as
+Doom 3 adds the faces to the screen at it.
+*/
+static byte *d3_sky_faces(const char *material, int *out_size)
+{
+	static const char *const camera_sides[6] = { "_forward", "_back", "_left", "_right", "_up", "_down" };
+	static const char *const axis_sides[6] = { "_px", "_nx", "_py", "_ny", "_pz", "_nz" };
+
+	const d3material_t *m = D3Material_Find(material);
+	if (!m || !m->sky_cube[0]) {
+		Com_WPrintf("Doom 3 sky %s: no cube map\n", material);
+		return NULL;
+	}
+
+	// Doom 3's six faces, as their files have them (top row first)
+	uint32_t *src[6] = { NULL };
+	int N = 0;
+	bool ok = true;
+	for (int f = 0; f < 6 && ok; f++) {
+		char pathname[MAX_QPATH];
+		if (Q_concat(pathname, sizeof(pathname), m->sky_cube, m->sky_camera ? camera_sides[f] : axis_sides[f],
+		             ".tga") >= sizeof(pathname)) {
+			ok = false;
+			break;
+		}
+		FS_NormalizePath(pathname);
+		image_t *img = IMG_Find(pathname, IT_SKY, IF_NONE);
+		if (img == R_NOTEXTURE) {
+			Com_WPrintf("Doom 3 sky %s: %s not found\n", material, pathname);
+			ok = false;
+			break;
+		}
+		if (!f)
+			N = img->upload_width;
+		if (img->upload_width != N || img->upload_height != N || !img->pix_data) {
+			Com_WPrintf("Doom 3 sky face %s is %dx%d, expected %dx%d\n", pathname,
+			            img->upload_width, img->upload_height, N, N);
+			ok = false;
+		} else {
+			src[f] = Z_Malloc((size_t)N * N * 4);
+			memcpy(src[f], img->pix_data, (size_t)N * N * 4);
+		}
+		List_Remove(&img->entry);
+		IMG_Unload(img);
+		memset(img, 0, sizeof(*img));
+	}
+
+	byte *data = NULL;
+	if (ok && N > 0) {
+		data = Z_Malloc((size_t)N * N * 4 * 6);
+		uint32_t *dst = (uint32_t *)data;
+		int scale[3];
+		for (int k = 0; k < 3; k++)
+			scale[k] = (int)(max(0.f, min(m->sky_color[k], 4.f)) * 256.f + 0.5f);
+
+		for (int layer = 0; layer < 6; layer++) {
+			for (int y = 0; y < N; y++) {
+				for (int x = 0; x < N; x++) {
+					// this cube's direction at the texel (the Vulkan / GL face table)...
+					const float sc = 2.f * (x + 0.5f) / N - 1.f, tc = 2.f * (y + 0.5f) / N - 1.f;
+					vec3_t v;
+					switch (layer) {
+					case 0: VectorSet(v, 1.f, -tc, -sc); break;
+					case 1: VectorSet(v, -1.f, -tc, sc); break;
+					case 2: VectorSet(v, sc, 1.f, tc); break;
+					case 3: VectorSet(v, sc, -1.f, -tc); break;
+					case 4: VectorSet(v, sc, -tc, 1.f); break;
+					default: VectorSet(v, -sc, -tc, -1.f); break;
+					}
+					// ...is the world's (v.x, v.z, v.y), which Doom 3's cube is looked up with
+					const float w[3] = { v[0], v[2], v[1] };
+					const float ax = fabsf(w[0]), ay = fabsf(w[1]), az = fabsf(w[2]);
+					int face;
+					float s, t, ma;
+					if (ax >= ay && ax >= az) {
+						face = w[0] > 0 ? 0 : 1;
+						s = w[0] > 0 ? -w[2] : w[2];
+						t = -w[1];
+						ma = ax;
+					} else if (ay >= az) {
+						face = w[1] > 0 ? 2 : 3;
+						s = w[0];
+						t = w[1] > 0 ? w[2] : -w[2];
+						ma = ay;
+					} else {
+						face = w[2] > 0 ? 4 : 5;
+						s = w[2] > 0 ? w[0] : -w[0];
+						t = -w[1];
+						ma = az;
+					}
+					int c = (int)((s / ma + 1.f) * 0.5f * N), r = (int)((t / ma + 1.f) * 0.5f * N);
+					c = max(0, min(N - 1, c));
+					r = max(0, min(N - 1, r));
+
+					// the GL face's texel (r, c) in the file Doom 3 made it from
+					int fr = r, fc = c;
+					if (m->sky_camera) {
+						switch (face) {
+						case 0: case 4: case 5: fr = c; fc = r; break;          // transposed
+						case 1: fr = N - 1 - c; fc = N - 1 - r; break;         // and mirrored both ways
+						case 2: fr = N - 1 - r; break;                          // mirrored top to bottom
+						default: fc = N - 1 - c; break;                         // mirrored left to right
+						}
+					}
+					uint32_t pix = src[face][fr * N + fc];
+					uint32_t out = pix & 0xff000000u;
+					for (int k = 0; k < 3; k++) {
+						uint32_t ch = (((pix >> (8 * k)) & 0xff) * scale[k] + 128) >> 8;
+						out |= min(ch, 255u) << (8 * k);
+					}
+					dst[((size_t)layer * N + y) * N + x] = out;
+				}
+			}
+		}
+		*out_size = N;
+	}
+
+	for (int f = 0; f < 6; f++)
+		if (src[f])
+			Z_Free(src[f]);
+	return data;
+}
+
 void
 R_SetSky_RTX(const char *name, float rotate, int autorotate, const vec3_t axis)
 {
@@ -11684,6 +12577,22 @@ R_SetSky_RTX(const char *name, float rotate, int autorotate, const vec3_t axis)
 		if (!data)
 			vkpt_q3_sky_set(NULL);
 		if (data) {
+			const uint32_t *pix = (const uint32_t *)data;
+			for (size_t p = 0; p < (size_t)w_prev * h_prev * 6; p++) {
+				avg_color[0] += pix[p] & 0xff;
+				avg_color[1] += (pix[p] >> 8) & 0xff;
+				avg_color[2] += (pix[p] >> 16) & 0xff;
+			}
+		}
+		i = 6;
+	} else if (name[0] == '&') {
+		// a Doom 3 map's sky material's cube map
+		data = d3_sky_faces(name + 1, &w_prev);
+		h_prev = w_prev;
+		complete = data != NULL;
+		if (!data)
+			w_prev = h_prev = 1;
+		else {
 			const uint32_t *pix = (const uint32_t *)data;
 			for (size_t p = 0; p < (size_t)w_prev * h_prev * 6; p++) {
 				avg_color[0] += pix[p] & 0xff;
@@ -11822,8 +12731,8 @@ R_SetSky_RTX(const char *name, float rotate, int autorotate, const vec3_t axis)
 	// sky shader is as much a part of the map as a rerelease skybox, and is
 	// shown under the same setting whatever game directory is running.
 	// A Quake 1 map's sky - its texture's clouds or its rerelease skybox - is
-	// the same.
-	const bool own_sky = name[0] == '*' || name[0] == '%' || !Q_strncasecmp(name, "id1/", 4);
+	// the same, and so is a Doom 3 map's.
+	const bool own_sky = name[0] == '*' || name[0] == '%' || name[0] == '&' || !Q_strncasecmp(name, "id1/", 4);
 	vkpt_physical_sky_set_map_skybox(!complete ? MAP_SKYBOX_NONE :
 		(Q_stricmp(cl.gamedir, "rerelease") == 0 || own_sky) ? MAP_SKYBOX_RERELEASE : MAP_SKYBOX_OTHER);
 }
@@ -12002,6 +12911,11 @@ vkpt_end_registration(void)
 {
 	vkpt_physical_sky_endRegistration();
 
+	// the client's swapped-in materials (a door's screen) and every material with
+	// an edit not yet saved, through a reload of the same map - asked for as it
+	// draws, not as the map registers. First, so a kept base counts as
+	// registered for its instances below.
+	MAT_KeepD3Remaps();
 	// placed models' own materials, made now that every skin is registered and
 	// before a frame draws (MAT_RegisterEntityInstances) - and before the frees
 	// below, so a kept instance's own textures count as used
@@ -12312,17 +13226,23 @@ void R_RegisterFunctionsRTX()
 	R_InterceptKey = R_InterceptKey_RTX;
 	R_IsHDR = R_IsHDR_RTX;
 	R_LatencySleep = Reflex_SleepAndBeginFrame;
+	R_D3GuiUpdate = vkpt_d3_gui_update;
+	R_D3Material = vkpt_d3_material;
 	vkpt_sound_register();
 	vkpt_flow_register();
+	vkpt_texture_on_gpu_hook = NULL;    // Vulkan's own views (textures.c)
 	IMG_Load = IMG_Load_RTX;
 	IMG_Unload = IMG_Unload_RTX;
 	IMG_ReadPixels = IMG_ReadPixels_RTX;
 	IMG_ReadPixelsHDR = IMG_ReadPixelsHDR_RTX;
 	IMG_ReadPixelsTakesHDR = false;     // IMG_ReadPixels_RTX: 8-bit swapchains only
+	R_GrabView = R_GrabView_RTX;
+	IMG_ReadGrabbedView = IMG_ReadGrabbedView_RTX;
 	MOD_LoadMD2 = MOD_LoadMD2_RTX;
 	MOD_LoadMD3 = MOD_LoadMD3_RTX;
 	MOD_LoadIQM = MOD_LoadIQM_RTX;
 	MOD_LoadMD5 = MOD_LoadMD5_RTX;
+	MOD_LoadD3Mesh = MOD_LoadD3Mesh_RTX;
 	MOD_Reference = MOD_Reference_RTX;
 	MOD_TraceMesh = MOD_TraceMesh_RTX;
 	MOD_BloodSkinSplat = vkpt_blood_skin_splat;

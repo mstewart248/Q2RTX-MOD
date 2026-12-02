@@ -179,6 +179,7 @@ void flow_layer_add(int l, vec4 value, vec3 position, bool shared_ambient, bool 
 	// temperature, fuel, burn or shadow, smoke
 	const float sigma = max(value.w, 0.0) * flow_params.layers[l].smoke.w;
 	extinction += sigma;
+	const uint map = flow_params.layers[l].info.z;
 	if (sigma > 0.0 && lit)
 	{
 		vec3 colour = flow_params.layers[l].smoke.rgb;
@@ -193,11 +194,13 @@ void flow_layer_add(int l, vec4 value, vec3 position, bool shared_ambient, bool 
 			}
 			colour += flow_params.layers[l].albedo.rgb * ambient;
 		}
+		// FLOW_COLORMAP_SHADE: as light as the cell's fuel over its smoke
+		if (map == FLOW_COLORMAP_SHADE)
+			colour *= clamp(value.y / max(value.w, 1e-6), 0.0, 1.0);
 		source += colour * sigma;
 	}
 	// FLOW_COLORMAP_WEIGHTED_FIRE: as bright as the cell's fuel says, and
 	// white above 1 (the plasma beam's rings, flow_white_hot).
-	const uint map = flow_params.layers[l].info.z;
 	const bool weighted = map == FLOW_COLORMAP_WEIGHTED_FIRE;
 	const float weight = weighted ? max(value.y, 0.0) : 1.0;
 	vec3 heat = flow_colormap(map, value.x, flow_params.layers[l].albedo.w) * flow_params.layers[l].emission.yzw;

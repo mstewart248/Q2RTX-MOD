@@ -204,6 +204,88 @@ uint light_stats_find(uint cluster, uint light, uint side)
 		? light_stats_entry(first, count, lo, side) : ~0u;
 }
 
+/* PINNED LIGHTS (pt_light_pin; vertex_buffer.c LIGHT PINS). Matt, 2026-12-01:
+   lights placed with the light editor "look really noisy and unstable" in Doom 3,
+   more so than the emissives. A cluster's list there holds ~2,000 lights (the
+   glows are the lights), and each draw looks at one stratum of it: 8 entries
+   here, 16 in ReSTIR (restir.h). A placed lamp is ONE entry, so it is a candidate
+   in about 1 draw in 250 (125 for ReSTIR) and comes back that many times as bright
+   when it is - while a glow is split over many entries, in many strata, and so
+   reaches nearly every draw. Each cluster now names up to LIGHT_PIN_MAX of its
+   sphere and spot lights, and both samplers take them as candidates EVERY draw,
+   beside the stratum, which passes over them.
+
+   Still unbiased. Given stratum s, the pick stands for  pins + partitions x
+   stratum, whose mean over the strata is the whole list; a stratum light is picked
+   with weight m x partitions, a pin with m, and either one's estimate divides by
+   m / T_s, T_s = partitions x (stratum mass) + (pinned mass). With no pins this is
+   exactly the old m / (partitions x stratum mass). ~0u = no pin. */
+uvec4
+light_pins(uint cluster)
+{
+	uvec4 pins = uvec4(~0u);
+	const int slots = global_ubo.light_pin_slots;
+	if (slots <= 0 || cluster == ~0u)
+		return pins;
+	const uint base = uint(global_ubo.light_pin_base) + cluster * uint(slots);
+	pins.x = light_buffer.light_list_lights[base];
+	if (slots > 1) pins.y = light_buffer.light_list_lights[base + 1];
+	if (slots > 2) pins.z = light_buffer.light_list_lights[base + 2];
+	if (slots > 3) pins.w = light_buffer.light_list_lights[base + 3];
+	return pins;
+}
+
+bool
+light_is_pinned(uvec4 pins, uint light)
+{
+	return any(equal(pins, uvec4(light)));
+}
+
+// A light's selection mass at p for sample_lights, before the shadow statistics:
+// its projected size (with the BRDF lobe) times its luminance and style.
+float
+light_selection_mass(LightPolygon light, vec3 p, vec3 n, vec3 V, float phong_exp, float phong_scale, float phong_weight,
+	bool spherical_tri, bool is_gradient, float max_dyn_irradiance)
+{
+	float m = 0.0f;
+	switch (uint(light.type)) {
+	case DYNLIGHT_POLYGON:
+		m = spherical_tri
+			? spherical_tri_area(light.positions, p, n, V, phong_exp, phong_scale, phong_weight)
+			: projected_tri_area(light.positions, p, n, V, phong_exp, phong_scale, phong_weight);
+		break;
+	case DYNLIGHT_SPHERE:
+		m = projected_sphere_area(light.positions, p, n, V, phong_exp, phong_scale, phong_weight, max_dyn_irradiance);
+		break;
+	case DYNLIGHT_SPOT:
+		m = projected_spotlight_area(light.positions, light.spot_emission_profile, p, n, V, phong_exp, phong_scale, phong_weight, max_dyn_irradiance);
+		break;
+	case DYNLIGHT_WINDOW:
+		m = window_light_mass(light, p, n);
+		break;
+	}
+
+	float light_lum = luminance(light.color);
+
+	// Apply light style scaling.
+	// For gradient pixels, use the style from the previous frame here
+	// in order to keep the CDF consistent and make sure that the same light is picked,
+	// regardless of animations. This makes the image more stable around blinking lights,
+	// especially in shadowed areas.
+	light_lum *= is_gradient ? light.prev_style_scale : light.light_style_scale;
+
+	if (light_lum < 0 && global_ubo.environment_type == ENVIRONMENT_DYNAMIC)
+	{
+		// Set limits on sky luminance to avoid oversampling the sky in shadowed areas, or undersampling at dusk and dawn.
+		// Note: the log -> linear conversion of the cvars happens on the CPU, in main.c
+		m *= clamp(sun_color_ubo.sky_luminance, global_ubo.pt_min_log_sky_luminance, global_ubo.pt_max_log_sky_luminance);
+	}
+	else
+		m *= abs(light_lum); // abs because sky lights have negative color
+
+	return m;
+}
+
 void
 sample_lights(
 	uint list_idx,
@@ -254,6 +336,9 @@ sample_lights(
 	list_start += int(fpart);
 	int stride = int(partitions);
 
+	// PINNED LIGHTS (light_pins above): drawn every time, so the stratum passes over them
+	const uvec4 pins = light_pins(list_idx);
+
 	float mass = 0.;
 
 	float light_masses[MAX_BRUTEFORCE_SAMPLING];
@@ -265,7 +350,7 @@ sample_lights(
 
 		uint current_idx = light_buffer.light_list_lights[n_idx];
 
-		if (current_idx == ~0u)
+		if (current_idx == ~0u || light_is_pinned(pins, current_idx))
 		{
 			light_masses[i] = 0;
 			continue;
@@ -273,41 +358,8 @@ sample_lights(
 
 		LightPolygon light = get_light_polygon(current_idx);
 
-		float m = 0.0f;
-		switch (uint(light.type)) {
-		case DYNLIGHT_POLYGON:
-			m = spherical_tri
-				? spherical_tri_area(light.positions, p, n, V, phong_exp, phong_scale, phong_weight)
-				: projected_tri_area(light.positions, p, n, V, phong_exp, phong_scale, phong_weight);
-			break;
-		case DYNLIGHT_SPHERE:
-			m = projected_sphere_area(light.positions, p, n, V, phong_exp, phong_scale, phong_weight, max_dyn_irradiance);
-			break;
-		case DYNLIGHT_SPOT:
-			m = projected_spotlight_area(light.positions, light.spot_emission_profile, p, n, V, phong_exp, phong_scale, phong_weight, max_dyn_irradiance);
-			break;
-		case DYNLIGHT_WINDOW:
-			m = window_light_mass(light, p, n);
-			break;
-		}
-
-		float light_lum = luminance(light.color);
-
-		// Apply light style scaling.
-		// For gradient pixels, use the style from the previous frame here
-		// in order to keep the CDF consistent and make sure that the same light is picked,
-		// regardless of animations. This makes the image more stable around blinking lights,
-		// especially in shadowed areas.
-		light_lum *= is_gradient ? light.prev_style_scale : light.light_style_scale;
-
-		if (light_lum < 0 && global_ubo.environment_type == ENVIRONMENT_DYNAMIC)
-		{
-			// Set limits on sky luminance to avoid oversampling the sky in shadowed areas, or undersampling at dusk and dawn.
-			// Note: the log -> linear conversion of the cvars happens on the CPU, in main.c
-			m *= clamp(sun_color_ubo.sky_luminance, global_ubo.pt_min_log_sky_luminance, global_ubo.pt_max_log_sky_luminance);
-		}
-		else
-			m *= abs(light_lum); // abs because sky lights have negative color
+		float m = light_selection_mass(light, p, n, V, phong_exp, phong_scale, phong_weight,
+			spherical_tri, is_gradient, max_dyn_irradiance);
 
 		// Apply CDF adjustment based on light shadowing statistics from one of the previous frames.
 		// See comments in function `get_direct_illumination` in `path_tracer_rgen.h`
@@ -340,37 +392,84 @@ sample_lights(
 		light_masses[i] = m;
 	}
 
-	if (mass <= 0)
+	// the pinned lights' masses, each standing for itself (written out: a vector
+	// indexed in a loop goes to local memory on NVIDIA)
+	vec4 pin_masses = vec4(0);
+	if (pins.x != ~0u)
+		pin_masses.x = light_selection_mass(get_light_polygon(pins.x), p, n, V, phong_exp, phong_scale, phong_weight,
+			spherical_tri, is_gradient, max_dyn_irradiance);
+	if (pins.y != ~0u)
+		pin_masses.y = light_selection_mass(get_light_polygon(pins.y), p, n, V, phong_exp, phong_scale, phong_weight,
+			spherical_tri, is_gradient, max_dyn_irradiance);
+	if (pins.z != ~0u)
+		pin_masses.z = light_selection_mass(get_light_polygon(pins.z), p, n, V, phong_exp, phong_scale, phong_weight,
+			spherical_tri, is_gradient, max_dyn_irradiance);
+	if (pins.w != ~0u)
+		pin_masses.w = light_selection_mass(get_light_polygon(pins.w), p, n, V, phong_exp, phong_scale, phong_weight,
+			spherical_tri, is_gradient, max_dyn_irradiance);
+
+	// THE PICK (light_pins above): a stratum light weighs m x partitions, a pin m;
+	// either one's estimate divides by m / total
+	const float total = mass * partitions + (pin_masses.x + pin_masses.y + pin_masses.z + pin_masses.w);
+	if (!(total > 0))
 		return;
 
-	rng.x *= mass;
-	int current_idx = -1;
-	mass *= partitions;
-	float pdf = 0;
+	rng.x *= total;
+	int current_pos = -1;   // a stratum pick's place in the list
+	uint picked = ~0u;      // a pin pick's light
+	float pdf = 0;          // the pick's mass m
 
 #pragma unroll
 	for (uint i = 0, n_idx = list_start; i < MAX_BRUTEFORCE_SAMPLING; i++, n_idx += stride) {
 		if (n_idx >= list_end)
 			break;
-		pdf = light_masses[i];
-		current_idx = int(n_idx);
-		rng.x -= pdf;
+		float m = light_masses[i];
+		rng.x -= m * partitions;
 
-		if (rng.x <= 0)
+		if (rng.x <= 0 && m > 0)
+		{
+			pdf = m;
+			current_pos = int(n_idx);
 			break;
+		}
 	}
 
-	if (rng.x > 0)
+	// past the stratum: the pins
+	if (current_pos < 0)
+	{
+		rng.x -= pin_masses.x;
+		if (rng.x <= 0 && pin_masses.x > 0) { pdf = pin_masses.x; picked = pins.x; }
+		else
+		{
+			rng.x -= pin_masses.y;
+			if (rng.x <= 0 && pin_masses.y > 0) { pdf = pin_masses.y; picked = pins.y; }
+			else
+			{
+				rng.x -= pin_masses.z;
+				if (rng.x <= 0 && pin_masses.z > 0) { pdf = pin_masses.z; picked = pins.z; }
+				else
+				{
+					rng.x -= pin_masses.w;
+					if (rng.x <= 0 && pin_masses.w > 0) { pdf = pin_masses.w; picked = pins.w; }
+				}
+			}
+		}
+	}
+
+	if (!(pdf > 0))
 		return;
 
-	pdf /= mass;
+	pdf /= total;
+
+	int current_idx = int(picked);
+	if (current_pos >= 0) {
+		if (stats)
+			light_stats_addr = light_stats_entry(stats_first, stats_count, uint(current_pos) - list_base, stats_side);
+		current_idx = int(light_buffer.light_list_lights[current_pos]);
+	}
 
 	// assert: current_idx >= 0?
 	if (current_idx >= 0) {
-		if (stats)
-			light_stats_addr = light_stats_entry(stats_first, stats_count, uint(current_idx) - list_base, stats_side);
-		current_idx = int(light_buffer.light_list_lights[current_idx]);
-
 		LightPolygon light = get_light_polygon(current_idx);
 
 		// DYNLIGHT_WINDOW has no normal: its sample comes back with the glass's

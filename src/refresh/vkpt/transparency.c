@@ -21,6 +21,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "shared/shared.h"
 #include "system/system.h"	// Sys_Milliseconds: cl_q3_debug's once a second
 #include "vkpt.h"
+#include "material.h"	// EFFECT MATERIALS
 #include "vk_util.h"
 #include "color.h"
 #include "conversion.h"
@@ -40,13 +41,22 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 // which sizes this view from vkpt_transparency_capacity, needs nothing new.
 #define TR_PARTICLE_DATA_SIZE  (2 * TR_COLOR_SIZE)
 #define TR_BEAM_INTERSECT_SIZE (12 * sizeof(float))
-// texture index, alpha, packed RGBA tint, unused. The tint is what lets a
-// rerelease misc_flare colour its corona; ordinary sprites write white.
-#define TR_SPRITE_INFO_SIZE    (4 * sizeof(float))
+// texture index, alpha, packed RGBA tint, flags - then (2026-11-28, two texels
+// a sprite) the four corners' texture coordinates, read only under
+// SPRITE_INFO_UV. The tint is what lets a rerelease misc_flare colour its
+// corona; ordinary sprites write white.
+#define TR_SPRITE_INFO_SIZE    (8 * sizeof(float))
 
 // sprite_info[3] flags, read by pt_logic_sprite()
 #define SPRITE_INFO_ADDITIVE   1
 #define SPRITE_INFO_DARKEN     2    // a Quake III mark: darkens by its brightness
+#define SPRITE_INFO_UV         4    // sprite_info[4..7]: each corner's (s, t), SPRITE_UV_SCALE fixed point, repeated
+#define SPRITE_INFO_UV_CLAMP   8    // ... clamped instead
+#define SPRITE_INFO_COLOR      16   // r_quad_t R_QUAD_COLOR: a colour over the view, not a light (pt_logic_sprite)
+#define SPRITE_INFO_GLOW       32   // r_quad_t R_QUAD_FX: added as Doom 3 added it, at the exposure; alpha = brightness (EFFECT MATERIALS)
+#define SPRITE_INFO_FILTER     64   // r_quad_t R_QUAD_FILTER (with SPRITE_INFO_DARKEN): what is under it times its picture (a Doom 3 wound)
+#define SPRITE_INFO_STAIN      128  // r_quad_t R_QUAD_STAIN (with FILTER): what is under it toward its tint by its picture's alpha (a melted monster's blood pool)
+#define SPRITE_UV_SCALE        4096.0f  // 16 bits signed: +-8, in 1/4096ths
 
 
 struct
@@ -104,11 +114,17 @@ void threaded_particles();
 static void write_particle_geometry(const float* view_matrix, const particle_t* particles, int particle_num);
 static void write_beam_geometry(const entity_t* entities, int entity_num);
 static void write_sprite_geometry(const float* view_matrix, const entity_t* entities, int entity_num);
+static uint32_t count_quads(void);
+static bool quad_drawable(const r_quad_t* q);
+static pbr_material_t* quad_effect_material(const r_quad_t* q);
+static void effect_image_stats(const image_t* image, vec3_t mean, float* cover);
 static void upload_geometry(VkCommandBuffer command_buffer);
 
 cvar_t* cvar_pt_particle_size = NULL;
 cvar_t* cvar_pt_beam_width = NULL;
 cvar_t* cvar_pt_beam_lights = NULL;
+static cvar_t* cvar_pt_spark_lights = NULL;
+static cvar_t* cvar_pt_spark_lights_max = NULL;
 static cvar_t* cvar_pt_fog_froxel_map_beams = NULL;
 extern cvar_t* cvar_pt_enable_particles;
 extern cvar_t* cvar_pt_particle_emissive;
@@ -137,6 +153,11 @@ void vkpt_transparency_init_cvars(void)
 	cvar_pt_particle_size = Cvar_Get("pt_particle_size", "0.5", 0);
 	cvar_pt_beam_width = Cvar_Get("pt_beam_width", "1.0", 0);
 	cvar_pt_beam_lights = Cvar_Get("pt_beam_lights", "1.0", 0);
+	// EMISSIVE SPARKS (vkpt_build_quad_lights): how bright a spark's light is,
+	// against the eye's exposure as pt_beam_lights is; 0 = none. Live.
+	cvar_pt_spark_lights = Cvar_Get("pt_spark_lights", "1.0", 0);
+	// the most spark triangles that light a frame (4 a spark: both faces)
+	cvar_pt_spark_lights_max = Cvar_Get("pt_spark_lights_max", "1024", 0);
 	// 1 = a map's lasers light the fog on the froxel grid's long history (see
 	// vkpt_build_beam_lights); 0 = every beam on the short one, as before 11-14
 	cvar_pt_fog_froxel_map_beams = Cvar_Get("pt_fog_froxel_map_beams", "1", 0);
@@ -317,6 +338,9 @@ bool vkpt_transparency_prepare(const float* view_matrix,
 				++sprite_num;
 		}
 	}
+	// the refdef's own quads (r_quad_t: Doom 3's particles and decals), as
+	// write_quad_geometry takes them
+	sprite_num += count_quads();
 	beam_num = min(beam_num, TR_BEAM_MAX_NUM);
 	sprite_num = min(sprite_num, TR_SPRITE_MAX_NUM);
 
@@ -882,6 +906,626 @@ void vkpt_build_beam_lights(light_poly_t* light_list, int* num_lights, int max_l
 	}
 }
 
+/* AN EFFECT'S LIGHT (EFFECT MATERIALS, is_light). Matt, 2026-11-30, the pipe
+   fire: "it's not casting any light. I turned up the light factor to 80 and I
+   am not seeing light ... I should be able to control the amount of light with
+   the light_factor parameter" - and the fire as drawn "looks perfect", so only
+   its light changes here.
+
+   It was each puff's quad at its picture's LINEAR mean (pfiresmall 0.0013 red,
+   pfiresmall2 0.009) times its colour decoded. But the drawing adds the puffs
+   in the display's values and makes light of the clipped sum (pt_d3_glow,
+   d3_glow_radiance), which grows far faster than the puffs do: 4 puffs over
+   each other are drawn at 13 times the exposure's middle grey, 8 at 260, where
+   their light came to 1 and 2. 10 to 140 times short.
+
+   Now each puff sheds its part of what is drawn where it shows: its picture's
+   mean in the display's values over the share of the picture that shows,
+   times its colour, tint and emissive_factor (as the shader adds it); the sum
+   there with every other effect puff a sight line through it crosses, as the
+   screen stacks them; that sum made light as the drawing
+   makes it; this puff's share of the sum; over the share of its quad that
+   shows. As a sphere its size, as bright all round as the card is on average:
+   the card faces the eye, and as a flat light it lit a wall beside it edge-on
+   - Doom 3's own light for the fire (tim_light_1, lights/roundfire2) lit all
+   round. Times light_factor and pt_spark_lights.
+
+   How much at light_factor 1: Doom 3's own light for it - the light the
+   emissive replaces. Worked out offline (firejet's 50 puffs, 20 moments): the
+   fire's light exactly as drawn lights a wall 64 units off to 0.03 x the
+   exposure's middle grey - 0.07 on the screen, about black. tim_light_1
+   (0.84 0.58 0.16, radius 200; Doom 3 multiplies the wall's display value by
+   colour x projection x falloff x N.L, about 0.22 there) is about 3.5 times
+   that. So FX_LIGHT_SCALE 4: light_factor 0.25 = just what is drawn. */
+#define FX_LIGHT_PUFFS  512
+#define FX_LIGHT_SCALE  4.f
+
+typedef struct {
+	int                     index;  // fd->quads
+	const pbr_material_t*   mat;
+	vec3_t                  mid;
+	float                   half;   // half its size
+	vec3_t                  shown;  // the display's values it adds where it shows
+	float                   cover;  // the share of its picture that shows
+} fx_puff_t;
+
+// tone_mapping / utils.glsl luminance
+static float display_luminance(const vec3_t c)
+{
+	return 0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2];
+}
+
+static void build_effect_lights(light_poly_t* light_list, int* num_lights, int max_lights, bsp_t* bsp, float adapted_luminance, int* light_entity_ids, int* budget)
+{
+	const refdef_t* fd = vkpt_refdef.fd;
+	extern cvar_t *cvar_tm_exposure_bias, *cvar_pt_d3_glow;
+	// d3_glow_radiance: lum = adapted x 2^(2 - bias) x m / (1 - m), x pt_d3_glow
+	const float exposure = adapted_luminance * exp2f(2.f - cvar_tm_exposure_bias->value) * max(cvar_pt_d3_glow->value, 0.f);
+	if (exposure <= 0.f || cvar_pt_spark_lights->value <= 0.f || *budget <= 0)
+		return;
+
+	static fx_puff_t puffs[FX_LIGHT_PUFFS];
+	int num_puffs = 0, num_lit = 0;
+	for (int i = 0; i < fd->num_quads && num_puffs < FX_LIGHT_PUFFS; i++)
+	{
+		const r_quad_t* q = fd->quads + i;
+		if (q->blend != DECAL_ADD || !quad_drawable(q))
+			continue;
+		const pbr_material_t* fx = quad_effect_material(q);
+		if (!fx)
+			continue;
+		fx_puff_t* p = &puffs[num_puffs];
+		vec3_t mean;
+		effect_image_stats(IMG_ForHandle(q->image), mean, &p->cover);
+		// as write_quad_geometry packs it and the shader adds it: the picture
+		// in the display's values x its colour x tint / top x emissive_factor x top
+		const uint32_t rgba = q->rgba ? q->rgba : 0xffffffffu;
+		for (int c = 0; c < 3; c++)
+		{
+			const float vc = (float)((rgba >> (24 - 8 * c)) & 0xffu) / 255.f;
+			p->shown[c] = mean[c] / p->cover * vc * max(fx->tint[c], 0.f) * fx->emissive_factor;
+		}
+		if (display_luminance(p->shown) <= 0.f)
+			continue;
+		VectorClear(p->mid);
+		for (int k = 0; k < 4; k++)
+			VectorAdd(p->mid, q->corner[k], p->mid);
+		VectorScale(p->mid, 0.25f, p->mid);
+		p->half = 0.25f * (Distance(q->corner[1], q->corner[2]) + Distance(q->corner[1], q->corner[0]));
+		if (!(p->half > 0.f))
+			continue;
+		p->index = i;
+		p->mat = fx;
+		num_lit += (fx->flags & MATERIAL_FLAG_LIGHT) && fx->light_factor > 0.f;
+		num_puffs++;
+	}
+	if (!num_lit)
+		return;
+
+	entity_hash_t hash = { 0 };
+	hash.model = 0xFB;
+	hash.mesh = 4;      // a spark's triangles are 0..3
+	for (int a = 0; a < num_puffs && *budget > 0; a++)
+	{
+		const fx_puff_t* p = &puffs[a];
+		const pbr_material_t* fx = p->mat;
+		if (!(fx->flags & MATERIAL_FLAG_LIGHT) || fx->light_factor <= 0.f)
+			continue;
+
+		/* the display's sum where it shows: itself, and every puff a sight line
+		   through it crosses, as the screen stacks them - from all round, the
+		   chance a line through its middle passes within another's size (1
+		   inside it; 1 - cos of the angle it fills, out to 4 sizes off) times
+		   the chance that one shows there (its share) */
+		vec3_t sum;
+		VectorCopy(p->shown, sum);
+		for (int b = 0; b < num_puffs; b++)
+		{
+			const fx_puff_t* o = &puffs[b];
+			const float r2 = o->half * o->half;
+			const float d2 = DistanceSquared(p->mid, o->mid);
+			if (b == a || d2 >= 16.f * r2)
+				continue;
+			const float crossed = d2 <= r2 ? 1.f : 1.f - sqrtf(1.f - r2 / d2);
+			VectorMA(sum, crossed * o->cover, o->shown, sum);
+		}
+
+		// made light as the drawing makes it (d3_glow_radiance)
+		vec3_t shown;
+		for (int c = 0; c < 3; c++)
+			shown[c] = powf(min(max(sum[c], 0.f), 1.f), 2.2f);
+		const float lum_shown = display_luminance(shown);
+		if (lum_shown <= 0.f)
+			continue;
+		const float m = min(lum_shown, 0.97f);
+		const float lum = exposure * m / (1.f - m);
+
+		/* its share of that, over its quad; as a sphere as wide as the card,
+		   as bright all round as the card on average - 2 x the card's colour.
+		   The shader takes a card's colour x its solid angle x sqrt(cos) at
+		   the light: from all round, on average 0.4 x its area (4 half^2) /
+		   d^2. A sphere's colour x its solid angle / pi x sqrt(cos) over the
+		   disc it shows (sample_projected_sphere): 0.8 x half^2 / d^2. */
+		const float share = display_luminance(p->shown) / display_luminance(sum);
+		const float k = lum / lum_shown * share * p->cover * 2.f * FX_LIGHT_SCALE * fx->light_factor * cvar_pt_spark_lights->value;
+
+		if (*num_lights >= max_lights)
+			return;
+		light_poly_t* light = light_list + *num_lights;
+		light->cluster = BSP_PointLeaf(bsp->nodes, p->mid)->cluster;
+		if (light->cluster < 0)
+			continue;
+		VectorCopy(p->mid, light->positions + 0);
+		light->positions[3] = p->half;
+		VectorScale(shown, k, light->color);
+		light->material = NULL;
+		light->style = 0;
+		light->type = DYNLIGHT_SPHERE;
+		light->volumetric_scale = LIGHT_VOLUMETRIC_SCALE_UNSET;
+		light->window[0] = light->window[1] = light->window[2] = 0.f;
+		hash.entity = (unsigned)(p->index & 0x3FFF);
+		light_entity_ids[*num_lights] = *(uint32_t*)&hash;
+		(*num_lights)++;
+		(*budget)--;
+	}
+}
+
+/* EMISSIVE SPARKS (r_quad_t R_QUAD_EMIT). Matt, 2026-11-29, mc_underground's
+   broken lamps throwing sparks (fx/sparks: 64 of sparks.prt in 1.2 s, warm
+   white fading to orange): "these spark particles should give off light",
+   "Can we make the sparks emissive?". A spark the client marks is a glowing
+   surface of its own here: its quad as light polygons - both faces, as it
+   faces the eye and lights the wall behind it too - at its colour now, as
+   the railgun's beam is (vkpt_build_beam_lights). How bright: against the
+   eye's exposure, times pt_spark_lights (0 none, live), so a burst of sparks
+   about lights a wall a few feet off as Doom 3's own light for it did
+   (lights/sparks_sound, radius 96, half a second). Up to
+   pt_spark_lights_max triangles a frame. Not lights of the light editor's:
+   they are what is drawn glowing, as a lamp's surface is. */
+void vkpt_build_quad_lights(light_poly_t* light_list, int* num_lights, int max_lights, bsp_t* bsp, float adapted_luminance, int* light_entity_ids)
+{
+	const refdef_t* fd = vkpt_refdef.fd;
+	if (!cvar_pt_spark_lights || !fd || !fd->quads || fd->num_quads <= 0 || !bsp)
+		return;
+	// as bright as it is drawn: pt_logic_sprite shows an added sprite at its
+	// image times its tint times 2000 times the exposure; a spark's image
+	// (textures/particles/spark3) covers about a quarter of its quad
+	const float hdr_factor = cvar_pt_spark_lights->value * adapted_luminance * 2000.f * 0.25f;
+	if (hdr_factor <= 0.f)
+		return;
+	int budget = max(0, cvar_pt_spark_lights_max->integer);
+
+	static const int tris[4][3] = { { 0, 1, 2 }, { 0, 2, 3 }, { 0, 2, 1 }, { 0, 3, 2 } };
+	for (int i = 0; i < fd->num_quads && budget >= 4; i++)
+	{
+		const r_quad_t* q = fd->quads + i;
+		if (q->blend != DECAL_ADD || !(q->flags & R_QUAD_EMIT) || !quad_drawable(q))
+			continue;
+		// an effect picture's light is build_effect_lights' (below)
+		if (quad_effect_material(q))
+			continue;
+		vec3_t color;
+		const uint32_t rgba = q->rgba ? q->rgba : 0xffffffffu;
+		// the tint as the sprite pass takes it: straight, not decoded
+		color[0] = (float)((rgba >> 24) & 0xff) / 255.f * hdr_factor;
+		color[1] = (float)((rgba >> 16) & 0xff) / 255.f * hdr_factor;
+		color[2] = (float)((rgba >> 8) & 0xff) / 255.f * hdr_factor;
+		if (max(color[0], max(color[1], color[2])) <= 0.f)
+			continue;
+
+		entity_hash_t hash = { 0 };
+		hash.model = 0xFB;
+		hash.entity = (unsigned)(i & 0x3FFF);
+		for (int k = 0; k < 4; k++)
+		{
+			if (*num_lights >= max_lights)
+				return;
+			light_poly_t* light = light_list + *num_lights;
+			for (int v = 0; v < 3; v++)
+				VectorCopy(q->corner[tris[k][v]], light->positions + v * 3);
+			if (!get_triangle_off_center(light->positions, light->off_center, NULL, 1.f))
+				continue;
+			light->cluster = BSP_PointLeaf(bsp->nodes, light->off_center)->cluster;
+			light->material = NULL;
+			light->style = 0;
+			light->type = DYNLIGHT_POLYGON;
+			light->volumetric_scale = LIGHT_VOLUMETRIC_SCALE_UNSET;
+			VectorCopy(color, light->color);
+			if (light->cluster < 0)
+				continue;
+			hash.mesh = (unsigned)k;
+			light_entity_ids[*num_lights] = *(uint32_t*)&hash;
+			(*num_lights)++;
+			budget--;
+		}
+	}
+
+	build_effect_lights(light_list, num_lights, max_lights, bsp, adapted_luminance, light_entity_ids, &budget);
+}
+
+/*
+EFFECT MATERIALS (r_quad_t R_QUAD_FX). Matt, 2026-11-30, mc_underground's pipe
+fire (firejet.prt: 50 added pfiresmall/pfiresmall2 particles, dim orange
+pictures - the brightest texel 113 78 25 - and tan smokepuffs): "The flame
+effect is back but it's not emissive and I am unable to edit it the material
+editor so it looks wrong". It came out white: every added sprite was drawn at
+2000 times the exposure (the generic path below, Quake II's), a fire puff
+about 3 times white in red alone, and 40 of them together bleached white by
+the tone mapping, where Doom 3 added the orange pictures on the display.
+
+Now a Doom 3 added particle is drawn as Doom 3 added it (pt_logic_sprite
+SPRITE_INFO_GLOW): its picture, decoded, times its colour, at the level the
+exposure shows as that colour (the adapted luminance is its middle grey,
+0.18) - one puff looks as it did in Doom 3, and they sum in light. And its
+picture has a material of its own, by name ("doom3/textures/particles/
+pfiresmall", MAT_ForEffectImage), which 'mat' picks under the crosshair
+when the effect is in front of the surface there (MAT_PickEffectQuad) and
+'mat save' writes to doom3.mat:
+  emissive_factor  how bright it is drawn (0 = hidden: not drawn, no light)
+  tint r,g,b       its colour times this
+  is_light         it lights what is round it (fire, flames, sparks and embers
+                   by default) - each puff a sphere light, at its part of the
+                   fire as drawn (build_effect_lights)
+  light_factor     the light it casts only: 1 = about Doom 3's own light for it
+                   (FX_LIGHT_SCALE), 0.25 = as bright as it is drawn
+All read every frame. pt_spark_lights scales every effect's light (0 none).
+
+Since 12-01 a particle system's picture has an entry of its own (r_quad_t
+system, MAT_ForEffectQuad): the imp's fireball is smokepuff added in orange,
+"doom3/particles/impfireball2/smokepuff", lit without lighting every smoke
+puff. What it does not state is the picture's entry's. pt_d3_fx_own 0: the
+picture's entry for every system, as before.
+*/
+
+// the material of an effect picture - its particle system's own entry for it
+// (MAT_ForEffectQuad: "doom3/particles/impfireball2/smokepuff"), else the
+// picture's - made on first use (material.c)
+static pbr_material_t* quad_effect_material(const r_quad_t* q)
+{
+	if (!(q->flags & R_QUAD_FX) || !q->image)
+		return NULL;
+	return MAT_ForEffectQuad(IMG_ForHandle(q->image), q->system);
+}
+
+// an effect picture as the glow shader adds it (build_effect_lights): its mean
+// in the display's values (each texel decoded as the hardware samples it, then
+// to the 1 / 2.2 as the shader takes it back), and the share of it that shows
+// (brightest channel over 2%); grey and whole when its pixels are not kept
+static void effect_image_stats(const image_t* image, vec3_t mean, float* cover)
+{
+	static struct { int seq; vec3_t mean; float cover; } cache[MAX_RIMAGES];
+	VectorSet(mean, 0.25f, 0.25f, 0.25f);
+	*cover = 1.f;
+	const ptrdiff_t slot = image - r_images;
+	if (slot < 0 || slot >= MAX_RIMAGES)
+		return;
+	if (cache[slot].seq == image->registration_sequence && cache[slot].seq)
+	{
+		VectorCopy(cache[slot].mean, mean);
+		*cover = cache[slot].cover;
+		return;
+	}
+	const int w = image->upload_width > 0 ? image->upload_width : image->width;
+	const int h = image->upload_height > 0 ? image->upload_height : image->height;
+	if (image->pix_data && w > 0 && h > 0)
+	{
+		float shown[256];
+		for (int v = 0; v < 256; v++)
+			shown[v] = powf(image->is_srgb ? decode_srgb((byte)v) : v / 255.f, 1.f / 2.2f);
+		double sum[3] = { 0, 0, 0 };
+		int showing = 0;
+		const byte* p = image->pix_data;
+		const int n = w * h;
+		for (int i = 0; i < n; i++, p += 4)
+		{
+			float top = 0.f;
+			for (int c = 0; c < 3; c++)
+			{
+				sum[c] += shown[p[c]];
+				top = max(top, shown[p[c]]);
+			}
+			showing += top > 0.02f;
+		}
+		for (int c = 0; c < 3; c++)
+			mean[c] = (float)(sum[c] / n);
+		*cover = max(showing, 1) / (float)n;
+	}
+	cache[slot].seq = image->registration_sequence;
+	VectorCopy(mean, cache[slot].mean);
+	cache[slot].cover = *cover;
+}
+
+// how much of an effect picture shows at (s, t): its brightest channel, or
+// its alpha when it has one that is not all opaque; 1 when its pixels are not kept
+static float effect_image_cover(const image_t* image, float s, float t)
+{
+	const int w = image->upload_width > 0 ? image->upload_width : image->width;
+	const int h = image->upload_height > 0 ? image->upload_height : image->height;
+	if (!image->pix_data || w <= 0 || h <= 0)
+		return 1.f;
+	int x = (int)(s * w), y = (int)(t * h);
+	x = max(0, min(x, w - 1));
+	y = max(0, min(y, h - 1));
+	const byte* p = image->pix_data + 4 * (y * w + x);
+	return max(p[0], max(p[1], p[2])) / 255.f * (p[3] / 255.f);
+}
+
+/* 'mat' on an effect: the nearest Doom 3 effect quad the crosshair's ray goes
+   through where its picture shows, in front of the surface the crosshair is
+   on (ref_feedback_t.view_distance) - the pipe's fire, not the wall behind */
+pbr_material_t* MAT_PickEffectQuad(void)
+{
+	const refdef_t* fd = vkpt_refdef.fd;
+	if (!fd || !fd->quads || fd->num_quads <= 0)
+		return NULL;
+	vec3_t dir;
+	AngleVectors(fd->viewangles, dir, NULL, NULL);
+	const float* o = fd->vieworg;
+	float best = fd->feedback.view_distance > 0.f ? fd->feedback.view_distance : 1e30f;
+	pbr_material_t* picked = NULL;
+
+	static const float corner_st[4][2] = { { 0, 1 }, { 0, 0 }, { 1, 0 }, { 1, 1 } };
+	static const int tris[2][3] = { { 0, 1, 2 }, { 0, 2, 3 } };
+	for (int i = 0; i < fd->num_quads; i++)
+	{
+		const r_quad_t* q = fd->quads + i;
+		if (!(q->flags & R_QUAD_FX) || !q->image)
+			continue;
+		const image_t* image = IMG_ForHandle(q->image);
+		for (int k = 0; k < 2; k++)
+		{
+			// Moller-Trumbore, both faces
+			const float *p0 = q->corner[tris[k][0]], *p1 = q->corner[tris[k][1]], *p2 = q->corner[tris[k][2]];
+			vec3_t e1, e2, pv, tv, qv;
+			VectorSubtract(p1, p0, e1);
+			VectorSubtract(p2, p0, e2);
+			CrossProduct(dir, e2, pv);
+			const float det = DotProduct(e1, pv);
+			if (fabsf(det) < 1e-8f)
+				continue;
+			const float inv = 1.f / det;
+			VectorSubtract(o, p0, tv);
+			const float u = DotProduct(tv, pv) * inv;
+			if (u < 0.f || u > 1.f)
+				continue;
+			CrossProduct(tv, e1, qv);
+			const float v = DotProduct(dir, qv) * inv;
+			if (v < 0.f || u + v > 1.f)
+				continue;
+			const float t = DotProduct(e2, qv) * inv;
+			if (t <= 0.f || t >= best)
+				continue;
+			// its texture coordinates there: its corners' own, or the picture's corners
+			float st[2];
+			for (int c = 0; c < 2; c++)
+			{
+				const float a = (q->flags & R_QUAD_ST) ? q->st[tris[k][0]][c] : corner_st[tris[k][0]][c];
+				const float b = (q->flags & R_QUAD_ST) ? q->st[tris[k][1]][c] : corner_st[tris[k][1]][c];
+				const float d = (q->flags & R_QUAD_ST) ? q->st[tris[k][2]][c] : corner_st[tris[k][2]][c];
+				st[c] = a * (1.f - u - v) + b * u + d * v;
+				st[c] = (q->flags & R_QUAD_CLAMP) ? max(0.f, min(st[c], 1.f)) : st[c] - floorf(st[c]);
+			}
+			if (effect_image_cover(image, st[0], st[1]) < 0.03f)
+				continue;
+			pbr_material_t* mat = MAT_ForEffectQuad(image, q->system);
+			if (mat)
+			{
+				best = t;
+				picked = mat;
+			}
+		}
+	}
+	return picked;
+}
+
+/* THE REFDEF'S QUADS (refresh.h r_quad_t): Doom 3's particles and decals
+   (client/doom3.c), each a sprite with its own four corners - in the order
+   whose texture coordinates pt_logic_sprite gives the vertices (0, 1),
+   (0, 0), (1, 0), (1, 1) - blended as an RF_DECAL mark is. */
+static bool quad_drawable(const r_quad_t* q)
+{
+	// not until its picture is on the GPU: one the client asked for this frame
+	// would be drawn with the invalid texture, a magenta square (vkpt_texture_on_gpu).
+	// A heat haze is never drawn (vkpt_haze_fill_ubo)
+	if (!q->image || (q->flags & R_QUAD_HAZE) || !vkpt_texture_on_gpu(IMG_ForHandle(q->image)))
+		return false;
+	// nor an effect its material hides (emissive_factor 0)
+	const pbr_material_t* mat = quad_effect_material(q);
+	return !mat || mat->emissive_factor > 0.f;
+}
+
+/* HEAT HAZE (r_quad_t R_QUAD_HAZE, pt_heat_haze): Doom 3's heatHaze quads for
+   primary_rays.rgen's bend_through_haze, the nearest MAX_HAZE_QUADS to the eye,
+   each as HAZE_QUAD_VEC4S vec4s (global_ubo.h haze_quads):
+     0: its (s, t) (0, 0) corner, and its plane's distance along its normal
+     1: its normal (unit), and its magnitude (heatHaze's vertexParm 1)
+     2, 3: the in-plane duals of its two edges - a point's dot with one is how
+        far along that edge (0..1) - and its scroll in s, in t (vertexParm 0)
+     4: its (s, t) at (0, 0), and along the first edge
+     5: its (s, t) along the second edge, its normal map, its mask (~0 none)
+   Its corners as r_quad_t has them: (0, 1), (0, 0), (1, 0), (1, 1). */
+typedef struct {
+	int     index;
+	float   dist2;
+} haze_pick_t;
+
+static int compare_haze_picks(const void* a, const void* b)
+{
+	const float da = ((const haze_pick_t*)a)->dist2, db = ((const haze_pick_t*)b)->dist2;
+	return da < db ? -1 : da > db ? 1 : 0;
+}
+
+static float haze_uint_bits(uint32_t u)
+{
+	float f;
+	memcpy(&f, &u, sizeof(f));
+	return f;
+}
+
+void vkpt_haze_fill_ubo(QVKUniformBuffer_t* ubo)
+{
+	ubo->haze_count = 0;
+	const refdef_t* fd = vkpt_refdef.fd;
+	if (!fd || !fd->quads || fd->num_quads <= 0)
+		return;
+
+	static haze_pick_t picks[1024];
+	int num_picks = 0;
+	for (int i = 0; i < fd->num_quads && num_picks < (int)q_countof(picks); i++)
+	{
+		const r_quad_t* q = fd->quads + i;
+		if (!(q->flags & R_QUAD_HAZE) || !q->image || !vkpt_texture_on_gpu(IMG_ForHandle(q->image)))
+			continue;
+		vec3_t mid = { 0, 0, 0 };
+		for (int k = 0; k < 4; k++)
+			VectorAdd(mid, q->corner[k], mid);
+		VectorScale(mid, 0.25f, mid);
+		picks[num_picks].index = i;
+		picks[num_picks].dist2 = DistanceSquared(mid, fd->vieworg);
+		num_picks++;
+	}
+	if (!num_picks)
+		return;
+	if (num_picks > MAX_HAZE_QUADS)
+		qsort(picks, num_picks, sizeof(picks[0]), compare_haze_picks);
+
+	int count = 0;
+	for (int p = 0; p < num_picks && count < MAX_HAZE_QUADS; p++)
+	{
+		const r_quad_t* q = fd->quads + picks[p].index;
+		vec3_t o, s, t, n;
+		VectorCopy(q->corner[1], o);
+		VectorSubtract(q->corner[2], q->corner[1], s);
+		VectorSubtract(q->corner[0], q->corner[1], t);
+		CrossProduct(s, t, n);
+		if (VectorNormalize(n) < 1e-6f)
+			continue;
+		const float ss = DotProduct(s, s), tt = DotProduct(t, t), st = DotProduct(s, t);
+		const float det = ss * tt - st * st;
+		if (det <= 1e-8f)
+			continue;
+		vec3_t dual_s, dual_t;
+		for (int k = 0; k < 3; k++)
+		{
+			dual_s[k] = (s[k] * tt - t[k] * st) / det;
+			dual_t[k] = (t[k] * ss - s[k] * st) / det;
+		}
+		// its corners' own (s, t) (R_QUAD_ST), else the image once across it
+		float st_o[2] = { 0, 0 }, st_s[2] = { 1, 0 }, st_t[2] = { 0, 1 };
+		if (q->flags & R_QUAD_ST)
+		{
+			for (int k = 0; k < 2; k++)
+			{
+				st_o[k] = q->st[1][k];
+				st_s[k] = q->st[2][k] - q->st[1][k];
+				st_t[k] = q->st[0][k] - q->st[1][k];
+			}
+		}
+		const image_t* normals = IMG_ForHandle(q->image);
+		const image_t* mask = q->mask ? IMG_ForHandle(q->mask) : NULL;
+		const uint32_t mask_index = mask && vkpt_texture_on_gpu(mask) ? (uint32_t)(mask - r_images) : ~0u;
+
+		float (*v)[4] = ubo->haze_quads + count * HAZE_QUAD_VEC4S;
+		VectorCopy(o, v[0]);
+		v[0][3] = DotProduct(n, o);
+		VectorCopy(n, v[1]);
+		v[1][3] = q->haze[2];
+		VectorCopy(dual_s, v[2]);
+		v[2][3] = q->haze[0];
+		VectorCopy(dual_t, v[3]);
+		v[3][3] = q->haze[1];
+		v[4][0] = st_o[0];
+		v[4][1] = st_o[1];
+		v[4][2] = st_s[0];
+		v[4][3] = st_s[1];
+		v[5][0] = st_t[0];
+		v[5][1] = st_t[1];
+		v[5][2] = haze_uint_bits((uint32_t)(normals - r_images));
+		v[5][3] = haze_uint_bits(mask_index);
+		count++;
+	}
+	ubo->haze_count = count;
+}
+
+static uint32_t count_quads(void)
+{
+	const refdef_t* fd = vkpt_refdef.fd;
+	if (!fd || !fd->quads || fd->num_quads <= 0)
+		return 0;
+	uint32_t n = 0;
+	for (int i = 0; i < fd->num_quads; i++)
+		if (quad_drawable(fd->quads + i))
+			n++;
+	return n;
+}
+
+// the quads into the sprite stream from its start: how many were written
+static int write_quad_geometry(vec3_t* vertex_positions, uint32_t* sprite_info, int max_count)
+{
+	const refdef_t* fd = vkpt_refdef.fd;
+	if (!fd || !fd->quads || fd->num_quads <= 0)
+		return 0;
+	int count = 0;
+	for (int i = 0; i < fd->num_quads && count < max_count; i++)
+	{
+		const r_quad_t* q = fd->quads + i;
+		if (!quad_drawable(q))
+			continue;
+		const image_t* image = IMG_ForHandle(q->image);
+		sprite_info[0] = image - r_images;
+		memcpy(&sprite_info[1], &q->alpha, sizeof(uint32_t));
+		sprite_info[2] = q->rgba ? q->rgba : 0xffffffffu;
+		sprite_info[3] = q->blend == DECAL_ADD ? SPRITE_INFO_ADDITIVE :
+		                 q->blend == DECAL_BLEND ? 0 : SPRITE_INFO_DARKEN;
+		if ((q->flags & R_QUAD_COLOR) && q->blend == DECAL_BLEND)
+			sprite_info[3] |= SPRITE_INFO_COLOR;
+		if ((q->flags & R_QUAD_FILTER) && q->blend == DECAL_DARKEN)
+			sprite_info[3] |= SPRITE_INFO_FILTER | ((q->flags & R_QUAD_STAIN) ? SPRITE_INFO_STAIN : 0);
+		/* an effect picture's (EFFECT MATERIALS): added as Doom 3 added it, in
+		   the display's values (pt_d3_glow); the alpha slot its brightness,
+		   its tint folded into the colour - scaled to its brightest channel,
+		   and that channel into the brightness */
+		const pbr_material_t* fx = q->blend == DECAL_ADD ? quad_effect_material(q) : NULL;
+		if (fx)
+		{
+			const float top = max(fx->tint[0], max(fx->tint[1], fx->tint[2]));
+			const float bright = fx->emissive_factor * (top > 0.f ? top : 0.f);
+			const uint32_t rgba = q->rgba ? q->rgba : 0xffffffffu;
+			uint32_t packed = rgba & 0xffu;
+			for (int c = 0; c < 3; c++)
+			{
+				const float vc = (float)((rgba >> (24 - 8 * c)) & 0xffu) / 255.f;
+				const float t = top > 0.f ? fx->tint[c] / top : 0.f;
+				const int b = (int)(vc * t * 255.f + 0.5f);
+				packed |= (uint32_t)max(0, min(b, 255)) << (24 - 8 * c);
+			}
+			sprite_info[2] = packed;
+			memcpy(&sprite_info[1], &bright, sizeof(uint32_t));
+			sprite_info[3] = SPRITE_INFO_GLOW;
+		}
+		// a Doom 3 muzzle flash's frame of its strip, a turned plasma bolt
+		// (r_quad_t st): each corner's (s, t) as two 16-bit fixed-point halves
+		if (q->flags & R_QUAD_ST)
+		{
+			sprite_info[3] |= SPRITE_INFO_UV | ((q->flags & R_QUAD_CLAMP) ? SPRITE_INFO_UV_CLAMP : 0);
+			for (int k = 0; k < 4; k++)
+			{
+				int s = (int)floorf(q->st[k][0] * SPRITE_UV_SCALE + 0.5f);
+				int t = (int)floorf(q->st[k][1] * SPRITE_UV_SCALE + 0.5f);
+				s = max(-32768, min(32767, s));
+				t = max(-32768, min(32767, t));
+				sprite_info[4 + k] = ((uint32_t)(uint16_t)(int16_t)t << 16) | (uint32_t)(uint16_t)(int16_t)s;
+			}
+		}
+		for (int k = 0; k < 4; k++)
+			VectorCopy(q->corner[k], vertex_positions[k]);
+		vertex_positions += 4;
+		sprite_info += TR_SPRITE_INFO_SIZE / sizeof(uint32_t);
+		count++;
+	}
+	return count;
+}
+
 static void write_sprite_geometry(const float* view_matrix, const entity_t* entities, int entity_num)
 {
 	if (transparency.sprite_num == 0)
@@ -901,7 +1545,12 @@ static void write_sprite_geometry(const float* view_matrix, const entity_t* enti
 	vec3_t* vertex_positions = (vec3_t*)(transparency.host_buffer_shadow + sprite_vertex_offset);
 	uint32_t* sprite_info = (uint32_t*)(transparency.host_buffer_shadow + transparency.sprite_info_host_offset);
 
-	int sprite_count = 0;
+	// the refdef's quads first (count_quads counted them into sprite_num)
+	int sprite_count = write_quad_geometry(vertex_positions, sprite_info, (int)transparency.sprite_num);
+	vertex_positions += sprite_count * 4;
+	sprite_info += sprite_count * (TR_SPRITE_INFO_SIZE / sizeof(uint32_t));
+	if (sprite_count >= (int)transparency.sprite_num)
+		return;
 	for (int i = 0; i < entity_num; i++)
 	{
 		const entity_t *e = entities + i;

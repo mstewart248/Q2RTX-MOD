@@ -157,6 +157,9 @@ typedef struct menuFrameWork_s {
     bool clear_view;
     // a Quake III campaign page (q3sp.c): Quake III's cursor, not ours
     bool q3_cursor;
+    // a page whose game draws its own pointer (Doom 3's menus, doom3ui.c):
+    // ours is not drawn over it in fullscreen
+    bool own_cursor;
 
     qhandle_t image;
     color_t color;
@@ -186,6 +189,11 @@ typedef struct menuFrameWork_s {
     void (*size)(struct menuFrameWork_s *);
     void (*free)(struct menuFrameWork_s *);
     menuSound_t (*keydown)(struct menuFrameWork_s *, int);
+    // a page that takes every key as it comes, presses and releases, and the
+    // characters typed (Doom 3's menus, doom3ui.c): false = not taken, the
+    // page is left
+    bool (*keyevent)(struct menuFrameWork_s *, int key, bool down);
+    void (*charevent)(struct menuFrameWork_s *, int ch);
 } menuFrameWork_t;
 
 typedef struct menuCommon_s {
@@ -464,6 +472,10 @@ void M_Menu_PlayerConfig(void);
 void M_Menu_PlayerModelGrid(void);
 void M_Menu_BotPick(void);
 void M_Menu_Q3SP(void);         // the Quake III campaign's pages (q3sp.c)
+void M_Menu_Doom3(void);        // Doom 3's own menus (doom3ui.c)
+// a save menu item's slot, of the game its page shows (menu.c)
+const char *UI_SaveSlot(const char *slot);
+
 void UI_SP_Frame(void);
 void UI_SP_DrawCursor(void);
 void M_Menu_Demos(void);

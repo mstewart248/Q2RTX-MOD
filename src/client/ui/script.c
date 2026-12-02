@@ -34,10 +34,11 @@ static menuSound_t Activate(menuCommon_t *self)
         Cbuf_AddText(&cmd_buffer, "\n");
         break;
     case MTYPE_SAVEGAME:
-        Cbuf_AddText(&cmd_buffer, va("save \"%s\"; forcemenuoff\n", ((menuAction_t *)self)->cmd));
+        // the slot of the game this page shows (menu.c UI_SaveSlot)
+        Cbuf_AddText(&cmd_buffer, va("save \"%s\"; forcemenuoff\n", UI_SaveSlot(((menuAction_t *)self)->cmd)));
         break;
     case MTYPE_LOADGAME:
-        Cbuf_AddText(&cmd_buffer, va("load \"%s\"\n", ((menuAction_t *)self)->cmd));
+        Cbuf_AddText(&cmd_buffer, va("load \"%s\"\n", UI_SaveSlot(((menuAction_t *)self)->cmd)));
         break;
     default:
         break;

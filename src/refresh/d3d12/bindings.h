@@ -107,9 +107,9 @@ typedef struct {
 
 #define D3D12_MAX_SET_BINDINGS  320
 
-/* inc/shared/shared.h's MAX_MODELS, which sizes the vertex buffer set's
+/* inc/refresh/models.h's MAX_RMODELS, which sizes the vertex buffer set's
    primitive_buffers[] (frontend.c checks the two agree). */
-#define D3D12_MAX_MODELS        512
+#define D3D12_MAX_MODELS        2048
 
 typedef struct {
     const char      *name;

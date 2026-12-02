@@ -24,6 +24,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "client.h"
 #include "client/sound/vorbis.h"
 #include "common/q3shader.h"
+#include "common/d3material.h"
 
 /*
 ================
@@ -461,6 +462,35 @@ static bool CL_Q1Sky(char *out, size_t size)
 
 /*
 =================
+CL_D3Sky
+
+A Doom 3 map's sky, for R_SetSky: "&<material>" - the material of its sky
+faces (bsp_d3.c names their texinfos "../doom3/<material>" and marks them
+SURF_SKY), whose texgen skybox stage's cube map the renderer shows (vkpt
+main.c d3_sky_faces). The first sky material with a cube map; the server's
+CS_SKY is not asked, the map has no "sky" key.
+=================
+*/
+static bool CL_D3Sky(char *out, size_t size)
+{
+    if (!cl.bsp || !cl.bsp->d3)
+        return false;
+
+    for (int i = 0; i < cl.bsp->numtexinfo; i++) {
+        const mtexinfo_t *ti = &cl.bsp->texinfo[i];
+
+        if (!(ti->c.flags & SURF_SKY) || strncmp(ti->name, "../", 3))
+            continue;
+        const d3material_t *m = D3Material_Find(ti->name + 3);
+        if (!m || !m->sky_cube[0])
+            continue;
+        return Q_concat(out, size, "&", ti->name + 3) < size;
+    }
+    return false;
+}
+
+/*
+=================
 CL_PlayMapMusic
 
 CS_CDTRACK: a track number, or on a Quake III map its worldspawn "music" -
@@ -503,6 +533,14 @@ static void CL_PlayMapMusic(const char *s)
 
     while (*p == ' ')
         p++;
+    /* A Doom 3 map: its music is the game's own, played with its other sounds
+       (client/doom3.c). Its empty track was track 0, which shuffled one of
+       Quake II's under it (Matt, 2026-11-27: "there is no sound but I think the
+       music is working" - it was Track03). */
+    if (cl.bsp && cl.bsp->d3) {
+        OGG_Stop();
+        return;
+    }
     if (!*p || Q_isdigit(*p) || *p == '-') {
         // a Quake 1 map's "sounds" is a track of Quake's soundtrack, its
         // episode's own (ogg.c, OGG_PlayQuake1Track)
@@ -591,6 +629,13 @@ void CL_SetSky(void)
 
     // a Quake 1 map's own sky, whatever the server named
     if (CL_Q1Sky(q3sky, sizeof(q3sky))) {
+        sky = q3sky;
+        rotate = 0;
+        VectorSet(axis, 0, 0, 1);
+    }
+
+    // and a Doom 3 map's
+    if (CL_D3Sky(q3sky, sizeof(q3sky))) {
         sky = q3sky;
         rotate = 0;
         VectorSet(axis, 0, 0, 1);
@@ -700,6 +745,10 @@ void CL_PrepRefresh(void)
     // the renderer can now free unneeded stuff
     R_EndRegistration();
     Com_LoadMark("sky and end registration");
+
+    // a Doom 3 map: Doom 3's own game plays it (doom3.c)
+    CL_D3_MapLoaded();
+    Com_LoadMark("doom 3 game");
 
     // clear any lines of console text
     Con_ClearNotify_f();

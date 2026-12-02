@@ -1122,6 +1122,15 @@ III's dark cut-outs (q3shader.c dark_cutout) - an image that darkens what is
 behind it by its colour, so its white is the surface and its black is not
 there (Team Arena's tree branches). A clone named "<image>*MC<threshold>.wal".
 NULL as for vkpt_alpha_mask_texture.
+
+A NEGATIVE threshold keeps the other end: an image multiplied over white,
+whose white changes nothing and is not there (a Doom 3 eye's iris, material.c
+apply_d3_eye). Its white - the darkest channel at least -threshold - goes
+only where it reaches the image's edge through more white: what a ring of
+colour closes round stays. Betruger's blind eye (bet2.tga) is a milky disc in
+a dark rim; cut wherever it was white, its middle went and the eye's own
+white showed through a ring (Matt, 2026-11-28: "It's supposed to look like
+he's blind in that eye"). A clone named "<image>*MF<threshold>.wal".
 =================
 */
 image_t *vkpt_colour_mask_texture(image_t *image, int threshold)
@@ -1131,7 +1140,7 @@ image_t *vkpt_colour_mask_texture(image_t *image, int threshold)
 
 	char mask_name[MAX_IMAGE_PATH];
 	char suffix[16];
-	Q_snprintf(suffix, sizeof(suffix), "*MC%d.wal", threshold);
+	Q_snprintf(suffix, sizeof(suffix), threshold < 0 ? "*MF%d.wal" : "*MC%d.wal", threshold);
 
 	Q_strlcpy(mask_name, image->name, sizeof(mask_name));
 	char *dot = strrchr(mask_name, '.');
@@ -1157,16 +1166,57 @@ image_t *vkpt_colour_mask_texture(image_t *image, int threshold)
 
 	bool any_kept = false;
 	byte *pixel = mask->pix_data;
-	const int count = mask->upload_width * mask->upload_height;
+	const int w = mask->upload_width, h = mask->upload_height;
+	const int count = w * h;
+
+	// the white the image's edge reaches (a negative threshold): cut
+	byte *cut = NULL;
+	if (threshold < 0 && count > 0)
+	{
+		cut = Z_Mallocz(count);
+		int *stack = Z_Malloc(sizeof(int) * count);
+		int top = 0;
+		const byte *pix = mask->pix_data;
+#define IS_WHITE(i) (min(pix[(i) * 4], min(pix[(i) * 4 + 1], pix[(i) * 4 + 2])) >= -threshold)
+		for (int i = 0; i < count; i++)
+		{
+			const int x = i % w, y = i / w;
+			if ((x == 0 || y == 0 || x == w - 1 || y == h - 1) && IS_WHITE(i))
+			{
+				cut[i] = 1;
+				stack[top++] = i;
+			}
+		}
+		while (top > 0)
+		{
+			const int i = stack[--top];
+			const int x = i % w, y = i / w;
+			const int next[4] = { x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1 };
+			for (int k = 0; k < 4; k++)
+			{
+				const int j = next[k];
+				if (j >= 0 && !cut[j] && IS_WHITE(j))
+				{
+					cut[j] = 1;
+					stack[top++] = j;
+				}
+			}
+		}
+#undef IS_WHITE
+		Z_Free(stack);
+	}
+
 	for (int i = 0; i < count; i++, pixel += 4)
 	{
 		const int brightest = max(pixel[0], max(pixel[1], pixel[2]));
-		const bool keep = brightest >= threshold;
+		const bool keep = cut ? !cut[i] : brightest >= threshold;
 		pixel[0] = pixel[1] = pixel[2] = keep ? 255 : 0;
 		pixel[3] = 255;
 		any_kept |= keep;
 	}
 	mask->alpha_mask_empty = !any_kept;
+	if (cut)
+		Z_Free(cut);
 
 	return mask;
 }
@@ -1241,6 +1291,198 @@ image_t *vkpt_solid_texture_named(image_t *like, imagetype_t type, const char *n
 	}
 
 	return solid;
+}
+
+/*
+=================
+vkpt_tinted_texture
+
+(image) with every texel's colour multiplied by (r, g, b) bytes / 255, in a
+clone named "<image>*C<rrggbb>.wal": a Doom 3 glow in its light's colour
+(material.c d3_glow_tint). Multiplied as stored (sRGB), as Doom 3 multiplied
+on the screen. NULL if (image) has no pixels left to clone.
+=================
+*/
+image_t *vkpt_tinted_texture(image_t *image, byte r, byte g, byte b)
+{
+	if (!image || image == R_NOTEXTURE)
+		return NULL;
+
+	char name[MAX_IMAGE_PATH];
+	char suffix[16];
+	Q_snprintf(suffix, sizeof(suffix), "*C%02x%02x%02x.wal", r, g, b);
+	Q_strlcpy(name, image->name, sizeof(name));
+	char *dot = strrchr(name, '.');
+	if (dot && dot > strrchr(name, '/'))
+		*dot = 0;
+	if (strlen(name) + strlen(suffix) >= sizeof(name))
+		name[sizeof(name) - strlen(suffix) - 1] = 0;
+	Q_strlcat(name, suffix, sizeof(name));
+
+	image_t *prev_image = IMG_FindExisting(name, image->type);
+	if (prev_image != R_NOTEXTURE)
+	{
+		prev_image->registration_sequence = registration_sequence;
+		return prev_image;
+	}
+	if (!image->pix_data)
+		return NULL;
+
+	image_t *tinted = IMG_Clone(image, name);
+	if (tinted == R_NOTEXTURE || !tinted->pix_data)
+		return NULL;
+
+	const byte tint[3] = { r, g, b };
+	byte *pixel = tinted->pix_data;
+	const int count = tinted->upload_width * tinted->upload_height;
+	for (int i = 0; i < count; i++, pixel += 4)
+		for (int k = 0; k < 3; k++)
+			pixel[k] = (byte)((pixel[k] * tint[k] + 127) / 255);
+
+	return tinted;
+}
+
+/*
+=================
+vkpt_glow_core_texture
+
+(image), a Doom 3 lamp's glow, with its halo taken off: texels under
+(percent)% of its brightness fade out over the 15% below that, in a clone
+named "<image>*G<pp>.wal" (material.c d3_glow_tint, pt_d3_glow_core). Doom 3
+ADDED a fixture's glow image over the lit wall and soft-edged it past the lamp
+to look like bloom; as an emissive that edge glows, a square round the lamp
+(Matt, 2026-11-28: "Only the oval part of this should be emissive. the square
+around it is wrong" - mars_city1's mcitya12_2 strips: 8 texels of ramp on
+every side of the tube, over the dark frame). Its brightness is the 90th
+percentile of its lit texels (Rec. 709 luma, as stored), so a few hot texels
+do not make the lamp's body a halo. NULL if (image) has no pixels left, or
+nothing under that to take off.
+=================
+*/
+image_t *vkpt_glow_core_texture(image_t *image, byte percent)
+{
+	if (!image || image == R_NOTEXTURE || !percent)
+		return NULL;
+
+	char name[MAX_IMAGE_PATH];
+	char suffix[16];
+	Q_snprintf(suffix, sizeof(suffix), "*G%02x.wal", percent);
+	Q_strlcpy(name, image->name, sizeof(name));
+	char *dot = strrchr(name, '.');
+	if (dot && dot > strrchr(name, '/'))
+		*dot = 0;
+	if (strlen(name) + strlen(suffix) >= sizeof(name))
+		name[sizeof(name) - strlen(suffix) - 1] = 0;
+	Q_strlcat(name, suffix, sizeof(name));
+
+	image_t *prev_image = IMG_FindExisting(name, image->type);
+	if (prev_image != R_NOTEXTURE)
+	{
+		prev_image->registration_sequence = registration_sequence;
+		return prev_image;
+	}
+	if (!image->pix_data)
+		return NULL;
+
+	const int count = image->upload_width * image->upload_height;
+	int hist[256] = { 0 };
+	const byte *src = image->pix_data;
+	for (int i = 0; i < count; i++, src += 4)
+		hist[(54 * src[0] + 183 * src[1] + 19 * src[2] + 128) >> 8]++;
+	int lit = 0;
+	for (int l = 16; l < 256; l++)
+		lit += hist[l];
+	if (!lit)
+		return NULL;
+	int peak = 255;
+	for (int l = 255, seen = 0; l >= 16; l--)
+	{
+		seen += hist[l];
+		if (seen * 10 >= lit)
+		{
+			peak = l;
+			break;
+		}
+	}
+	const float hi = peak * (float)percent / 100.f, lo = max(0.f, hi - peak * 0.15f);
+	int halo = 0;
+	for (int l = 1; l < (int)hi && l < 256; l++)
+		halo += hist[l];
+	if (!halo)
+		return NULL;
+
+	image_t *core = IMG_Clone(image, name);
+	if (core == R_NOTEXTURE || !core->pix_data)
+		return NULL;
+
+	byte *pixel = core->pix_data;
+	for (int i = 0; i < count; i++, pixel += 4)
+	{
+		const int luma = (54 * pixel[0] + 183 * pixel[1] + 19 * pixel[2] + 128) >> 8;
+		float t = hi > lo ? ((float)luma - lo) / (hi - lo) : (luma >= hi ? 1.f : 0.f);
+		t = min(max(t, 0.f), 1.f);
+		const float keep = t * t * (3.f - 2.f * t);
+		for (int k = 0; k < 3; k++)
+			pixel[k] = (byte)(pixel[k] * keep + 0.5f);
+	}
+	core->processing_complete = false;     // its light: what is left (vkpt_extract_emissive_texture_info)
+
+	return core;
+}
+
+/*
+=================
+vkpt_recoloured_texture
+
+(image) RECOLOURED: each texel's brightness (Rec. 709 luma, as stored) in the
+colour (r, g, b) bytes / 255, mixed (share) / 255 of the way from the texel as
+it was, in a clone named "<image>*R<rrggbb><ss>.wal" - a Doom 3 lamp in its
+light's colour (material.c d3_glow_tint). A grey texel comes out as
+vkpt_tinted_texture's; a yellow-white one under a cyan light cyan, where a
+multiply made it green. NULL if (image) has no pixels left to clone.
+=================
+*/
+image_t *vkpt_recoloured_texture(image_t *image, byte r, byte g, byte b, byte share)
+{
+	if (!image || image == R_NOTEXTURE)
+		return NULL;
+
+	char name[MAX_IMAGE_PATH];
+	char suffix[20];
+	Q_snprintf(suffix, sizeof(suffix), "*R%02x%02x%02x%02x.wal", r, g, b, share);
+	Q_strlcpy(name, image->name, sizeof(name));
+	char *dot = strrchr(name, '.');
+	if (dot && dot > strrchr(name, '/'))
+		*dot = 0;
+	if (strlen(name) + strlen(suffix) >= sizeof(name))
+		name[sizeof(name) - strlen(suffix) - 1] = 0;
+	Q_strlcat(name, suffix, sizeof(name));
+
+	image_t *prev_image = IMG_FindExisting(name, image->type);
+	if (prev_image != R_NOTEXTURE)
+	{
+		prev_image->registration_sequence = registration_sequence;
+		return prev_image;
+	}
+	if (!image->pix_data)
+		return NULL;
+
+	image_t *recoloured = IMG_Clone(image, name);
+	if (recoloured == R_NOTEXTURE || !recoloured->pix_data)
+		return NULL;
+
+	const int tint[3] = { r, g, b };
+	byte *pixel = recoloured->pix_data;
+	const int count = recoloured->upload_width * recoloured->upload_height;
+	for (int i = 0; i < count; i++, pixel += 4) {
+		const int luma = (54 * pixel[0] + 183 * pixel[1] + 19 * pixel[2] + 128) >> 8;
+		for (int k = 0; k < 3; k++) {
+			const int target = (luma * tint[k] + 127) / 255;
+			pixel[k] = (byte)(pixel[k] + ((target - pixel[k]) * share + (target >= pixel[k] ? 127 : -127)) / 255);
+		}
+	}
+
+	return recoloured;
 }
 
 /*
@@ -2264,7 +2506,9 @@ vkpt_textures_end_registration()
 		DMAResult alloc_result = allocate_device_memory(tex_device_memory_allocator, image_memory);
 		if (alloc_result != DMA_SUCCESS)
 		{
-			Com_Error(ERR_FATAL, "Failed to allocate GPU memory for game textures!\n");
+			// named, so the next one says which texture and how big
+			Com_Error(ERR_FATAL, "Failed to allocate GPU memory for game textures! (%s, %ux%u, %.1f MB)\n",
+				q_img->name, img_info.extent.width, img_info.extent.height, mem_req.size / (1024.0 * 1024.0));
 			return VK_ERROR_OUT_OF_DEVICE_MEMORY;
 		}
 
@@ -2696,6 +2940,34 @@ int vkpt_image_sampler_kind(const image_t *q_img, int pt_nearest, int bilerp_cha
 		return bilerp_pics == 0 ? VKPT_SAMPLER_NEAREST : VKPT_SAMPLER_LINEAR_CLAMP;
 	}
 	return VKPT_SAMPLER_DEFAULT;
+}
+
+/* Whether an image is on the GPU yet. One registered during a frame - a Doom 3
+   effect's picture the first time it is drawn (client/doom3.c d3_fx_image:
+   the machine gun's first flash, the first plasma ball's or rocket's blast) -
+   gets its GPU image at the next frame's start (vkpt_textures_end_registration),
+   and until then its descriptor is the invalid texture: a MAGENTA square (Matt,
+   2026-11-28). Its users wait the frame out (transparency.c quad_drawable).
+
+   ON D3D12 (vid_rtx 3) the GPU images are d3d12/textures.c's, and Vulkan's
+   views stay null: this said "not yet" for every picture, so no Doom 3 effect
+   quad was ever drawn there - Matt, 2026-11-30, on D3D12: the pipe's fire jet
+   "just gone", "no muzzle flash on the pistol", "not seeing blood effects when
+   I shoot the monsters" (the engine exported all of them: d3host -renderer at
+   firejet1 and firing the pistol). The D3D12 renderer answers through
+   vkpt_texture_on_gpu_hook (set in its R_Init, cleared in vkpt's). */
+bool (*vkpt_texture_on_gpu_hook)(int index);
+
+bool vkpt_texture_on_gpu(const image_t *image)
+{
+	if (!image)
+		return false;
+	const ptrdiff_t index = image - r_images;
+	if (index < 0 || index >= MAX_RIMAGES)
+		return false;
+	if (vkpt_texture_on_gpu_hook)
+		return vkpt_texture_on_gpu_hook((int)index);
+	return tex_image_views[index] != VK_NULL_HANDLE;
 }
 
 // scratch for the batched descriptor write below; too large to sit on the stack

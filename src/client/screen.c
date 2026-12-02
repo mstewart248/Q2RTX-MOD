@@ -4003,6 +4003,10 @@ static void SCR_DrawLoading(void)
 
     scr.draw_loading = false;
 
+    // Doom 3's own is up (SCR_DrawActive): not Quake II's plaque over it
+    if (CL_D3_Loading())
+        return;
+
     R_SetScale(scr.hud_scale);
 
     x = (r_config.width * scr.hud_scale - scr.loading_width) / 2;
@@ -4433,8 +4437,10 @@ static void SCR_Draw2D(void)
     scr.hud_height *= scr.hud_scale;
     scr.hud_width *= scr.hud_scale;
 
-    // crosshair has its own color and alpha
-    SCR_DrawCrosshair();
+    // Doom 3's game draws its own 2D over its view - HUD, crosshair, PDA
+    // (doom3.c); the crosshair has its own color and alpha
+    if (!CL_D3_DrawScreen(scr.hud_width, scr.hud_height))
+        SCR_DrawCrosshair();
 
     // photo mode over the Quake III podium (ui/q3sp.c): nothing but photo mode's
     // own text, which the renderer draws - and the crosshair, to aim the mat and
@@ -4448,6 +4454,10 @@ static void SCR_Draw2D(void)
     // the rest of 2D elements share common alpha
     R_ClearColor();
     R_SetAlpha(Cvar_ClampValue(scr_alpha, 0, 1));
+
+    // Doom 3's game (doom3.c) is not Quake II's: none of its HUD
+    if (CL_D3_Active())
+        goto d3_game;
 
     SCR_DrawDamageIndicators();
 
@@ -4471,6 +4481,7 @@ static void SCR_Draw2D(void)
 
     SCR_DrawQ3Frag();
 
+d3_game:
     SCR_DrawNet();
 
     SCR_DrawObjects();
@@ -4504,6 +4515,12 @@ static void SCR_DrawActive(void)
     if (!UI_IsTransparent())
         return;
 
+    // Doom 3's loading screen while its game loads a map, and while Quake II
+    // loads it after (doom3.c CL_D3_DrawLoading; Matt, 2026-11-29: "can we
+    // show the inbetween level load screens")
+    if (CL_D3_DrawLoading(r_config.width, r_config.height))
+        return;
+
     // draw black background if not active
     if (cls.state < ca_active) {
         R_DrawFill8(0, 0, r_config.width, r_config.height, 0);
@@ -4532,6 +4549,19 @@ static void SCR_DrawActive(void)
         return;
     }
 
+    // Doom 3's game has not drawn this map yet - it loads it in the engine's
+    // first frame, seconds with the window held - or not its 2D over it (the
+    // fade to black a map may start under): black, not Quake II's own view of
+    // the start (Matt, 2026-11-28: "you see an area somewhere in the map
+    // before it switches to the intro cut scene")
+    // ...unless a picture of a view is being drawn (doom3.c, an objective's
+    // camera shot): its view is drawn, under the same black
+    const bool d3_shot_covers = CL_D3_ShotCovers();
+    if (CL_D3_Waiting() && !d3_shot_covers) {
+        R_DrawFill8(0, 0, r_config.width, r_config.height, 0);
+        return;
+    }
+
     // start with full screen HUD
     scr.hud_height = r_config.height;
     scr.hud_width = r_config.width;
@@ -4545,6 +4575,11 @@ static void SCR_DrawActive(void)
 
     // draw 3D game view
     V_RenderView();
+
+    if (d3_shot_covers) {
+        R_DrawFill8(0, 0, r_config.width, r_config.height, 0);
+        return;
+    }
 
     // draw all 2D elements
     SCR_Draw2D();

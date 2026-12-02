@@ -26,11 +26,23 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #define MAX_LIGHT_LISTS         (1 << 14)
 //#define MAX_LIGHT_LIST_NODES    (1 << 22)
 #define MAX_LIGHT_LIST_NODES    (3200000)
+// PINNED LIGHTS (pt_light_pin, vertex_buffer.c LIGHT PINS): at most this many per
+// cluster - a uvec4 in the samplers (light_lists.h light_pins)
+#define LIGHT_PIN_MAX           4
 #define LIGHT_COUNT_HISTORY     3 // one for previous frame rendered, one for current frame rendering, one for upload
 
 #define MAX_IQM_MATRICES        32768
 
-#define MAX_LIGHT_POLYS         8192
+/* 8192 until 2026-11-30 (GitHub #35, "many indoor areas are way too dark"). A
+   map past it lost every light from there on - and its light lists still named
+   them, so those reads ran off the array into the lists. A Quake III light is
+   one per texture repeat per triangle (bsp_mesh.c collect_one_light_poly), and
+   Team Arena's maps reach about 21000 (mpteam5 Teamwerkz, the Dredwerkz remake;
+   mpteam8 19000, q3dm12 and mpteam6 15000, q3dm11 11000 - counted offline from
+   the .bsp files). A light's index is a ReSTIR id, 16 bits with 0xFFFD up
+   reserved (restir.h). The upload copies only the lights in use
+   (vkpt_light_upload_regions), so the size costs a map with fewer nothing. */
+#define MAX_LIGHT_POLYS         32768
 // Fog-only lights (lava): stored at the TOP of light_polys, from
 // MAX_LIGHT_POLYS - num_fog_light_polys up, so their indices stay put while the
 // model lights below them come and go. Read through fog_light_list_*.
@@ -39,7 +51,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 // 4 until the per-light volumetric scale arrived; p0..p3 were completely full
 // (positions in xyz, colour in the three w's, then style/prev-style/type/spot
 // profile), so there was no spare lane to steal and a fifth vec4 is the honest
-// answer. Costs MAX_LIGHT_POLYS * 16 bytes = 128 KB of the light buffer.
+// answer. Costs MAX_LIGHT_POLYS * 16 bytes = 512 KB of the light buffer.
 #define LIGHT_POLY_VEC4S        5
 // 7th uint carries the dedicated roughness/metallic texture indices
 /* Raised from 7 for dlss_guide_field. There are three spare bits beside
@@ -159,6 +171,10 @@ BEGIN_SHADER_STRUCT( LightBuffer )
 	uint light_list_offsets[MAX_LIGHT_LISTS];
 	uint light_list_lights[MAX_LIGHT_LIST_NODES];
 	float light_styles[MAX_LIGHT_STYLES];
+	// Doom 3's lights as the game has them now (LIVE LIGHTS): rgb against each
+	// one's _color, for the faces that stand for them (TEXTURE_FLAG_D3_LIGHT).
+	// In the light upload's always-copied tail, after light_styles.
+	vec4 d3_lights[MAX_D3_LIGHTS];
 	uint cluster_debug_mask[MAX_LIGHT_LISTS / 32];
 	uint sky_visibility[MAX_LIGHT_LISTS / 32];
 	uint sky_cluster_mask[MAX_LIGHT_LISTS / 32];
@@ -311,8 +327,14 @@ BEGIN_SHADER_STRUCT( ReadbackBuffer )
 	   feedback in main.c). */
 	uint primitive;
 	uint instance;
-	uint readback_pad0;
-	uint readback_pad1;
+	/* how far from the camera the crosshair's surface is (float bits; 1e30
+	   the sky): 'mat' picks a Doom 3 effect quad only in front of it
+	   (transparency.c MAT_PickEffectQuad) */
+	uint view_distance;
+	/* 1: the four above are the surface behind see-through glows that add
+	   nothing now (primary_rays.rgen, 'mat' through what is not there), not
+	   the primary hit; the shader's own, read back by it only */
+	uint pick_through;
 	/* NVIDIA Flow's primary-ray march, counted under pt_flow_stats (flow.glsl,
 	   flow_stats_report); monotonic, the CPU takes deltas (vkpt_flow_stats).
 	   Rays that entered the box round the gas, loop iterations, samples, block
@@ -369,6 +391,15 @@ BEGIN_SHADER_STRUCT( ReadbackBuffer )
 	float author_tri_p2y;
 	float author_tri_p2z;
 	uint  author_pad0;
+	/* 'mat decal' (material.c): the Doom 3 multiply decal the crosshair's ray
+	   went through to the surface it names above (primary_rays.rgen
+	   skip_multiply_decals) - the nearest that shows there, else the nearest.
+	   decal_material ~0u = none; decal_primitive and decal_instance as
+	   primitive and instance above; decal_distance float bits. */
+	uint  decal_material;
+	uint  decal_primitive;
+	uint  decal_instance;
+	uint  decal_distance;
 }
 END_SHADER_STRUCT( ReadbackBuffer )
 
@@ -668,7 +699,10 @@ load_and_transform_triangle(int instance_idx, uint buffer_idx, uint prim_id)
 		// (1.0 unless RF_TRANSLUCENT) drew them fully opaque. Every other
 		// static-mesh prim stores alpha 1.0, so this is a no-op for those.
 		t.alpha *= mi.alpha;
-		t.texture_flags |= mi.texture_flags;	// the entity's own (TEXTURE_FLAG_Q3_QUAD)
+		// the entity's own (TEXTURE_FLAG_Q3_QUAD); its colour (TEXTURE_FLAG_D3_TINT)
+		// never over a face's own light
+		t.texture_flags |= ((t.texture_flags & TEXTURE_FLAG_D3_LIGHT) != 0u)
+			? (mi.texture_flags & ~uint(TEXTURE_FLAG_D3_LIGHT_BITS)) : mi.texture_flags;
 
 		// Store the index of that instance and the prim offset relative to the instance.
 		t.instance_index = uint(instance_idx);
@@ -817,6 +851,22 @@ get_material_info(uint material_id)
 	return minfo;
 }
 
+/* LIVE LIGHTS (client/doom3.c, bsp_d3.c light_pass): a Doom 3 light's fixture
+   glows as its light is lit now - flickering, switched on and off and faded by
+   the game's script, recoloured - as the light it casts does (vertex_buffer.c
+   copy_light). 1 for every other face. */
+vec3
+d3_light_level(uint texture_flags, uint material_id)
+{
+	if ((texture_flags & TEXTURE_FLAG_D3_LIGHT) == 0u)
+		return vec3(1.0);
+	// an entity's colour: on its "colored" glows only
+	if ((texture_flags & TEXTURE_FLAG_D3_TINT) != 0u &&
+		(light_buffer.material_table[(material_id & MATERIAL_INDEX_MASK) * MATERIAL_UINTS + 13] & MATERIAL_W13_D3_COLORED) == 0u)
+		return vec3(1.0);
+	return light_buffer.d3_lights[(texture_flags >> TEXTURE_FLAG_D3_LIGHT_SHIFT) & uint(MAX_D3_LIGHTS - 1)].rgb;
+}
+
 uint
 animate_material(uint material, int frame)
 {
@@ -871,6 +921,23 @@ get_light_polygon(uint index)
 	light.volumetric_scale = p4.x;
 	light.window = p4.yzw;
 	return light;
+}
+
+/* The shadow mask for a light: a sphere or spot light the player carries
+   (dlight_t.carried - Doom 3's flashlight beam and gun flashes, client doom3.c)
+   casts no shadow of the player's own body or gun, as in Doom 3
+   (g_showPlayerShadow 0): the beam starts inside his arms. copy_light puts the
+   flag in the fifth vec4's y, which only a window light otherwise uses. */
+int
+light_shadow_mask(uint index, int mask)
+{
+	vec4 p3 = light_buffer.light_polys[index * LIGHT_POLY_VEC4S + 3];
+	uint type = uint(p3.z);
+	if (type != DYNLIGHT_SPHERE && type != DYNLIGHT_SPOT)
+		return mask;
+	if (light_buffer.light_polys[index * LIGHT_POLY_VEC4S + 4].y < 0.5)
+		return mask;
+	return mask & ~int(AS_FLAG_VIEWER_MODELS | AS_FLAG_VIEWER_WEAPON);
 }
 
 mat3x4

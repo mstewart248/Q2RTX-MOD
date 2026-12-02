@@ -35,7 +35,7 @@ static VkPipeline       pipeline_caustic_resolve;
 static VkPipeline       pipeline_blood_move;
 static VkPipelineLayout pipeline_layout_instance_geometry;
 
-model_vbo_t model_vertex_data[MAX_MODELS];
+model_vbo_t model_vertex_data[MAX_RMODELS];
 static BufferResource_t null_buffer;
 
 // Cvar that controls the initial animated primitive buffer size at startup.
@@ -110,6 +110,16 @@ resolve_volumetric_scale(const light_poly_t* light)
 	if (light->type == DYNLIGHT_SPHERE || light->type == DYNLIGHT_SPOT)
 		return cvar_pt_fog_scale_dynamic ? cvar_pt_fog_scale_dynamic->value : 1.f;
 
+	return vkpt_class_volumetric_scale(light->material, NULL);
+}
+
+/* The CLASS DEFAULT for a light polygon made by a surface with this material
+   (NULL = one with none): what resolve_volumetric_scale gives such a light when
+   neither it nor its material states a volumetric_scale. Split out so `mat print`
+   shows the same number the fog uses (Matt, 2026-12-01: "(class default)" with no
+   number). `knob`, when given, names the cvar it comes from. */
+float vkpt_class_volumetric_scale(const pbr_material_t *material, const char **knob)
+{
 	/* A QUAKE III MAP'S OWN LIGHTS MAKE NO FOG OF THEIR OWN ACCORD - Matt's call.
 	   On those maps the fog is where the mapper put fog brushes, the sun and the
 	   sky's, and whatever light has been given a volumetric_scale on purpose
@@ -118,18 +128,25 @@ resolve_volumetric_scale(const light_poly_t* light)
 	   they would be black. The NEGATIVE value says exactly that to the shader:
 	   fog_light_vol_scale (fog_medium.glsl) uses -value inside a fog brush and 0
 	   everywhere else. Model lights and dlights keep their defaults. */
-	float sign = (vkpt_fog_world_is_q3() && light->material
+	float sign = (vkpt_fog_world_is_q3() && material
 	              && !(cvar_pt_fog_q3_map_lights && cvar_pt_fog_q3_map_lights->integer)) ? -1.f : 1.f;
 
 	// lava has its own knob (pt_fog_lava gives the fog its lava lights). It is
 	// x10 so the menu's 1..10 covers the useful range: a lava pool's emission
 	// is dim next to a fixture's, and the right amount measured ~50 by eye.
-	if (light->material && MAT_IsKind(light->material->flags, MATERIAL_KIND_LAVA))
+	if (material && MAT_IsKind(material->flags, MATERIAL_KIND_LAVA))
+	{
+		if (knob) *knob = "10 x pt_fog_lava_scale";
 		return sign * 10.f * (cvar_pt_fog_lava_scale ? cvar_pt_fog_lava_scale->value : 5.f);
+	}
 
-	if (light->material)
+	if (material)
+	{
+		if (knob) *knob = "pt_fog_scale_emissive";
 		return sign * (cvar_pt_fog_scale_emissive ? cvar_pt_fog_scale_emissive->value : 1.f);
+	}
 
+	if (knob) *knob = "pt_fog_scale_model";
 	return cvar_pt_fog_scale_model ? cvar_pt_fog_scale_model->value : 1.f;
 }
 
@@ -679,9 +696,14 @@ been written at all, by this code or the old - and the first upload after the
 buffers are created is still a full copy, so the device holds a staging buffer's
 initial contents there rather than its own.
 
-Everything else in LightBuffer - the material table, light_polys (which is not a
-prefix: the fog-only lights sit at its top), both offset tables, the styles and
-the three cluster masks - is ~1.1 MB together and is still copied whole.
+Everything else in LightBuffer - the material table, the Quake III programs,
+both offset tables, the styles and the three cluster masks - is still copied
+whole. light_polys is not a prefix - the fog-only lights sit at its top - so it
+goes as two marks (2026-11-30, MAX_LIGHT_POLYS 8192 -> 32768 for GitHub #35):
+from the bottom up to the most world and model lights ever written, and from
+the lowest fog-only light ever written to the top. Between the two nothing was
+written since the marks were reset, by the same argument as the lists. A third
+region when the two do not meet.
 
 THE MARKS START OVER WITH EVERY MAP (11-22, vkpt_begin_registration). They were
 kept from renderer start, so one map with big lists - a Quake 1 or III map, a
@@ -700,6 +722,8 @@ static cvar_t* cvar_pt_upload_ranges = NULL;
 static struct {
 	uint32_t light_list_hw;      // light_list_lights entries ever written to a light staging buffer
 	uint32_t fog_list_hw;        // fog_light_list_lights entries, likewise
+	uint32_t light_poly_hw;      // light_polys from 0 up (world + model lights), likewise
+	uint32_t fog_poly_low;       // the lowest fog-only light written (they fill down from the top)
 	uint32_t iqm_hw;             // IQM matrices ever staged - main.c reports these
 	bool     iqm_tracked;        // main.c has reported its IQM staging writes since creation
 	bool     light_full_pending; // first upload after the buffers were (re)created
@@ -713,6 +737,7 @@ static uint32_t lcache_staged_build(void);
 static void reset_upload_ranges(void)
 {
 	memset(&upload_ranges, 0, sizeof(upload_ranges));
+	upload_ranges.fog_poly_low = MAX_LIGHT_POLYS;   // none
 	upload_ranges.light_full_pending = true;
 	upload_ranges.iqm_full_pending = true;
 	// new staging buffers or a new map: the kept light lists are void (THE LIGHT LISTS ARE KEPT)
@@ -753,7 +778,7 @@ void vkpt_upload_ranges_new_map(void)
    no shader reads. Any other writer of the lists (the menu's, pt_light_list_cache
    0) leaves its slot holding no build (lcache_slot_dirty), and they are copied. */
 uint32_t
-vkpt_light_upload_regions(uint64_t offsets[2], uint64_t sizes[2])
+vkpt_light_upload_regions(uint64_t offsets[VKPT_LIGHT_UPLOAD_REGIONS], uint64_t sizes[VKPT_LIGHT_UPLOAD_REGIONS])
 {
 	const uint32_t staged = lcache_staged_build();
 
@@ -774,16 +799,34 @@ vkpt_light_upload_regions(uint64_t offsets[2], uint64_t sizes[2])
 	const uint64_t head_end = offsetof(LightBuffer, light_list_lights)
 		+ (lists_held ? 0 : (uint64_t)upload_ranges.light_list_hw * sizeof(uint32_t));
 
+	// light_polys: the world and model lights from the bottom, the fog-only ones
+	// at the top; nothing written between them
+	const uint64_t poly_start = offsetof(LightBuffer, light_polys);
+	const uint64_t poly_size = sizeof(((LightBuffer *)0)->light_polys) / MAX_LIGHT_POLYS;
+	const uint64_t low_end = poly_start + (uint64_t)min(upload_ranges.light_poly_hw, (uint32_t)MAX_LIGHT_POLYS) * poly_size;
+	const uint64_t high_start = poly_start + (uint64_t)min(upload_ranges.fog_poly_low, (uint32_t)MAX_LIGHT_POLYS) * poly_size;
+
 	// light_styles, the three masks, fog_light_list_offsets, fog_light_list_lights up to the mark
 	const uint64_t tail_start = offsetof(LightBuffer, light_styles);
 	const uint64_t tail_end = offsetof(LightBuffer, fog_light_list_lights)
 		+ (uint64_t)upload_ranges.fog_list_hw * sizeof(uint32_t);
 
-	offsets[0] = 0;
-	sizes[0] = head_end;
-	offsets[1] = tail_start;
-	sizes[1] = tail_end - tail_start;
-	return 2;
+	uint32_t n = 0;
+	if (low_end >= high_start)
+	{
+		offsets[n] = 0;
+		sizes[n++] = head_end;
+	}
+	else
+	{
+		offsets[n] = 0;
+		sizes[n++] = low_end;
+		offsets[n] = high_start;
+		sizes[n++] = head_end - high_start;
+	}
+	offsets[n] = tail_start;
+	sizes[n++] = tail_end - tail_start;
+	return n;
 }
 
 /* main.c writes the IQM staging buffer, so it has to say how far. Called right
@@ -805,9 +848,9 @@ vkpt_light_buffer_upload_staging(VkCommandBuffer cmd_buf)
 
 	barrier_before_shared_upload(cmd_buf, qvk.buf_light.buffer, sizeof(LightBuffer));
 
-	uint64_t offsets[2], sizes[2];
+	uint64_t offsets[VKPT_LIGHT_UPLOAD_REGIONS], sizes[VKPT_LIGHT_UPLOAD_REGIONS];
 	const uint32_t num_regions = vkpt_light_upload_regions(offsets, sizes);
-	VkBufferCopy regions[2];
+	VkBufferCopy regions[VKPT_LIGHT_UPLOAD_REGIONS];
 	for (uint32_t i = 0; i < num_regions; i++)
 		regions[i] = (VkBufferCopy){ offsets[i], offsets[i], sizes[i] };
 
@@ -1026,6 +1069,32 @@ inject_model_lights(bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, ligh
 
 static cvar_t* cvar_pt_light_list_cache;
 
+/* LIGHT PINS (pt_light_pin; the samplers' side is light_lists.h's PINNED LIGHTS).
+   A placed light is one entry in a list that, in a Doom 3 room, holds ~2,000 glow
+   polys, and each draw looks at one stratum of the list: 8 entries (16 in
+   ReSTIR). So the lamp is a candidate in ~1 draw in 250 and comes back 250x as
+   bright when it is - Matt, 2026-12-01: placed lights "look really noisy and
+   unstable", more so than the emissives (a glow is many entries, in many strata).
+   Each cluster names up to pt_light_pin (LIGHT_PIN_MAX) of the sphere and spot
+   lights in its list - the light editor's, Doom 3's bound lights, muzzle flashes,
+   Flow's - and both samplers take those as candidates every draw. Picked by their
+   light at the cluster: luminance x radius^2 / (distance to the cluster's box^2 +
+   radius^2). The table sits after the lists in light_list_lights, slots entries a
+   cluster, ~0u = none; the UBO's light_pin_base / light_pin_slots say where
+   (vkpt_light_pins). Built with the kept lists, so a pin is always an entry of
+   its own cluster's list. A list of 8 or fewer has none: the samplers already
+   take the whole of it. 0 = off, the old sampling exactly. */
+static cvar_t* cvar_pt_light_pin;
+
+static int light_pins_wanted(void)
+{
+	int k = cvar_pt_light_pin ? cvar_pt_light_pin->integer : 0;
+	return k < 0 ? 0 : (k > LIGHT_PIN_MAX ? LIGHT_PIN_MAX : k);
+}
+
+// whether this frame's lists came from the kept build, which is what has pins
+static bool lcache_staged_this_frame;
+
 static struct {
 	int*      lists;            // light_list_lights as built
 	size_t    lists_allocated;
@@ -1055,11 +1124,40 @@ static struct {
 	int*      dest_runs;        // the runs each cluster sees, cluster by cluster, in order
 	size_t    dest_runs_allocated;
 
+	// LIGHT PINS: what pt_light_pin was, and the table (in `lists`, after the lists)
+	int       pin_want;
+	int       pin_slots;        // per cluster; 0 = no table
+	uint32_t  pin_base;
+	int       pinned_clusters;  // clusters with at least one
+
 	uint64_t  built_history, staged_history;    // a bit a frame, newest lowest (the profiler's counts)
 } lcache;
 
 static int lcache_dest_start[MAX_LIGHT_LISTS + 1];
 static int lcache_dest_fill[MAX_LIGHT_LISTS];
+
+// LIGHT PINS for the UBO (main.c, after vkpt_light_buffer_upload_to_staging):
+// where this frame's table starts in light_list_lights, and its slots a cluster;
+// 0 slots = none (pins off, or this frame's lists did not come from the kept build)
+void vkpt_light_pins(int* base, int* slots)
+{
+	*base = 0;
+	*slots = 0;
+	if (lcache_staged_this_frame && lcache.built && lcache.pin_slots > 0)
+	{
+		*base = (int)lcache.pin_base;
+		*slots = lcache.pin_slots;
+	}
+}
+
+// Claude 2026-12-01: how many lights a cluster's list holds, as the cache last
+// built it - for pt_flow_env_debug (flow.c). -1 when not known.
+int vkpt_light_list_size(int cluster)
+{
+	if (!lcache.built || cluster < 0 || cluster >= lcache.num_clusters || !lcache.counts)
+		return -1;
+	return lcache.counts[cluster];
+}
 
 static void lcache_invalidate(void)
 {
@@ -1117,7 +1215,8 @@ lcache_current(const bsp_mesh_t* bsp_mesh, int num_model_lights, const light_pol
 	if (!lcache.built || lcache.injected != inject || lcache.num_clusters != nc ||
 		lcache.static_lists != bsp_mesh->cluster_lights ||
 		lcache.static_total != (uint32_t)bsp_mesh->cluster_light_offsets[nc] ||
-		lcache.model_light_offset != model_light_offset)
+		lcache.model_light_offset != model_light_offset ||
+		lcache.pin_want != light_pins_wanted())
 		return false;
 	if (!inject)
 		return true;
@@ -1127,6 +1226,84 @@ lcache_current(const bsp_mesh_t* bsp_mesh, int num_model_lights, const light_pol
 		if (lcache.key_clusters[n] != lights[n].cluster)
 			return false;
 	return true;
+}
+
+// LIGHT PINS: how much a sphere or spot light lights a cluster, roughly - its
+// power over the squared distance to the cluster's box (0 inside it), softened by
+// its own size so the lights inside a cluster still rank by power
+static float
+light_pin_score(const light_poly_t* l, const aabb_t* box)
+{
+	const float lum = fabsf(0.2126f * l->color[0] + 0.7152f * l->color[1] + 0.0722f * l->color[2]);
+	const float r = max(l->positions[3], 1.f);
+	float d2 = 0.f;
+	if (box && box->mins[0] <= box->maxs[0])
+	{
+		for (int k = 0; k < 3; k++)
+		{
+			const float d = max(max(box->mins[k] - l->positions[k], l->positions[k] - box->maxs[k]), 0.f);
+			d2 += d * d;
+		}
+	}
+	else
+		d2 = 1e8f;
+	return lum * r * r / (d2 + r * r);
+}
+
+// LIGHT PINS: each cluster's table at lcache.lists[at + cluster * slots], from the
+// model part of its own list (after the static entries); how many clusters got one
+static int
+lcache_build_pins(const bsp_mesh_t* bsp_mesh, int num_model_lights, const light_poly_t* lights,
+                  int model_light_offset, int slots, uint32_t at)
+{
+	const int nc = bsp_mesh->num_clusters;
+	const int* soff = bsp_mesh->cluster_light_offsets;
+	int pinned = 0;
+	for (int c = 0; c < nc; c++)
+	{
+		int* out = lcache.lists + at + (size_t)c * slots;
+		float best[LIGHT_PIN_MAX];
+		int n_best = 0;
+		for (int k = 0; k < slots; k++)
+			out[k] = -1;    // ~0u
+
+		const int start = lcache.offsets[c];
+		const int end = lcache.offsets[c + 1];
+		// a list the samplers take whole (light_lists.h MAX_BRUTEFORCE_SAMPLING) needs none
+		if (end - start <= 8)
+			continue;
+
+		const aabb_t* box = bsp_mesh->cluster_aabbs ? bsp_mesh->cluster_aabbs + c : NULL;
+		for (int e = start + (soff[c + 1] - soff[c]); e < end; e++)
+		{
+			const int n = lcache.lists[e] - model_light_offset;
+			if (n < 0 || n >= num_model_lights)
+				continue;
+			const light_poly_t* l = lights + n;
+			if (l->type != DYNLIGHT_SPHERE && l->type != DYNLIGHT_SPOT)
+				continue;
+			const float score = light_pin_score(l, box);
+			if (!(score > 0.f))
+				continue;
+			int pos = n_best;
+			while (pos > 0 && best[pos - 1] < score)
+				pos--;
+			if (pos >= slots)
+				continue;
+			for (int k = (n_best < slots ? n_best : slots - 1); k > pos; k--)
+			{
+				best[k] = best[k - 1];
+				out[k] = out[k - 1];
+			}
+			best[pos] = score;
+			out[pos] = lcache.lists[e];
+			if (n_best < slots)
+				n_best++;
+		}
+		if (n_best > 0)
+			pinned++;
+	}
+	return pinned;
 }
 
 static void
@@ -1276,8 +1453,28 @@ lcache_build(const bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, const
 		lcache.counts[c] = original_size + cluster_light_counts[c];
 	}
 	lcache.offsets[nc] = (int)tail;
-	lcache.tail = tail;
 	assert(tail == required);
+
+	// LIGHT PINS, after the lists (dropped when the node array has no room for them)
+	lcache.pin_want = light_pins_wanted();
+	lcache.pin_slots = 0;
+	lcache.pin_base = tail;
+	lcache.pinned_clusters = 0;
+	const int slots = lcache.pin_want;
+	if (slots > 0 && inject && num_model_lights > 0 &&
+		(size_t)tail + (size_t)nc * slots <= MAX_LIGHT_LIST_NODES)
+	{
+		la = lcache.lists_allocated;
+		lcache.lists = lcache_grow(lcache.lists, &la, (size_t)tail + (size_t)nc * slots, sizeof(int));
+		lcache.lists_allocated = la;
+		lcache.pinned_clusters = lcache_build_pins(bsp_mesh, num_model_lights, lights, model_light_offset, slots, tail);
+		if (lcache.pinned_clusters > 0)
+		{
+			lcache.pin_slots = slots;
+			tail += (uint32_t)nc * (uint32_t)slots;
+		}
+	}
+	lcache.tail = tail;
 
 	if (++lcache.generation == 0)
 		lcache.generation = 1;
@@ -1378,18 +1575,91 @@ q3_glow_color(light_poly_t* light, float mat_scale, vec3_t out)
 	return out;
 }
 
+/* LIVE LIGHTS (client/doom3.c refdef_t.d3_lights): Doom 3's lights as the game
+   has them, this frame's and the last's (the previous light style's place in a
+   light poly, for the temporal passes), for the fixtures' light polys
+   (copy_light) and their faces' glow (LightBuffer.d3_lights). */
+#if MAX_D3_LIGHTS < BSP_D3_MAX_LIVE_LIGHTS
+#error "LightBuffer.d3_lights is shorter than the faces can name"
+#endif
+static float d3_levels[2][MAX_D3_LIGHTS * 3];
+static int d3_levels_count[2];
+static int d3_levels_now;
+
+static void
+d3_levels_frame(LightBuffer *lbo)
+{
+	d3_levels_now ^= 1;
+	float *now = d3_levels[d3_levels_now];
+	const refdef_t *fd = vkpt_refdef.fd;
+	const int n = (fd && fd->d3_lights) ? max(0, min(fd->num_d3_lights, MAX_D3_LIGHTS)) : 0;
+	if (n > 0)
+		memcpy(now, fd->d3_lights, sizeof(float) * 3 * n);
+	d3_levels_count[d3_levels_now] = n;
+	for (int i = 0; i < MAX_D3_LIGHTS; i++)
+	{
+		float *out = lbo->d3_lights[i];
+		if (i < n)
+		{
+			out[0] = now[i * 3 + 0];
+			out[1] = now[i * 3 + 1];
+			out[2] = now[i * 3 + 2];
+		}
+		else
+			out[0] = out[1] = out[2] = 1.f;
+		out[3] = 0.f;
+	}
+}
+
+// light (bsp_t.d3lights index) now: how lit (scaled into *level) and in what hue,
+// and last frame's level (*prev)
+static void
+d3_light_now(int light, vec3_t hue, float *level, float *prev)
+{
+	VectorSet(hue, 1.f, 1.f, 1.f);
+	if (light < 0)
+		return;
+	const int now = d3_levels_now;
+	if (light < d3_levels_count[now])
+	{
+		const float *rgb = d3_levels[now] + light * 3;
+		const float peak = max(rgb[0], max(rgb[1], rgb[2]));
+		if (peak > 0.f)
+			VectorScale(rgb, 1.f / peak, hue);
+		*level *= max(0.f, peak);
+	}
+	if (light < d3_levels_count[now ^ 1])
+	{
+		const float *rgb = d3_levels[now ^ 1] + light * 3;
+		*prev *= max(0.f, max(rgb[0], max(rgb[1], rgb[2])));
+	}
+}
+
 static inline void
 copy_light(light_poly_t* light, float* vblight, const float* sky_radiance)
 {
 	float style_scale = 1.f;
 	float prev_style = 1.f;
-	if (light->style != 0 && vkpt_refdef.fd->lightstyles)
+	const int q2_style = LIGHT_POLY_STYLE(light->style);
+	if (q2_style != 0 && q2_style < MAX_LIGHTSTYLES && vkpt_refdef.fd->lightstyles)
 	{
-		style_scale = vkpt_refdef.fd->lightstyles[light->style].white;
+		style_scale = vkpt_refdef.fd->lightstyles[q2_style].white;
 		style_scale = max(0.f, min(2.f, style_scale));
 
-		prev_style = vkpt_refdef.prev_lightstyles[light->style].white;
+		prev_style = vkpt_refdef.prev_lightstyles[q2_style].white;
 		prev_style = max(0.f, min(2.f, prev_style));
+	}
+	// a Doom 3 light's fixture: as its light is lit now (LIVE LIGHTS)
+	vec3_t d3_hue = { 1.f, 1.f, 1.f };
+	if (LIGHT_POLY_D3LIGHT(light->style) > 0)
+		d3_light_now(LIGHT_POLY_D3LIGHT(light->style) - 1, d3_hue, &style_scale, &prev_style);
+	// a Doom 3 screen made a light: its picture now (material.c SCREENS AS LIGHTS)
+	if (light->material && light->material->d3_gui_slot1 > 0)
+	{
+		const float* mean = vkpt_d3_gui_light(light->material->d3_gui_slot1 - 1);
+		d3_hue[0] *= mean[0];
+		d3_hue[1] *= mean[1];
+		d3_hue[2] *= mean[2];
 	}
 
 	// light_factor: the light cast only - the surface is drawn with emissive_factor alone
@@ -1414,9 +1684,9 @@ copy_light(light_poly_t* light, float* vblight, const float* sky_radiance)
 			scale = 1.f;    // scaled in q3_glow_color
 		else
 			color = light->color;
-		vblight[3] = color[0] * scale;
-		vblight[7] = color[1] * scale;
-		vblight[11] = color[2] * scale;
+		vblight[3] = color[0] * scale * d3_hue[0];
+		vblight[7] = color[1] * scale * d3_hue[1];
+		vblight[11] = color[2] * scale * d3_hue[2];
 	}
 
 	vblight[12] = style_scale;
@@ -1429,7 +1699,9 @@ copy_light(light_poly_t* light, float* vblight, const float* sky_radiance)
 	// The fifth vec4: x the volumetric scale; yzw a window light's tile
 	// offsets and plane distance (light_poly_t.window).
 	vblight[16] = resolve_volumetric_scale(light);
-	vblight[17] = 0.f;
+	// a sphere or spot light the player carries (add_dlights: window[0] from
+	// dlight_t.carried) - read by light_shadow_mask in the shaders
+	vblight[17] = (light->type == DYNLIGHT_SPHERE || light->type == DYNLIGHT_SPOT) ? light->window[0] : 0.f;
 	vblight[18] = 0.f;
 	vblight[19] = 0.f;
 
@@ -1554,6 +1826,9 @@ vkpt_light_buffer_upload_to_staging(bool render_world, bsp_mesh_t *bsp_mesh, bsp
 	LightBuffer* lbo = (LightBuffer*)vkpt_prep_backend->map_staging(VKPT_STAGING_LIGHTS);
 	assert(lbo);
 
+	// Doom 3's lights as the game has them now (LIVE LIGHTS), before copy_light
+	d3_levels_frame(lbo);
+
 	// the clock vkpt_q3_upload draws the programs at, below
 	light_time = vkpt_refdef.fd ? vkpt_refdef.fd->time : 0.f;
 	if (++glow_frame == 0)
@@ -1567,7 +1842,11 @@ vkpt_light_buffer_upload_to_staging(bool render_world, bsp_mesh_t *bsp_mesh, bsp
 	// How far into the two list arrays this frame writes - see WHAT THE LIGHT AND
 	// IQM UPLOADS COPY.
 	uint32_t lists_written = 0;
+	lcache_staged_this_frame = false;   // LIGHT PINS: set below when the kept lists are used
 	uint32_t fog_lists_written = 0;
+	// and of light_polys: from 0 up, and the fog-only lights' first (top) index
+	uint32_t polys_written = 0;
+	uint32_t fog_polys_from = MAX_LIGHT_POLYS;
 
 	if (render_world)
 	{
@@ -1600,6 +1879,7 @@ vkpt_light_buffer_upload_to_staging(bool render_world, bsp_mesh_t *bsp_mesh, bsp
 			// THE LIGHT LISTS ARE KEPT: built again only when they change
 			lists_written = lcache_lists(bsp_mesh, bsp, num_model_lights, transformed_model_lights, model_light_offset,
 			                             max_model_lights > 0, lbo);
+			lcache_staged_this_frame = true;
 		}
 		else if (max_model_lights > 0)
 		{
@@ -1674,6 +1954,9 @@ vkpt_light_buffer_upload_to_staging(bool render_world, bsp_mesh_t *bsp_mesh, bsp
 
 		const int copied_bsp = min(bsp_mesh->num_light_polys, MAX_LIGHT_POLYS);
 		const int copied_model = max(0, min(num_model_lights, MAX_LIGHT_POLYS - model_light_offset));
+		polys_written = (uint32_t)(copied_bsp + copied_model);
+		if (fog_lights)
+			fog_polys_from = (uint32_t)fog_base;
 		CPUPROF_COUNT_SET(LIGHT_POLYS, copied_bsp + copied_model + (fog_lights ? bsp_mesh->num_fog_light_polys : 0));
 		CPUPROF_COUNT_SET(LIGHT_MODEL, copied_model);
 	}
@@ -1698,6 +1981,7 @@ vkpt_light_buffer_upload_to_staging(bool render_world, bsp_mesh_t *bsp_mesh, bsp
 			lbo->light_list_lights[nlight] = nlight;
 		}
 		lists_written = (uint32_t)max(n, 0);
+		polys_written = (uint32_t)max(n, 0);
 		lbo->light_list_offsets[0] = 0;
 		lbo->light_list_offsets[1] = n;
 		lcache_slot_dirty();    // this slot's lists are the menu's now
@@ -1787,9 +2071,23 @@ vkpt_light_buffer_upload_to_staging(bool render_world, bsp_mesh_t *bsp_mesh, bsp
 		mat_data[5] = floatToHalf(material->specular_factor);
 		mat_data[5] |= floatToHalf(material->base_factor) << 16;
 		// Quake 1's other frame set: its first material + 1 in the low half of
-		// word 13, 0 = none (animate_material); the top half is spare
+		// word 13, 0 = none (animate_material); bit 16: a picture redrawn in place
+		// (live_picture, the DLSS responsivity mask); bit 17: a Doom 3 multiply decal
+		// (multiply_decal); bit 18: a Doom 3 material that casts no shadow
+		// (no_shadow); the rest of the top half is spare
 		if (material->alt_frame > 0)
 			mat_data[13] = (uint32_t)material->alt_frame & 0xffffu;
+		if (material->live_picture)
+			mat_data[13] |= MATERIAL_W13_LIVE_PICTURE;
+		if (material->multiply_decal)
+			mat_data[13] |= MATERIAL_W13_MULTIPLY_DECAL;
+		// bit 20: ... with a surface of its own (MAT_DecalHasSurface, pt_d3_decal_surface)
+		if (material->multiply_decal && MAT_DecalHasSurface(material))
+			mat_data[13] |= MATERIAL_W13_DECAL_SURFACE;
+		if (material->no_shadow)
+			mat_data[13] |= MATERIAL_W13_NO_SHADOW;
+		if (material->d3_colored)
+			mat_data[13] |= MATERIAL_W13_D3_COLORED;
 
 		// Stored as value+1, so the cleared row of an unregistered material
 		// (memset above) reads back as "the material said nothing" rather than
@@ -1887,6 +2185,8 @@ vkpt_light_buffer_upload_to_staging(bool render_world, bsp_mesh_t *bsp_mesh, bsp
 
 	upload_ranges.light_list_hw = max(upload_ranges.light_list_hw, min(lists_written, (uint32_t)MAX_LIGHT_LIST_NODES));
 	upload_ranges.fog_list_hw = max(upload_ranges.fog_list_hw, min(fog_lists_written, (uint32_t)MAX_FOG_LIGHT_LIST_NODES));
+	upload_ranges.light_poly_hw = max(upload_ranges.light_poly_hw, min(polys_written, (uint32_t)MAX_LIGHT_POLYS));
+	upload_ranges.fog_poly_low = min(upload_ranges.fog_poly_low, fog_polys_from);
 
 	return VK_SUCCESS;
 }
@@ -1995,6 +2295,26 @@ stage_mesh_primitives(uint8_t* staging_data, int* p_write_ptr, float** p_vertex_
 			dst->cluster = -1;
 			dst->texture_flags = 0; // staging memory is not cleared; models never scroll
 
+			// a Doom 3 eye, laid on per frame (instance_geometry.comp d3_eye)
+			if (m->d3_eye)
+			{
+				if (tri == m->d3_eye_origin_tri || tri == m->d3_eye_focus_tri)
+				{
+					dst->texture_flags = TEXTURE_FLAG_D3_EYE_MARKER;
+					if (tri == m->d3_eye_origin_tri)
+					{
+						dst->uv0[0] = m->d3_eye_scale[0];
+						dst->uv0[1] = m->d3_eye_scale[1];
+					}
+				}
+				else
+				{
+					dst->texture_flags = TEXTURE_FLAG_D3_EYE
+						| (((uint32_t)(m->d3_eye_origin_tri - tri) & 0xff) << 8)
+						| (((uint32_t)(m->d3_eye_focus_tri - tri) & 0xff) << 16);
+				}
+			}
+
 			++write_ptr;
 		}
 	}
@@ -2048,7 +2368,7 @@ void vkpt_vertex_buffer_invalidate_static_model_vbos(int material_index)
 
 	pbr_material_t* mat = MAT_ForIndex(material_index);
 
-	for (int i = 0; i < MAX_MODELS; i++)
+	for (int i = 0; i < MAX_RMODELS; i++)
 	{
 		const model_t* model = &r_models[i];
 		model_vbo_t* vbo = model_vertex_data + i;
@@ -2083,6 +2403,30 @@ void vkpt_vertex_buffer_invalidate_static_model_vbos(int material_index)
 				}
 			}
 		}
+	}
+}
+
+/* One model's buffers and BLASes, whatever its materials: a Doom 3 model file
+   made again in its own slot with its faces split another way (models.c
+   vkpt_d3_models_resplit). Its meshes are new, so what was uploaded is not
+   theirs; with the buffers gone the slot reads as VKPT_MODEL_VBO_UPLOAD next
+   frame, on either renderer. */
+void vkpt_vertex_buffer_invalidate_model_vbo(int index)
+{
+	if (index < 0 || index >= MAX_RMODELS)
+		return;
+
+	if (vkpt_prep_backend->wait_idle)
+		vkpt_prep_backend->wait_idle();
+	else
+		vkpt_device_wait_idle();
+
+	if (vkpt_prep_backend->free_model)
+		vkpt_prep_backend->free_model(index);
+	else
+	{
+		write_model_vbo_descriptor(index, null_buffer.buffer, null_buffer.size);
+		destroy_model_vbo(model_vertex_data + index);
 	}
 }
 
@@ -2240,8 +2584,15 @@ void vkpt_model_vbo_set_instance_flags(int index)
 	vbo->geom_opaque.instance_flags = VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR;
 	vbo->geom_opaque.sbt_offset = SBTO_OPAQUE;
 
+	/* Two-sided, as the dynamic see-through BLAS is (path_tracer.c
+	   vkpt_pt_append_dynamic_instances). A one-frame model takes this static
+	   BLAS, and a pane in it was drawn from the front only: mc_underground's
+	   wall cabinets (wallcabinetdoor.lwo, two triangles of twoSided
+	   outdoor_glass1) showed no glass from the room (Matt, 2026-11-29, "missing
+	   glass here too"). A closed mesh seen from outside is hit on a front face
+	   either way. */
 	vbo->geom_transparent.instance_mask = AS_FLAG_TRANSPARENT;
-	vbo->geom_transparent.instance_flags = VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR;
+	vbo->geom_transparent.instance_flags = VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR | VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
 	vbo->geom_transparent.sbt_offset = SBTO_OPAQUE;
 
 	vbo->geom_masked.instance_mask = AS_FLAG_OPAQUE;
@@ -2254,7 +2605,7 @@ vkpt_vertex_buffer_upload_models()
 {
 	bool any_models_to_upload = false;
 
-	for (int i = 0; i < MAX_MODELS; i++)
+	for (int i = 0; i < MAX_RMODELS; i++)
 	{
 		const model_t* model = &r_models[i];
 		model_vbo_t* vbo = model_vertex_data + i;
@@ -2332,7 +2683,7 @@ vkpt_vertex_buffer_upload_models()
 	{
 		VkCommandBuffer cmd_buf = vkpt_begin_command_buffer(&qvk.cmd_buffers_graphics);
 
-		for (int i = 0; i < MAX_MODELS; i++)
+		for (int i = 0; i < MAX_RMODELS; i++)
 		{
 			model_vbo_t* vbo = model_vertex_data + i;
 
@@ -2383,7 +2734,7 @@ vkpt_vertex_buffer_upload_models()
 		vkpt_submit_command_buffer_simple(cmd_buf, qvk.queue_graphics, true);
 		vkpt_queue_wait_idle(qvk.queue_graphics);
 
-		for (int i = 0; i < MAX_MODELS; i++)
+		for (int i = 0; i < MAX_RMODELS; i++)
 		{
 			model_vbo_t* vbo = model_vertex_data + i;
 
@@ -2516,6 +2867,7 @@ vkpt_vertex_buffer_init_cvars(void)
 	cvar_pt_fog_q3_map_lights  = Cvar_Get("pt_fog_q3_map_lights",  "0", 0);
 	// THE LIGHT LISTS ARE KEPT; 0 = written whole every frame, as before (issue #31)
 	cvar_pt_light_list_cache   = Cvar_Get("pt_light_list_cache",   "1", 0);
+	cvar_pt_light_pin          = Cvar_Get("pt_light_pin",          "4", 0);   // LIGHT PINS
 }
 
 VkResult
@@ -2529,7 +2881,7 @@ vkpt_vertex_buffer_create()
 	VkDescriptorSetLayoutBinding vbo_layout_bindings[] = {
 		{
 			.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-			.descriptorCount = VERTEX_BUFFER_FIRST_MODEL + MAX_MODELS,
+			.descriptorCount = VERTEX_BUFFER_FIRST_MODEL + MAX_RMODELS,
 			.binding = PRIMITIVE_BUFFER_BINDING_IDX,
 			.stageFlags = VK_SHADER_STAGE_ALL,
 		},
@@ -2725,7 +3077,7 @@ vkpt_vertex_buffer_create()
 	vkpt_blood_skin_device_reset();
 
 	VkDescriptorPoolSize pool_sizes[] = {
-		{ VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, LENGTH(vbo_layout_bindings) + MAX_MODELS + 128 },
+		{ VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, LENGTH(vbo_layout_bindings) + MAX_RMODELS + 128 },
 		{ VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1 },
 	};
 
@@ -2842,7 +3194,7 @@ vkpt_vertex_buffer_create()
 	
 	memset(model_vertex_data, 0, sizeof(model_vertex_data));
 
-	for (int i = 0; i < MAX_MODELS; i++)
+	for (int i = 0; i < MAX_RMODELS; i++)
 	{
 		write_model_vbo_descriptor(i, null_buffer.buffer, null_buffer.size);
 	}
@@ -2875,7 +3227,7 @@ vkpt_vertex_buffer_destroy()
 
 	destroy_primbuf();
 
-	for (int model = 0; model < MAX_MODELS; model++)
+	for (int model = 0; model < MAX_RMODELS; model++)
 	{
 		destroy_model_vbo(&model_vertex_data[model]);
 	}
@@ -3285,15 +3637,16 @@ vkpt_caustics_resolve(VkCommandBuffer cmd_buf)
 =================
 model_vbo_index
 
-r_models has MAX_RMODELS slots and model_vertex_data has MAX_MODELS - half as
-many - because registration is allowed to hold a whole extra map's worth of
-models alive while the next map loads. Nothing enforced that difference here:
+r_models has MAX_RMODELS slots and model_vertex_data had MAX_MODELS - a
+quarter as many since MAX_RMODELS grew for Doom 3 (11-28: its doors, bodies
+and heads were the ones past 512, not drawn). They now match; the bound
+stays. Before it, nothing enforced the difference here:
 both accessors below indexed model_vertex_data with (model - r_models), which
 for a model in the upper half is a READ PAST THE END of the array, and the
 garbage it returns is then handed to the GPU as a descriptor index.
 
-vkpt_vertex_buffer_upload_models() only ever walks the lower half too, so a
-model up there has no vertex buffer at all and genuinely cannot be drawn. -1
+vkpt_vertex_buffer_upload_models() walked only the lower part too, so a
+model up there had no vertex buffer at all and genuinely could not be drawn. -1
 says exactly that, and the caller turns it into "not drawn, and here is which
 model" - which is what the old code should have done instead of reading out of
 bounds and hoping.
@@ -3307,7 +3660,7 @@ static int model_vbo_index(const model_t* model)
 		return -1;
 
 	index = model - r_models;
-	if (index < 0 || index >= MAX_MODELS)
+	if (index < 0 || index >= MAX_RMODELS)
 		return -1;
 
 	return (int)index;

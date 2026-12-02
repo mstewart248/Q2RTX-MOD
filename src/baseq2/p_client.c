@@ -1587,6 +1587,11 @@ void PutClientInServer(edict_t *ent)
     ent->client = &game.clients[index];
     ent->takedamage = DAMAGE_AIM;
     ent->movetype = MOVETYPE_WALK;
+    // The Doom 3 map viewer ("map d3/<map>", common/bsp_d3.c): Doom 3's world
+    // has no brushes in Quake II's game, nothing to stand on - the player flies.
+    // Doom 3's own game code, when it runs, does its own collision.
+    if (!Q_strncasecmp(level.mapname, "d3/", 3) || !Q_strncasecmp(level.mapname, "d3xp/", 5))
+        ent->movetype = MOVETYPE_NOCLIP;
     ent->viewheight = 22;
     ent->inuse = true;
     ent->classname = "player";
@@ -2158,8 +2163,11 @@ void ClientThink(edict_t *ent, usercmd_t *ucmd)
         pm.s = client->ps.pmove;
 
         for (i = 0 ; i < 3 ; i++) {
+            // a velocity past the short's +-4095 a second wrapped round and
+            // threw the player the other way (GitHub #36): held to it
+            float v = ent->velocity[i];
             pm.s.origin[i] = COORD2SHORT(ent->s.origin[i]);
-            pm.s.velocity[i] = COORD2SHORT(ent->velocity[i]);
+            pm.s.velocity[i] = COORD2SHORT(clamp(v, -4095.0f, 4095.0f));
         }
 
         if (memcmp(&client->old_pmove, &pm.s, sizeof(pm.s))) {

@@ -185,6 +185,141 @@ layout(set = GOD_RAYS_DESC_SET_IDX, binding = 7, rgba32f) uniform readonly image
 #include "froxel_sample.glsl"
 
 /*
+=================
+froxel_unhide_light_point   (pt_fog_froxel_no_leak, 2026-12-01)
+
+LIGHT FROM THE NEXT ROOM, SEEN IN THE FOG AT THE FOOT OF THIS ROOM'S WALL.
+
+Matt, Doom 3: a very bright blue light in the room behind a wall shows as a blue
+glow in the fog where this side of that wall meets the floor - "there has always
+been this problem in this engine since it was just quake2". Nothing here traced
+through the wall. The fog's own shadow ray (fog_shade_chosen) is honest. What
+leaks is the GRID:
+
+  * A cell's lighting point is jittered over the whole cell, and slices are ~6%
+    of depth deep (12 units at 200), about a wall's thickness. When a wall
+    crosses a cell, the points that land behind it are in the next room, see its
+    light with a clear shadow ray, and the cell's average carries that light.
+    The wall pixel's read (god_rays_filter sample_froxel) takes the front part of
+    that cell - its average, next room included.
+  * pt_fog_froxel_filter's 3x3x3 blur pulls in the slice behind, which lies
+    wholly in the next room, at a quarter of the z weight.
+
+THE SAME FAULT THE SKY TERM ALREADY HAD, AND THE SAME RULE. FROXEL_SKY_PROBE_CLAMP
+(in main) checks the sky probe against PT_PRIMARY_DIST and moves it SIDEWAYS, at
+the same depth, to a part of the cell's footprint the camera can see. Pulling it
+toward the camera was tried first and broke thin occluders: a cell of tunnel
+beyond a grate bar was dragged to the bar's NEAR side and picked up the player's
+room. Only a cell whose footprint is shut at that depth moves along its line of
+sight, and then only after a camera ray confirms OPAQUE geometry shuts it - glass,
+water and see-through surfaces are not in AS_FLAG_OPAQUE, so fog seen through a
+window keeps the far side's light. The moved points are spread over the open
+part, so with the points already in front the cell is sampled evenly over just
+what the camera sees. A cell WHOLLY behind keeps its true point (step 3 says
+why: it is a doorway's view and the history of a cell about to come into view);
+the blur stops carrying it onto the wall instead, in froxel_integrate.comp.
+
+Only the LIGHTING point moves - the local lights, the sun's shadow-map term and
+the dynamic lights. The centre (density, albedo, the history lookup) stays,
+because the history must round-trip to its own texel (see the note at
+world_pos_history in main). The sky probe keeps its own clamp.
+
+Returns true when it moved the point. The ReSTIR reservoir for this cell was
+drawn at the OLD point (the reservoir and spatial passes do not do this), so a
+moved cell takes the non-ReSTIR path and draws its own candidates.
+=================
+*/
+#define FROXEL_NO_LEAK_CLEARANCE 4.0   // the sky probe clamp's own clearance
+
+// The first-hit distance seen through a point of a cell's footprint. Same
+// field-relative screen mapping god_rays_filter uses to read the grid back and
+// the sky probe clamp uses; see the FIELD LAYOUT note in global_ubo.h.
+float froxel_surface_dist(ivec3 cell, vec2 tap)
+{
+	int field_width = max(global_ubo.pt_field_offset, 1);
+	vec2 screen_uv = (vec2(cell.xy) + tap) / vec2(FROXEL_GRID_X, FROXEL_GRID_Y);
+	ivec2 pix = clamp(ivec2(screen_uv * vec2(field_width, global_ubo.height)),
+	                  ivec2(0), ivec2(field_width - 1, global_ubo.height - 1));
+	return texelFetch(TEX_PT_PRIMARY_DIST, pix, 0).r;
+}
+
+bool froxel_unhide_light_point(ivec3 cell, inout FroxelCellSample fs)
+{
+	vec3 cam = global_ubo.cam_pos.xyz;
+	float d = length(fs.p - cam);
+	if (d < 1e-3)
+		return false;
+
+	// 1. The camera sees past the point at its own pixel: nothing to do.
+	float s_own = froxel_surface_dist(cell, fs.jitter.xy);
+	if (s_own > d)
+		return false;
+
+	// 2. Sideways, at the same depth. One tap per quadrant of the footprint, at
+	//    the point's own place inside the quadrant; the first open one counting
+	//    from a per-frame start, so over frames every open part gets its turn.
+	float s_max = s_own;
+	int start = int((fs.seed >> 13) & 3u);
+	for (int i = 0; i < 4; i++)
+	{
+		int q = (start + i) & 3;
+		vec2 tap = (vec2(float(q & 1), float(q >> 1)) + fs.jitter.xy) * 0.5;
+		float s = froxel_surface_dist(cell, tap);
+		s_max = max(s_max, s);
+		if (s > d + FROXEL_NO_LEAK_CLEARANCE)
+		{
+			fs.p = froxel_to_world(cell, vec3(tap, fs.jitter.z));
+			vec3 to_p = fs.p - cam;
+			fs.view_dir = to_p / max(length(to_p), 1e-4);
+			fs.unhidden = true;
+			return true;
+		}
+	}
+
+	/* 3. A CELL NO PIXEL CAN SEE KEEPS ITS TRUE POINT. Every tap's surface is in
+	      front of the cell's near face: it is wholly behind the wall (or seen only
+	      through glass). Its value reaches the screen only through a neighbouring
+	      column's bilinear read, where a column looking past the wall's edge -
+	      through the doorway - wants exactly this, the far room's fog. And it is
+	      the HISTORY the cell blends from when it comes into view: pulled to the
+	      wall's near side it would hold this room's light, and walking through
+	      the door the next room's fog would fade in over the ~1.7 s history. The
+	      blur that used to carry it onto the wall leaves it out instead
+	      (froxel_integrate.comp load_scatter). No ray spent. */
+	float near_d = FROXEL_SLICE_TO_DEPTH(float(cell.z));
+	if (s_max <= near_d + FROXEL_NO_LEAK_CLEARANCE)
+		return false;
+
+	// 4. The wall crosses the cell. Closest OPAQUE hit on the point's own line of
+	//    sight: none means a window or water shuts it, the point is seen through
+	//    that, and it stays.
+	vec3 dir = (fs.p - cam) / d;
+	rayQueryEXT rq;
+	rayQueryInitializeEXT(rq, FOG_TLAS, gl_RayFlagsOpaqueEXT, AS_FLAG_OPAQUE,
+	                      cam, 0.5, dir, d);
+	while (rayQueryProceedEXT(rq)) {}
+	if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT)
+		return false;
+	float open_d = rayQueryGetIntersectionTEXT(rq, true) - FROXEL_NO_LEAK_CLEARANCE;
+
+	// Something nearer than the cell shuts this line (the wall crosses the cell
+	// only at other taps): keep the point, as a hidden cell does.
+	if (open_d <= near_d)
+		return false;
+
+	// 5. In front of the occluder, along the same line of sight. Its open part
+	//    is [near_d, open_d); the point was past it (jitter.z beyond the open
+	//    fraction), so stretch that remainder over the open part - with the
+	//    points already in front, the cell is sampled evenly over what is seen.
+	float open_frac = clamp(FROXEL_DEPTH_TO_SLICE(open_d) - float(cell.z), 0.0, 1.0);
+	float u = clamp((fs.jitter.z - open_frac) / max(1.0 - open_frac, 1e-4), 0.0, 1.0);
+
+	fs.p = cam + dir * FROXEL_SLICE_TO_DEPTH(float(cell.z) + u * open_frac);
+	fs.unhidden = true;
+	return true;
+}
+
+/*
 World position -> the UVW that samples the PREVIOUS frame's volume.
 
 Returns false when the point falls outside last frame's frustum or in front of
@@ -479,7 +614,9 @@ void froxel_cell_scatter(
 			   probe defect 3 in the fog-fade memory. */
 			float dbg_sky = 0.0, dbg_lit = 0.0;
 
-			if (global_ubo.pt_fog_restir > 0.0)
+			// A cell whose lighting point was moved (pt_fog_froxel_no_leak) draws
+			// its own candidates: its reservoir was chosen for the old point.
+			if (global_ubo.pt_fog_restir > 0.0 && !fs.unhidden)
 			{
 				vec4 res = imageLoad(IMG_FROXEL_RESERVOIR_FINAL, cell);
 
@@ -1137,6 +1274,14 @@ void main()
 		   jittered point, so two passes disagreeing about where a cell sampled
 		   would silently stop the estimator being unbiased. */
 		FroxelCellSample fs = froxel_cell_sample(cell, base_rand);
+
+		/* pt_fog_froxel_no_leak: a lighting point behind what the camera sees
+		   moves to a point it does see, before world_pos is taken from fs - so
+		   the lights, the sun and the dynamic lights all use it. The centre
+		   (density, albedo, history) does not move; the sky probe has its own
+		   clamp below. See froxel_unhide_light_point. */
+		if (global_ubo.pt_fog_froxel_no_leak != 0.0)
+			froxel_unhide_light_point(cell, fs);
 
 		float r1 = fs.light_rnd.x;
 
@@ -2491,8 +2636,20 @@ void main()
 					   age channel, which distinguishes `no measurement yet` from `no fog
 					   here` and can expire a held cell. This tests whether that is worth
 					   building, for one line and no extra storage. */
+					/* pt_fog_froxel_cut: n frames after a camera cut keep at most
+					   n/(n+1) of the history - this frame alone on the cut, then a
+					   running mean - instead of 99% of the old view's fog. Only
+					   while that is below the normal weight; it then overrides the
+					   hold below too, since what that would hold is the old view.
+					   Once the mean reaches the weight, nothing here changes.
+					   See fog_history_frames in main.c vkpt_prepare_frame. */
+					float cut_w = global_ubo.fog_history_frames
+					            / (global_ubo.fog_history_frames + 1.0);
+					bool cut_ramp = cut_w < w;
 					if (FOG_HISTORY_HOLD > 0.0 && !cell_has_density)
 						w = 1.0;
+					if (cut_ramp)
+						w = cut_w;
 
 					/* THE FLOOR UNDER THE HISTORY - pt_fog_history_clamp, see
 					   global_ubo.h for the full argument.
@@ -2566,6 +2723,8 @@ void main()
 							ws = clamp(min(ws, pow(ws, dt * ref_hz)), 0.0, 0.99);
 						if (w >= 1.0)
 							ws = 1.0;   // pt_fog_history_hold: hold both halves
+						if (cut_ramp)
+							ws = min(ws, cut_w);   // pt_fog_froxel_cut, as w above
 
 						vec3 sky_hist = textureLod(TEX_FROXEL_SKY_HISTORY, uvw, 0).rgb
 						              * FROXEL_STORAGE_INV_SCALE;

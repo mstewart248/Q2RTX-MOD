@@ -218,6 +218,242 @@ vec3 texture_scroll_prev_offset(Triangle triangle, vec2 tex_coord)
 	return offset;
 }
 
+/* DOOM 3'S MULTIPLY DECALS (pt_d3_decal_multiply; material.c, MATERIAL_W13_MULTIPLY_DECAL):
+   the stains and dirt Doom 3 multiplied over the floor (blend gl_dst_color,
+   gl_zero - mars_city1's stainwall, stainwallfade, stain01) and the irises it
+   multiplied over an eye's white. Drawn as see-through surfaces 0.1 u over the
+   floor, the floor under them came out dark and blotchy with a hard square
+   edge (Matt 2026-11-28: "something going on with this material or the
+   lighting on these patches", and a dark square by the crates): the floor
+   behind was not the primary surface RR's guides described. Here the camera
+   ray goes ON through each one (D3_DECAL_WALK deep), taking its colour, and what it
+   reaches is the primary surface, its albedo multiplied by them all - which
+   is what Doom 3's multiply did to a lit surface. Returned packed (8 bits a
+   channel, one register held through the effects and the march); 1 = none.
+   The mip is the pixel's footprint on the decal.
+
+   PAST ITS EDGE (Matt, 2026-11-28/29, mc_underground #109 and the restroom
+   #105: a thin dotted orange line where a floor meets a wall or the security
+   booth's counter). A stain laid up to a wall ends ON the wall's plane, and
+   from a hit within 0.01 of that edge the ray went on from behind the wall -
+   through to some lit room beyond, its light in the stain's rust colour.
+   Measured: pt_d3_decal_multiply 0 took the line from 1444 orange pixels to
+   181. A decal's own surface is under it, D3_DECAL_SUPPORT at most; a ray
+   that next meets something further than that from the decal's plane has
+   gone past an edge, and is traced again from just before the decal with the
+   see-through faces (the decals themselves among them) left out - the wall
+   at the corner.
+
+   A DECAL'S OWN SURFACE (pt_d3_decal_surface; Matt, 2026-12-01: "I am going
+   to want to modify some of these decals to make the blood more shiny ...
+   like it was a different texture that I could do everything with it I could
+   a regular texture"). Only a decal's colour reached the floor, so nothing set
+   on its material showed. One whose entry or console states a surface of its
+   own (material.c MAT_DecalHasSurface, MATERIAL_W13_DECAL_SURFACE) gives the
+   floor under it its roughness, metallic, specular and normal where it covers
+   it - by how much it darkens there, 1 - its least channel: a blood splat's
+   red ~0.9, its white margin 0. Stacked decals go front to back, the nearest
+   over the rest. Read as get_material reads a material's maps, at the mip of
+   the pixel's footprint on the decal; no emission, no parallax. Parked in
+   IMG_PT_VISBUF_PRIM_A for this pixel until the floor's own surface is read
+   (main, after get_material) - the visibility buffer is written only after
+   that, and nothing in between reads it - so none of it is held through the
+   effects and the Flow march.
+
+   'mat decal' (material.c) edits the decal over the crosshair: the nearest
+   that shows there, else the nearest (readback.decal_*). 'mat author' paints
+   one that is its target (author_mask_bits says it shows the map): the
+   brush's outline and what is under the cursor are the decal's, not the
+   floor's (DECAL_FLAG_AUTHOR). */
+#define D3_DECAL_SUPPORT 2.0
+/* How many decals over one another the camera ray goes through. Past the last
+   it stops ON a decal, which is then drawn as the floor: a hard-edged box of
+   the decal's own picture. 4 held the airlock floor's stains; the invasion's
+   blood (func_static_52965) lays up to 6 splats over 3 stains there - 9 over
+   one point, 12,073 of its sample points past 4 (Matt, 2026-12-02: "a bunch
+   of squares and noisy boxes"). Each step is one more trace, for the pixels
+   with that many decals only. */
+#define D3_DECAL_WALK 12
+
+// What skip_multiply_decals found, in the top byte of the tint it returns,
+// stored CLEARED: the byte is 0xff with none, so 0xffffffff still says "no decal"
+#define DECAL_FLAG_SURFACE  0x01000000u   // a decal's surface waits in IMG_PT_VISBUF_PRIM_A
+#define DECAL_FLAG_NORMAL   0x02000000u   // ... and a normal of its own, in .y
+#define DECAL_FLAG_AUTHOR   0x04000000u   // 'mat author': the brush mask and cursor are a decal's here
+bool decal_flag(uint tint, uint flag) { return (tint & flag) == 0u; }
+
+// the mip of a decal's map, its footprint being in map widths per pixel at 1 x 1 texel
+float decal_lod(uint tex, float footprint)
+{
+	const vec2 size = vec2(global_textureSize(tex, 0));
+	return log2(max(footprint * sqrt(size.x * size.y), 1.0));
+}
+
+// a unit normal, octahedral in 12 + 12 bits, and the share of the pixel it holds in the top 8
+uint decal_pack_normal(vec3 n, float share)
+{
+	n /= abs(n.x) + abs(n.y) + abs(n.z);
+	vec2 o = n.xy;
+	if (n.z < 0.0)
+		o = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+	const uvec2 q = uvec2(round(clamp(o * 0.5 + 0.5, vec2(0), vec2(1)) * 4095.0));
+	return q.x | (q.y << 12) | (uint(round(clamp(share, 0.0, 1.0) * 255.0)) << 24);
+}
+
+vec4 decal_unpack_normal(uint v)
+{
+	const vec2 o = vec2(float(v & 0xfffu), float((v >> 12) & 0xfffu)) * (2.0 / 4095.0) - 1.0;
+	vec3 n = vec3(o, 1.0 - abs(o.x) - abs(o.y));
+	if (n.z < 0.0)
+		n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+	return vec4(normalize(n), float(v >> 24) * (1.0 / 255.0));
+}
+
+// 'mat author' (below)
+bool author_field_owns(uint secondField);
+uint author_mask_bits(uint material_id, vec2 tex_coord);
+void author_readback(Triangle triangle, vec3 bary, vec3 position, vec3 flat_normal, vec3 geo_normal,
+	vec2 tex_coord, Ray ray_x, Ray ray_y);
+
+uint skip_multiply_decals(Ray ray, int cull_mask, ivec2 ipos, bool readback_pixel, vec2 pixel_center,
+	uint secondField, vec2 inUV)
+{
+	vec3 tint = vec3(1);
+	uint flags = 0u;
+	// A DECAL'S OWN SURFACE: roughness, metallic, specular, and the normal of
+	// those with a normal map, each times its share of the pixel
+	vec3 surf = vec3(0);
+	float surf_w = 0.0;
+	vec3 surf_n = vec3(0);
+	float surf_nw = 0.0;
+	bool picked_shows = false;   // 'mat decal': the one picked shows at the crosshair
+	const float pixel_angle = 2.0 / (abs(global_ubo.P[1][1]) * float(global_ubo.height));
+	// D3_DECAL_WALK deep: decals laid over one another each have a layer of
+	// their own (COPLANAR DECALS, bsp_d3.c) - stainwall, stainwallfade and
+	// skid_turn on mc_underground's airlock floor are three, the invasion's
+	// splats over them up to six more
+	for (int i = 0; i < D3_DECAL_WALK; i++)
+	{
+		if (!found_intersection(ray_payload_geometry))
+			break;
+		const Triangle t = get_hit_triangle(ray_payload_geometry);
+		const uint row = (t.material_id & MATERIAL_INDEX_MASK) * MATERIAL_UINTS;
+		const uint w13 = light_buffer.material_table[row + 13];
+		if ((w13 & MATERIAL_W13_MULTIPLY_DECAL) == 0u)
+			break;
+		const uint tex = light_buffer.material_table[row] & 0xffffu;
+		const float dist = ray_payload_geometry.hit_distance;
+		const vec3 bary = get_hit_barycentric(ray_payload_geometry);
+		const vec2 uv = t.tex_coords * bary;
+		const vec3 e1 = t.positions[1] - t.positions[0];
+		const vec3 e2 = t.positions[2] - t.positions[0];
+		const vec2 u1 = t.tex_coords[1] - t.tex_coords[0];
+		const vec2 u2 = t.tex_coords[2] - t.tex_coords[0];
+		const vec3 n = cross(e1, e2);
+		const float world_area = max(length(n), 1e-8);
+		const vec3 flat_n = n / world_area;
+		const float slant = max(abs(dot(flat_n, ray.direction)), 0.2);
+		const float footprint = dist * pixel_angle / slant * sqrt(abs(u1.x * u2.y - u1.y * u2.x) / world_area);
+		vec3 c = vec3(1);
+		if (tex != 0u)
+			c = clamp(global_textureLod(tex, uv, decal_lod(tex, footprint)).rgb, vec3(0), vec3(1));
+		tint *= c;
+		const float cover = 1.0 - min(c.r, min(c.g, c.b));
+
+		// 'mat decal': the nearest that shows here, else the nearest
+		if (readback_pixel && (i == 0 || (!picked_shows && cover > 0.02)))
+		{
+			readback.decal_material = t.material_id;
+			readback.decal_primitive = t.instance_prim;
+			readback.decal_instance = t.instance_index;
+			readback.decal_distance = floatBitsToUint(dist);
+			picked_shows = cover > 0.02;
+		}
+
+		vec3 geo_n = normalize(t.normals * bary);
+		if (dot(flat_n, ray.direction) > 0.0)
+			geo_n = -geo_n;
+
+		// 'mat author' painting this decal: its outline and the cursor, not the floor's
+		if (global_ubo.author_active != 0 && (flags & DECAL_FLAG_AUTHOR) == 0u && author_field_owns(secondField))
+		{
+			const uint bits = author_mask_bits(t.material_id, uv);
+			if (bits != 0u)
+			{
+				flags |= DECAL_FLAG_AUTHOR;
+				imageStore(IMG_AUTHOR_MASK, ivec2(pixel_center), uvec4(bits));
+				if (all(equal(ivec2(pixel_center), ivec2(global_ubo.author_cursor_x, global_ubo.author_cursor_y))))
+					author_readback(t, bary, t.positions * bary, flat_n, geo_n, uv,
+						get_primary_ray(inUV + vec2(1.0 / float(global_ubo.width), 0)),
+						get_primary_ray(inUV + vec2(0, 1.0 / float(global_ubo.height))));
+			}
+		}
+
+		// A DECAL'S OWN SURFACE, under the ones in front of it
+		const float share = cover * (1.0 - surf_w);
+		if ((w13 & MATERIAL_W13_DECAL_SURFACE) != 0u && global_ubo.pt_d3_decal_surface != 0 && share > 0.0)
+		{
+			const MaterialInfo mi = get_material_info(t.material_id);
+			float rough = mi.roughness_texture != 0u
+				? global_textureLod(mi.roughness_texture, uv, decal_lod(mi.roughness_texture, footprint)).r : 1.0;
+			if (mi.roughness_override >= 0.0)
+				rough = mi.roughness_whole ? mi.roughness_override : max(rough, mi.roughness_override);
+			const float metal = mi.metallic_texture != 0u
+				? clamp(global_textureLod(mi.metallic_texture, uv, decal_lod(mi.metallic_texture, footprint)).r
+					* mi.metalness_factor, 0.0, 1.0)
+				: 0.0;
+			surf += share * vec3(clamp(rough, 0.0, 1.0), metal, mix(mi.specular_factor, 1.0, metal));
+			surf_w += share;
+
+			// its normal map, in the frame get_material reads one in (path_tracer_rgen.h)
+			if (mi.normals_texture != 0u && dot(t.tangents[0], t.tangents[0]) > 0.0)
+			{
+				float len;
+				const vec3 local = rgbToNormal(global_textureLod(mi.normals_texture, uv,
+					decal_lod(mi.normals_texture, footprint)).rgb, len);
+				const vec3 tangent = normalize(t.tangents * bary);
+				vec3 bitangent = cross(geo_n, tangent);
+				if ((u1.x * u2.y - u2.x * u1.y) * dot(n, geo_n) < 0.0)
+					bitangent = -bitangent;
+				const vec3 bumped = tangent * local.x + bitangent * local.y + geo_n * local.z;
+				surf_n += share * normalize(mix(geo_n, bumped, global_ubo.pt_bump_scale * mi.bump_scale));
+				surf_nw += share;
+			}
+		}
+
+		const float first_t_min = ray.t_min;
+		ray.t_min = dist + 0.01;
+		trace_geometry_ray(ray, true, cull_mask);
+
+		// past the decal's edge, behind the wall it meets (above)
+		const vec3 decal_n = normalize(cross(t.positions[1] - t.positions[0], t.positions[2] - t.positions[0]));
+		const float beyond = found_intersection(ray_payload_geometry)
+			? abs(dot(ray.direction, decal_n)) * (ray_payload_geometry.hit_distance - dist)
+			: 1e30;
+		if (beyond > D3_DECAL_SUPPORT)
+		{
+			ray.t_min = max(dist - 0.01, first_t_min);
+			trace_geometry_ray(ray, true, cull_mask & ~AS_FLAG_TRANSPARENT);
+			break;
+		}
+	}
+
+	if (surf_w > 0.0)
+	{
+		flags |= DECAL_FLAG_SURFACE;
+		uint packed_n = 0u;
+		if (surf_nw > 0.0 && dot(surf_n, surf_n) > 0.0)
+		{
+			flags |= DECAL_FLAG_NORMAL;
+			packed_n = decal_pack_normal(normalize(surf_n), surf_nw);
+		}
+		// roughness, metallic, specular / 2 (0..2), and how much of the pixel they cover
+		const vec3 s = surf / surf_w;
+		imageStore(IMG_PT_VISBUF_PRIM_A, ipos, uvec4(packUnorm4x8(vec4(s.x, s.y, s.z * 0.5, surf_w)), packed_n, 0, 0));
+	}
+	return packUnorm4x8(vec4(tint, 1.0)) & ~flags;
+}
+
 void generate_rng_seed(ivec2 ipos, bool is_odd_checkerboard)
 {
 	int frame_num = global_ubo.current_frame_idx;
@@ -266,6 +502,79 @@ primary_sample_uv(out vec2 pixel_center)
 	const ivec2 image_position = get_image_position();
 	pixel_center = vec2(image_position) + vec2(0.5);
 	return (pixel_center + pixel_offset) / vec2(get_image_size());
+}
+
+/* HEAT HAZE (pt_heat_haze; Matt, 2026-11-29: "Doom3 has an effect that shows
+   something is hot if the air around is kind of wavy. Could we re-implement that
+   effect with the path tracer?", "I was thinking bending the primary rays. Lets
+   see how it looks doing that"). Doom 3's heatHaze quads (transparency.c
+   vkpt_haze_fill_ubo: the vents' and the hangar hose's vp1particle2, the vp1
+   sprites) are not drawn; the eye's ray that crosses one before what it hit is
+   bent there and traced on from it, so what is behind the haze wavers.
+
+   How far: as Doom 3 shifted its picture (glprogs/heatHazeWithMask.vfp) - the
+   normal map, scrolled, made -1..1, times the mask, times the magnitude, times
+   min(P00 / depth, 0.02) in screen units - here as the same turn of the ray, the
+   screen's 0..1 being 2 / P00 across in the view's tangent. Every haze the ray
+   crosses adds its own, as each of Doom 3's drew over the last; the ray turns
+   at the nearest. The map's red and green are the bend (Doom 3 read x from an
+   alpha vp1.tga does not have, a constant 1: a fixed push sideways).
+
+   The ray goes on from where it crossed: from a point as far back along its new
+   way as it had come, its t_min that far, so the effects trace after this one,
+   from t_min 0, still sees the particles in front of the haze. */
+void
+bend_through_haze(inout Ray ray, int cull_mask)
+{
+	const float t_hit = found_intersection(ray_payload_geometry) ? ray_payload_geometry.hit_distance : ray.t_max;
+	const vec3 forward = global_ubo.invV[2].xyz;
+	const float p00 = abs(global_ubo.P[0][0]);
+	const float p11 = abs(global_ubo.P[1][1]);
+	const int count = min(global_ubo.haze_count, MAX_HAZE_QUADS);
+	float nearest = t_hit;
+	vec2 bend = vec2(0);
+	for (int i = 0; i < count; i++)
+	{
+		const int at = i * HAZE_QUAD_VEC4S;
+		const vec4 plane = global_ubo.haze_quads[at + 1];       // normal, magnitude
+		const float dn = dot(ray.direction, plane.xyz);
+		if (abs(dn) < 1e-6)
+			continue;
+		const vec4 corner = global_ubo.haze_quads[at];          // (0, 0) corner, plane distance
+		const float t = (corner.w - dot(ray.origin, plane.xyz)) / dn;
+		if (!(t > ray.t_min && t < t_hit))
+			continue;
+		const vec3 p = ray.origin + ray.direction * t - corner.xyz;
+		const vec4 dual_s = global_ubo.haze_quads[at + 2];      // in-plane dual of s, scroll s
+		const vec4 dual_t = global_ubo.haze_quads[at + 3];      // in-plane dual of t, scroll t
+		const float a = dot(p, dual_s.xyz), b = dot(p, dual_t.xyz);
+		if (a < 0.0 || a > 1.0 || b < 0.0 || b > 1.0)
+			continue;
+		const vec4 st0 = global_ubo.haze_quads[at + 4];         // (s, t) at (0, 0), along s
+		const vec4 st1 = global_ubo.haze_quads[at + 5];         // along t, normal map, mask
+		const vec2 st = st0.xy + a * st0.zw + b * st1.xy;
+		const uint mask_image = floatBitsToUint(st1.w);
+		const float mask = mask_image == ~0u ? 1.0 : global_textureLod(mask_image, st, 0).r;
+		if (mask < 0.01)
+			continue;
+		const vec2 n = global_textureLod(floatBitsToUint(st1.z), st + vec2(dual_s.w, dual_t.w), 0).rg * 2.0 - 1.0;
+		const float depth = max(t * dot(ray.direction, forward), 1.0);
+		const float shift = min(p00 / depth, 0.02) * plane.w * mask * global_ubo.pt_heat_haze;
+		bend += n * shift * vec2(2.0 / p00, 2.0 / p11);
+		nearest = min(nearest, t);
+	}
+	if (!(nearest < t_hit) || dot(bend, bend) <= 0.0)
+		return;
+
+	const vec3 crossing = ray.origin + ray.direction * nearest;
+	const vec3 bent = normalize(ray.direction + global_ubo.invV[0].xyz * bend.x + global_ubo.invV[1].xyz * bend.y);
+	const float t_min = ray.t_min;
+	ray.origin = crossing - bent * nearest;
+	ray.direction = bent;
+	ray.t_min = nearest;
+	ray.t_max = PRIMARY_RAY_T_MAX;
+	trace_geometry_ray(ray, true, cull_mask);
+	ray.t_min = t_min;
 }
 
 // Mode 1: what the flow pass needs, stored where the march would have run.
@@ -707,8 +1016,56 @@ main()
 		// this needs to happen somewhere...
 		readback.sun_luminance = SUN_LUMINANCE_RESOLVED;
 		readback.sky_luminance = sun_color_ubo.sky_luminance;
+
+		/* 'MAT' THROUGH WHAT IS NOT THERE. Matt, 2026-11-30, mc_underground's
+		   hell invasion room: "I can't select any of the lights I am trying to
+		   select because that fire pentagram texture keeps getting selected
+		   even though it's not visible right now". A see-through glow - alpha
+		   0, only light added over what is behind it (material.h q3_additive:
+		   the invasion's pentagrams, seen only in their spectrum's light) - is
+		   the primary ray's first hit even while it adds nothing. One that adds
+		   none now (its emissive_factor x light style x its light's level is 0)
+		   is passed over: the crosshair's surface is the one behind it (the
+		   readback below then leaves it). Lit, it is picked as before. Its own
+		   trace, here before the frame's, so none of it is live through the
+		   shading below; the frame's trace then sets the payload afresh. */
+		readback.pick_through = 0u;
+		// 'mat decal': none until skip_multiply_decals finds one
+		readback.decal_material = ~0u;
+		readback.decal_primitive = ~0u;
+		readback.decal_instance = ~0u;
+		readback.decal_distance = floatBitsToUint(1e30);
+		Ray pick = ray;
+		const int pick_mask = global_ubo.pt_show_sky != 0 ? (PRIMARY_RAY_CULL_MASK | AS_FLAG_CUSTOM_SKY) : PRIMARY_RAY_CULL_MASK;
+		for (int k = 0; k < 8; k++)
+		{
+			trace_geometry_ray(pick, true, pick_mask);
+			if (!found_intersection(ray_payload_geometry))
+				break;
+			Triangle t = get_hit_triangle(ray_payload_geometry);
+			const bool dark_glow = t.alpha <= 0.0
+				&& (t.material_id & MATERIAL_KIND_MASK) == MATERIAL_KIND_TRANSPARENT
+				&& get_material_info(t.material_id).emissive_factor * t.emissive_factor
+					* luminance(d3_light_level(t.texture_flags, t.material_id)) <= 0.0;
+			if (dark_glow)
+			{
+				pick.t_min = ray_payload_geometry.hit_distance + 0.01;
+				continue;
+			}
+			if (k > 0)
+			{
+				readback.material = t.material_id;
+				readback.cluster = t.cluster;
+				readback.primitive = t.instance_prim;
+				readback.instance = t.instance_index;
+				readback.view_distance = floatBitsToUint(distance(t.positions * get_hit_barycentric(ray_payload_geometry), global_ubo.cam_pos.xyz));
+				readback.pick_through = 1u;
+			}
+			break;
+		}
 	}
 
+	uint decal_tint = 0xffffffffu;   // skip_multiply_decals: none
 	{
 		int cull_mask = PRIMARY_RAY_CULL_MASK;
 		
@@ -716,6 +1073,13 @@ main()
 			cull_mask |= AS_FLAG_CUSTOM_SKY;
 
 		trace_geometry_ray(ray, true, cull_mask);
+
+		// HEAT HAZE: bent through any it crossed, and traced on (bend_through_haze)
+		if (global_ubo.haze_count > 0 && global_ubo.pt_heat_haze > 0.0)
+			bend_through_haze(ray, cull_mask);
+
+		if (global_ubo.pt_d3_decal_multiply != 0)
+			decal_tint = skip_multiply_decals(ray, cull_mask, ipos, is_readback_pixel, pixel_center, secondField, inUV);
 	}
 
 	// The hit triangle itself is fetched after the effects and the Flow march,
@@ -815,7 +1179,14 @@ main()
 	if (trace_overlay)
 	{
 		if (!particle_layer || secondField == 0u)
+		{
 			effects = trace_effects_ray(ray, /* skip_procedural = */ false, /* reflection_ray = */ false);
+			// the darkening decals' multiply (pt_decal_filter), on the albedo below
+			// (skip_multiply_decals' flags kept in the top byte)
+			if (ray_payload_effects.decal_filter != 0xffffffffu)
+				decal_tint = (packUnorm4x8(vec4(unpackUnorm4x8(decal_tint).rgb * unpackUnorm4x8(ray_payload_effects.decal_filter).rgb, 0.0)) & 0x00ffffffu)
+					| (decal_tint & 0xff000000u);
+		}
 		const float effects_alpha = effects.a;
 		if (particle_layer)
 		{
@@ -890,6 +1261,7 @@ main()
 			readback.cluster = ~0u;
 			readback.primitive = ~0u;
 			readback.instance = ~0u;
+			readback.view_distance = floatBitsToUint(1e30);
 		}
 
 		// 'mat author': the sky, under the brush cursor or not
@@ -970,20 +1342,17 @@ main()
 
 	vec3 bary = get_hit_barycentric(ray_payload_geometry);
 
-	{
-		uvec2 vis_buf;
-		vis_buf.x = triangle.instance_index;
-		vis_buf.y = triangle.instance_prim;
-		imageStore(IMG_PT_VISBUF_PRIM_A, ipos, uvec4(vis_buf, 0, 0));
-		imageStore(IMG_PT_VISBUF_BARY_A, ipos, vec4(bary.yz, 0, 0));
-	}
+	// (IMG_PT_VISBUF_PRIM_A after the surface: it holds A DECAL'S OWN SURFACE until then)
+	imageStore(IMG_PT_VISBUF_BARY_A, ipos, vec4(bary.yz, 0, 0));
 
-	if(is_readback_pixel)
+	// (not when 'mat' was passed through a glow that adds nothing now, above)
+	if(is_readback_pixel && readback.pick_through == 0u)
 	{
 		readback.material = triangle.material_id;
 		readback.cluster = triangle.cluster;
 		readback.primitive = triangle.instance_prim;
 		readback.instance = triangle.instance_index;
+		readback.view_distance = floatBitsToUint(distance(triangle.positions * bary, global_ubo.cam_pos.xyz));
 	}
 
 	position       = triangle.positions * bary;
@@ -1013,8 +1382,9 @@ main()
 		ray_payload_geometry.hit_distance * half_cone_angle, triangle.positions,
 		triangle.tex_coords, tex_coord, tex_coord_x, tex_coord_y, fwidth_depth);
 
-	// 'mat author': the brush outline's mask, and what is under the cursor
-	if (global_ubo.author_active != 0 && author_field_owns(secondField))
+	// 'mat author': the brush outline's mask, and what is under the cursor - unless
+	// a decal over this surface is what is being painted (skip_multiply_decals)
+	if (global_ubo.author_active != 0 && author_field_owns(secondField) && !decal_flag(decal_tint, DECAL_FLAG_AUTHOR))
 	{
 		imageStore(IMG_AUTHOR_MASK, ivec2(pixel_center), uvec4(author_mask_bits(triangle.material_id, tex_coord)));
 		if (all(equal(ivec2(pixel_center), ivec2(global_ubo.author_cursor_x, global_ubo.author_cursor_y))))
@@ -1100,6 +1470,29 @@ main()
     	primary_emissive,
     	primary_specular_factor);
 
+	// Doom 3's multiply decals the ray went through (skip_multiply_decals), and
+	// the darkening ones among the effects (pt_decal_filter)
+	if (decal_tint != 0xffffffffu)
+		primary_base_color *= unpackUnorm4x8(decal_tint).rgb;
+
+	// A DECAL'S OWN SURFACE (skip_multiply_decals) over the floor's, where it covers it
+	if (decal_flag(decal_tint, DECAL_FLAG_SURFACE))
+	{
+		const uvec2 decal = imageLoad(IMG_PT_VISBUF_PRIM_A, ipos).xy;
+		const vec4 s = unpackUnorm4x8(decal.x);   // roughness, metallic, specular / 2, cover
+		if (global_ubo.pt_roughness_override < 0)
+			primary_roughness = mix(primary_roughness, s.x, s.w);
+		if (global_ubo.pt_metallic_override < 0)
+			primary_metallic = mix(primary_metallic, s.y, s.w);
+		primary_specular_factor = mix(primary_specular_factor, s.z * 2.0, s.w);
+		if (decal_flag(decal_tint, DECAL_FLAG_NORMAL))
+		{
+			const vec4 n = decal_unpack_normal(decal.y);
+			normal = normalize(mix(normal, n.xyz, n.w));
+		}
+	}
+	imageStore(IMG_PT_VISBUF_PRIM_A, ipos, uvec4(triangle.instance_index, triangle.instance_prim, 0, 0));
+
 	// a see-through Quake III program says per pixel how much of it is there
 	if (q3_surface_alpha >= 0.0)
 		triangle.alpha = q3_surface_alpha;
@@ -1180,10 +1573,16 @@ main()
 	/* pt_dlss_animated_responsive: a texinfo animation chain (num_frames > 1 - world
 	   faces are stepped by animate_materials.comp, brush entities by their frame)
 	   changes the picture with a zero motion vector, so RR is told to trust the
-	   current frame here. Word 4 of the material table is num_frames | next_frame. */
+	   current frame here. Word 4 of the material table is num_frames | next_frame.
+	   So does a picture redrawn in place (word 13, MATERIAL_W13_LIVE_PICTURE): a
+	   Doom 3 GUI screen's text and video smeared (Matt, 2026-11-28). */
 	float responsivity_code = 0.0;
-	if ((light_buffer.material_table[(triangle.material_id & MATERIAL_INDEX_MASK) * MATERIAL_UINTS + 4] & 0xffffu) > 1u)
-		responsivity_code = clamp(global_ubo.pt_dlss_animated_responsive, 0.0, 1.0);
+	{
+		const uint row = (triangle.material_id & MATERIAL_INDEX_MASK) * MATERIAL_UINTS;
+		if ((light_buffer.material_table[row + 4] & 0xffffu) > 1u
+			|| (light_buffer.material_table[row + 13] & MATERIAL_W13_LIVE_PICTURE) != 0u)
+			responsivity_code = clamp(global_ubo.pt_dlss_animated_responsive, 0.0, 1.0);
+	}
 
 	vec2 cameraUV = vec2(0);
 	if(is_camera(material_id) && is_portal_camera(camera_id_of_material(material_id)))

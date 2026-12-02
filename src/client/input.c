@@ -477,6 +477,11 @@ static void CL_MouseMove(void)
         return;
     }
 
+    // Doom 3's game (doom3.c) turns with its own mouse code
+    if (CL_D3_MouseMove(dx, dy)) {
+        return;
+    }
+
     if (m_filter->integer) {
         mx = (dx + input.old_dx) * 0.5f;
         my = (dy + input.old_dy) * 0.5f;

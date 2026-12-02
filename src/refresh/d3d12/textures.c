@@ -22,6 +22,7 @@ upload (mipgen.c) - a map load's on every logical processor (make_pending_textur
 static ID3D12Resource   *tex[MAX_RIMAGES];
 static ID3D12Resource   *blue_noise;
 static bool             tex_pending;        // some image is waiting for its texture
+static void tex_made(int w, int h, int bpp);    // EDITED IN PLACE's counts
 
 /* THE BINDLESS TABLE, ONE COPY PER FRAME PARITY. A frame reads the copy of its
    parity (d3d12_bindless_base: the world's textures sets and the 2D layer). Every
@@ -172,6 +173,13 @@ void d3d12_textures_shutdown(void)
     D3D12_RELEASE(blue_noise);
     D3D12_RELEASE(bindless_staging);
     memset(bindless_dirty, 0, sizeof(bindless_dirty));
+}
+
+// vkpt_texture_on_gpu for this renderer: the slot's texture is made (one
+// registered mid-frame gets it at the next d3d12_textures_begin_frame)
+bool d3d12_texture_on_gpu(int index)
+{
+    return index >= 0 && index < MAX_RIMAGES && tex[index] != NULL;
 }
 
 // d3d12_vram: what every image's texture takes, as the device lays it out (main thread,
@@ -486,6 +494,7 @@ static void create_texture(int index, const uint8_t *chain)
     bindless_changed(index);
 
     tex[index] = res;
+    tex_made(w, h, c.bpp);
 
     uint8_t kind = (uint8_t)sampler_kind_of(image);
     if (kind != sampler_kind[index]) {
@@ -568,6 +577,58 @@ static bool job_desc(tex_job_t *j)
     return total != 0 && total != UINT64_MAX;
 }
 
+// a job's chain, in cached memory (building it in write-combined upload memory would
+// read that back): NULL for none - none needed, or no memory for it (then j->levels
+// is 1, level 0 as loaded alone). Free-threaded.
+static uint8_t *job_chain(tex_job_t *j)
+{
+    uint8_t *chain = NULL;
+    if (j->bytes) {
+        chain = malloc(j->bytes);
+        if (chain)
+            build_chain(r_images + j->index, &j->chain, chain);
+    }
+    j->levels = j->bytes && !chain ? 1 : j->chain.levels;
+    return chain;
+}
+
+// every level of a job written at `base`, its place in upload memory, as
+// GetCopyableFootprints lays out j->desc's levels. Free-threaded.
+static void job_write_levels(const tex_job_t *j, const uint8_t *chain, uint8_t *base)
+{
+    const image_t *image = r_images + j->index;
+    const chain_t *c = &j->chain;
+
+    // where each level goes (the full chain's layout: its first levels are the same
+    // with fewer of them)
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp[PREP_MAX_LEVELS];
+    UINT rows[PREP_MAX_LEVELS];
+    UINT64 row_size[PREP_MAX_LEVELS];
+    ID3D12Device5_GetCopyableFootprints(d3d.device, &j->desc, 0, (UINT)c->levels, 0, fp, rows, row_size, NULL);
+
+    const uint8_t *level = c->own0 && chain ? chain : image->pix_data;
+    const uint8_t *next = chain ? chain + (c->own0 ? (size_t)c->w * c->h * c->bpp : 0) : NULL;
+    int lw = c->w, lh = c->h;
+    for (int mip = 0; mip < j->levels; mip++) {
+        if (mip) {
+            lw = lw > 1 ? lw >> 1 : lw;
+            lh = lh > 1 ? lh >> 1 : lh;
+            level = next;
+            next += (size_t)lw * lh * c->bpp;
+        }
+        uint8_t *out = base + fp[mip].Offset;
+        if (!mip && level == image->pix_data && c->scale > 1) {
+            // no chain: an upscaled level 0 made straight from pix_data
+            expand_rows(out, (size_t)fp[0].Footprint.RowPitch, rows[0], image, c);
+            continue;
+        }
+        const size_t pitch = (size_t)lw * c->bpp;
+        const size_t copy = pitch < (size_t)row_size[mip] ? pitch : (size_t)row_size[mip];
+        for (UINT y = 0; y < rows[mip] && y < (UINT)lh; y++)
+            memcpy(out + (size_t)y * fp[mip].Footprint.RowPitch, level + (size_t)y * pitch, copy);
+    }
+}
+
 // d3d12_parallel_for's job: texture k of the batch made, and every level of it written
 // into the batch's upload memory. Free-threaded calls only.
 static void prep_texture(void *ctx, int k)
@@ -575,17 +636,9 @@ static void prep_texture(void *ctx, int k)
     prep_batch_t *b = ctx;
     tex_job_t *j = &b->jobs[k];
     const image_t *image = r_images + j->index;
-    const chain_t *c = &j->chain;
 
-    // the chain first, in cached memory (building it in write-combined upload memory
-    // would read that back); without memory for it, level 0 as loaded alone
-    uint8_t *chain = NULL;
-    if (j->bytes) {
-        chain = malloc(j->bytes);
-        if (chain)
-            build_chain(image, c, chain);
-    }
-    j->levels = j->bytes && !chain ? 1 : c->levels;
+    // the chain first; without memory for it, level 0 as loaded alone
+    uint8_t *chain = job_chain(j);
     D3D12_RESOURCE_DESC desc = j->desc;
     desc.MipLevels = (UINT16)j->levels;
 
@@ -606,34 +659,7 @@ static void prep_texture(void *ctx, int k)
     }
     d3d12_set_name((ID3D12Object *)j->res, image->name);
 
-    // where each level goes (the full chain's layout: its first levels are the same
-    // with fewer of them)
-    D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp[PREP_MAX_LEVELS];
-    UINT rows[PREP_MAX_LEVELS];
-    UINT64 row_size[PREP_MAX_LEVELS];
-    ID3D12Device5_GetCopyableFootprints(d3d.device, &j->desc, 0, (UINT)c->levels, 0, fp, rows, row_size, NULL);
-
-    const uint8_t *level = c->own0 && chain ? chain : image->pix_data;
-    const uint8_t *next = chain ? chain + (c->own0 ? (size_t)c->w * c->h * c->bpp : 0) : NULL;
-    int lw = c->w, lh = c->h;
-    for (int mip = 0; mip < j->levels; mip++) {
-        if (mip) {
-            lw = lw > 1 ? lw >> 1 : lw;
-            lh = lh > 1 ? lh >> 1 : lh;
-            level = next;
-            next += (size_t)lw * lh * c->bpp;
-        }
-        uint8_t *out = b->upload + j->upload_at + fp[mip].Offset;
-        if (!mip && level == image->pix_data && c->scale > 1) {
-            // no chain: an upscaled level 0 made straight from pix_data
-            expand_rows(out, (size_t)fp[0].Footprint.RowPitch, rows[0], image, c);
-            continue;
-        }
-        const size_t pitch = (size_t)lw * c->bpp;
-        const size_t copy = pitch < (size_t)row_size[mip] ? pitch : (size_t)row_size[mip];
-        for (UINT y = 0; y < rows[mip] && y < (UINT)lh; y++)
-            memcpy(out + (size_t)y * fp[mip].Footprint.RowPitch, level + (size_t)y * pitch, copy);
-    }
+    job_write_levels(j, chain, b->upload + j->upload_at);
     free(chain);
 }
 
@@ -681,6 +707,7 @@ static void finish_texture(tex_job_t *j, ID3D12GraphicsCommandList *cmd, ID3D12R
     bindless_changed(j->index);
     tex[j->index] = j->res;
     j->res = NULL;
+    tex_made(j->chain.w, j->chain.h, j->chain.bpp);
 
     uint8_t kind = (uint8_t)sampler_kind_of(image);
     if (kind != sampler_kind[j->index]) {
@@ -794,13 +821,177 @@ static void make_pending_textures(void)
     }
 }
 
+/* EDITED IN PLACE (2026-12-02). Matt, in mc_underground on D3D12: "begin frame" up to
+   15-27 ms, but only facing the pipe shaft ("when I turn away it goes down"); his
+   d3d12_slow_log 1 readout put 6-11 ms of a frame in the textures step and 1-1.8 in
+   the garbage. Facing the shaft, Doom 3's in-world screens are in view, and each
+   one's picture comes up to 30 times a second (d3e_guiRate; vkpt/material.c
+   vkpt_d3_gui_update -> IMG_PixelsEdited). Every picture was a new texture: the old
+   one dropped (D3D12_DEFER_RELEASE - the garbage step frees it a few frames on), a new
+   committed resource made, and its 10-level mip chain built on the main thread, one
+   texture after another (with_chain < 2 / chain_total < 8 MB was "a few, one thread").
+   Now an image whose new pixels fit its texture - the same size, format and levels -
+   keeps it: IMG_Load_D3D12 marks it (tex_edit), and the next frame's
+   d3d12_textures_begin_frame builds every such chain at once on every logical
+   processor (more than one), writes the levels into one piece of upload memory, and
+   copies them over the old levels between two barriers (shader resource -> copy dest
+   -> shader resource). The uploads go on the frames' own queue ahead of the frame's
+   list, so the copy waits for the frames before it that read the old picture. The
+   view and the bindless slot stay. A texture that does not fit is made again, as
+   before. The counts go to d3d12_slow_log's line (d3d12_textures_frame_stats). */
+static bool tex_edit[MAX_RIMAGES];      // new pixels for a texture that keeps its resource
+#define EDIT_MIN_THREADED_BYTES ((size_t)1 << 20)   // chains past this, two or more: every core
+
+static struct {
+    int     made, edited;               // textures made new / rewritten in place
+    size_t  made_bytes, edited_bytes;   // their level 0s
+} tex_stats;
+
+static void tex_made(int w, int h, int bpp)
+{
+    tex_stats.made++;
+    tex_stats.made_bytes += (size_t)w * h * bpp;
+}
+
+// this begin frame's textures (d3d12_slow_log): made new, rewritten in place, MB of each
+void d3d12_textures_frame_stats(int *made, double *made_mb, int *edited, double *edited_mb)
+{
+    *made = tex_stats.made;
+    *made_mb = (double)tex_stats.made_bytes / (1024.0 * 1024.0);
+    *edited = tex_stats.edited;
+    *edited_mb = (double)tex_stats.edited_bytes / (1024.0 * 1024.0);
+}
+
+// a texture that is not to be kept: gone (the frames in flight keep it until they are
+// done), made again from its pixels by make_pending_textures
+static void drop_texture(int index)
+{
+    tex_edit[index] = false;
+    D3D12_DEFER_RELEASE(tex[index]);
+    write_null_srv(index);
+}
+
+// d3d12_parallel_for's job: an edited texture's chain built and its levels written
+// into the batch's upload memory. Free-threaded.
+static void prep_edit(void *ctx, int k)
+{
+    prep_batch_t *b = ctx;
+    tex_job_t *j = &b->jobs[k];
+    uint8_t *chain = job_chain(j);
+    job_write_levels(j, chain, b->upload + j->upload_at);
+    free(chain);
+}
+
+static void transition_edits(ID3D12GraphicsCommandList *cmd, const tex_job_t *jobs, int count,
+                             D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to)
+{
+    D3D12_RESOURCE_BARRIER b[64];
+    for (int first = 0; first < count; first += 64) {
+        const int n = count - first < 64 ? count - first : 64;
+        for (int k = 0; k < n; k++) {
+            memset(&b[k], 0, sizeof(b[k]));
+            b[k].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            b[k].Transition.pResource = tex[jobs[first + k].index];
+            b[k].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            b[k].Transition.StateBefore = from;
+            b[k].Transition.StateAfter = to;
+        }
+        ID3D12GraphicsCommandList_ResourceBarrier(cmd, (UINT)n, b);
+    }
+}
+
+static void edit_pending_textures(void)
+{
+    int count = 0;
+    size_t chain_total = 0;
+    for (int i = 0; i < MAX_RIMAGES; i++) {
+        if (!tex_edit[i])
+            continue;
+        tex_edit[i] = false;
+        const image_t *image = r_images + i;
+        if (!tex[i] || !image->registration_sequence || !image->pix_data)
+            continue;
+        tex_job_t *j = &tex_jobs[count];
+        j->index = i;
+        j->res = NULL;
+        // the texture it has must be the one it would be made as now
+        D3D12_RESOURCE_DESC have;
+        ID3D12Resource_GetDesc(tex[i], &have);
+        if (!job_desc(j) || have.Width != j->desc.Width || have.Height != j->desc.Height ||
+            have.MipLevels != j->desc.MipLevels || have.Format != j->desc.Format) {
+            drop_texture(i);
+            continue;
+        }
+        j->bytes = chain_bytes(&j->chain);
+        chain_total += j->bytes;
+        count++;
+    }
+    if (!count)
+        return;
+
+    uint64_t total = 0;
+    for (int k = 0; k < count; k++) {
+        total = (total + D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1) &
+                ~(uint64_t)(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1);
+        tex_jobs[k].upload_at = total;
+        total += tex_jobs[k].upload_bytes;
+    }
+    ID3D12Resource *upload = NULL;
+    uint64_t upload_offset = 0;
+    uint8_t *map = d3d12_upload_reserve(total, &upload, &upload_offset);
+    ID3D12GraphicsCommandList *cmd = map ? d3d12_upload_list() : NULL;
+    if (!cmd) {
+        // no upload memory in one piece: made again, one at a time, as before
+        for (int k = 0; k < count; k++)
+            drop_texture(tex_jobs[k].index);
+        return;
+    }
+
+    d3d12_mip_init();   // the sRGB tables, before any worker reads them
+    const int threads = count >= 2 && chain_total >= EDIT_MIN_THREADED_BYTES ? SDL_GetCPUCount() : 1;
+    prep_batch_t b = { .jobs = tex_jobs, .upload = map };
+    d3d12_parallel_for(count, prep_edit, &b, threads);
+
+    transition_edits(cmd, tex_jobs, count, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+    for (int k = 0; k < count; k++) {
+        tex_job_t *j = &tex_jobs[k];
+        if (j->levels < j->chain.levels)
+            Com_EPrintf("D3D12: %s: no memory for its mip chain - level 0 alone made new\n", r_images[j->index].name);
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp[PREP_MAX_LEVELS];
+        ID3D12Device5_GetCopyableFootprints(d3d.device, &j->desc, 0, (UINT)j->chain.levels,
+                                            upload_offset + j->upload_at, fp, NULL, NULL, NULL);
+        for (int mip = 0; mip < j->levels; mip++) {
+            D3D12_TEXTURE_COPY_LOCATION to = { 0 }, from = { 0 };
+            to.pResource = tex[j->index];
+            to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            to.SubresourceIndex = (UINT)mip;
+            from.pResource = upload;
+            from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            from.PlacedFootprint = fp[mip];
+            ID3D12GraphicsCommandList_CopyTextureRegion(cmd, &to, 0, 0, 0, &from, NULL);
+        }
+        tex_stats.edited++;
+        tex_stats.edited_bytes += (size_t)j->chain.w * j->chain.h * j->chain.bpp;
+
+        const uint8_t kind = (uint8_t)sampler_kind_of(r_images + j->index);
+        if (kind != sampler_kind[j->index]) {
+            sampler_kind[j->index] = kind;
+            sampler_table_dirty = true;
+        }
+    }
+    transition_edits(cmd, tex_jobs, count, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+}
+
 /* Called at the start of every frame and before its 2D layer is drawn (R_EndFrame).
    Records into the upload batch, which runs before the frame's commands, and brings
    the frame's copy of the bindless table up to date. */
 void d3d12_textures_begin_frame(void)
 {
+    memset(&tex_stats, 0, sizeof(tex_stats));   // this call's (d3d12_textures_frame_stats)
     if (tex_pending) {
         tex_pending = false;
+        // the edits first: one that cannot be kept is dropped there and made below
+        edit_pending_textures();
         make_pending_textures();
     }
 
@@ -825,14 +1016,14 @@ void IMG_Load_D3D12(image_t *image, byte *pic)
     tex_pending = true;
 
     /* A RELOAD (IMG_ReloadFrom: reload_textures) into a slot with a texture: it was
-       never made again, so an edited file changed nothing on screen. Now the old one
-       goes as IMG_Unload's does - it lives on until the frames in flight are done -
-       and the next frame's d3d12_textures_begin_frame makes it from the new pixels. */
+       never made again, so an edited file changed nothing on screen. Now the next
+       frame's d3d12_textures_begin_frame writes the new pixels into it when they fit
+       (EDITED IN PLACE - a Doom 3 screen's every picture, a painted map), and makes
+       it again from them when they do not (edit_pending_textures drops the old one
+       as IMG_Unload's does - it lives on until the frames in flight are done). */
     const int index = (int)(image - r_images);
-    if (index >= 0 && index < MAX_RIMAGES && tex[index]) {
-        D3D12_DEFER_RELEASE(tex[index]);
-        write_null_srv(index);
-    }
+    if (index >= 0 && index < MAX_RIMAGES && tex[index])
+        tex_edit[index] = true;
 }
 
 void IMG_Unload_D3D12(image_t *image)
@@ -843,6 +1034,8 @@ void IMG_Unload_D3D12(image_t *image)
         Z_Free(image->pix_data);
     image->pix_data = NULL;
 
+    if (index >= 0 && index < MAX_RIMAGES)
+        tex_edit[index] = false;
     if (index >= 0 && index < MAX_RIMAGES && tex[index]) {
         /* A frame still in flight may sample this slot through its own copy of
            the table, which still names this texture: it lives on until that frame

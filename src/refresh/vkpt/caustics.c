@@ -343,8 +343,8 @@ static void add_light_pairs(const light_poly_t *light, uint32_t gpu_index, float
 		return; // stained glass's light behind a wall: no shape photons can leave
 
 	float style = 1.f;
-	if (light->style != 0 && vkpt_refdef.fd->lightstyles)
-		style = max(0.f, min(2.f, vkpt_refdef.fd->lightstyles[light->style].white));
+	if (LIGHT_POLY_STYLE(light->style) != 0 && LIGHT_POLY_STYLE(light->style) < MAX_LIGHTSTYLES && vkpt_refdef.fd->lightstyles)
+		style = max(0.f, min(2.f, vkpt_refdef.fd->lightstyles[LIGHT_POLY_STYLE(light->style)].white));
 	float mat_scale = light->material ? light->material->emissive_factor * light->material->light_factor : 1.f;
 	float luminance = (0.2126f * light->color[0] + 0.7152f * light->color[1] + 0.0722f * light->color[2]) * style * mat_scale;
 	if (!(luminance > 0.f))

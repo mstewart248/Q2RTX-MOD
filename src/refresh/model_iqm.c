@@ -791,6 +791,20 @@ bool R_ComputeIQMTransforms(const iqm_model_t* model, const entity_t* entity, fl
 
 	iqm_transform_t* relativeJoint = relativeJoints;
 
+	/* POSED ELSEWHERE: Doom 3's game animates its own models (client/doom3.c)
+	   and hands over each joint's absolute model-space matrix. A vertex is
+	   skinned by pose x inverse bind, the same product the frames below end
+	   in, so that is all there is to do. The count must be the model's own -
+	   anything else is a different model, and the bind pose is safer. */
+	if (entity->joints && entity->num_joints > 0 && (uint32_t)entity->num_joints == model->num_poses
+		&& model->num_poses == model->num_joints && model->invBindJoints)
+	{
+		for (uint32_t pose_idx = 0; pose_idx < model->num_poses; pose_idx++)
+			Matrix34Multiply(entity->joints + pose_idx * 12, model->invBindJoints + pose_idx * 12,
+				pose_matrices + pose_idx * 12);
+		return true;
+	}
+
 	// No animation - an .md5mesh with no .md5anim (the Quake rerelease's
 	// progs/health100, the megahealth), or one that failed to parse - has
 	// joints but no poses: the bind pose, where each joint's pose x inverse

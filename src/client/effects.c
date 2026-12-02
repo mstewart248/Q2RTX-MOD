@@ -19,6 +19,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 // cl_fx.c -- entity effects parsing and management
 
 #include "client.h"
+#include "common/d3material.h"
 #include "refresh/models.h"
 
 static void CL_LogoutEffect(const vec3_t org, int type);
@@ -73,12 +74,43 @@ The current value of one light style, for callers that scale their own
 contribution by it rather than going through the renderer's table.
 ================
 */
+/* A Doom 3 map's flicker (bsp_d3.c): light style `d->style` is its material's
+   expression - the glow's own, or its light's with that light's parms - now,
+   against its average, so a light that flickers around full keeps its
+   brightness and only the flicker shows. Matt, 2026-11-27: "include any
+   flickering if the texture is marked as a certain light style". */
+static float CL_D3StyleValue(const bspd3style_t *d)
+{
+    // the glows seen only in a spectrum's light: as lit as its lights are
+    if (d->spectrum)
+        return CL_D3_SpectrumLevel(d->spectrum);
+    const d3material_t *m = D3Material_Find(d->material);
+    if (!m)
+        return d->scripted ? CL_D3_ScriptedLevel(d->style) : 1.0f;
+    // a light flickering with its hum: how loud the nearest of its lights'
+    // sounds is now (CL_D3_StyleSound); unheard, a steady 0.75 as before
+    float sound = 0.75f;
+    if (d->sound)
+        CL_D3_StyleSound(d->style, &sound);
+    float value = D3Material_LevelSound(m, cl.time * 0.001f, d->parms, sound) / (d->full > 0.01f ? d->full : 1.0f);
+    // a light the game changes: as lit as it is now (doom3.c SCRIPTED LIGHTS)
+    if (d->scripted)
+        value *= CL_D3_ScriptedLevel(d->style);
+    clamp(value, 0.0f, 2.0f);
+    return value;
+}
+
 float CL_LightStyleValue(int style)
 {
     const clightstyle_t *ls;
 
     if (style < 0 || style >= MAX_LIGHTSTYLES)
         return 1.0f;
+
+    if (cl.bsp && cl.bsp->d3)
+        for (int i = 0; i < cl.bsp->numd3styles; i++)
+            if (cl.bsp->d3styles[i].style == style)
+                return CL_D3StyleValue(&cl.bsp->d3styles[i]);
 
     ls = &cl_lightstyles[style];
     return ls->length ? ls->map[(cl.time / 100) % ls->length] : 1.0f;
@@ -97,6 +129,15 @@ void CL_AddLightStyles(void)
     for (i = 0, ls = cl_lightstyles; i < MAX_LIGHTSTYLES; i++, ls++) {
         float value = ls->length ? ls->map[ofs % ls->length] : 1.0f;
         V_AddLightStyle(i, value);
+    }
+
+    // a Doom 3 map's flickers (CL_D3StyleValue) over the styles they took
+    if (cl.bsp && cl.bsp->d3) {
+        for (i = 0; i < cl.bsp->numd3styles; i++) {
+            const bspd3style_t *d = &cl.bsp->d3styles[i];
+            if (d->style >= 0 && d->style < MAX_LIGHTSTYLES)
+                V_AddLightStyle(d->style, CL_D3StyleValue(d));
+        }
     }
 }
 

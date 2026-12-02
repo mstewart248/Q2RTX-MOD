@@ -29,8 +29,9 @@ team 1 and blue as team 2, so the bots, the `team` command and the team
 skins all come with them.
 
 The maps and media are the rerelease's own (q2ctf1-5, q2kctf1-2, ndctf0,
-the flags, techs, hook and icons in its pak0), so it is a rerelease game
-mode; the classic game has none of it without id's CTF add-on.
+the flags, techs, hook and icons in its pak0). Quake III's and Team Arena's
+CTF maps bring their own flags, icons and sounds, so those play in the
+classic game too (WHOSE ART below).
 */
 
 #include "g_local.h"
@@ -93,6 +94,161 @@ static gitem_t  *grapple_item;
 static int  pic_ctf1, pic_ctf2, pic_ctf1d, pic_ctf2d, pic_ctf1t, pic_ctf2t, pic_ctfj;
 static int  pic_neutral, pic_skull[3];     // Team Arena's (One Flag, Harvester)
 static int  model_flag1, model_flag2;
+static int  model_neutral;                 // the white flag on a carrier (Quake III's art)
+
+/*
+WHOSE ART (GitHub #38). The flags, icons and sounds were the remaster's
+alone - its pak0's players/male/flag1-2.md2, pics/i_ctf*, sound/ctf/* - and
+the classic game has none of them, so CTF was the remaster's alone. Quake III
+has its own: baseq3's models/flags/r_flag.md3 and b_flag.md3 (missionpack's
+n_flag.md3), icons/iconf_red1-3 and iconf_blu1-3 (a flag at its stand, taken,
+dropped) and sound/teamplay/*. Matt, 2026-12-01: Quake III's on Quake III's
+and Team Arena's maps; the remaster's on the others, falling back to Quake
+III's where the remaster's are not installed.
+
+With Quake III's (ctf_q3art): the flag items take its models and icons for
+the level, and lose the remaster's pickup sound (CTF_SetFlagArt; put back for
+a level that has the remaster's); a carrier wears the flag as its cgame's
+CG_TrailItem drew it (client entities.c); the HUD's places are for its
+32-pixel icons, with its select box round your team's; and a take, a capture
+or a return is its sounds, as each team hears them (cg_event.c
+CG_GlobalSound, which g_q3demo.c plays from a demo). The techs and the hook
+are Quake II's, with no Quake III art: without the remaster's media there
+are none - Quake III's CTF never had them.
+*/
+static bool ctf_q2media;    // the remaster's CTF media is installed
+static bool ctf_q3art;      // this level's flags, icons and sounds are Quake III's
+
+static int CTF_OtherTeam(int team);
+
+typedef struct {
+    char    *world_model, *icon, *pickup_sound, *precaches;
+} ctf_flag_art_t;
+
+// by team: [TEAM_NONE] is Team Arena's white flag
+static const ctf_flag_art_t ctf_q3_flag_art[3] = {
+    [TEAM_NONE] = { "models/flags/n_flag.md3", "/icons/iconf_neutral1.tga", NULL, NULL },
+    [TEAM_RED]  = { "models/flags/r_flag.md3", "/icons/iconf_red1.tga", NULL, NULL },
+    [TEAM_BLUE] = { "models/flags/b_flag.md3", "/icons/iconf_blu1.tga", NULL, NULL },
+};
+
+static bool CTF_HaveFile(const char *path)
+{
+    return gi.LoadFile && gi.LoadFile(path, NULL) >= 0;
+}
+
+// the level's art, and the flag items dressed in it - before CS_STATUSBAR
+// and before the flags spawn (SP_worldspawn: CTF_StatusBar, CTF_Precache)
+static void CTF_ChooseArt(void)
+{
+    static ctf_flag_art_t   q2_art[3];
+    static bool             saved;
+    gitem_t                 *items[3];
+    int                     i;
+
+    ctf_q2media = CTF_HaveFile("players/male/flag1.md2") && CTF_HaveFile("pics/i_ctf1.pcx") &&
+                  CTF_HaveFile("sound/ctf/flagcap.wav");
+    ctf_q3art = level.q3map || (!ctf_q2media && CTF_HaveFile("models/flags/r_flag.md3"));
+
+    items[TEAM_NONE] = neutral_flag;
+    items[TEAM_RED] = flag_items[TEAM_RED];
+    items[TEAM_BLUE] = flag_items[TEAM_BLUE];
+    for (i = 0; i < 3; i++) {
+        gitem_t                 *it = items[i];
+        const ctf_flag_art_t    *art;
+
+        if (!it)
+            continue;
+        if (!saved) {
+            q2_art[i].world_model = it->world_model;
+            q2_art[i].icon = it->icon;
+            q2_art[i].pickup_sound = it->pickup_sound;
+            q2_art[i].precaches = it->precaches;
+        }
+        art = ctf_q3art ? &ctf_q3_flag_art[i] : &q2_art[i];
+        it->world_model = art->world_model;
+        it->icon = art->icon;
+        it->pickup_sound = art->pickup_sound;
+        it->precaches = art->precaches;
+    }
+    saved = true;
+}
+
+// Quake III's sounds (sound/teamplay), to the players of a team and to the
+// other team's - TEAM_NONE: one sound to everyone
+static void CTF_Q3TeamSounds(int team, const char *ours, const char *theirs)
+{
+    TA_TeamSound(team, ours);
+    if (team != TEAM_NONE)
+        TA_TeamSound(CTF_OtherTeam(team), theirs);
+}
+
+/*
+A capture by (team) - its flag sound, at (ent). With Quake III's art: the
+capturing team hears its "yourteam" sound and the other the "opponent" one
+(GTS_RED_CAPTURE), then everyone "red scores" or "blue scores" (AddTeamScore's
+GTS_REDTEAM_SCORED) - g_ta.c's Harvester gives its own score line.
+*/
+void CTF_CaptureSound(edict_t *ent, int team, bool score_line)
+{
+    if (!ctf_q3art) {
+        gi.sound(ent, CHAN_RELIABLE | CHAN_NO_PHS_ADD | CHAN_ITEM, gi.soundindex("ctf/flagcap.wav"), 1, ATTN_NONE, 0);
+        return;
+    }
+    CTF_Q3TeamSounds(team, "teamplay/flagcapture_yourteam.wav", "teamplay/flagcapture_opponent.wav");
+    if (score_line)
+        TA_TeamSound(TEAM_NONE, team == TEAM_RED ? "teamplay/voc_red_scores.wav" : "teamplay/voc_blue_scores.wav");
+}
+
+/*
+(team)'s flag sent home, by a player (at ent) or by its timer (ent NULL; the
+remaster's CTF is silent then). Quake III's, as it has it: the blue flag
+home is GTS_RED_RETURN, whose "yourteam" sound is the RED team's, and
+everyone hears "blue flag returned" (g_team.c Team_ReturnFlagSound,
+cg_event.c).
+*/
+static void CTF_ReturnSound(edict_t *ent, int team)
+{
+    if (!ctf_q3art) {
+        if (ent)
+            gi.sound(ent, CHAN_RELIABLE | CHAN_NO_PHS_ADD | CHAN_ITEM, gi.soundindex("ctf/flagret.wav"), 1, ATTN_NONE, 0);
+        return;
+    }
+    if (team != TEAM_RED && team != TEAM_BLUE)
+        return;     // One Flag's white flag: only its message
+    CTF_Q3TeamSounds(CTF_OtherTeam(team), "teamplay/flagreturn_yourteam.wav", "teamplay/flagreturn_opponent.wav");
+    TA_TeamSound(TEAM_NONE, team == TEAM_RED ? "teamplay/voc_red_returned.wav" : "teamplay/voc_blue_returned.wav");
+}
+
+/*
+(player) took a flag - (team)'s, TEAM_NONE the white one. Quake III's art
+only (the remaster's take is the flag's pickup sound): the taker hears "you
+have the flag", the rest of the team the "yourteam" sound and "your team has
+the enemy flag", the other team the "opponent" sound and "the enemy has your
+flag" - One Flag's own lines for the white one.
+*/
+static void CTF_TakeSound(edict_t *player, int team)
+{
+    int i, mine = player->client->resp.team;
+
+    if (!ctf_q3art)
+        return;
+    TA_LocalSound(player, "teamplay/voc_you_flag.wav");
+    for (i = 1; i <= game.maxclients; i++) {
+        edict_t *e = g_edicts + i;
+        bool    ours;
+
+        if (e == player || !e->inuse || !e->client ||
+            (e->client->resp.team != TEAM_RED && e->client->resp.team != TEAM_BLUE))
+            continue;
+        ours = e->client->resp.team == mine;
+        TA_LocalSound(e, ours ? "teamplay/flagtaken_yourteam.wav" : "teamplay/flagtaken_opponent.wav");
+        if (team == TEAM_NONE)
+            TA_LocalSound(e, ours ? "teamplay/voc_team_1flag.wav" : "teamplay/voc_enemy_1flag.wav");
+        else
+            TA_LocalSound(e, ours ? "teamplay/voc_team_flag.wav" : "teamplay/voc_enemy_flag.wav");
+    }
+}
 
 edict_t *SelectRandomDeathmatchSpawnPoint(void);
 void SV_AddGravity(edict_t *ent);
@@ -210,17 +366,51 @@ hook, none of which a map places.
 */
 void CTF_Precache(void)
 {
+    static const char *const q3_sounds[] = {
+        "teamplay/flagcapture_yourteam.wav", "teamplay/flagcapture_opponent.wav",
+        "teamplay/flagreturn_yourteam.wav", "teamplay/flagreturn_opponent.wav",
+        "teamplay/flagtaken_yourteam.wav", "teamplay/flagtaken_opponent.wav",
+        "teamplay/voc_red_returned.wav", "teamplay/voc_blue_returned.wav",
+        "teamplay/voc_enemy_flag.wav", "teamplay/voc_team_flag.wav", "teamplay/voc_you_flag.wav",
+        "teamplay/voc_red_scores.wav", "teamplay/voc_blue_scores.wav",
+    };
     int i;
 
-    pic_ctf1 = gi.imageindex("i_ctf1");
-    pic_ctf2 = gi.imageindex("i_ctf2");
-    pic_ctf1d = gi.imageindex("i_ctf1d");
-    pic_ctf2d = gi.imageindex("i_ctf2d");
-    pic_ctf1t = gi.imageindex("i_ctf1t");
-    pic_ctf2t = gi.imageindex("i_ctf2t");
-    pic_ctfj = gi.imageindex("i_ctfj");
-    model_flag1 = gi.modelindex("players/male/flag1.md2");
-    model_flag2 = gi.modelindex("players/male/flag2.md2");
+    CTF_ChooseArt();
+
+    if (ctf_q3art) {
+        // at its stand, taken, dropped (cg_main.c redFlagShader[0..2]); its
+        // select box round your team's
+        pic_ctf1 = gi.imageindex("/icons/iconf_red1.tga");
+        pic_ctf2 = gi.imageindex("/icons/iconf_blu1.tga");
+        pic_ctf1t = gi.imageindex("/icons/iconf_red2.tga");
+        pic_ctf2t = gi.imageindex("/icons/iconf_blu2.tga");
+        pic_ctf1d = gi.imageindex("/icons/iconf_red3.tga");
+        pic_ctf2d = gi.imageindex("/icons/iconf_blu3.tga");
+        pic_ctfj = gi.imageindex("/gfx/2d/select.tga");
+        model_flag1 = gi.modelindex(ctf_q3_flag_art[TEAM_RED].world_model);
+        model_flag2 = gi.modelindex(ctf_q3_flag_art[TEAM_BLUE].world_model);
+        model_neutral = level.ta_mode == TA_MODE_ONEFLAG ? gi.modelindex(ctf_q3_flag_art[TEAM_NONE].world_model) : 0;
+        for (i = 0; i < q_countof(q3_sounds); i++)
+            Q3_SoundIndex(q3_sounds[i]);
+        if (level.ta_mode == TA_MODE_ONEFLAG) {
+            Q3_SoundIndex("teamplay/voc_team_1flag.wav");
+            Q3_SoundIndex("teamplay/voc_enemy_1flag.wav");
+        }
+    } else {
+        pic_ctf1 = gi.imageindex("i_ctf1");
+        pic_ctf2 = gi.imageindex("i_ctf2");
+        pic_ctf1d = gi.imageindex("i_ctf1d");
+        pic_ctf2d = gi.imageindex("i_ctf2d");
+        pic_ctf1t = gi.imageindex("i_ctf1t");
+        pic_ctf2t = gi.imageindex("i_ctf2t");
+        pic_ctfj = gi.imageindex("i_ctfj");
+        model_flag1 = gi.modelindex("players/male/flag1.md2");
+        model_flag2 = gi.modelindex("players/male/flag2.md2");
+        model_neutral = 0;
+        gi.soundindex("ctf/flagcap.wav");
+        gi.soundindex("ctf/flagret.wav");
+    }
     if (level.ta_mode == TA_MODE_ONEFLAG)
         pic_neutral = gi.imageindex("/icons/iconf_neutral1.tga");
     if (level.ta_mode == TA_MODE_HARVESTER) {
@@ -228,15 +418,15 @@ void CTF_Precache(void)
         pic_skull[TEAM_BLUE] = gi.imageindex("/icons/skull_blue.tga");
     }
 
-    gi.soundindex("ctf/flagcap.wav");
-    gi.soundindex("ctf/flagret.wav");
-
-    for (i = 0; i < 4; i++)
-        if (tech_items[i])
-            PrecacheItem(tech_items[i]);
-    if (grapple_item)
-        PrecacheItem(grapple_item);
-    gi.modelindex("models/weapons/grapple/hook/tris.md2");
+    // the techs and the hook are the remaster's media alone (WHOSE ART)
+    if (ctf_q2media) {
+        for (i = 0; i < 4; i++)
+            if (tech_items[i])
+                PrecacheItem(tech_items[i]);
+        if (grapple_item)
+            PrecacheItem(grapple_item);
+        gi.modelindex("models/weapons/grapple/hook/tris.md2");
+    }
 
     // the hook on the player's model: WEAP_GRAPPLE, the last of the vwep list
     // SP_worldspawn registers, so it can only be added after the rest
@@ -258,16 +448,40 @@ void CTF_Precache(void)
     "yb -129 " \
     "if 31 xr -26 pic 31 endif "
 
+// ... with Quake III's art: its icons are 32 pixels, and its select box goes
+// over your team's icon, the same size
+#define CTF_Q3_STATUSBAR \
+    "yb -106 " \
+    "if 24 xr -34 pic 24 endif " \
+    "if 29 xr -34 pic 29 endif " \
+    "yb -102 " \
+    "xr -70 num 2 25 " \
+    "yb -70 " \
+    "if 26 xr -34 pic 26 endif " \
+    "if 30 xr -34 pic 30 endif " \
+    "yb -66 " \
+    "xr -70 num 2 27 " \
+    "if 28 yt 26 xr -34 pic 28 endif " \
+    "yb -142 " \
+    "if 31 xr -34 pic 31 endif "
+
 // Team Arena's Harvester: the skulls carried, by the carried-flag picture
 #define TA_HARVESTER_STATUSBAR \
     "if 28 yt 26 xr -60 num 2 18 endif "
+#define TA_HARVESTER_Q3_STATUSBAR \
+    "if 28 yt 26 xr -70 num 2 18 endif "
 
 const char *CTF_StatusBar(const char *dm_statusbar)
 {
     static char sb[1536];
 
-    Q_snprintf(sb, sizeof(sb), "%s%s%s", dm_statusbar, CTF_STATUSBAR,
-               level.ta_mode == TA_MODE_HARVESTER ? TA_HARVESTER_STATUSBAR : "");
+    CTF_ChooseArt();    // SP_worldspawn: this comes before CTF_Precache
+    if (ctf_q3art)
+        Q_snprintf(sb, sizeof(sb), "%s%s%s", dm_statusbar, CTF_Q3_STATUSBAR,
+                   level.ta_mode == TA_MODE_HARVESTER ? TA_HARVESTER_Q3_STATUSBAR : "");
+    else
+        Q_snprintf(sb, sizeof(sb), "%s%s%s", dm_statusbar, CTF_STATUSBAR,
+                   level.ta_mode == TA_MODE_HARVESTER ? TA_HARVESTER_STATUSBAR : "");
     return sb;
 }
 
@@ -338,9 +552,9 @@ edict_t *CTF_SpawnPoint(edict_t *ent)
 
 static void CTF_FlagThink(edict_t *ent)
 {
-    // Quake II's flag waves through its md2's frames; Team Arena's white
-    // flag is an md3 that waves in its shader
-    if (ent->solid != SOLID_NOT && ent->item != neutral_flag)
+    // Quake II's flag waves through its md2's frames; Quake III's flags
+    // (and Team Arena's white one) are md3s that wave in their shaders
+    if (ent->solid != SOLID_NOT && ent->item != neutral_flag && !ctf_q3art)
         ent->s.frame = 173 + (((ent->s.frame - 173) + 1) % 16);
     ent->nextthink = level.framenum + 1;
 }
@@ -361,7 +575,7 @@ void CTF_FlagSetup(edict_t *ent)
     ent->solid = SOLID_TRIGGER;
     ent->movetype = MOVETYPE_TOSS;
     ent->touch = Touch_Item;
-    ent->s.frame = ent->item == neutral_flag ? 0 : 173;
+    ent->s.frame = (ent->item == neutral_flag || ctf_q3art) ? 0 : 173;
 
     VectorCopy(ent->s.origin, dest);
     dest[2] -= 128;
@@ -449,6 +663,7 @@ static bool CTF_PickupOneFlag(edict_t *ent, edict_t *other, int mine)
         other->client->pers.inventory[index] = 1;
         other->client->resp.ctf_flagsince = level.time;
         TA_FlagTaken(other, TEAM_NONE);     // a bot: "I have the flag"
+        CTF_TakeSound(other, TEAM_NONE);
         if (!(ent->spawnflags & DROPPED_ITEM)) {
             ent->flags |= FL_RESPAWN;
             ent->svflags |= SVF_NOCLIENT;
@@ -468,7 +683,7 @@ static bool CTF_PickupOneFlag(edict_t *ent, edict_t *other, int mine)
     ctfgame.last_capture_time = level.time;
     ctfgame.last_capture_team = mine;
     ctfgame.caps[mine]++;
-    gi.sound(ent, CHAN_RELIABLE | CHAN_NO_PHS_ADD | CHAN_ITEM, gi.soundindex("ctf/flagcap.wav"), 1, ATTN_NONE, 0);
+    CTF_CaptureSound(ent, mine, true);
 
     other->client->resp.score += CTF_CAPTURE_BONUS;
     for (i = 1; i <= game.maxclients; i++) {
@@ -516,7 +731,7 @@ bool CTFPickup_Flag(edict_t *ent, edict_t *other)
             ctfgame.caps[team]++;
             BotEngine_FlagCaptured(team);   // Quake III's bots: both flags home
 
-            gi.sound(ent, CHAN_RELIABLE | CHAN_NO_PHS_ADD | CHAN_ITEM, gi.soundindex("ctf/flagcap.wav"), 1, ATTN_NONE, 0);
+            CTF_CaptureSound(ent, team, true);
 
             other->client->resp.score += CTF_CAPTURE_BONUS;
 
@@ -552,7 +767,7 @@ bool CTFPickup_Flag(edict_t *ent, edict_t *other)
         gi.bprintf(PRINT_HIGH, "%s returned the %s flag!\n", other->client->pers.netname, CTF_FlagName(team));
         other->client->resp.score += CTF_RECOVERY_BONUS;
         other->client->resp.ctf_lastreturnedflag = level.time;
-        gi.sound(ent, CHAN_RELIABLE | CHAN_NO_PHS_ADD | CHAN_ITEM, gi.soundindex("ctf/flagret.wav"), 1, ATTN_NONE, 0);
+        CTF_ReturnSound(ent, team);
         CTF_ResetFlag(team);
         BotEngine_FlagReturned(team);
         return false;
@@ -565,6 +780,7 @@ bool CTFPickup_Flag(edict_t *ent, edict_t *other)
     other->client->pers.inventory[CTF_FlagIndex(team)] = 1;
     other->client->resp.ctf_flagsince = level.time;
     TA_FlagTaken(other, team);      // Team Arena's voice chats
+    CTF_TakeSound(other, team);
 
     // from its stand it only hides, to come back on a capture or a return;
     // a dropped one is freed by Touch_Item
@@ -590,6 +806,7 @@ static void CTF_DropFlagThink(edict_t *ent)
     // back to its stand on its own; this frees the dropped one
     CTF_ResetFlag(team);
     gi.bprintf(PRINT_HIGH, "The %s flag has returned!\n", CTF_FlagName(team));
+    CTF_ReturnSound(NULL, team);
     BotEngine_FlagReturned(team);
 }
 
@@ -1390,10 +1607,11 @@ void CTFWeapon_Grapple(edict_t *ent)
     }
 }
 
-// InitClientPersistant: everyone has the hook in CTF
+// InitClientPersistant: everyone has the hook in CTF - where the remaster's
+// media is (WHOSE ART)
 void CTF_GivePersistant(gclient_t *client)
 {
-    if (G_CTF() && grapple_item)
+    if (G_CTF() && grapple_item && ctf_q2media)
         client->pers.inventory[ITEM_INDEX(grapple_item)] = 1;
 }
 
@@ -1465,14 +1683,15 @@ void CTF_ClientEffects(edict_t *player)
     else
         player->s.modelindex3 = 0;
 
-    // One Flag CTF's white flag: Quake II has no white flag on the back, so
-    // the carrier's own team's colour, which no one carries in that game
+    // One Flag CTF's white flag: Quake III's art has it on the back; Quake
+    // II's has no white flag, so there the carrier's own team's colour,
+    // which no one carries in that game - and the glow is that colour's
     if (CTF_HasNeutralFlag(player)) {
         bool red_team = player->client->resp.team == TEAM_RED;
 
         if (player->health > 0)
             player->s.effects |= red_team ? EF_FLAG1 : EF_FLAG2;
-        player->s.modelindex3 = red_team ? model_flag1 : model_flag2;
+        player->s.modelindex3 = model_neutral ? model_neutral : red_team ? model_flag1 : model_flag2;
     }
 }
 
@@ -1579,8 +1798,9 @@ void CTF_LevelStart(void)
     edict_t *ent;
 
     memset(&ctfgame, 0, sizeof(ctfgame));
-    // Team Arena's maps have their persistent powerups instead (g_ta.c)
-    if (!G_CTF() || level.ta_map)
+    // Team Arena's maps have their persistent powerups instead (g_ta.c);
+    // the techs are the remaster's media (WHOSE ART)
+    if (!G_CTF() || level.ta_map || !ctf_q2media)
         return;
 
     ent = G_Spawn();

@@ -45,6 +45,8 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "format/sp2.h"
 #include "material.h"
 #include "format/iqm.h"
+#include "common/d3model.h"
+#include "common/d3material.h"
 #include <assert.h>
 
 #if MAX_ALIAS_VERTS > TESS_MAX_VERTICES
@@ -130,6 +132,12 @@ static bool triangle_emission(const image_t *img, const float *ta, const float *
 	return out[0] > 0.f || out[1] > 0.f || out[2] > 0.f;
 }
 
+// the same for a map's light polys (bsp_mesh.c collect_one_light_poly, pt_light_texel_mean)
+bool vkpt_triangle_emission(const image_t *img, const float *ta, const float *tb, const float *tc, vec3_t out)
+{
+	return triangle_emission(img, ta, tb, tc, out);
+}
+
 static void extract_model_lights(model_t* model)
 {
 	// Count the triangles in the model that have a material with the is_light flag set
@@ -162,12 +170,16 @@ static void extract_model_lights(model_t* model)
 
 	// Validate our current implementation limitations, give warnings if they are hit
 
-	if (model->iqmData && model->iqmData->blend_weights)
-	{
-		Com_DPrintf("Warning: model %s has LIGHT material(s) and skeletal animations, "
-			"which is unsupported.\n", model->name);
-		return;
-	}
+	/* A SKELETAL MODEL'S LIGHTS. They used to be refused: an .md5's glowing
+	   triangles are wherever its joints put them this frame, and a light poly
+	   was fixed in the model. A Doom 3 swinging lamp (env_swinglight_*, an
+	   articulated figure: models/md5/environments/swinglight_long.md5mesh) lit
+	   nothing, and 'mat is_light 1' on its tube did nothing either (Matt,
+	   2026-11-28, #104). Now each light poly keeps its three vertexes
+	   (light_poly_verts), and main.c poses them every frame with the bone
+	   matrices the mesh is drawn with (skinned_model_lights, pt_light_skinned). */
+	const bool skeletal = model->iqmData && model->iqmData->blend_weights && model->iqmData->blend_indices
+		&& model->iqmData->positions;
 
 	/* A vertex-animated model (md2, md3, a Quake 1 .mdl) keeps one set of light
 	   triangles per frame, frame after frame: num_light_polys is one frame's,
@@ -176,7 +188,7 @@ static void extract_model_lights(model_t* model)
 	   (11-21: Matt's torches glowed and lit nothing - more than one frame used
 	   to mean no light at all). An IQM's positions are its one bind pose. */
 	const int frames = model->iqmData ? 1 : max(model->numframes, 1);
-	if (model->iqmData && model->numframes > 1)
+	if (model->iqmData && !skeletal && model->numframes > 1)
 	{
 		Com_DPrintf("Warning: model %s has LIGHT material(s) but more than 1 animation frame, "
 			"which is unsupported.\n", model->name);
@@ -230,10 +242,14 @@ static void extract_model_lights(model_t* model)
 
 	// Actually extract the lights now
 
-	if (!(model->light_polys = Hunk_Alloc(&model->hunk, sizeof(light_poly_t) * num_lights * frames))) {
-		Com_DPrintf("Warning: unable to allocate memory for %i light polygons.\n", num_lights * frames);
-		Z_Free(emit);
-		return;
+	// the model's own block (model_t.light_mem), the skeletal vertexes after the polys
+	{
+		const size_t poly_bytes = sizeof(light_poly_t) * num_lights * frames;
+		const size_t vert_bytes = skeletal ? sizeof(uint32_t) * 3 * num_lights : 0;
+		byte *mem = Z_Mallocz(poly_bytes + vert_bytes);
+		model->light_mem = mem;
+		model->light_polys = (light_poly_t *)mem;
+		model->light_poly_verts = skeletal ? (uint32_t *)(mem + poly_bytes) : NULL;
 	}
 	model->num_light_polys = num_lights;
 
@@ -273,6 +289,16 @@ static void extract_model_lights(model_t* model)
 				memcpy(light->positions + 3, pos + i1, sizeof(vec3_t));
 				memcpy(light->positions + 6, pos + i2, sizeof(vec3_t));
 
+				// its vertexes in iqmData's arrays, which the mesh's point into
+				if (model->light_poly_verts)
+				{
+					const uint32_t base = (uint32_t)(mesh->positions - (const vec3_t *)model->iqmData->positions);
+					uint32_t *verts = model->light_poly_verts + (size_t)(num_lights - 1) * 3;
+					verts[0] = base + (uint32_t)i0;
+					verts[1] = base + (uint32_t)i1;
+					verts[2] = base + (uint32_t)i2;
+				}
+
 				// Cluster is assigned after model instancing and transformation
 				light->cluster = -1;
 
@@ -290,6 +316,41 @@ static void extract_model_lights(model_t* model)
 		}
 	}
 	Z_Free(emit);
+}
+
+/* 'mat is_light' (or a new glow) on a material: its loaded models' light polys
+   made again. They were made once, as each model loaded, so a light turned on
+   by hand never reached a model already in the map - the map reload the
+   command does keeps its models (Matt, 2026-11-28: "I tried to change it to 1
+   but my setting never takes"). Not a model whose light polys q3deform.c
+   keeps itself. Between frames only: this frame's lights are copies. How
+   many models were redone. */
+int vkpt_models_relight(const pbr_material_t* mat)
+{
+	int count = 0;
+	for (int i = 0; i < r_numModels; i++)
+	{
+		model_t* model = r_models + i;
+		if (model->type != MOD_ALIAS || !model->meshes)
+			continue;
+		bool uses = false;
+		for (int m = 0; m < model->nummeshes && !uses; m++)
+			for (int s = 0; s < model->meshes[m].numskins && !uses; s++)
+				uses = model->meshes[m].materials[s] == mat;
+		if (!uses)
+			continue;
+		if (model->light_polys && model->light_polys != (light_poly_t *)model->light_mem)
+			continue;   // q3deform.c's
+		if (model->light_mem)
+			Z_Free(model->light_mem);
+		model->light_mem = NULL;
+		model->light_polys = NULL;
+		model->light_poly_verts = NULL;
+		model->num_light_polys = 0;
+		extract_model_lights(model);
+		count++;
+	}
+	return count;
 }
 
 /*
@@ -1470,6 +1531,197 @@ fail:
 	return ret;
 }
 
+/*
+A DOOM 3 EYE ("deform eyeBall", common/d3material.c d3material_t.eyeball).
+The mesh is three pieces: the eyeball, and two lone triangles - the nearer
+marks the point the eye turns about, the farther the point it looks at. The
+iris image is laid on the eyeball square to that line and centred on it, an
+image unit to a unit of length, then scaled about its centre by the stage's
+centerScale; the turning point's triangle says which way is up. The two
+markers are not drawn.
+
+Doom 3 laid it on each frame from the posed mesh, and so does
+instance_geometry.comp (d3_eye, pt_d3_eye_project) for a skinned model: the
+markers stay in the mesh, flagged (TEXTURE_FLAG_D3_EYE), and are collapsed
+there. An eyeball's corners follow the lids, so the iris laid on here, once,
+in the bind pose, squashed with every blink (Matt, 2026-11-28: "The iris and
+pupil stretch and squish as they eyes open and close") and looked straight
+ahead; it is kept for pt_d3_eye_project 0, and for a model that is not
+skinned, which loses its markers here.
+*/
+#define D3_EYE_ISLANDS  8
+
+static int d3_eye_root(int *parent, int v)
+{
+	while (parent[v] != v)
+	{
+		parent[v] = parent[parent[v]];
+		v = parent[v];
+	}
+	return v;
+}
+
+static void d3_eyeball_texcoords(maliasmesh_t *mesh, const float scale[2], bool skinned, const char *name)
+{
+	const int numverts = mesh->numverts, numtris = mesh->numtris;
+	if (numverts <= 0 || numtris <= 0)
+		return;
+
+	// the pieces: triangles joined by a shared corner
+	int *parent = Z_Malloc(sizeof(int) * numverts);
+	for (int v = 0; v < numverts; v++)
+		parent[v] = v;
+	for (int t = 0; t < numtris; t++)
+	{
+		const int *tri = mesh->indices + t * 3;
+		for (int k = 1; k < 3; k++)
+		{
+			int a = d3_eye_root(parent, tri[0]), b = d3_eye_root(parent, tri[k]);
+			if (a != b)
+				parent[b] = a;
+		}
+	}
+
+	struct {
+		int     root, tris, first_tri;
+		vec3_t  mins, maxs, mid;
+	} piece[D3_EYE_ISLANDS];
+	int numpieces = 0;
+	int *piece_of = Z_Malloc(sizeof(int) * numtris);
+	for (int t = 0; t < numtris; t++)
+	{
+		const int *tri = mesh->indices + t * 3;
+		const int root = d3_eye_root(parent, tri[0]);
+		int p = 0;
+		while (p < numpieces && piece[p].root != root)
+			p++;
+		if (p == numpieces)
+		{
+			if (numpieces == D3_EYE_ISLANDS)
+			{
+				numpieces++;
+				break;
+			}
+			piece[p].root = root;
+			piece[p].tris = 0;
+			piece[p].first_tri = t;
+			ClearBounds(piece[p].mins, piece[p].maxs);
+			numpieces++;
+		}
+		piece_of[t] = p;
+		piece[p].tris++;
+		for (int k = 0; k < 3; k++)
+			AddPointToBounds(mesh->positions[tri[k]], piece[p].mins, piece[p].maxs);
+	}
+	Z_Free(parent);
+
+	bool ok = numpieces == 3;
+	int eye_origin_tri = -1, eye_focus_tri = -1;
+	for (int p = 0; ok && p < numpieces; p++)
+	{
+		VectorAdd(piece[p].mins, piece[p].maxs, piece[p].mid);
+		VectorScale(piece[p].mid, 0.5f, piece[p].mid);
+	}
+
+	for (int p = 0; ok && p < numpieces; p++)
+	{
+		if (piece[p].tris < 2)
+			continue;
+
+		// the other two, nearer first
+		int near_p = -1, far_p = -1;
+		float near_d = 0, far_d = 0;
+		for (int q = 0; q < numpieces; q++)
+		{
+			if (q == p)
+				continue;
+			float d = Distance(piece[q].mid, piece[p].mid);
+			if (near_p < 0 || d < near_d)
+			{
+				far_p = near_p; far_d = near_d;
+				near_p = q; near_d = d;
+			}
+			else if (far_p < 0 || d < far_d)
+			{
+				far_p = q; far_d = d;
+			}
+		}
+		if (near_p < 0 || far_p < 0)
+		{
+			ok = false;
+			break;
+		}
+
+		eye_origin_tri = piece[near_p].first_tri;
+		eye_focus_tri = piece[far_p].first_tri;
+
+		vec3_t dir, e1, e2, up, side;
+		VectorSubtract(piece[far_p].mid, piece[near_p].mid, dir);
+		VectorNormalize(dir);
+
+		// the turning point's triangle, in the file's winding (this mesh's
+		// corners are already reversed)
+		const int *mark = mesh->indices + piece[near_p].first_tri * 3;
+		VectorSubtract(mesh->positions[mark[1]], mesh->positions[mark[2]], e1);
+		VectorSubtract(mesh->positions[mark[0]], mesh->positions[mark[2]], e2);
+		VectorNormalize(e1);
+		VectorNormalize(e2);
+		CrossProduct(e1, e2, up);
+		CrossProduct(up, dir, side);
+		VectorMA(up, -DotProduct(up, dir), dir, up);
+		VectorMA(side, -DotProduct(side, dir), dir, side);
+		VectorNormalize(up);
+		VectorNormalize(side);
+
+		for (int t = 0; t < numtris; t++)
+		{
+			if (piece_of[t] != p)
+				continue;
+			for (int k = 0; k < 3; k++)
+			{
+				const int v = mesh->indices[t * 3 + k];
+				vec3_t local;
+				VectorSubtract(mesh->positions[v], piece[near_p].mid, local);
+				mesh->tex_coords[v][0] = 0.5f + scale[0] * DotProduct(local, up);
+				mesh->tex_coords[v][1] = 0.5f + scale[1] * DotProduct(local, side);
+			}
+		}
+	}
+
+	if (!ok)
+	{
+		// not an eye made as Doom 3 wants: its image's corner, which is cut away
+		Com_DPrintf("%s: an eyeball of %d pieces, not drawn\n", name, numpieces);
+		for (int v = 0; v < numverts; v++)
+			mesh->tex_coords[v][0] = mesh->tex_coords[v][1] = 0.f;
+	}
+	else if (skinned && numtris <= 127 && eye_origin_tri >= 0 && eye_focus_tri >= 0)
+	{
+		// laid on per frame from the posed markers (instance_geometry.comp)
+		mesh->d3_eye = true;
+		mesh->d3_eye_origin_tri = eye_origin_tri;
+		mesh->d3_eye_focus_tri = eye_focus_tri;
+		mesh->d3_eye_scale[0] = scale[0];
+		mesh->d3_eye_scale[1] = scale[1];
+	}
+	else
+	{
+		// the markers go: the eyeball's triangles to the front
+		int kept = 0;
+		for (int t = 0; t < numtris; t++)
+		{
+			if (piece[piece_of[t]].tris < 2)
+				continue;
+			if (kept != t)
+				memmove(mesh->indices + kept * 3, mesh->indices + t * 3, sizeof(int) * 3);
+			kept++;
+		}
+		mesh->numtris = kept;
+		mesh->numindices = kept * 3;
+	}
+	Z_Free(piece_of);
+}
+
 int MOD_LoadMD5_RTX(model_t *model, const void *rawdata, size_t length, const char *mod_name)
 {
 	int ret;
@@ -1489,11 +1741,21 @@ int MOD_LoadMD5_RTX(model_t *model, const void *rawdata, size_t length, const ch
 	model->nummeshes = (int)model->iqmData->num_meshes;
 	model->numframes = 1; // baked frames, so the VBO uploader makes one copy of the vertices
 
+	/* A DOOM 3 .md5mesh ("doom3/models/md5/..." or "d3xp/...", drawn for Doom
+	   3's own game, client/doom3.c) names a Doom 3 material per mesh - its
+	   "shader" - not a Quake II skin list: each mesh wears its own, found as
+	   the world's are (common/d3material.c through MAT_Find). */
+	char d3_game[8] = { 0 };
+	if (!Q_strncasecmp(mod_name, "doom3/", 6))
+		Q_strlcpy(d3_game, "doom3", sizeof(d3_game));
+	else if (!Q_strncasecmp(mod_name, "d3xp/", 5))
+		Q_strlcpy(d3_game, "d3xp", sizeof(d3_game));
+
 	// every mesh of a model shares the one skin list, exactly as the md2's did;
 	// which image each skin is comes from model_md5.c, shared with GL and software
 	md5_skin_t skins[MAX_ALIAS_SKINS];
 	pbr_material_t *shared_materials[MAX_ALIAS_SKINS] = { 0 };
-	int numskins = MD5_ResolveSkins(mod_name, skins);
+	int numskins = d3_game[0] ? 0 : MD5_ResolveSkins(mod_name, skins);
 
 	for (int i = 0; i < numskins; i++)
 	{
@@ -1536,8 +1798,23 @@ int MOD_LoadMD5_RTX(model_t *model, const void *rawdata, size_t length, const ch
 			mesh->indices[triangle_idx * 3 + 2] = tri[0] - (int)iqm_mesh->first_vertex;
 		}
 
-		memcpy(mesh->materials, shared_materials, sizeof(mesh->materials));
-		mesh->numskins = numskins;
+		if (d3_game[0])
+		{
+			char name[MAX_QPATH * 2];
+			Q_concat(name, sizeof(name), d3_game, "/", iqm_mesh->material);
+			memset(mesh->materials, 0, sizeof(mesh->materials));
+			mesh->materials[0] = MAT_Find(name, IT_SKIN, IF_NONE);
+			mesh->numskins = 1;
+
+			const d3material_t *d3 = D3Material_Find(name);
+			if (d3 && d3->eyeball)
+				d3_eyeball_texcoords(mesh, d3->eye_scale, model->iqmData->blend_indices != NULL, mod_name);
+		}
+		else
+		{
+			memcpy(mesh->materials, shared_materials, sizeof(mesh->materials));
+			mesh->numskins = numskins;
+		}
 	}
 
 	// no smooth_model_normals: model_md5.c already welded these smooth, and
@@ -1552,6 +1829,210 @@ int MOD_LoadMD5_RTX(model_t *model, const void *rawdata, size_t length, const ch
 	return Q_ERR_SUCCESS;
 
 fail:
+	Hunk_Free(&model->hunk);
+	return ret;
+}
+
+/*
+DOOM 3'S STATIC MODELS - .lwo and .ase - as one-frame alias models, for the
+entities Doom 3's own game moves (client/doom3.c: moveables, items, doors
+made of model files...). common/d3model.c reads them into triangles with a
+Doom 3 material each, as the map loader does for the ones it bakes into the
+world; here they become one mesh per material. Both renderers take their
+models from this file.
+
+The triangles come wound as the .proc's; the alias path wants them the other
+way round, exactly as the md5 path above reverses its own.
+
+SPLIT FACES (Matt, 2026-12-01: "the bottom face of the lamp shares the same
+material coordinates as the top of the lamp. So I can't make the bottom of
+the lamp emissive without the top part being emissive"). A .mat entry's
+split_faces names triangles of one model file - by their number in the file,
+which every load of it gives them alike - and its material, an instance of
+the one they wear, is drawn on them instead: they go in a mesh of their own
+(MAT_FaceSplits). Each mesh keeps its triangles' numbers (d3_file_tris) for
+'mat split_face_emissive' to name the face under the crosshair by.
+*/
+#define D3_MAX_SPLITS 16
+
+// what the splits said when each model slot's Doom 3 model was made
+// (MAT_FaceSplitSignature): another now, and vkpt_d3_models_resplit makes it again
+static uint32_t d3_split_sig[MAX_RMODELS];
+
+static int d3_int_cmp(const void *a, const void *b)
+{
+	const int x = *(const int *)a, y = *(const int *)b;
+	return (x > y) - (x < y);
+}
+
+static const char *d3_mesh_game(const char *mod_name)
+{
+	if (!Q_strncasecmp(mod_name, "doom3/", 6))
+		return "doom3";
+	if (!Q_strncasecmp(mod_name, "d3xp/", 5))
+		return "d3xp";
+	return NULL;
+}
+
+int MOD_LoadD3Mesh_RTX(model_t *model, const void *rawdata, size_t length, const char *mod_name)
+{
+	const char *game = d3_mesh_game(mod_name);
+	d3mesh_t src;
+	int ret;
+
+	if (!game || !D3Model_Load(mod_name, &src))
+		return Q_ERR_INVALID_FORMAT;
+	if (src.numtris <= 0 || src.nummaterials <= 0)
+	{
+		D3Model_Free(&src);
+		return Q_ERR_INVALID_FORMAT;
+	}
+
+	/* A BUCKET A MESH: each material's own (0 .. nm - 1), then each split of
+	   one (nm + s), its faces taken out of the material's */
+	const int nm = src.nummaterials;
+	int *count = Z_Mallocz(sizeof(int) * nm);
+	for (int t = 0; t < src.numtris; t++)
+	{
+		int m = src.tris[t].material;
+		if (m >= 0 && m < nm)
+			count[m]++;
+	}
+
+	pbr_material_t **base = Z_Mallocz(sizeof(pbr_material_t *) * nm);
+	mat_face_split_t splits[D3_MAX_SPLITS];
+	int split_material[D3_MAX_SPLITS];
+	int numsplits = 0;
+	for (int m = 0; m < nm; m++)
+	{
+		if (!count[m])
+			continue;
+		char name[MAX_QPATH * 2];
+		Q_concat(name, sizeof(name), game, "/", src.materials[m]);
+		base[m] = MAT_Find(name, IT_SKIN, IF_NONE);
+		const int n = MAT_FaceSplits(model->name, base[m], splits + numsplits, D3_MAX_SPLITS - numsplits);
+		for (int s = 0; s < n; s++)
+			split_material[numsplits + s] = m;
+		numsplits += n;
+	}
+
+	const int numbuckets = nm + numsplits;
+	int *bucket_count = Z_Mallocz(sizeof(int) * numbuckets);
+	int *slot = Z_Malloc(sizeof(int) * numbuckets);
+	int *tri_bucket = Z_Malloc(sizeof(int) * src.numtris);
+	for (int t = 0; t < src.numtris; t++)
+	{
+		const int m = src.tris[t].material;
+		int b = -1;
+		if (m >= 0 && m < nm)
+		{
+			b = m;
+			for (int s = 0; s < numsplits; s++)
+			{
+				if (split_material[s] == m
+					&& bsearch(&t, splits[s].tris, splits[s].numtris, sizeof(int), d3_int_cmp))
+				{
+					b = nm + s;
+					break;
+				}
+			}
+			bucket_count[b]++;
+		}
+		tri_bucket[t] = b;
+	}
+	int nummeshes = 0;
+	for (int b = 0; b < numbuckets; b++)
+		slot[b] = bucket_count[b] ? nummeshes++ : -1;
+
+	Hunk_Begin(&model->hunk, 0x4000000);
+	model->type = MOD_ALIAS;
+	model->numframes = 1;
+	model->nummeshes = nummeshes;
+	CHECK(model->meshes = MOD_Malloc(sizeof(maliasmesh_t) * nummeshes));
+	CHECK(model->frames = MOD_Malloc(sizeof(maliasframe_t)));
+	memset(model->meshes, 0, sizeof(maliasmesh_t) * nummeshes);
+
+	maliasframe_t *frame = model->frames;
+	VectorSet(frame->scale, 1, 1, 1);
+	VectorClear(frame->translate);
+	VectorCopy(src.mins, frame->bounds[0]);
+	VectorCopy(src.maxs, frame->bounds[1]);
+	frame->radius = RadiusFromBounds(frame->bounds[0], frame->bounds[1]);
+
+	for (int b = 0; b < numbuckets; b++)
+	{
+		if (slot[b] < 0)
+			continue;
+		maliasmesh_t *mesh = &model->meshes[slot[b]];
+		const int n = bucket_count[b];
+
+		mesh->numtris = n;
+		mesh->numverts = n * 3;
+		mesh->numindices = n * 3;
+		CHECK(mesh->indices = MOD_Malloc(sizeof(int) * mesh->numindices));
+		CHECK(mesh->positions = MOD_Malloc(sizeof(vec3_t) * mesh->numverts));
+		CHECK(mesh->normals = MOD_Malloc(sizeof(vec3_t) * mesh->numverts));
+		CHECK(mesh->tex_coords = MOD_Malloc(sizeof(vec2_t) * mesh->numverts));
+		CHECK(mesh->d3_file_tris = MOD_Malloc(sizeof(int) * n));
+		mesh->tangents = NULL;
+		mesh->blend_indices = NULL;
+		mesh->blend_weights = NULL;
+
+		mesh->materials[0] = b < nm ? base[b] : splits[b - nm].mat;
+		mesh->numskins = 1;
+		mesh->numtris = 0;      // the fill count, back to n below
+	}
+
+	for (int t = 0; t < src.numtris; t++)
+	{
+		const d3mtri_t *tri = &src.tris[t];
+		if (tri_bucket[t] < 0)
+			continue;
+		maliasmesh_t *mesh = &model->meshes[slot[tri_bucket[t]]];
+		int first = mesh->numtris * 3;
+		for (int k = 0; k < 3; k++)
+		{
+			VectorCopy(tri->v[k].xyz, mesh->positions[first + k]);
+			VectorCopy(tri->v[k].normal, mesh->normals[first + k]);
+			mesh->tex_coords[first + k][0] = tri->v[k].st[0];
+			mesh->tex_coords[first + k][1] = tri->v[k].st[1];
+		}
+		mesh->indices[first + 0] = first + 2;
+		mesh->indices[first + 1] = first + 1;
+		mesh->indices[first + 2] = first + 0;
+		mesh->d3_file_tris[mesh->numtris] = t;
+		mesh->numtris++;
+	}
+
+	if (numsplits)
+		Com_DPrintf("%s: %d face split%s drawn with a material of its own\n", model->name,
+			numsplits, numsplits == 1 ? "" : "s");
+
+	Z_Free(count);
+	Z_Free(base);
+	Z_Free(bucket_count);
+	Z_Free(slot);
+	Z_Free(tri_bucket);
+	MAT_FreeFaceSplits(splits, numsplits);
+	D3Model_Free(&src);
+
+	compute_missing_model_tangents(model);
+	extract_model_lights(model);
+
+	if (model >= r_models && model < r_models + MAX_RMODELS)
+		d3_split_sig[model - r_models] = MAT_FaceSplitSignature(model->name);
+
+	Hunk_End(&model->hunk);
+	return Q_ERR_SUCCESS;
+
+fail:
+	Z_Free(count);
+	Z_Free(base);
+	Z_Free(bucket_count);
+	Z_Free(slot);
+	Z_Free(tri_bucket);
+	MAT_FreeFaceSplits(splits, numsplits);
+	D3Model_Free(&src);
 	Hunk_Free(&model->hunk);
 	return ret;
 }
@@ -1836,6 +2317,69 @@ void MOD_TraceMeshShutdown_RTX(void)
 {
     Z_Free(mod_trace_cache);
     mod_trace_cache = NULL;
+}
+
+// (model) made again in its slot: a pose kept for it names its old meshes
+static void mod_trace_forget(const model_t *model)
+{
+    if (!mod_trace_cache)
+        return;
+    for (int i = 0; i < MOD_TRACE_CACHE_SLOTS; i++)
+        if (mod_trace_cache[i].model == model)
+            mod_trace_cache[i].model = NULL;
+}
+
+/*
+SPLIT FACES CHANGED ('mat split_face_emissive', or an entry edited and 'mat
+reload'): a Doom 3 model file loaded with other splits is made again from its
+file in its OWN slot - its handle, which the client's entities hold, stays -
+and the slot's buffers let go, so the next frame uploads it as new (both
+renderers: vkpt_vertex_buffer_invalidate_model_vbo). Between frames: a console
+command.
+*/
+int vkpt_d3_models_resplit(void)
+{
+	int made = 0;
+
+	for (int i = 0; i < r_numModels; i++)
+	{
+		model_t *model = &r_models[i];
+		if (model->type != MOD_ALIAS || !model->meshes || !d3_mesh_game(model->name))
+			continue;
+		const char *ext = COM_FileExtension(model->name);
+		if (Q_stricmp(ext, ".lwo") && Q_stricmp(ext, ".ase"))
+			continue;
+		if (MAT_FaceSplitSignature(model->name) == d3_split_sig[i])
+			continue;
+
+		char name[MAX_QPATH];
+		Q_strlcpy(name, model->name, sizeof(name));
+		const int sequence = model->registration_sequence;
+		const model_class_t model_class = model->model_class;
+		const int skin_base = model->skin_base;
+
+		vkpt_vertex_buffer_invalidate_model_vbo(i);
+		mod_trace_forget(model);
+		if (model->light_mem)
+			Z_Free(model->light_mem);
+		Hunk_Free(&model->hunk);
+		memset(model, 0, sizeof(*model));
+		Q_strlcpy(model->name, name, sizeof(model->name));
+		model->registration_sequence = sequence;
+
+		const int ret = MOD_LoadD3Mesh_RTX(model, NULL, 0, name);
+		if (ret)
+		{
+			Com_EPrintf("%s: could not make it again with its split faces: %s\n", name, Q_ErrorString(ret));
+			memset(model, 0, sizeof(*model));
+			continue;
+		}
+		model->model_class = model_class;
+		model->skin_base = skin_base;
+		made++;
+	}
+
+	return made;
 }
 
 // Moller-Trumbore against a segment, with dir spanning the whole segment so the

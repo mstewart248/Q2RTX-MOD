@@ -1258,7 +1258,25 @@ static void CL_AddPacketEntities(void)
         // in place of the others)
         if (s1->modelindex3 && !q3item) {
             ent.model = cl.model_draw[s1->modelindex3];
-            V_AddEntity(&ent);
+            if (player_model && !Q_strncasecmp(cl.configstrings[CS_MODELS + s1->modelindex3], "models/flags/", 13)) {
+                // Quake III's flag on a carrier (baseq2 g_ctf.c, WHOSE ART):
+                // one frame, behind the back and turned edge-on, as its
+                // cgame's CG_TrailItem held it - not on Quake II's frames
+                entity_t    flag = ent;
+                vec3_t      yaw, forward;
+
+                VectorSet(yaw, 0, ent.angles[YAW], 0);
+                AngleVectors(yaw, forward, NULL, NULL);
+                VectorMA(ent.origin, -16, forward, flag.origin);
+                flag.origin[2] += 16;
+                VectorCopy(flag.origin, flag.oldorigin);
+                VectorSet(flag.angles, 0, ent.angles[YAW] + 90, 0);
+                flag.frame = flag.oldframe = 0;
+                flag.backlerp = 0;
+                V_AddEntity(&flag);
+            } else {
+                V_AddEntity(&ent);
+            }
         }
 
         if (s1->modelindex4 && cl.q1vm[0]) {
@@ -2609,6 +2627,12 @@ static void CL_AddViewWeapon(void)
 
     // a levelshot is the map alone (levelshot.c)
     if (CL_LevelshotActive()) {
+        return;
+    }
+
+    // photo mode holds no gun, unless 'mat author' paints it (client.h NO GUN IN
+    // PHOTO MODE)
+    if (cl_photo_no_gun) {
         return;
     }
 

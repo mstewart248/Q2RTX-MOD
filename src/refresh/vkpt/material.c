@@ -22,6 +22,8 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "texture_mips.h"       // VKPT_UPLOAD_SCALE_MAX, vkpt_image_upload_scale (rough_scale & co)
 #include <common/prompt.h>
 #include <common/q3shader.h>
+#include <common/d3material.h>
+#include <common/d3model.h>         // a baked model file's triangles (baked_face_tris)
 #include <format/bsp3.h>
 #include <client/keys.h>        // Key_GetDest: the preview stays while the console is open
 #include <system/system.h>      // Sys_Milliseconds
@@ -53,6 +55,8 @@ static pbr_material_t r_map_materials[MAX_PBR_MATERIALS];
 static uint32_t num_global_materials = 0;
 // remembered so 'mat reload' can re-read the per-map overrides
 static char current_map_name[MAX_QPATH];
+// this registration is the same map's again (MAT_ChangeMap): MAT_KeepD3Remaps
+static bool same_map_reload;
 static uint32_t num_map_materials = 0;
 
 #define RMATERIALS_HASH 256
@@ -63,8 +67,24 @@ static list_t r_materialsHash[RMATERIALS_HASH];
 
 static uint32_t load_material_file(const char* file_name, pbr_material_t* dest, uint32_t max_items);
 static void load_global_materials(void);
+static void d3_roughness_changed(cvar_t* self);
+static void d3_emissive_changed(cvar_t* self);
+static void d3_gui_shine_changed(cvar_t* self);
+static float d3_gui_shine(void);
+static const d3material_t* d3_material_for(const char* name_no_ext, imagetype_t type);
+static void d3_zombie_visor_changed(cvar_t* self);
+static cvar_t* cvar_pt_d3_zombie_visor; // d3_zombie_visor
+static cvar_t* cvar_pt_d3_emissive;     // d3_emissive_factor
+static cvar_t* cvar_pt_d3_glow_core;    // d3_glow_tint
+static cvar_t* cvar_pt_d3_gui;          // d3_gui_emissive_factor
+static cvar_t* cvar_pt_d3_gui_shine;    // d3_gui_shine
+#define D3_EMISSIVE_DEFAULT "0.46"
+// how far to a mirror a Doom 3 pane with an unmasked reflection map is
+// (d3material_t.coat_even; reflect_refract.rgen pt_glass_coat scales it)
+#define D3_GLASS_EVEN_COAT  0.35f
 static void material_command(void);
 static void material_completer(genctx_t* ctx, int argnum);
+static void free_split_faces_pool(void);
 
 static int compare_materials(const void* a, const void* b)
 {
@@ -146,6 +166,41 @@ void MAT_Init()
 	}
 
 	load_global_materials();
+
+	IMG_D3RoughnessCvar()->changed = d3_roughness_changed;
+	if (!cvar_pt_d3_emissive)
+		cvar_pt_d3_emissive = Cvar_Get("pt_d3_emissive", D3_EMISSIVE_DEFAULT, CVAR_ARCHIVE);
+	cvar_pt_d3_emissive->changed = d3_emissive_changed;
+	// how bright the GUI screens are, times pt_d3_emissive (apply_d3_gui)
+	if (!cvar_pt_d3_gui)
+		cvar_pt_d3_gui = Cvar_Get("pt_d3_gui", "1", CVAR_ARCHIVE);
+	cvar_pt_d3_gui->changed = d3_emissive_changed;
+	// how much they shine, 0 = as Doom 3 drew them (d3_gui_shine)
+	d3_gui_shine();
+	cvar_pt_d3_gui_shine->changed = d3_gui_shine_changed;
+	// how bright the Z-Secs' goggles glow (d3_zombie_visor); 0 as materials
+	// load = as before 2026-12-02, the brightness live
+	if (!cvar_pt_d3_zombie_visor)
+		cvar_pt_d3_zombie_visor = Cvar_Get("pt_d3_zombie_visor", "0.00001", CVAR_ARCHIVE);
+	cvar_pt_d3_zombie_visor->changed = d3_zombie_visor_changed;
+}
+
+/* pt_d3_roughness changed: every Doom 3 roughness map made again from it and
+   put on the GPU now, no reload (images.c d3rough, IMG_RemakeD3Rough). */
+static void d3_roughness_edited(image_t* image)
+{
+	IMG_PixelsEdited(image);
+}
+
+static void d3_roughness_changed(cvar_t* self)
+{
+	(void)self;
+	int count = IMG_RemakeD3Rough(d3_roughness_edited);
+	if (count)
+	{
+		vkpt_reset_accumulation();
+		Com_Printf("pt_d3_roughness: %d Doom 3 roughness map%s made again\n", count, count == 1 ? "" : "s");
+	}
 }
 
 // Parse every materials/*.mat into the global definition table. Split out of
@@ -190,7 +245,13 @@ static void load_global_materials(void)
 void MAT_Shutdown()
 {
 	Cmd_RemoveCommand("mat");
+	// the next renderer (GL, software) has no textures of ours to remake
+	IMG_D3RoughnessCvar()->changed = NULL;
+	if (cvar_pt_d3_emissive)
+		cvar_pt_d3_emissive->changed = NULL;
 	vkpt_q3_light_cache_clear();
+	// MAT_Init clears every table that could point into it
+	free_split_faces_pool();
 }
 
 static void MAT_SetIndex(pbr_material_t* mat)
@@ -222,11 +283,12 @@ static void MAT_Reset(pbr_material_t * mat)
 	mat->light_factor = 1.f;
 	mat->specular_factor = 1.f;
 	mat->base_factor = 1.f;
+	mat->tint[0] = mat->tint[1] = mat->tint[2] = 1.f;
 	// the maps drawn at their own size (no nearest-neighbour upscale)
 	mat->rough_scale = 1;
 	mat->metal_scale = 1;
 	mat->emissive_scale = 1;
-	mat->light_styles = true;
+	mat->light_styles = 1;
 	mat->bsp_radiance = true;
 	/* Treat absence of SURF_LIGHT flag as "fully emissive" by default.
 	 * Typically works well with explicit emissive image. */
@@ -314,8 +376,20 @@ static size_t truncate_extension(char const* src, char* dest, size_t size)
 	return len;
 }
 
+// while MAT_ForEffectQuad makes a particle system's entry: from the top, past
+// the slots a surface can name (MATERIAL_INDEX_MASK) - an effect's is read on
+// the CPU, never by index - so a map's own materials keep those
+static bool allocate_high;
+
 static pbr_material_t* allocate_material(void)
 {
+	if (allocate_high)
+	{
+		for (uint32_t i = MAX_PBR_MATERIALS - 1; i > MATERIAL_INDEX_MASK; i--)
+			if (!r_materials[i].registration_sequence)
+				return r_materials + i;
+	}
+
 	for (uint32_t i = 0; i < MAX_PBR_MATERIALS; i++)
 	{
 		pbr_material_t* mat = r_materials + i;
@@ -345,6 +419,7 @@ static pbr_material_t* find_material(const char* name, uint32_t hash, pbr_materi
 }
 
 static pbr_material_t* find_material_sorted(const char* name, pbr_material_t* first, uint32_t count);
+static void register_instances_of_new_base(pbr_material_t* base);
 
 /* A QUAKE 1 MODEL'S SKIN is named for its episode - id1/rogue/progs/
    ogre_mdl_00_00 - because Dissolution of Eternity's ogre has pixels of its
@@ -437,7 +512,7 @@ static pbr_material_t* find_instance_base(const char* name)
 	if (!sep)
 		return NULL;
 
-	char base_name[MAX_QPATH];
+	char base_name[MAT_NAME_MAX];
 	Q_strlcpy(base_name, name, min(sizeof(base_name), (size_t)(sep - name) + 1));
 
 	return find_material(base_name, Com_HashString(base_name, RMATERIALS_HASH), r_materials, MAX_PBR_MATERIALS);
@@ -488,6 +563,8 @@ enum AttributeIndex
 	MAT_ROUGH_SCALE,
 	MAT_METAL_SCALE,
 	MAT_EMISSIVE_SCALE,
+	MAT_TINT,
+	MAT_SPLIT_FACES,
 };
 enum AttributeType { ATTR_BOOL, ATTR_FLOAT, ATTR_STRING, ATTR_INT };
 
@@ -506,7 +583,7 @@ static struct MaterialAttribute {
 	{MAT_TEXTURE_BASE, "texture_base", ATTR_STRING},
 	{MAT_TEXTURE_NORMALS, "texture_normals", ATTR_STRING},
 	{MAT_TEXTURE_EMISSIVE, "texture_emissive", ATTR_STRING},
-	{MAT_LIGHT_STYLES, "light_styles", ATTR_BOOL},
+	{MAT_LIGHT_STYLES, "light_styles", ATTR_INT},
 	{MAT_BSP_RADIANCE, "bsp_radiance", ATTR_BOOL},
 	{MAT_DEFAULT_RADIANCE, "default_radiance", ATTR_FLOAT},
 	{MAT_TEXTURE_MASK, "texture_mask", ATTR_STRING},
@@ -549,6 +626,19 @@ static struct MaterialAttribute {
 	{MAT_ROUGH_SCALE, "rough_scale", ATTR_INT},
 	{MAT_METAL_SCALE, "metal_scale", ATTR_INT},
 	{MAT_EMISSIVE_SCALE, "emissive_scale", ATTR_INT},
+	// a Doom 3 effect's colour times this, "r,g,b" (one token: a .mat line is
+	// a key and one value) or one grey number - its picture as drawn and the
+	// light it casts (Matt, 2026-11-30, mc_underground's pipe fire: "I am
+	// unable to edit it the material editor so it looks wrong"; transparency.c
+	// EFFECT MATERIALS). Live.
+	{MAT_TINT, "tint", ATTR_STRING},
+	// "<model file>:<triangles>" - those triangles of a Doom 3 model file drawn
+	// with this material, an instance of the one they wear, not with that one
+	// (SPLIT FACES; 'mat split_face_emissive' writes it - Matt, 2026-12-01, a
+	// desk lamp's underside that shares its texels with the top). One token:
+	// "doom3/models/mapobjects/lamps/desklamp.lwo:0-1,5". Live: the models
+	// named are made again (vkpt_d3_models_resplit).
+	{MAT_SPLIT_FACES, "split_faces", ATTR_STRING},
 };
 
 static int c_NumAttributes = sizeof(c_Attributes) / sizeof(struct MaterialAttribute);
@@ -665,6 +755,139 @@ static void set_material_texture(pbr_material_t* mat, const char* svalue, char m
 	}
 }
 
+/* SPLIT FACES' VALUE (split_faces; models.c SPLIT FACES): "<model file>:<triangle
+   numbers>", the numbers in ranges - "doom3/models/mapobjects/lamps/
+   desklamp.lwo:0-1,5". (model) gets the file, (*tris) the numbers sorted, each
+   once (Z_Malloc'd; NULL for none); how many, or -1 when the value does not
+   read. Either output may be NULL. A .mat line is at most 1023 characters
+   (load_material_file), so the value is held under that. */
+#define SPLIT_FACES_MAX_LEN   900
+#define SPLIT_FACES_MAX_TRIS  65536
+
+static int int_compare(const void* a, const void* b)
+{
+	const int x = *(const int*)a, y = *(const int*)b;
+	return (x > y) - (x < y);
+}
+
+static int parse_split_faces(const char* value, char* model, size_t model_size, int** tris)
+{
+	if (tris)
+		*tris = NULL;
+	const char* colon = strrchr(value, ':');
+	if (!colon || colon == value || !colon[1] || strlen(value) > SPLIT_FACES_MAX_LEN)
+		return -1;
+	if (model)
+	{
+		if ((size_t)(colon - value) >= model_size)
+			return -1;
+		Q_strlcpy(model, value, (size_t)(colon - value) + 1);
+	}
+
+	int count = 0, cap = 0;
+	int* out = NULL;
+	for (const char* p = colon + 1; *p; )
+	{
+		char* end;
+		const long a = strtol(p, &end, 10);
+		if (end == p || a < 0)
+			goto bad;
+		long b = a;
+		p = end;
+		if (*p == '-')
+		{
+			b = strtol(p + 1, &end, 10);
+			if (end == p + 1 || b < a)
+				goto bad;
+			p = end;
+		}
+		if (b - a >= SPLIT_FACES_MAX_TRIS || count + (b - a + 1) > SPLIT_FACES_MAX_TRIS)
+			goto bad;
+		for (long t = a; t <= b; t++)
+		{
+			if (tris)
+			{
+				if (count == cap)
+				{
+					cap = max(16, cap * 2);
+					out = Z_Realloc(out, sizeof(int) * cap);
+				}
+				out[count] = (int)t;
+			}
+			count++;
+		}
+		if (*p == ',')
+			p++;
+		else if (*p)
+			goto bad;
+	}
+
+	if (tris && count)
+	{
+		qsort(out, count, sizeof(int), int_compare);
+		int n = 1;
+		for (int i = 1; i < count; i++)
+			if (out[i] != out[n - 1])
+				out[n++] = out[i];
+		count = n;
+		*tris = out;
+	}
+	else
+		Z_Free(out);
+	return count;
+
+bad:
+	Z_Free(out);
+	return -1;
+}
+
+// (tris), sorted, the way split_faces states them: "0-1,5"
+static void format_split_tris(const int* tris, int count, char* out, size_t size)
+{
+	out[0] = 0;
+	for (int i = 0; i < count; )
+	{
+		int j = i;
+		while (j + 1 < count && tris[j + 1] == tris[j] + 1)
+			j++;
+		char piece[32];
+		if (j > i)
+			Q_snprintf(piece, sizeof(piece), "%s%d-%d", i ? "," : "", tris[i], tris[j]);
+		else
+			Q_snprintf(piece, sizeof(piece), "%s%d", i ? "," : "", tris[i]);
+		Q_strlcat(out, piece, size);
+		i = j + 1;
+	}
+}
+
+/* The split_faces strings, each kept once and never freed while the renderer
+   is up: a definition's is memcpy'd into its live material (MAT_Find), and
+   either copy may be the one left. MAT_Shutdown lets them go. */
+static char** split_faces_pool;
+static int split_faces_pool_count, split_faces_pool_cap;
+
+static const char* intern_split_faces(const char* value)
+{
+	for (int i = 0; i < split_faces_pool_count; i++)
+		if (!strcmp(split_faces_pool[i], value))
+			return split_faces_pool[i];
+	if (split_faces_pool_count == split_faces_pool_cap)
+	{
+		split_faces_pool_cap = max(16, split_faces_pool_cap * 2);
+		split_faces_pool = Z_Realloc(split_faces_pool, sizeof(char*) * split_faces_pool_cap);
+	}
+	return split_faces_pool[split_faces_pool_count++] = Z_CopyString(value);
+}
+
+static void free_split_faces_pool(void)
+{
+	for (int i = 0; i < split_faces_pool_count; i++)
+		Z_Free(split_faces_pool[i]);
+	Z_Free(split_faces_pool);
+	split_faces_pool = NULL;
+	split_faces_pool_count = split_faces_pool_cap = 0;
+}
+
 static int set_material_attribute(pbr_material_t* mat, const char* attribute, const char* value,
 	const char* sourceFile, uint32_t lineno, unsigned int* reload_flags)
 {
@@ -689,6 +912,38 @@ static int set_material_attribute(pbr_material_t* mat, const char* attribute, co
 		else
 			Com_EPrintf("Unknown material attribute '%s'\n", attribute);
 		return Q_ERR_FAILURE;
+	}
+
+	// a list, longer than a texture path may be: read here, kept interned
+	if (t->index == MAT_SPLIT_FACES)
+	{
+		const char* interned = NULL;
+		if (!MAT_TextureValueClears(value))
+		{
+			if (parse_split_faces(value, NULL, 0, NULL) < 0)
+			{
+				if (sourceFile)
+					Com_EPrintf("%s:%d: split_faces %s: expected <model file>:<triangles>, as "
+						"doom3/models/mapobjects/lamps/desklamp.lwo:0-1,5\n", sourceFile, lineno, value);
+				else
+					Com_EPrintf("split_faces %s: expected <model file>:<triangles>, as "
+						"doom3/models/mapobjects/lamps/desklamp.lwo:0-1,5\n", value);
+				return Q_ERR(EINVAL);
+			}
+			if (!instance_separator(mat->name))
+			{
+				if (sourceFile)
+					Com_WPrintf("%s:%d: split_faces on %s does nothing: it goes on an instance "
+						"(<material>#<8 hex>) - 'mat split_face_emissive' makes one\n", sourceFile, lineno, mat->name);
+				else
+					Com_WPrintf("split_faces on %s does nothing: it goes on an instance (<material>#<8 hex>) - "
+						"'mat split_face_emissive' makes one\n", mat->name);
+			}
+			interned = intern_split_faces(value);
+		}
+		mat->split_faces = interned;
+		mat->specified_fields |= 1ull << t->index;
+		return Q_ERR_SUCCESS;
 	}
 
 	char svalue[MAX_IMAGE_PATH];
@@ -799,6 +1054,23 @@ static int set_material_attribute(pbr_material_t* mat, const char* attribute, co
 		else if (t->index == MAT_METAL_SCALE) mat->metal_scale = scale;
 		else mat->emissive_scale = scale;
 	} break;
+	case MAT_TINT: {
+		// "r,g,b" (spaces or commas), or one grey number
+		float c[3] = { 1.f, 1.f, 1.f };
+		const int n = sscanf(svalue, "%f%*[ ,]%f%*[ ,]%f", &c[0], &c[1], &c[2]);
+		if (n == 1)
+			c[1] = c[2] = c[0];
+		else if (n != 3)
+		{
+			if (sourceFile)
+				Com_EPrintf("%s:%d: tint %s: expected r,g,b or one number\n", sourceFile, lineno, svalue);
+			else
+				Com_EPrintf("tint %s: expected r,g,b (as 1,0.6,0.25) or one number\n", svalue);
+			return Q_ERR(EINVAL);
+		}
+		for (int k = 0; k < 3; k++)
+			mat->tint[k] = max(0.f, min(c[k], 100.f));
+	} break;
 	case MAT_KIND: {
 		// "kind ALPHA_GLASS": shorthand for kind GLASS + alpha_glass 1. There is
 		// no kind of its own to give it - the 4-bit kind field is full - so it is
@@ -809,7 +1081,9 @@ static int set_material_attribute(pbr_material_t* mat, const char* attribute, co
 		// opaque surface that glows with the light behind it (material.h). A
 		// kind other than REGULAR named after it turns stained_glass off again.
 		const bool alpha_glass_kind = !Q_stricmp(svalue, "ALPHA_GLASS");
-		const bool caustic_kind = !Q_stricmp(svalue, "GLASSCAUSTIC") || !Q_stricmp(svalue, "GLASS_CAUSTIC");
+		// either word order: Matt typed "kind CAUSTIC_GLASS" (2026-12-01)
+		const bool caustic_kind = !Q_stricmp(svalue, "GLASSCAUSTIC") || !Q_stricmp(svalue, "GLASS_CAUSTIC")
+			|| !Q_stricmp(svalue, "CAUSTICGLASS") || !Q_stricmp(svalue, "CAUSTIC_GLASS");
 		const bool stained_kind = !Q_stricmp(svalue, "STAINEDGLASS") || !Q_stricmp(svalue, "STAINED_GLASS");
 		uint32_t kind = (alpha_glass_kind || caustic_kind) ? MATERIAL_KIND_GLASS
 			: stained_kind ? MATERIAL_KIND_REGULAR : getMaterialKind(svalue);
@@ -927,7 +1201,13 @@ static int set_material_attribute(pbr_material_t* mat, const char* attribute, co
 		set_material_texture(mat, svalue, mat->filename_stained_mask, &mat->image_stained_mask, IF_NONE, !sourceFile);
 		break;
 	case MAT_LIGHT_STYLES:
-		mat->light_styles = bvalue;
+		// 0 none, 1 the face's own, 2..63 that style (material.h LIGHT STYLES)
+		if (ivalue < 0 || ivalue > MAT_LIGHT_STYLE_MAX)
+		{
+			Com_WPrintf("light_styles %d: 0 = none, 1 = the face's own, 2-%d = that light style\n", ivalue, MAT_LIGHT_STYLE_MAX);
+			return Q_ERR(EINVAL);
+		}
+		mat->light_styles = ivalue;
 		if (reload_flags) *reload_flags |= RELOAD_MAP;
 		break;
 	case MAT_BSP_RADIANCE:
@@ -1279,8 +1559,8 @@ static void save_materials(const char* file_name, bool save_all, bool force)
 		if (mat->flags & MATERIAL_FLAG_DOUBLE_SIDED)
 			FS_FPrintf(file, "\tdouble_sided 1\n");
 		
-		if (!mat->light_styles)
-			FS_FPrintf(file, "\tlight_styles 0\n");
+		if (mat->light_styles != 1)
+			FS_FPrintf(file, "\tlight_styles %d\n", mat->light_styles);
 		
 		if (!mat->bsp_radiance)
 			FS_FPrintf(file, "\tbsp_radiance 0\n");
@@ -1446,7 +1726,13 @@ static bool format_attribute_value(const pbr_material_t* mat, enum AttributeInde
 	case MAT_ROUGH_SCALE:        INT_VALUE(mat->rough_scale);
 	case MAT_METAL_SCALE:        INT_VALUE(mat->metal_scale);
 	case MAT_EMISSIVE_SCALE:     INT_VALUE(mat->emissive_scale);
-	case MAT_LIGHT_STYLES:       INT_VALUE(mat->light_styles ? 1 : 0);
+	case MAT_TINT:
+		Q_snprintf(out, size, "%g,%g,%g", mat->tint[0], mat->tint[1], mat->tint[2]);
+		return true;
+	case MAT_SPLIT_FACES:
+		Q_strlcpy(out, mat->split_faces ? mat->split_faces : "0", size);
+		return true;
+	case MAT_LIGHT_STYLES:       INT_VALUE(mat->light_styles);
 	case MAT_BSP_RADIANCE:       INT_VALUE(mat->bsp_radiance ? 1 : 0);
 	case MAT_SYNTH_EMISSIVE:     INT_VALUE(mat->synth_emissive ? 1 : 0);
 	case MAT_DISPLACE_CLAMP:     INT_VALUE(mat->displace_clamp ? 1 : 0);
@@ -1843,7 +2129,8 @@ static pbr_material_t* live_material_definition(const pbr_material_t* mat)
    texture has an entry.
    The entry goes at the end of its game's main file, the way load_material_file
    finds it: quake3.mat (baseq3) for Quake III and Team Arena, quake1.mat (id1)
-   for Quake 1 - the names images.c's Quake 1 loaders answer to - and otherwise
+   for Quake 1 - the names images.c's Quake 1 loaders answer to - doom3.mat (the
+   rerelease's materials/) for Doom 3, and otherwise
    rerelease.mat, or baseq2.mat outside the rerelease. NULL when none of them is a
    loose file, or (mat) is an instance (create_instance always writes its entry). */
 static const char* new_entry_matfile(const pbr_material_t* mat)
@@ -1851,6 +2138,9 @@ static const char* new_entry_matfile(const pbr_material_t* mat)
 	static const char* const quake3[] = { "materials/quake3.mat", NULL };
 	static const char* const quake1[] = { "materials/quake1.mat", NULL };
 	static const char* const quake2[] = { "materials/rerelease.mat", "materials/baseq2.mat", NULL };
+	// Doom 3's (images.c names them doom3/... and d3xp/...): their own file in
+	// the rerelease's materials/, else with Quake II's
+	static const char* const doom3[] = { "materials/doom3.mat", "materials/rerelease.mat", "materials/baseq2.mat", NULL };
 
 	if (instance_separator(mat->name))
 		return NULL;
@@ -1858,6 +2148,8 @@ static const char* new_entry_matfile(const pbr_material_t* mat)
 	const char* const* list = quake2;
 	if (MAT_IsQuake3(mat))
 		list = quake3;
+	else if (!Q_strncasecmp(mat->name, "doom3/", 6) || !Q_strncasecmp(mat->name, "d3xp/", 5))
+		list = doom3;
 	else if (!Q_strncasecmp(mat->name, "textures/q1/", 12) || !Q_strncasecmp(mat->name, "progs/", 6)
 		|| !Q_strncasecmp(mat->name, "id1/", 4))
 		list = quake1;
@@ -2011,7 +2303,7 @@ static int save_changes_to_file(const char* source_matfile, uint8_t* tried, cons
 			if (!(mat->console_fields & (1ull << attr->index)))
 				continue;
 
-			char value[MAX_IMAGE_PATH];
+			char value[1024];   // a texture path, or split_faces' list
 			if (!format_attribute_value(mat, attr->index, value, sizeof(value)))
 				continue;
 
@@ -2082,7 +2374,7 @@ static int save_changes_to_file(const char* source_matfile, uint8_t* tried, cons
 			for (int k = 0; k < c_NumAttributes; k++)
 			{
 				const struct MaterialAttribute* attr = c_Attributes + k;
-				char value[MAX_IMAGE_PATH];
+				char value[1024];   // a texture path, or split_faces' list
 				if (!(mat->console_fields & (1ull << attr->index)) || !format_attribute_value(mat, attr->index, value, sizeof(value)))
 					continue;
 				if (matdef && !strcmp(matdef->source_matfile, source_matfile))
@@ -2206,7 +2498,11 @@ void MAT_ChangeMap(const char* map_name)
 	   so 'mat is_light 1' appeared to do nothing. Re-reading the files on
 	   request is 'mat reload', which reloads them itself. */
 	if (map_name && current_map_name[0] && !Q_stricmp(map_name, current_map_name))
+	{
+		same_map_reload = true;     // MAT_KeepD3Remaps
 		return;
+	}
+	same_map_reload = false;
 
 	Q_strlcpy(current_map_name, map_name ? map_name : "", sizeof(current_map_name));
 
@@ -2786,6 +3082,23 @@ static void material_inherit_instance(pbr_material_t* mat, const pbr_material_t*
 #undef INHERIT_TEXTURE
 #undef INHERIT
 
+	/* What the Doom 3 material says about the surface (apply_d3_material), which
+	   no .mat line states and an instance skips - it is the same surface. Without
+	   d3_colored a brush entity's lamp stopped following its light the moment
+	   'mat emissive_factor' made it an instance (mc_underground *155's
+	   striplight2_dirty_break, Matt 2026-11-30): the entity's colour now, its
+	   flicker, is drawn on "colored" glows only (d3_light_level). A screen's
+	   picture is its emissive, so it stays a screen unless the instance names
+	   another. */
+	mat->d3_colored = base->d3_colored;
+	mat->no_shadow = base->no_shadow;
+	mat->multiply_decal = base->multiply_decal;
+	if (!MAT_SPECIFIED(mat, MAT_TEXTURE_EMISSIVE))
+	{
+		mat->live_picture = base->live_picture;
+		mat->d3_gui_slot1 = base->d3_gui_slot1;
+	}
+
 	uint32_t inherited_flags = 0;
 	if (!MAT_SPECIFIED(mat, MAT_KIND))
 		inherited_flags |= MATERIAL_KIND_MASK;
@@ -2829,7 +3142,7 @@ static const q3shader_t* q3_shader_for(const char* name_no_ext, imagetype_t type
 // material it is one of ("name#1a2b3c4d" is no shader's name).
 static const q3shader_t* q3_shader_of(const pbr_material_t* mat)
 {
-	char name[MAX_QPATH];
+	char name[MAT_NAME_MAX];
 	Q_strlcpy(name, mat->name, sizeof(name));
 	const char* sep = instance_separator(name);
 	if (sep)
@@ -3392,9 +3705,1438 @@ static void apply_q3_shader(pbr_material_t* mat, const q3shader_t* q3, imagetype
 		mat->flags |= MATERIAL_FLAG_DOUBLE_SIDED;
 }
 
+/*
+=================
+apply_d3_material
+
+A Doom 3 material (common/d3material.c), as a path-traced one. Doom 3 lit its
+world with projected lights and drew every surface once per light from three
+images - the colour (diffusemap), a normal map (bumpmap) and how much it
+shines (specularmap) - and a fixture's glow was one more stage added on top.
+Matt's call (2026-11-27): Doom 3's lights are not used at all, the glows are
+the lights. So:
+
+  * the colour, the normal map, and a roughness made from the specular map
+    (images.c d3rough); metallic 0 - Doom 3 has no such thing, and with no
+    metallic map the path tracer would read it from the normal map's alpha;
+  * the glow stage is the emissive image, and a light (MATERIAL_FLAG_LIGHT);
+  * see-through glass is GLASS, a mirror a mirror, an alpha-tested colour cut
+    out, two-sided seen from both sides;
+  * what the path tracer cannot draw yet - camera-facing cards (deform),
+    GUI screens with nothing under them, decals that only darken - is left
+    out (d3->no_draw).
+
+Only what the .mat entry leaves unsaid; tuning (mat print, mat save) works as
+for any material. The names in the slots are images.c's - a file under doom3/
+or d3xp/, or "d3prog/<hash>.tga" for one Doom 3 computes (d3mat_print shows
+which program).
+=================
+*/
+static image_t* d3_load(pbr_material_t* mat, int attr, image_t** slot, char* filename, const char* image,
+                        imagetype_t type, imageflags_t flags)
+{
+	if (MAT_SPECIFIED(mat, attr) || *slot || !image[0])
+		return *slot;
+	image_t* found = IMG_Find(image, type, flags);
+	if (found == R_NOTEXTURE)
+		return NULL;
+	*slot = found;
+	Q_strlcpy(filename, found->filepath[0] ? found->filepath : found->name, MAX_IMAGE_PATH);
+	return found;
+}
+
+/* A DOOM 3 NORMAL MAP'S ALPHA. Doom 3 reads a normal map's RGB and nothing else,
+   but here a normal map's alpha is the METAL MASK (path_tracer_rgen.h: metallic =
+   normals.a * metalness_factor, where there is no metal map). Doom 3's own surfaces
+   are not metal (metalness_factor 0), so it never showed - until an entry gives one
+   a metalness_factor: lab/vent_spiral (Matt's doom3.mat, metalness_factor 1) has a
+   normal map with a stray border, its left column alpha 191 and its top row 127,
+   and at the stage's scale 8,1 every repeat's edge was a thin stripe of 75% metal,
+   a bright line round the polished duct (Matt, 2026-11-28: "some weird seams on
+   the pipe that aren't on doom3 it's self"; measured: the RR albedo guide lit only
+   along them, the base colour without). Made opaque as it loads, before the upload,
+   so an entry's metalness_factor is the surface's metal all over; a metal map in
+   the entry (texture_metallic) still says where. Only the image Doom 3's material
+   named - an entry's own normal map keeps its alpha. pt_d3_normal_alpha 1 at
+   launch = the alpha kept (as before). */
+static void d3_normals_opaque(image_t* image)
+{
+	static cvar_t* cvar_pt_d3_normal_alpha;
+	if (!cvar_pt_d3_normal_alpha)
+		cvar_pt_d3_normal_alpha = Cvar_Get("pt_d3_normal_alpha", "0", 0);
+	if (cvar_pt_d3_normal_alpha->integer || !image || !image->pix_data || image->pixel_format != PF_R8G8B8A8_UNORM)
+		return;
+	byte* pixel = image->pix_data;
+	const size_t count = (size_t)image->upload_width * image->upload_height;
+	for (size_t i = 0; i < count; i++)
+		pixel[i * 4 + 3] = 255;
+}
+
+/* DOOM 3 DECALS (d3->overlay, common/d3material.c), pt_d3_decal_cutout:
+
+   1 (default) - an ADD decal (a translucent diffusemap, which Doom 3 ADDS over
+   what is behind it: sentry_spot, lettering, logos) is cut out where its colour
+   is dark (D3_ADD_CUT), a BLEND decal where its alpha is under a half, and what
+   is left is an ordinary surface. Black added nothing in Doom 3, so cut away it
+   is the floor itself - the floor beside the decal, lit the same.
+
+   0 - every decal see-through, by its program (q3stages.c
+   vkpt_q3_build_overlay_program), as built on 2026-11-27. Through sentry_spot's
+   black (coverage exactly 0: the pixel passes straight through to the floor
+   0.2 units under it) the floor came out dark and blotchy, not as the floor
+   beside it, with a hard edge at the decal's square (Matt, 2026-11-27). Why is
+   not known: the program, the BLAS masks and the through-ray all read right.
+
+   A FILTER decal (dirt, stains) multiplies what is behind it, which only the
+   program does, so it stays see-through either way. Read when the material
+   loads: a map reload switches it. */
+#define D3_ADD_CUT  48      // kept from this brightest channel up, of 255
+
+/* A DOOM 3 GHOST (d3material_t.ghost): a translucent colour with a glow of
+   its own - the hell skulls' ghostskull3, the plasma and BFG cells. Doom 3
+   drew its colour lit by the lights round it and ADDED over what is behind
+   (translucent surfaces have no depth and get their light added, draw_arb2's
+   translucentInteractions), and the glow added on top: the flying skull is a
+   see-through skull lit orange by the fire in it. Drawn opaque here, it was a
+   solid pale skull (Matt, 2026-11-29: "The flying skull should look like it's
+   on fire"). pt_d3_ghost 1: see-through, by its program - the ADD overlay
+   (never cut out: pt_d3_decal_cutout is for decals on walls) with the glow
+   as a second stage, unlit; 0: opaque, as before. Read when the material
+   loads: a map reload switches it. */
+static bool d3_ghost(const d3material_t* d3)
+{
+	static cvar_t* cvar_pt_d3_ghost;
+	if (!cvar_pt_d3_ghost)
+		cvar_pt_d3_ghost = Cvar_Get("pt_d3_ghost", "1", 0);
+	return d3->ghost && d3->overlay == D3OVERLAY_ADD && cvar_pt_d3_ghost->integer != 0;
+}
+
+static bool d3_decal_cutout(const d3material_t* d3)
+{
+	static cvar_t* cvar_pt_d3_decal_cutout;
+	if (!cvar_pt_d3_decal_cutout)
+		cvar_pt_d3_decal_cutout = Cvar_Get("pt_d3_decal_cutout", "1", 0);
+	return cvar_pt_d3_decal_cutout->integer != 0
+		&& (d3->overlay == D3OVERLAY_ADD || d3->overlay == D3OVERLAY_BLEND);
+}
+
+/* A DOOM 3 GLOW'S BRIGHTNESS: its own colour (red parm0 * 2: twice the entity's
+   red; the entity's colour itself is not known here) times pt_d3_emissive.
+
+   pt_d3_emissive 0.46 (default). Lit by its glows alone, a Doom 3 map came
+   out "a tad too bright" (Matt, 2026-11-27: "Lets just turn down the emissive
+   factor on the materials ... maybe cut them in half"), then 0.5 was "better"
+   and "maybe we should just come down another 5 - 10 percent". Doom 3 had no
+   bounce light; the path tracer's fills every room. 1 = full. Live
+   (d3_emissive_changed). */
+static float d3_emissive_factor(const d3material_t* d3)
+{
+	if (!cvar_pt_d3_emissive)
+		cvar_pt_d3_emissive = Cvar_Get("pt_d3_emissive", D3_EMISSIVE_DEFAULT, CVAR_ARCHIVE);
+	float brightness = max(d3->glow_color[0], max(d3->glow_color[1], d3->glow_color[2]));
+	return (brightness > 0 ? brightness : 1.f) * max(0.f, cvar_pt_d3_emissive->value);
+}
+
+/* A GLOW'S COLOUR (Matt 2026-11-28: "the emissive lights are the wrong colors
+   in a lot of areas"). Two colours Doom 3 had that the glow image alone lost:
+   its stage's own (red 1, green .6, blue .2 - d3->glow_color, of which only the
+   brightest was kept, as emissive_factor), and, for a light's fixture, the
+   light's _color ("<material>#rrggbb", common/bsp_d3.c tint_material) - and so
+   the light it casts, which is drawn from the image's texels. Brightness stays
+   emissive_factor's.
+
+   THE STAGE'S colour is Doom 3's own and multiplies the image, as Doom 3 did
+   on the screen (vkpt_tinted_texture, as stored: sRGB). Where it gives one, no
+   light's colour goes over it: a door's lock light (doorlocklightg: red 1,
+   green .1, blue .1) whose two triangles each found a different room light
+   came out half green, half red (Matt 2026-11-28: "This light on the door is
+   half green and half red"). Its colour in another mode is its own material
+   (common/d3material.h D3_MODE). So does a "colored" stage's entity colour:
+   Doom 3 multiplied that too.
+
+   THE LIGHT'S colour, the guess, goes onto a LAMP only (d3_image_lampness):
+   an image of one colour, white or a pale tint. A strip lamp takes the colour
+   of the room it lights, which is what Matt asked for - but a picture keeps
+   its own: the soda machines' adverts came out all red in their red light's
+   colour, white letters and yellow eyes gone ("It looks like it's all red ...
+   There should be more contrast"); monitors, kiosks and the bioscanner the
+   same. And it RECOLOURS the lamp - the image's brightness in the light's
+   colour (vkpt_recoloured_texture) - rather than multiplying, which took the
+   yellow-white door lamp (mcitydoorframeglow) under its cyan light to green
+   ("the light above the door shouldn't be green it should be more of
+   blue/green"). */
+
+/* How much of a lamp an image is, 0..1: its lit texels' (max >= 24 of 255)
+   chroma - (max - min) / max - and the spread of their chromaticity (r, g, b)
+   / (r + g + b), both weighted by max, as stored; sampled at most 65536
+   texels. Measured over mars_city1's glows (scratchpad glowspread.py): lamps
+   chroma <= 0.38 and spread <= 0.062 (mcitydoorframeglow 0.38 / 0.051,
+   striplight6 0.31 / 0.062, the strips 0); pictures spread >= 0.073 or
+   chroma >= 0.45 (soda 0.45 / 0.24, kiosk 0.54 / 0.073, bioscanner 1 / 0).
+   -1 with no pixels. */
+#define D3_LAMP_CHROMA_FULL     0.40f
+#define D3_LAMP_CHROMA_NONE     0.45f
+#define D3_LAMP_SPREAD_FULL     0.065f
+#define D3_LAMP_SPREAD_NONE     0.075f
+
+static float d3_image_lampness(const image_t* image)
+{
+	if (!image || !image->pix_data || image->upload_width <= 0 || image->upload_height <= 0)
+		return -1.f;
+	const int count = image->upload_width * image->upload_height;
+	const int step = max(1, count / 65536);
+	double w_sum = 0, spread_sum = 0, c_sum[3] = { 0, 0, 0 }, c2_sum = 0;
+	for (int i = 0; i < count; i += step) {
+		const byte* p = image->pix_data + i * 4;
+		const int hi = max(p[0], max(p[1], p[2]));
+		const int lo = min(p[0], min(p[1], p[2]));
+		if (hi < 24)
+			continue;
+		const double sum = (double)p[0] + p[1] + p[2];
+		w_sum += hi;
+		spread_sum += hi - lo;
+		for (int k = 0; k < 3; k++) {
+			const double c = p[k] / sum;
+			c_sum[k] += c * hi;
+			c2_sum += c * c * hi;
+		}
+	}
+	if (w_sum <= 0)
+		return 1.f;     // nothing lit: nothing to lose
+	const float chroma = (float)(spread_sum / w_sum);
+	double var = c2_sum / w_sum;
+	for (int k = 0; k < 3; k++)
+		var -= (c_sum[k] / w_sum) * (c_sum[k] / w_sum);
+	const float spread = (float)sqrt(max(var, 0.0));
+	float by_chroma = (D3_LAMP_CHROMA_NONE - chroma) / (D3_LAMP_CHROMA_NONE - D3_LAMP_CHROMA_FULL);
+	float by_spread = (D3_LAMP_SPREAD_NONE - spread) / (D3_LAMP_SPREAD_NONE - D3_LAMP_SPREAD_FULL);
+	by_chroma = min(max(by_chroma, 0.f), 1.f);
+	by_spread = min(max(by_spread, 0.f), 1.f);
+	return min(by_chroma, by_spread);
+}
+
+// (colour) scaled to its brightest channel, as bytes; false if it is white
+// enough (all >= 242) or black
+static bool d3_tint_bytes(const vec3_t colour, byte out[3])
+{
+	const float top = max(colour[0], max(colour[1], colour[2]));
+	if (top <= 0)
+		return false;
+	for (int k = 0; k < 3; k++)
+		out[k] = (byte)Q_rint(min(max(colour[k] / top, 0.f), 1.f) * 255);
+	return min(out[0], min(out[1], out[2])) < 242;
+}
+
+static void d3_glow_tint(pbr_material_t* mat, const d3material_t* d3)
+{
+	if (!mat->image_emissive || MAT_SPECIFIED(mat, MAT_TEXTURE_EMISSIVE) ||
+		strstr(mat->image_emissive->name, "*C") || strstr(mat->image_emissive->name, "*R") ||
+		strstr(mat->image_emissive->name, "*G"))
+		return;
+
+	byte c[3];
+	image_t* tinted = NULL;
+	vec3_t light;
+	const bool has_light = D3Material_Tint(mat->name, light);
+	// how much of a lamp the glow is, as Doom 3 drew it (before any cut below)
+	const float lamp = has_light ? d3_image_lampness(mat->image_emissive) : -1.f;
+
+	/* A LIGHT'S FIXTURE GLOWS ONLY WHERE ITS LAMP IS (pt_d3_glow_core, percent
+	   of the glow image's brightness; 0 = all of the image, as Doom 3 added it).
+	   Doom 3 soft-edged a fixture's glow past the lamp to look like bloom, and
+	   as an emissive that edge lit a square round it (Matt, 2026-11-28, the
+	   mcitya12_2 strips: "Only the oval part of this should be emissive"). The
+	   halo's light goes with it: the map's light polys are made from what is
+	   left. Read as a material loads: a map reload switches it.
+
+	   A LAMP only, by as much as it is one (d3_image_lampness, as the recolour
+	   below): a picture beside a light is all content, no halo. Cut to its
+	   brightest texels the soda machines' adverts lost their red and kept
+	   blocky white scraps of the letters and face (Matt, 2026-11-28: "This soda
+	   machine was working correctly before but it looks broken again"). */
+	if (has_light && lamp > 0)
+	{
+		if (!cvar_pt_d3_glow_core)
+			cvar_pt_d3_glow_core = Cvar_Get("pt_d3_glow_core", "80", 0);
+		const int percent = (int)Q_rint(max(0, min(100, cvar_pt_d3_glow_core->integer)) * min(lamp, 1.f));
+		image_t* core = percent ? vkpt_glow_core_texture(mat->image_emissive, (byte)percent) : NULL;
+		if (core)
+		{
+			mat->image_emissive = core;
+			Q_strlcpy(mat->filename_emissive, core->name, sizeof(mat->filename_emissive));
+		}
+	}
+	if (d3_tint_bytes(d3->glow_color, c)) {
+		// the stage's own colour, and no light's over it
+		tinted = vkpt_tinted_texture(mat->image_emissive, c[0], c[1], c[2]);
+	} else if (has_light && d3->glow_colored) {
+		// a "colored" stage: Doom 3 multiplied it by its entity's colour
+		if (d3_tint_bytes(light, c))
+			tinted = vkpt_tinted_texture(mat->image_emissive, c[0], c[1], c[2]);
+	} else if (has_light && d3_tint_bytes(light, c)) {
+		// a fixture in its light's colour, if it is a lamp
+		const int share = lamp > 0 ? (int)Q_rint(lamp * 255) : 0;
+		if (share > 0)
+			tinted = vkpt_recoloured_texture(mat->image_emissive, c[0], c[1], c[2], (byte)share);
+	}
+	if (!tinted)
+		return;
+	mat->image_emissive = tinted;
+	Q_strlcpy(mat->filename_emissive, tinted->name, sizeof(mat->filename_emissive));
+}
+
+/* A DOOM 3 GLOW IN ANOTHER COLOUR: 'tint r,g,b' on a surface's or a model's
+   material (Matt, 2026-12-01, mc_underground's hell skulls, whose
+   ghostskull3_add glow is teal: "It's still glowing blue. I think if you
+   changed the blue color to orange it would look fine"). Its glow picture
+   recoloured - each texel's brightness as stored, in the tint's colour taken
+   to its brightest channel (vkpt_recoloured_texture) - so the pattern and the
+   brightness stay and only the hue changes; emissive_factor is still how
+   bright. A grey tint changes nothing. Not a glow the entry names itself
+   (texture_emissive). An effect picture's tint is a multiply, read every frame
+   (transparency.c EFFECT MATERIALS). Live: 'mat tint' (d3_glow_retint). */
+static void d3_glow_recolour(pbr_material_t* mat)
+{
+	byte c[3];
+	if (mat->effect || !mat->image_emissive || MAT_SPECIFIED(mat, MAT_TEXTURE_EMISSIVE)
+		|| !d3_tint_bytes(mat->tint, c))
+		return;
+	// already this colour (apply_d3_material run again on the same picture)
+	char done[20];
+	Q_snprintf(done, sizeof(done), "*R%02x%02x%02xff", c[0], c[1], c[2]);
+	if (strstr(mat->image_emissive->name, done))
+		return;
+	image_t* recoloured = vkpt_recoloured_texture(mat->image_emissive, c[0], c[1], c[2], 255);
+	if (!recoloured)
+		return;
+	// its light's colour is measured again from the new picture
+	recoloured->processing_complete = false;
+	mat->image_emissive = recoloured;
+	Q_strlcpy(mat->filename_emissive, recoloured->name, sizeof(mat->filename_emissive));
+}
+
+/* DOOM 3 GUI SCREENS (common/bsp_d3.c gui_pass): a surface the engine draws a
+   GUI on has a material of its own, "<material>@<slot>", drawn with an image of
+   its own that client/doom3.c fills with what the engine drew there
+   (vkpt_d3_gui_update) - black until it does, a screen that is off. Doom 3
+   drew a GUI unlit, at its own colours: so it is the emissive image, over
+   black, as bright as Doom 3's glows (pt_d3_emissive) times pt_d3_gui. Not a
+   light unless made one ('mat is_light 1'): SCREENS AS LIGHTS below. */
+// D3_GUI_SLOTS (refresh.h): the map's, then those client/doom3.c gives models
+static qhandle_t d3_gui_handles[2][D3_GUI_SLOTS];
+
+/* SCREENS AS LIGHTS (Matt, 2026-11-29: "is_light is not working on any of
+   screens/panels"). A light poly's colour was measured once, from its emissive
+   map, as the map loaded - and a screen is black then (d3_gui_image), its
+   pictures coming every frame after: no light poly at all. Now a screen made a
+   light is a light over its whole face (bsp_mesh.c; main.c
+   d3_screen_model_lights for a door's or the crane's), and copy_light shines
+   the mean of its picture now, measured here as each picture comes (every 8th
+   texel each way - 80 x 60 of 640 x 480), as an emissive map's light_color is:
+   sRGB decoded, plus EMISSIVE_TRANSFORM_BIAS. */
+#define D3_GUI_MEAN_STEP    8
+static vec3_t d3_gui_means[D3_GUI_SLOTS];
+
+static void d3_gui_measure(int slot, const byte* rgba, int width, int height)
+{
+	static float linear[256];
+	if (linear[255] == 0.f)
+	{
+		for (int i = 0; i < 256; i++)
+		{
+			const float x = (float)i / 255.f;
+			linear[i] = x < 0.04045f ? x / 12.92f : powf((x + 0.055f) / 1.055f, 2.4f);
+		}
+	}
+	double sum[3] = { 0, 0, 0 };
+	int count = 0;
+	for (int y = D3_GUI_MEAN_STEP / 2; y < height; y += D3_GUI_MEAN_STEP)
+	{
+		const byte* row = rgba + (size_t)y * width * 4;
+		for (int x = D3_GUI_MEAN_STEP / 2; x < width; x += D3_GUI_MEAN_STEP, count++)
+			for (int c = 0; c < 3; c++)
+				sum[c] += max(0.f, linear[row[x * 4 + c]] + (float)EMISSIVE_TRANSFORM_BIAS);
+	}
+	for (int c = 0; c < 3; c++)
+		d3_gui_means[slot][c] = count ? (float)(sum[c] / count) : 0.f;
+}
+
+const float* vkpt_d3_gui_light(int slot)
+{
+	static const vec3_t black = { 0.f, 0.f, 0.f };
+	return slot >= 0 && slot < D3_GUI_SLOTS ? d3_gui_means[slot] : black;
+}
+
+/* THE SCREEN'S CUT-OUT (2026-11-28). Almost no Doom 3 GUI material has
+   anything of its own under the GUI (textures/common/entitygui: a guiSurf and
+   nothing else), so where the GUI drew nothing Doom 3 showed what was behind
+   the surface - a round screen floats on its box - and the black base here was
+   a black square round it (Matt). The GUI image's alpha is how much the GUI
+   covered (the engine's d3e_gui.cpp DrawSpan); a mask a quarter of its size
+   cuts the surface out where that is under pt_d3_gui_cut (vkpt_d3_gui_update),
+   sent again only when the shape changes. */
+#define D3_GUI_MASK_STEP    4
+#define D3_GUI_MASK_W       (D3_GUI_WIDTH / D3_GUI_MASK_STEP)
+#define D3_GUI_MASK_H       (D3_GUI_HEIGHT / D3_GUI_MASK_STEP)
+
+static float d3_gui_emissive_factor(const d3material_t* d3);
+
+/* THE SCREEN'S SHINE (pt_d3_gui_shine, its specular factor; 0 = none, as Doom
+   3 drew a GUI). Matt, 2026-11-28, the machine gun's ammo display in a bright
+   white room: "the colors don't look right" - the engine's own picture of it
+   has a dark teal inside and, at 10 in the clip (lowAmmo), an orange number
+   (d3host -guis), while on the gun the inside was bright cyan and the number
+   pale. The display faces up into the room's ceiling lights at a glancing
+   angle, where this shine is strongest - the cause to be confirmed by this
+   cvar's A/B there. Live (d3_gui_shine_changed). */
+static float d3_gui_shine(void)
+{
+	if (!cvar_pt_d3_gui_shine)
+		cvar_pt_d3_gui_shine = Cvar_Get("pt_d3_gui_shine", "1", CVAR_ARCHIVE);
+	return min(max(cvar_pt_d3_gui_shine->value, 0.f), 1.f);
+}
+
+static void d3_gui_shine_changed(cvar_t* self)
+{
+	(void)self;
+	int count = 0;
+	for (uint32_t i = 0; i < MAX_PBR_MATERIALS; i++)
+	{
+		pbr_material_t* mat = r_materials + i;
+		if (!mat->registration_sequence || MAT_SPECIFIED(mat, MAT_SPECULAR_FACTOR)
+			|| D3Material_GuiSlot(mat->name) < 0)
+			continue;
+		mat->specular_factor = d3_gui_shine();
+		count++;
+	}
+	if (count)
+	{
+		vkpt_reset_accumulation();
+		Com_Printf("pt_d3_gui_shine: %d Doom 3 screen%s\n", count, count == 1 ? "" : "s");
+	}
+}
+
+static void d3_gui_image_name(int slot, bool mask, char* name, size_t size)
+{
+	Q_snprintf(name, size, mask ? "**d3guimask_%d**" : "**d3gui_%d**", slot);
+}
+
+// the slot's image (or its mask) if it is loaded, NULL if not
+static image_t* d3_gui_image_live(int slot, bool mask)
+{
+	if (slot < 0 || slot >= D3_GUI_SLOTS || !d3_gui_handles[mask][slot])
+		return NULL;
+	image_t* image = IMG_ForHandle(d3_gui_handles[mask][slot]);
+	char name[MAX_QPATH];
+	d3_gui_image_name(slot, mask, name, sizeof(name));
+	if (!image || image == R_NOTEXTURE || !image->registration_sequence || strcmp(image->name, name) || !image->pix_data)
+		return NULL;
+	return image;
+}
+
+// black (a screen that is off); its mask: nothing covered yet
+static image_t* d3_gui_image(int slot, bool mask)
+{
+	if (slot < 0 || slot >= D3_GUI_SLOTS)
+		return NULL;
+	char name[MAX_QPATH];
+	d3_gui_image_name(slot, mask, name, sizeof(name));
+	const int w = mask ? D3_GUI_MASK_W : D3_GUI_WIDTH, h = mask ? D3_GUI_MASK_H : D3_GUI_HEIGHT;
+	byte* pixels = Z_Malloc(w * h * 4);
+	for (int i = 0; i < w * h; i++)
+	{
+		pixels[i * 4 + 0] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = 0;
+		pixels[i * 4 + 3] = 255;
+	}
+	// one made at an earlier load is found again, and keeps its own pixels
+	d3_gui_handles[mask][slot] = R_RegisterRawImage(name, w, h, pixels, IT_WALL, mask ? IF_NONE : IF_SRGB);
+	image_t* image = d3_gui_handles[mask][slot] ? IMG_ForHandle(d3_gui_handles[mask][slot]) : NULL;
+	if (!image || image->pix_data != pixels)
+		Z_Free(pixels);
+	return image && image != R_NOTEXTURE ? image : NULL;
+}
+
+void vkpt_d3_gui_update(int slot, const byte* rgba, int width, int height)
+{
+	image_t* image = d3_gui_image_live(slot, false);
+	if (!image || !rgba || width != image->upload_width || height != image->upload_height)
+		return;
+	memcpy(image->pix_data, rgba, (size_t)width * height * 4);
+	IMG_PixelsEdited(image);
+	d3_gui_measure(slot, rgba, width, height);   // SCREENS AS LIGHTS
+
+	image_t* mask = d3_gui_image_live(slot, true);
+	if (!mask || mask->upload_width != D3_GUI_MASK_W || mask->upload_height != D3_GUI_MASK_H
+		|| width != D3_GUI_WIDTH || height != D3_GUI_HEIGHT)
+		return;
+	/* WHERE THE SCREEN IS CUT (Matt, 2026-11-28: "Machinegun UI still looks
+	   wrong", his #74 stock: the whole display glows teal). The machine gun's
+	   panel is an ADDED layer (gui/weapons/machinegun/background, blend add of
+	   bg2.tga), and an added layer covers by its brightest channel: the dim
+	   teal fill covers 0.13 at the median. Cut at a half, 84% of the panel was
+	   cut away and the gun's metal showed through, lit red by the room, with
+	   only the numbers and the frame's corners left. Outside the frame the GUI
+	   covers nothing (0.008 at the 99th percentile), so the cut is
+	   pt_d3_gui_cut of coverage (0.02: 89% of the panel kept, 1% outside the
+	   frame - the frame's glow); 0.5 is the cut before. The mask is that cut,
+	   all or nothing per texel. */
+	static cvar_t* pt_d3_gui_cut;
+	if (!pt_d3_gui_cut)
+		pt_d3_gui_cut = Cvar_Get("pt_d3_gui_cut", "0.02", CVAR_ARCHIVE);
+	const int cut = (int)Q_rint(max(0.0f, min(1.0f, pt_d3_gui_cut->value)) * 255.0f * D3_GUI_MASK_STEP * D3_GUI_MASK_STEP);
+	static byte cover[D3_GUI_MASK_W * D3_GUI_MASK_H * 4];
+	for (int my = 0; my < D3_GUI_MASK_H; my++)
+	{
+		for (int mx = 0; mx < D3_GUI_MASK_W; mx++)
+		{
+			int sum = 0;
+			for (int y = 0; y < D3_GUI_MASK_STEP; y++)
+			{
+				const byte* row = rgba + ((size_t)(my * D3_GUI_MASK_STEP + y) * width + mx * D3_GUI_MASK_STEP) * 4;
+				for (int x = 0; x < D3_GUI_MASK_STEP; x++)
+					sum += row[x * 4 + 3];
+			}
+			byte* out = cover + (my * D3_GUI_MASK_W + mx) * 4;
+			out[0] = out[1] = out[2] = (sum > 0 && sum >= cut) ? 255 : 0;
+			out[3] = 255;
+		}
+	}
+	if (memcmp(cover, mask->pix_data, sizeof(cover)))
+	{
+		memcpy(mask->pix_data, cover, sizeof(cover));
+		IMG_PixelsEdited(mask);
+	}
+}
+
+static bool apply_d3_gui(pbr_material_t* mat, const d3material_t* d3)
+{
+	const int slot = D3Material_GuiSlot(mat->name);
+	image_t* screen = slot >= 0 ? d3_gui_image(slot, false) : NULL;
+	if (!screen)
+		return false;
+
+	// nothing of the material's own under the GUI: cut out where it draws nothing
+	if (!d3->diffuse[0] && !d3->blend_image[0] && !d3->glow[0] && !d3->glass
+		&& !MAT_SPECIFIED(mat, MAT_TEXTURE_MASK) && !mat->image_mask)
+	{
+		image_t* mask = d3_gui_image(slot, true);
+		if (mask)
+		{
+			mat->image_mask = mask;
+			Q_strlcpy(mat->filename_mask, mask->name, sizeof(mat->filename_mask));
+		}
+	}
+
+	if (!MAT_SPECIFIED(mat, MAT_TEXTURE_EMISSIVE) && !mat->image_emissive)
+	{
+		mat->image_emissive = screen;
+		Q_strlcpy(mat->filename_emissive, screen->name, sizeof(mat->filename_emissive));
+	}
+	// its light, made one, is its picture now (SCREENS AS LIGHTS)
+	if (mat->image_emissive == screen)
+		mat->d3_gui_slot1 = slot + 1;
+	// black under it, one image for every screen
+	if (!MAT_SPECIFIED(mat, MAT_TEXTURE_BASE) && !mat->image_base)
+	{
+		image_t* black = vkpt_solid_texture_named(screen, IT_WALL, "d3gui/black*K.wal", 0, 0, 0);
+		if (black)
+		{
+			mat->image_base = black;
+			Q_strlcpy(mat->filename_base, black->name, sizeof(mat->filename_base));
+		}
+	}
+	if (!MAT_SPECIFIED(mat, MAT_KIND))
+		mat->flags = MAT_SetKind(mat->flags, MATERIAL_KIND_REGULAR);
+	if (!MAT_SPECIFIED(mat, MAT_METALNESS_FACTOR))
+		mat->metalness_factor = 0.f;
+	if (!MAT_SPECIFIED(mat, MAT_SPECULAR_FACTOR))
+		mat->specular_factor = d3_gui_shine();
+	// a screen behind glass: a little shine over it
+	if (!mat->image_roughness && !MAT_SPECIFIED(mat, MAT_TEXTURE_ROUGHNESS) && !MAT_SPECIFIED(mat, MAT_ROUGHNESS_OVERRIDE))
+		mat->roughness_override = 0.3f;
+	if (!MAT_SPECIFIED(mat, MAT_EMISSIVE_FACTOR))
+		mat->emissive_factor = d3_gui_emissive_factor(d3);
+	if (!MAT_SPECIFIED(mat, MAT_DOUBLE_SIDED) && d3->two_sided)
+		mat->flags |= MATERIAL_FLAG_DOUBLE_SIDED;
+	/* redrawn in place on a surface that does not move: DLSS-RR kept the old
+	   picture and smeared the text and video over each other (Matt, 2026-11-28:
+	   "a little bit of bluring smearing on the doom3 computer screens I think
+	   they are going to need the DLSS responsive mask") */
+	mat->live_picture = true;
+	return true;
+}
+
+/* A DOOM 3 EYE'S IRIS (d3material_t.eyeball; its texture coordinates are laid
+   on by vkpt models.c d3_eyeball_texcoords). Doom 3 multiplied the iris image
+   over the head's white (FILTER), so its white is not there: cut out where
+   every channel is above D3_EYE_CUT. A zombie's eye is ADDED - a glow, cut out
+   where it is dark. Wet: a sharp shine. Without it every Doom 3 character
+   had white eyes (Matt, 2026-11-28). */
+#define D3_EYE_CUT  200     // kept where the darkest channel is under this, of 255
+
+static void apply_d3_eye(pbr_material_t* mat, const d3material_t* d3, imagetype_t type, imageflags_t flags)
+{
+	if (d3_load(mat, MAT_TEXTURE_BASE, &mat->image_base, mat->filename_base, d3->overlay_image, type, flags | IF_SRGB))
+	{
+		mat->original_width = mat->image_base->width;
+		mat->original_height = mat->image_base->height;
+	}
+	const bool add = d3->overlay == D3OVERLAY_ADD;
+	if (!MAT_SPECIFIED(mat, MAT_TEXTURE_MASK) && !mat->image_mask && mat->image_base)
+	{
+		mat->image_mask = vkpt_colour_mask_texture(mat->image_base, add ? D3_ADD_CUT : -D3_EYE_CUT);
+		if (mat->image_mask)
+			Q_strlcpy(mat->filename_mask, mat->image_mask->name, sizeof(mat->filename_mask));
+	}
+	if (add && mat->image_base && !MAT_SPECIFIED(mat, MAT_TEXTURE_EMISSIVE) && !mat->image_emissive)
+	{
+		mat->image_emissive = mat->image_base;
+		Q_strlcpy(mat->filename_emissive, mat->image_base->name, sizeof(mat->filename_emissive));
+		if (!MAT_SPECIFIED(mat, MAT_EMISSIVE_FACTOR))
+			mat->emissive_factor = d3_emissive_factor(d3);
+	}
+	// drawn whole, the image would be a white patch over the eyelids
+	if (!MAT_SPECIFIED(mat, MAT_KIND))
+		mat->flags = MAT_SetKind(mat->flags, mat->image_base && mat->image_mask ? MATERIAL_KIND_REGULAR : MATERIAL_KIND_INVISIBLE);
+	if (!MAT_SPECIFIED(mat, MAT_METALNESS_FACTOR))
+		mat->metalness_factor = 0.f;
+	if (!MAT_SPECIFIED(mat, MAT_SPECULAR_FACTOR))
+		mat->specular_factor = 1.f;
+	if (!mat->image_roughness && !MAT_SPECIFIED(mat, MAT_TEXTURE_ROUGHNESS) && !MAT_SPECIFIED(mat, MAT_ROUGHNESS_OVERRIDE))
+		mat->roughness_override = 0.15f;
+}
+
+/* A SPECTACLE FRAME (d3material_t.metal): metal, at the Quake III spectacles'
+   roughness (quake3.mat monkeyhead2). Its lens is glass (d3->glass). */
+#define D3_FRAME_ROUGHNESS  89     // 0.35, of 255
+#define D3_VISOR_ROUGHNESS  20     // 0.08: goggles' lens (d3material_t.visor)
+
+/* A SPECTACLE LENS' TINT (d3material_t.lens): glass multiplies what is seen
+   through it by its base colour, so the base is the mean of what Doom 3
+   multiplied the eye by - over the lens itself, not the clear (white) margin
+   round it. In sRGB bytes, as Doom 3 multiplied on the screen: the decode
+   makes it the same darkening in linear light. head02's glasses2_fx comes to
+   ~232 (~86% let through); Swann's sunglasses (swann/lense) are taken plain,
+   not inverted (d3material.c SK_FILTER: the inverted ~7% was too dark).
+
+   A SPECTACLE LENS' SHAPE (Matt, 2026-11-28: "This characters sun glasses
+   aren't shaped right"). The lens is a polygon round it: the image's lens
+   sits in a margin that left the eye as it was - WHITE in a plain filter
+   (glasses2_fx), BLACK in Swann's inverted one (swann/lense, gl_zero,
+   gl_one_minus_src_color: a rounded lens on black). As glass of one tint the
+   whole polygon was the lens, and Swann's sunglasses were two dark
+   rectangles; the tint was a mean taken over his black margin too. The glass
+   is cut out to the lens now (pt_d3_lens_cut, read as materials load), the
+   margin being whichever of black or white the image's edge is, and the tint
+   is the lens' own. A see-through model mesh is only cut through the masked
+   hit (main.c, transparent_masked). */
+#define D3_LENS_CUT  250    // a white margin: from this darkest channel up, reached from the edge
+
+static image_t* d3_lens_image(const d3material_t* d3, imagetype_t type, imageflags_t flags)
+{
+	if (!d3->tint[0])
+		return NULL;
+	image_t* image = IMG_Find(d3->tint, type, flags | IF_SRGB);
+	if (!image || image == R_NOTEXTURE || !image->pix_data || image->upload_width < 1 || image->upload_height < 1)
+		return NULL;
+	return image;
+}
+
+// the margin round the lens is black (an inverted filter), by the image's edge
+static bool d3_lens_black_margin(const image_t* image)
+{
+	const int w = image->upload_width, h = image->upload_height;
+	uint64_t sum = 0, n = 0;
+	for (int y = 0; y < h; y++)
+	{
+		const int step = (y == 0 || y == h - 1) ? 1 : max(w - 1, 1);
+		for (int x = 0; x < w; x += step)
+		{
+			const byte* q = image->pix_data + 4 * ((size_t)y * w + x);
+			sum += max(q[0], max(q[1], q[2]));
+			n++;
+		}
+	}
+	return n && sum < n * 128;
+}
+
+static image_t* d3_lens_mask(const d3material_t* d3, imagetype_t type, imageflags_t flags)
+{
+	static cvar_t* pt_d3_lens_cut;
+	if (!pt_d3_lens_cut)
+		pt_d3_lens_cut = Cvar_Get("pt_d3_lens_cut", "1", 0);
+	if (!pt_d3_lens_cut->integer)
+		return NULL;
+	image_t* image = d3_lens_image(d3, type, flags);
+	if (!image)
+		return NULL;
+	image_t* mask = vkpt_colour_mask_texture(image, d3_lens_black_margin(image) ? D3_ADD_CUT : -D3_LENS_CUT);
+	return mask && !mask->alpha_mask_empty ? mask : NULL;
+}
+
+/* False: no tint image or no pixels, the base stays white. *sun: the margin is
+   black - an inverted filter, sunglasses (Swann's). */
+static bool d3_lens_tint(const d3material_t* d3, imagetype_t type, imageflags_t flags, byte out[3], bool* sun)
+{
+	const image_t* image = d3_lens_image(d3, type, flags);
+	if (!image)
+		return false;
+	const bool black_margin = d3_lens_black_margin(image);
+	*sun = black_margin;
+	uint64_t sum[3] = { 0, 0, 0 };
+	uint64_t n = 0;
+	const byte* p = image->pix_data;
+	const size_t count = (size_t)image->upload_width * image->upload_height;
+	for (size_t i = 0; i < count; i++, p += 4)
+	{
+		const int top = max(p[0], max(p[1], p[2]));
+		if (black_margin ? top < D3_ADD_CUT : top >= 250)
+			continue;   // the clear margin
+		sum[0] += p[0];
+		sum[1] += p[1];
+		sum[2] += p[2];
+		n++;
+	}
+	if (!n)
+		return false;
+	for (int k = 0; k < 3; k++)
+		out[k] = (byte)((sum[k] + n / 2) / n);
+	return true;
+}
+
+static void apply_d3_frame(pbr_material_t* mat, const d3material_t* d3, imagetype_t type, imageflags_t flags)
+{
+	image_t* like = d3_load(mat, MAT_TEXTURE_BASE, &mat->image_base, mat->filename_base, d3->diffuse, type, flags | IF_SRGB);
+	if (!like)
+		return;
+	if (!mat->image_roughness)
+		q3_solid_slot(mat, like, MAT_TEXTURE_ROUGHNESS, &mat->image_roughness, mat->filename_roughness, "R89",
+		              D3_FRAME_ROUGHNESS, D3_FRAME_ROUGHNESS, D3_FRAME_ROUGHNESS);
+	if (!mat->image_metallic)
+		q3_solid_slot(mat, like, MAT_TEXTURE_METALLIC, &mat->image_metallic, mat->filename_metallic, "M1", 255, 255, 255);
+	if (!MAT_SPECIFIED(mat, MAT_METALNESS_FACTOR))
+		mat->metalness_factor = 1.f;
+}
+
+/* ZOMBIE VISORS (d3material_t.zombie_visor). Matt, 2026-12-02: "I think these
+   troops that have been turned into monsters should have red glowing
+   visors/goggles". The Z-Secs' solid goggles (dgog, a visor: a polished lens
+   of id's dark red, cut by its alpha) glow red: a solid red emissive (sRGB
+   D3_ZOMBIE_VISOR_RGB) at emissive_factor pt_d3_zombie_visor (live;
+   'mat emissive_factor' and 'mat tint' on the material too). Matt, same
+   evening, at 1.5 (the lens blown out to white): "It should also be way less
+   bright. It basically should just look like red glass and almost not
+   emissive" - 0.00001 now, his own pick after trying 0.1 ("This should be
+   the default for this"). The shotgun Z-Sec's broken zsgogs2damage glowed
+   too until then ("the other one I looked at wasn't supposed to be red"): it
+   is a spectacle lens again (d3material.c). A model's only, so not a light
+   (EVERY GLOW IS A LIGHT is the world's). pt_d3_zombie_visor 0 as materials
+   load: as before. */
+#define D3_ZOMBIE_VISOR_RGB 255, 40, 16
+
+static bool d3_zombie_visor_on(const d3material_t* d3)
+{
+	return d3->zombie_visor && cvar_pt_d3_zombie_visor && cvar_pt_d3_zombie_visor->value > 0.f;
+}
+
+static void d3_zombie_visor(pbr_material_t* mat, image_t* like)
+{
+	if (!mat->image_emissive)
+		q3_solid_slot(mat, like, MAT_TEXTURE_EMISSIVE, &mat->image_emissive, mat->filename_emissive, "ZV",
+		              D3_ZOMBIE_VISOR_RGB);
+	if (mat->image_emissive && !MAT_SPECIFIED(mat, MAT_EMISSIVE_FACTOR))
+		mat->emissive_factor = max(cvar_pt_d3_zombie_visor->value, 0.f);
+}
+
+/* A see-through glow in the air, not on a surface: Doom 3's fake of light in
+   fog and dust - a beam, a spotlight's cone, a flare, sheets of dust and smoke.
+   The path tracer makes the real light, so these are not drawn. */
+static bool d3_fake_volume(const d3material_t* d3)
+{
+	static const char* const words[] = {
+		"beam", "fog", "dust", "smoke", "spotlight", "flare", "glare", "halo", "shaft", "lightray", "/particles/"
+	};
+	for (int i = 0; i < (int)q_countof(words); i++)
+		if (strstr(d3->name, words[i]))
+			return true;
+	return false;
+}
+
+static void apply_d3_material(pbr_material_t* mat, const d3material_t* d3, imagetype_t type, imageflags_t flags)
+{
+	mat->live_picture = false;
+	mat->multiply_decal = false;
+	mat->no_shadow = d3->no_shadows;
+	mat->d3_colored = d3->glow[0] && d3->glow_colored;
+	// THE BURN AWAY (d3material_t.burn_image): a model's skin that a dead
+	// monster burns away by - its picture, colour and all (main.c
+	// d3_burn_instance). Its alpha is the order, never sRGB.
+	mat->image_burn = NULL;
+	mat->burn_cuts = mat->burn_fire = false;
+	if (type == IT_SKIN && d3->burn_image[0] && (d3->burn_cuts || d3->burn_fire))
+	{
+		image_t* burn = IMG_Find(d3->burn_image, type, flags | IF_SRGB);
+		if (burn && burn != R_NOTEXTURE)
+		{
+			mat->image_burn = burn;
+			mat->burn_cut = d3->burn_cut;
+			mat->burn_edge = d3->burn_edge;
+			mat->burn_rate = d3->burn_rate;
+			mat->burn_cuts = d3->burn_cuts;
+			mat->burn_fire = d3->burn_fire;
+		}
+	}
+	// a GUI screen's own material (above): the map's, or a model's (a skin)
+	if (d3->gui && (type == IT_WALL || type == IT_SKIN) && apply_d3_gui(mat, d3))
+		return;
+	if (d3->eyeball)
+	{
+		apply_d3_eye(mat, d3, type, flags);
+		return;
+	}
+	// metal: its roughness and metallic before the rest would fill them
+	if (d3->metal)
+		apply_d3_frame(mat, d3, type, flags);
+	// a visor (d3material_t.visor): polished, a dark lens that reflects; the
+	// Z-Secs' solid ones glow red (ZOMBIE VISORS)
+	const bool zombie = d3_zombie_visor_on(d3);
+	if (d3->visor || zombie)
+	{
+		image_t* like = d3_load(mat, MAT_TEXTURE_BASE, &mat->image_base, mat->filename_base,
+		                        d3->diffuse[0] ? d3->diffuse : d3->tint, type, flags | IF_SRGB);
+		if (like && !mat->image_roughness)
+			q3_solid_slot(mat, like, MAT_TEXTURE_ROUGHNESS, &mat->image_roughness, mat->filename_roughness, "R20",
+			              D3_VISOR_ROUGHNESS, D3_VISOR_ROUGHNESS, D3_VISOR_ROUGHNESS);
+		if (like && zombie)
+			d3_zombie_visor(mat, like);
+	}
+
+	/* A decal drawn over what is behind it by its program (see_through): its
+	   overlay image is its colour - the program's one stage - and anything that
+	   does not run the program sees that. Otherwise a decal's image is its
+	   colour, cut out (d3_decal_cutout). */
+	// a ghost: see-through, or (pt_d3_ghost 0) opaque, as before 2026-11-29
+	const bool ghost = d3_ghost(d3);
+	const bool ghost_off = d3->ghost && !ghost;
+	bool cutout = d3_decal_cutout(d3) && !d3->ghost;
+	bool see_through = d3->overlay != D3OVERLAY_NONE && !cutout && !ghost_off;
+	const char* base = see_through ? d3->overlay_image : d3->diffuse[0] ? d3->diffuse : d3->blend_image;
+
+	if (d3_load(mat, MAT_TEXTURE_BASE, &mat->image_base, mat->filename_base, base, type, flags | IF_SRGB))
+	{
+		mat->original_width = mat->image_base->width;
+		mat->original_height = mat->image_base->height;
+	}
+	const bool own_normals = !MAT_SPECIFIED(mat, MAT_TEXTURE_NORMALS) && !mat->image_normals;
+	d3_load(mat, MAT_TEXTURE_NORMALS, &mat->image_normals, mat->filename_normals, d3->bump, type, flags);
+	if (own_normals)
+		d3_normals_opaque(mat->image_normals);
+	d3_load(mat, MAT_TEXTURE_ROUGHNESS, &mat->image_roughness, mat->filename_roughness, d3->roughness, type, flags);
+	/* The entry's own glow, loaded NOW, as apply_q3_shader's: a tuning-only
+	   entry (no texture_base) reaches here from MAT_Find before its
+	   texture_emissive is loaded - that load comes after this call - and
+	   d3_load leaves a slot the entry names alone, so EVERY GLOW IS A LIGHT
+	   (below) saw no glow: the surface came out no light (is_light 0,
+	   bsp_radiance 1), with no light polys and no style bits, and its
+	   light_styles did nothing. Matt, 2026-12-02, mc_underground's
+	   whiteblock#c7e7ff with his painted whiteblock_emit.png: "I set the light
+	   style on this material to florcent flicker. I saw it work last night but
+	   it's not working now" - he had seen it live, before the next map load.
+	   'mat reload' loads before calling this, so it was only ever a fresh
+	   load. d3_glow_tint and d3_glow_recolour leave an entry's glow as it is. */
+	if (MAT_SPECIFIED(mat, MAT_TEXTURE_EMISSIVE) && mat->filename_emissive[0] && !mat->image_emissive)
+	{
+		load_material_image(&mat->image_emissive, mat->filename_emissive, mat, type, flags | IF_SRGB);
+		if (mat->image_emissive == R_NOTEXTURE)
+			mat->image_emissive = NULL;
+	}
+	d3_load(mat, MAT_TEXTURE_EMISSIVE, &mat->image_emissive, mat->filename_emissive, d3->glow, type, flags | IF_SRGB);
+	d3_glow_tint(mat, d3);
+	d3_glow_recolour(mat);  // 'tint r,g,b'
+
+	if (!MAT_SPECIFIED(mat, MAT_METALNESS_FACTOR))
+		mat->metalness_factor = d3->metal ? 1.f : 0.f;
+	if (!MAT_SPECIFIED(mat, MAT_SPECULAR_FACTOR))
+		mat->specular_factor = 1.f;
+
+	// cut out where the colour's alpha says: the alphaTest, or a decal's blend
+	// that is not drawn over what is behind it
+	const bool cut = d3->alpha_test > 0 || (!d3->diffuse[0] && d3->blend_image[0] && !see_through);
+	if (cut && !MAT_SPECIFIED(mat, MAT_TEXTURE_MASK) && !mat->image_mask && mat->image_base)
+	{
+		int func = d3->alpha_test > 0 && d3->alpha_test < 0.25f ? Q3ALPHA_GT0 : Q3ALPHA_GE128;
+		mat->image_mask = vkpt_alpha_mask_texture(mat->image_base, func);
+		if (mat->image_mask)
+			Q_strlcpy(mat->filename_mask, mat->image_mask->name, sizeof(mat->filename_mask));
+	}
+	// an added decal: cut out where it is dark, which added nothing
+	else if (cutout && d3->overlay == D3OVERLAY_ADD && !MAT_SPECIFIED(mat, MAT_TEXTURE_MASK) && !mat->image_mask && mat->image_base)
+	{
+		mat->image_mask = vkpt_colour_mask_texture(mat->image_base, D3_ADD_CUT);
+		if (mat->image_mask)
+			Q_strlcpy(mat->filename_mask, mat->image_mask->name, sizeof(mat->filename_mask));
+	}
+
+	/* No mask could be made (the image's pixels are gone, a reload): drawn
+	   whole the decal would be a solid square over the floor, so it goes
+	   see-through after all. */
+	if (cutout && !mat->image_mask && mat->image_base && !MAT_SPECIFIED(mat, MAT_TEXTURE_MASK))
+	{
+		cutout = false;
+		see_through = true;
+		if (!MAT_SPECIFIED(mat, MAT_TEXTURE_BASE) && d3->overlay_image[0])
+		{
+			mat->image_base = NULL;
+			mat->filename_base[0] = 0;
+			d3_load(mat, MAT_TEXTURE_BASE, &mat->image_base, mat->filename_base, d3->overlay_image, type, flags | IF_SRGB);
+		}
+	}
+
+	const bool glow_only = !mat->image_base && mat->image_emissive;
+
+	/* Glass is decided before "nothing to draw": Doom 3's panes have no
+	   colour image (d3material.c finish_material), and were all invisible
+	   until 2026-11-27 (Matt: "not seeing any of the glass surfaces"). */
+	if (!MAT_SPECIFIED(mat, MAT_KIND))
+	{
+		uint32_t kind = MATERIAL_KIND_REGULAR;
+		if (d3->no_draw)
+			kind = MATERIAL_KIND_INVISIBLE;
+		else if (d3->sky)
+			kind = MATERIAL_KIND_SKY;
+		// a Z-Sec's goggles: a solid lens, the broken one's too (ZOMBIE VISORS)
+		else if (zombie && mat->image_base)
+			kind = MATERIAL_KIND_REGULAR;
+		// a mirror, or nothing but a reflection map (d3->chrome): a mirror finish
+		else if (d3->mirror || d3->chrome)
+			kind = MATERIAL_KIND_CHROME;
+		else if (d3->glass)
+			kind = MATERIAL_KIND_GLASS;
+		else if (!mat->image_base && !mat->image_emissive)
+			kind = MATERIAL_KIND_INVISIBLE;
+		// a decal over what is behind it: its program says how much shows (a
+		// cut-out decal is an ordinary surface where it is kept)
+		else if (see_through)
+			kind = MATERIAL_KIND_TRANSPARENT;
+		else if (d3->surface_type == D3SURF_LIQUID && d3->translucent)
+			kind = MATERIAL_KIND_WATER;
+		// a see-through glow and nothing else on a surface - a soda machine's
+		// lit advert, a door's lock light, glowing lettering - only adds light
+		// over what is behind it (q3_additive below)
+		else if (glow_only && d3->translucent)
+			kind = d3_fake_volume(d3) ? MATERIAL_KIND_INVISIBLE : MATERIAL_KIND_TRANSPARENT;
+		mat->flags = MAT_SetKind(mat->flags, kind);
+	}
+
+	const bool is_glass = MAT_IsKind(mat->flags, MATERIAL_KIND_GLASS);
+	const bool is_mirror = MAT_IsKind(mat->flags, MATERIAL_KIND_CHROME);
+
+	/* Matt, 2026-11-27: "these soda machines should also have screens on them".
+	   Their adverts (sodamachine_add), like a door's lock light or glowing
+	   lettering, are a translucent glow and nothing else: Doom 3 added it over
+	   the surface behind. Until 11-28 all of these were taken for halos and not
+	   drawn; now only d3_fake_volume's are. Nothing of the surface shows, only
+	   its glow: alpha 0, as a Quake III additive effect (bsp_mesh.c, main.c). */
+	mat->q3_additive = glow_only && d3->translucent && !see_through
+		&& MAT_IsKind(mat->flags, MATERIAL_KIND_TRANSPARENT);
+
+	/* No specular map: Doom 3 drew it with no shine at all. Decided after the
+	   kind - a mirror has no specular map either, and this used to make the
+	   washroom mirror fully rough: roughness_override is a floor under the
+	   mirror's roughness-0 map, so it came out a grey metal panel (Matt,
+	   2026-11-27: "this mirror should probably be drawn at a super low
+	   roughness or as kind CHROME"). */
+	if (!is_mirror && !is_glass && !mat->image_roughness && !MAT_SPECIFIED(mat, MAT_TEXTURE_ROUGHNESS)
+		&& !MAT_SPECIFIED(mat, MAT_ROUGHNESS_OVERRIDE))
+		mat->roughness_override = 1.f;
+
+	// the decal's program (q3stages.c): its colour and how much of it covers
+	{
+		static const int modes[] = { 0, Q3_OVERLAY_FILTER, Q3_OVERLAY_BLEND, Q3_OVERLAY_PREMUL };
+		if (see_through && d3->overlay < q_countof(modes) && mat->image_base
+			&& MAT_IsKind(mat->flags, MATERIAL_KIND_TRANSPARENT))
+		{
+			vkpt_q3_build_overlay_program(mat, mat->image_base, modes[d3->overlay]);
+			if (ghost)
+				vkpt_q3_overlay_add_glow(mat, mat->image_emissive);
+		}
+		else
+			mat->q3_program = 0;
+		// a multiply: the camera ray passes it (primary_rays.rgen
+		// skip_multiply_decals) unless pt_d3_decal_multiply is 0, when the
+		// program above draws it; other rays still see the program
+		mat->multiply_decal = mat->q3_program && d3->overlay == D3OVERLAY_FILTER;
+	}
+
+	// glass and mirrors: white, the path tracer does what is seen in them
+	// (as apply_q3_shader's). The white stand-in is cloned from an image of
+	// the material's; a pane with none lends its editor image for that.
+	if ((is_glass || is_mirror) && !mat->image_base && !mat->image_emissive)
+		d3_load(mat, MAT_TEXTURE_BASE, &mat->image_base, mat->filename_base, d3->editor, type, flags | IF_SRGB);
+	image_t* like = mat->image_base ? mat->image_base : mat->image_emissive;
+	if ((is_glass || is_mirror) && like)
+	{
+		byte tint[3] = { 255, 255, 255 };
+		char tag[16] = "W";
+		// a spectacle lens: cut out to its image's lens (d3_lens_mask)
+		if (is_glass && d3->lens && !MAT_SPECIFIED(mat, MAT_TEXTURE_MASK) && !mat->image_mask)
+		{
+			mat->image_mask = d3_lens_mask(d3, type, flags);
+			if (mat->image_mask)
+				Q_strlcpy(mat->filename_mask, mat->image_mask->name, sizeof(mat->filename_mask));
+		}
+		bool sun = false;
+		if (is_glass && d3->lens && d3_lens_tint(d3, type, flags, tint, &sun))
+		{
+			/* CLEAR GLASSES (Matt, 2026-11-29, C. Rodgers' head h1: "On these
+			   characters the glass should be less tinted"; 2026-11-30: "this
+			   character shouldn't have tinted glasses ... The rest of the
+			   scientist characters should have regular glasses"). head02's
+			   glasses2_fx lens is a teal filter, ~(143 174 175) - 28-44% let
+			   through, as Doom 3 multiplied it; mcneil/glasses_fx (RoE) and
+			   glasses2_fx_burn are the same kind. Its darkening times
+			   pt_d3_glasses_tint (read as materials load; 1 = Doom 3's, 0 =
+			   clear, the default). Only Swann wears sunglasses (swann/lense,
+			   the one black-margin lens, on swann.md5mesh alone): those are
+			   pt_d3_sunglasses below. */
+			if (!sun)
+			{
+				static cvar_t* pt_d3_glasses_tint;
+				if (!pt_d3_glasses_tint)
+					pt_d3_glasses_tint = Cvar_Get("pt_d3_glasses_tint", "0", 0);
+				const float k = min(max(pt_d3_glasses_tint->value, 0.f), 1.f);
+				for (int c = 0; c < 3; c++)
+					tint[c] = (byte)(255.f - (255.f - tint[c]) * k + 0.5f);
+			}
+			Q_snprintf(tag, sizeof(tag), "T%02x%02x%02x", tint[0], tint[1], tint[2]);
+		}
+		/* SUNGLASSES (Matt, 2026-11-29, Swann: "make them a little bit more
+		   tinted like sun glasses. They are a little too clear now"). His lens
+		   taken plain lets ~49% through (swann/lense, ~185 sRGB); Doom 3's
+		   inverted filter let ~6% (too dark, 11-28). The base times
+		   pt_d3_sunglasses (read as materials load; 1 = the plain tint) as
+		   base_factor, which `mat base_factor` changes live. 0.6 -> 0.45
+		   (Matt, 2026-12-02: with the desk light working in the cutscene "you
+		   almost can't tell they are sunglasses ... Not a lot, just a little
+		   bit more"): ~29% -> ~22% let through, ~12% darker on screen. */
+		if (sun && !MAT_SPECIFIED(mat, MAT_BASE_FACTOR))
+		{
+			static cvar_t* pt_d3_sunglasses;
+			if (!pt_d3_sunglasses)
+				pt_d3_sunglasses = Cvar_Get("pt_d3_sunglasses", "0.45", CVAR_ARCHIVE);
+			mat->base_factor = min(max(pt_d3_sunglasses->value, 0.f), 1.f);
+		}
+		/* A pane's print and smudges (d3material_t.coat): its metallic map,
+		   which glass reads as how much more it reflects (reflect_refract.rgen
+		   pt_glass_coat) - Doom 3 added its reflection cube map through it. */
+		if (is_glass && d3->coat[0] && !MAT_SPECIFIED(mat, MAT_TEXTURE_METALLIC)
+			&& d3_load(mat, MAT_TEXTURE_METALLIC, &mat->image_metallic, mat->filename_metallic, d3->coat, type, flags)
+			&& !MAT_SPECIFIED(mat, MAT_METALNESS_FACTOR))
+			mat->metalness_factor = 1.f;
+		/* No mask, but a cube map added over all of it (the weapons lockers'
+		   chiglass1blue): evenly, D3_GLASS_EVEN_COAT of the way to a mirror.
+		   A full map and the share in metalness_factor, which the shader
+		   multiplies in - the stand-in is cloned from an sRGB picture. */
+		else if (is_glass && d3->coat_even && !MAT_SPECIFIED(mat, MAT_TEXTURE_METALLIC) && !mat->image_metallic)
+		{
+			q3_solid_slot(mat, like, MAT_TEXTURE_METALLIC, &mat->image_metallic, mat->filename_metallic, "C1", 255, 255, 255);
+			if (mat->image_metallic && !MAT_SPECIFIED(mat, MAT_METALNESS_FACTOR))
+				mat->metalness_factor = D3_GLASS_EVEN_COAT;
+		}
+		q3_solid_slot(mat, like, MAT_TEXTURE_BASE, &mat->image_base, mat->filename_base, tag, tint[0], tint[1], tint[2]);
+		if (is_mirror)
+		{
+			if (!mat->image_roughness)
+				q3_solid_slot(mat, like, MAT_TEXTURE_ROUGHNESS, &mat->image_roughness, mat->filename_roughness, "R0", 0, 0, 0);
+			if (!mat->image_metallic)
+				q3_solid_slot(mat, like, MAT_TEXTURE_METALLIC, &mat->image_metallic, mat->filename_metallic, "M1", 255, 255, 255);
+			if (!MAT_SPECIFIED(mat, MAT_METALNESS_FACTOR))
+				mat->metalness_factor = 1.f;
+		}
+		if (!MAT_SPECIFIED(mat, MAT_TEXTURE_EMISSIVE))
+		{
+			mat->image_emissive = NULL;
+			mat->filename_emissive[0] = 0;
+		}
+	}
+	/* A glow drawn over nothing (no colour image, not see-through): Doom 3
+	   drew the surface black and added the glow. */
+	else if (glow_only && !MAT_IsKind(mat->flags, MATERIAL_KIND_INVISIBLE))
+	{
+		q3_solid_slot(mat, mat->image_emissive, MAT_TEXTURE_BASE, &mat->image_base, mat->filename_base, "K", 0, 0, 0);
+	}
+
+	/* EVERY GLOW IS A LIGHT - for Doom 3 the only lights there are, as bright
+	   as d3_emissive_factor says. */
+	if (type == IT_WALL && mat->image_emissive && !is_glass && !is_mirror
+		&& !MAT_IsKind(mat->flags, MATERIAL_KIND_INVISIBLE) && !MAT_IsKind(mat->flags, MATERIAL_KIND_SKY))
+	{
+		if (!MAT_SPECIFIED(mat, MAT_IS_LIGHT))
+			mat->flags |= MATERIAL_FLAG_LIGHT;
+		if (!MAT_SPECIFIED(mat, MAT_BSP_RADIANCE))
+			mat->bsp_radiance = false;
+		if (!MAT_SPECIFIED(mat, MAT_EMISSIVE_FACTOR))
+			mat->emissive_factor = d3_emissive_factor(d3);
+	}
+
+	if (!MAT_SPECIFIED(mat, MAT_DOUBLE_SIDED) && d3->two_sided)
+		mat->flags |= MATERIAL_FLAG_DOUBLE_SIDED;
+
+	// a picture that spins (the fans' fanspin): a program turns it, its maps
+	// with it (q3stages.c vkpt_q3_build_spin_program); Doom 3's turns, with
+	// tcMod rotate's sign
+	if (!mat->q3_program && d3->rotate_rate != 0 && mat->image_base && MAT_IsKind(mat->flags, MATERIAL_KIND_REGULAR))
+		vkpt_q3_build_spin_program(mat, -d3->rotate_rate * 360.f, d3->alpha_test > 0);
+}
+
+/* pt_d3_emissive changed: every loaded Doom 3 glow takes it now. The material's
+   emissive_factor is read as it is drawn and as its lights are copied each
+   frame (main.c copy_light), as 'mat emissive_factor' is - no reload. One a
+   .mat or the console set keeps its own. */
+static float d3_gui_emissive_factor(const d3material_t* d3)
+{
+	if (!cvar_pt_d3_gui)
+		cvar_pt_d3_gui = Cvar_Get("pt_d3_gui", "1", CVAR_ARCHIVE);
+	return d3_emissive_factor(d3) * max(0.f, cvar_pt_d3_gui->value);
+}
+
+static void d3_emissive_changed(cvar_t* self)
+{
+	(void)self;
+	int count = 0;
+	for (uint32_t i = 0; i < MAX_PBR_MATERIALS; i++)
+	{
+		pbr_material_t* mat = r_materials + i;
+		if (!mat->registration_sequence || MAT_SPECIFIED(mat, MAT_EMISSIVE_FACTOR))
+			continue;
+		const bool screen = D3Material_GuiSlot(mat->name) >= 0;
+		if (!(mat->flags & MATERIAL_FLAG_LIGHT) && !screen)
+			continue;
+		const d3material_t* d3 = d3_material_for(mat->name, mat->image_type);
+		if (!d3 || !mat->image_emissive)
+			continue;
+		mat->emissive_factor = screen ? d3_gui_emissive_factor(d3) : d3_emissive_factor(d3);
+		count++;
+	}
+	if (count)
+	{
+		vkpt_reset_accumulation();
+		Com_Printf("pt_d3_emissive: %d Doom 3 glow%s\n", count, count == 1 ? "" : "s");
+	}
+}
+
+/* pt_d3_zombie_visor changed: every loaded Z-Sec's glowing lens takes it now
+   (ZOMBIE VISORS), as pt_d3_emissive does its glows. One a .mat or the
+   console set keeps its own. A lens loaded at 0 has no glow to brighten:
+   that takes a map reload. */
+static void d3_zombie_visor_changed(cvar_t* self)
+{
+	int count = 0;
+	for (uint32_t i = 0; i < MAX_PBR_MATERIALS; i++)
+	{
+		pbr_material_t* mat = r_materials + i;
+		if (!mat->registration_sequence || !mat->image_emissive || MAT_SPECIFIED(mat, MAT_EMISSIVE_FACTOR)
+			|| !strstr(mat->image_emissive->name, "*ZV"))
+			continue;
+		const d3material_t* d3 = d3_material_for(mat->name, mat->image_type);
+		if (!d3 || !d3->zombie_visor)
+			continue;
+		mat->emissive_factor = max(self->value, 0.f);
+		count++;
+	}
+	if (count)
+	{
+		vkpt_reset_accumulation();
+		Com_Printf("pt_d3_zombie_visor: %d lens%s\n", count, count == 1 ? "" : "es");
+	}
+}
+
+/* A DOOM 3 ENTITY'S MATERIAL SWAPS (entity_t.material_remap, client/doom3.c):
+   its skin (skins/*.skin: a body's parts hidden, a dropship without its
+   flare) and its GUI screens (a door's panel shows its own GUI: the mesh's
+   textures/common/entitygui2 becomes the entity's "<material>@<slot>"). A
+   material's number is its place in r_materials, plus one. */
+int vkpt_d3_material(const char* name)
+{
+	if (!name || !D3Material_IsName(name))
+		return 0;
+	pbr_material_t* mat = MAT_Find(name, IT_SKIN, IF_NONE);
+	if (mat)
+		mat->d3_remap = true;   // MAT_KeepD3Remaps
+	return mat ? (int)(mat - r_materials) + 1 : 0;
+}
+
+/* EFFECT MATERIALS (transparency.c): the material of a Doom 3 effect picture,
+   by its name without the leading slash and extension - "doom3/textures/
+   particles/pfiresmall" - made on first use as a sprite's (no Doom 3 material
+   is applied: its four settings start neutral, or as its doom3.mat entry
+   says). Fire, flames, sparks and embers light the room unless the entry
+   says is_light. A picture whose name a surface's material already has (a
+   wall wearing a particle texture) gets its own, "<name>_fx". */
+static bool effect_glows_by_default(const char* name)
+{
+	static const char* const words[] = { "fire", "flame", "spark", "ember" };
+	const char* base = strrchr(name, '/');
+	base = base ? base + 1 : name;
+	for (int i = 0; i < (int)q_countof(words); i++)
+		if (strstr(base, words[i]))
+			return true;
+	return false;
+}
+
+pbr_material_t* MAT_ForEffectImage(const image_t* image)
+{
+	static struct { int mat1, mat_seq; int image_seq; } cache[MAX_RIMAGES];
+	if (!image || !image->name[0])
+		return NULL;
+	const ptrdiff_t slot = image - r_images;
+	if (slot < 0 || slot >= MAX_RIMAGES)
+		return NULL;
+
+	// the one found for this picture before, while neither was let go
+	if (cache[slot].mat1 && cache[slot].image_seq == image->registration_sequence)
+	{
+		pbr_material_t* m = r_materials + cache[slot].mat1 - 1;
+		if (m->effect && m->registration_sequence == cache[slot].mat_seq)
+			return m;
+	}
+
+	char name[MAT_NAME_MAX];
+	const char* n = image->name;
+	while (*n == '/')
+		n++;
+	truncate_extension(n, name, sizeof(name));
+	Q_strlwr(name);
+	pbr_material_t* existing = find_material(name, Com_HashString(name, RMATERIALS_HASH), r_materials, MAX_PBR_MATERIALS);
+	if (existing && !existing->effect && Q_strlcat(name, "_fx", sizeof(name)) >= sizeof(name))
+		return NULL;
+
+	// found by its name, made from its FILE: a picture with no Doom 3 material
+	// of its own (smokepuff, drop3, fbeam, ...) is loaded by the name given,
+	// and without its extension that was "Invalid quake path" in the console
+	// for each one (Matt, 12-01, mc_underground)
+	char file[MAT_NAME_MAX];
+	if (Q_concat(file, sizeof(file), name, COM_FileExtension(n)) >= sizeof(file))
+		return NULL;
+
+	pbr_material_t* mat = MAT_Find(file, IT_SPRITE, IF_NONE);
+	if (!mat)
+		return NULL;
+	if (!mat->effect)
+	{
+		mat->effect = true;
+		if (!MAT_SPECIFIED(mat, MAT_IS_LIGHT) && effect_glows_by_default(name))
+			mat->flags |= MATERIAL_FLAG_LIGHT;
+	}
+	cache[slot].mat1 = (int)(mat - r_materials) + 1;
+	cache[slot].mat_seq = mat->registration_sequence;
+	cache[slot].image_seq = image->registration_sequence;
+	return mat;
+}
+
+/* AN EFFECT'S OWN ENTRY (r_quad_t system; client doom3.c). Matt, 2026-12-01,
+   the imp's fireball - impfireball2.prt's first stage is textures/particles/
+   smokepuff added in orange, the picture every other smoke puff is: "The imp
+   fireball is a smoke puff re colored. lets make it it's own material or entry
+   so I can make it emissive without making the smoke emisisve."
+
+   A particle system's picture has an entry of its own, named for both:
+   "doom3/particles/impfireball2/smokepuff" (the picture's game, "particles",
+   the system, the picture's last name - no Doom 3 picture lives there). 'mat'
+   picks it on the effect (MAT_PickEffectQuad) and 'mat save' writes it to
+   doom3.mat. What it does not state - emissive_factor, tint, is_light,
+   light_factor, the four an effect reads - is the picture's entry's, taken
+   live, so the tuning a picture had stays on every system until one states its
+   own. The game's smoke system (impact puffs, trails) has no system: the
+   picture's entry. pt_d3_fx_own 0: every system the picture's entry, as before
+   (live). */
+static void effect_take_unstated(pbr_material_t* mat, const pbr_material_t* base)
+{
+	if (!MAT_SPECIFIED(mat, MAT_TINT))
+		VectorCopy(base->tint, mat->tint);
+	if (!MAT_SPECIFIED(mat, MAT_EMISSIVE_FACTOR))
+		mat->emissive_factor = base->emissive_factor;
+	if (!MAT_SPECIFIED(mat, MAT_LIGHT_FACTOR))
+		mat->light_factor = base->light_factor;
+	if (!MAT_SPECIFIED(mat, MAT_IS_LIGHT))
+		mat->flags = (mat->flags & ~MATERIAL_FLAG_LIGHT) | (base->flags & MATERIAL_FLAG_LIGHT);
+}
+
+pbr_material_t* MAT_ForEffectQuad(const image_t* image, const char* system)
+{
+	static cvar_t* pt_d3_fx_own;
+	if (!pt_d3_fx_own)
+		pt_d3_fx_own = Cvar_Get("pt_d3_fx_own", "1", 0);
+	pbr_material_t* base = MAT_ForEffectImage(image);
+	if (!base || !system || !*system || !pt_d3_fx_own->integer)
+		return base;
+
+	/* the one found for this picture and system before, while neither was let
+	   go - the system's name is the client's, kept for the run, so its address
+	   is its identity */
+	enum { CACHE = 1024, PROBES = 8 };
+	static struct { const image_t* image; const char* system; int mat1, mat_seq, image_seq; } cache[CACHE];
+	const uint32_t h0 = (uint32_t)(((uintptr_t)image >> 4) * 2654435761u ^ ((uintptr_t)system >> 3) * 40503u);
+	int slot = -1;
+	for (int k = 0; k < PROBES; k++)
+	{
+		const int s = (int)((h0 + k) & (CACHE - 1));
+		if (cache[s].image == image && cache[s].system == system)
+		{
+			if (cache[s].mat1 && cache[s].image_seq == image->registration_sequence)
+			{
+				pbr_material_t* m = r_materials + cache[s].mat1 - 1;
+				if (m->effect && m->registration_sequence == cache[s].mat_seq)
+				{
+					effect_take_unstated(m, base);
+					return m;
+				}
+			}
+			slot = s;
+			break;
+		}
+		if (slot < 0 && !cache[s].image)
+			slot = s;
+	}
+	if (slot < 0)
+		slot = (int)(h0 & (CACHE - 1));
+
+	// "<game>/particles/<system>/<picture>"
+	const char* n = image->name;
+	while (*n == '/')
+		n++;
+	const char* game_end = strchr(n, '/');
+	const char* last = strrchr(n, '/');
+	if (!game_end)
+		return base;
+	char stem[MAT_NAME_MAX];
+	truncate_extension(last + 1, stem, sizeof(stem));
+	char name[MAT_NAME_MAX], file[MAT_NAME_MAX];
+	if (Q_snprintf(name, sizeof(name), "%.*s/particles/%s/%s", (int)(game_end - n), n, system, stem) >= sizeof(name))
+		return base;
+	Q_strlwr(name);
+	// made from a file name, as the picture's is (MAT_ForEffectImage): there is
+	// none of this name, and its entry, if any, draws nothing of its own
+	if (Q_concat(file, sizeof(file), name, COM_FileExtension(n)) >= sizeof(file))
+		return base;
+
+	allocate_high = true;
+	pbr_material_t* mat = MAT_Find(file, IT_SPRITE, IF_NONE);
+	allocate_high = false;
+	if (!mat)
+		return base;
+	if (!mat->effect)
+	{
+		mat->effect = true;
+		// what 'mat print' / 'mat view' show: the picture the quad draws
+		if (!mat->image_base && base->image_base)
+		{
+			mat->image_base = base->image_base;
+			Q_strlcpy(mat->filename_base, base->filename_base, sizeof(mat->filename_base));
+			mat->original_width = base->original_width;
+			mat->original_height = base->original_height;
+		}
+	}
+	mat->effect_base = (int)(base - r_materials) + 1;
+	effect_take_unstated(mat, base);
+
+	cache[slot].image = image;
+	cache[slot].system = system;
+	cache[slot].mat1 = (int)(mat - r_materials) + 1;
+	cache[slot].mat_seq = mat->registration_sequence;
+	cache[slot].image_seq = image->registration_sequence;
+	return mat;
+}
+
+const pbr_material_t* MAT_Remapped(const entity_t* entity, const pbr_material_t* mat)
+{
+	if (!entity->material_remap || !mat)
+		return mat;
+	// groups split by a 0 0 pair (the skin's, then the screens'): in each the
+	// first pair that fits, so a skin that swaps two materials does not swap
+	// them back
+	int id = (int)(mat - r_materials) + 1;
+	// a split face's material (SPLIT FACES) takes the swaps of the one it is an
+	// instance of: a skin swapping the lamp's material swaps its face's too
+	int base_id = 0;
+	if (mat->split_faces)
+	{
+		const pbr_material_t* base = find_instance_base(mat->name);
+		if (base)
+			base_id = (int)(base - r_materials) + 1;
+	}
+	bool done = false;
+	for (int i = 0; i < entity->num_material_remap; i++)
+	{
+		const int from = entity->material_remap[i * 2], to = entity->material_remap[i * 2 + 1];
+		if (!from)
+			done = false;
+		else if (!done && (from == id || (base_id && from == base_id) || from == -1) && to > 0 && to <= MAX_PBR_MATERIALS)
+		{
+			id = to;
+			done = true;
+		}
+	}
+	return r_materials + id - 1;
+}
+
+/* SWAPPED LIGHTS (main.c instance_model_lights). A model's light polys are
+   made once, from its mesh's own material, as it loads; a Doom 3 entity swaps
+   another onto that mesh as it draws - a door's lock light, red while locked,
+   is "doorlocklightg%1" (its green copy) once open (D3_MODE, client doom3.c
+   d3_mode_swaps). The light then follows what is drawn: the swapped material
+   casts if it is a light - or if its own is_light was never set and the one it
+   replaced was (Matt set is_light 1 on the red one) - and has a glow, not an
+   invisible one. Its colour: the triangle's share of the old glow's mean, in
+   the new glow's mean (a tinted copy of the same picture: the same share).
+   Matt, 2026-11-30: "This light changed to green but is still casting red
+   light". */
+bool MAT_RemappedLight(const pbr_material_t* from, const pbr_material_t* to, const float from_color[3],
+	float out_color[3])
+{
+	if (!to || to == from)
+	{
+		VectorCopy(from_color, out_color);
+		return to != NULL;
+	}
+	const bool light = (to->flags & MATERIAL_FLAG_LIGHT)
+		|| (!MAT_SPECIFIED(to, MAT_IS_LIGHT) && from && (from->flags & MATERIAL_FLAG_LIGHT));
+	if (!light || !to->image_emissive || MAT_IsKind(to->flags, MATERIAL_KIND_INVISIBLE))
+		return false;
+
+	const image_t* old_glow = from ? from->image_emissive : NULL;
+	const image_t* new_glow = to->image_emissive;
+	if (old_glow == new_glow)
+	{
+		VectorCopy(from_color, out_color);
+		return true;
+	}
+	const float new_sum = new_glow->light_color[0] + new_glow->light_color[1] + new_glow->light_color[2];
+	if (new_sum <= 0.f)
+		return false;
+	const float old_sum = old_glow ? old_glow->light_color[0] + old_glow->light_color[1] + old_glow->light_color[2] : 0.f;
+	float share;
+	if (old_sum > 0.f)
+		share = (from_color[0] + from_color[1] + from_color[2]) / old_sum;
+	else    // as extract_model_lights spreads a map it cannot read: its glowing box's share
+		share = (new_glow->max_light_texcoord[0] - new_glow->min_light_texcoord[0]) *
+		        (new_glow->max_light_texcoord[1] - new_glow->min_light_texcoord[1]);
+	VectorScale(new_glow->light_color, share, out_color);
+	return out_color[0] > 0.f || out_color[1] > 0.f || out_color[2] > 0.f;
+}
+
+// The Doom 3 material a texture name stands for ("doom3/textures/...",
+// "d3xp/..."), NULL for any other
+static const d3material_t* d3_material_for(const char* name_no_ext, imagetype_t type)
+{
+	if (type != IT_WALL && type != IT_SKIN)
+		return NULL;
+	return D3Material_Find(name_no_ext);
+}
+
 pbr_material_t* MAT_Find(const char* name, imagetype_t type, imageflags_t flags)
 {
-	char mat_name_no_ext[MAX_QPATH];
+	char mat_name_no_ext[MAT_NAME_MAX];
 	truncate_extension(name, mat_name_no_ext, sizeof(mat_name_no_ext));
 	Q_strlwr(mat_name_no_ext);
 
@@ -3410,8 +5152,8 @@ pbr_material_t* MAT_Find(const char* name, imagetype_t type, imageflags_t flags)
 	   leaves unsaid comes from the live base material - see
 	   material_inherit_instance - so an empty section looks exactly like the
 	   texture does everywhere else. */
-	char texture_name[MAX_QPATH];
-	char texture_name_no_ext[MAX_QPATH];
+	char texture_name[MAT_NAME_MAX];
+	char texture_name_no_ext[MAT_NAME_MAX];
 	Q_strlcpy(texture_name, name, sizeof(texture_name));
 	Q_strlcpy(texture_name_no_ext, mat_name_no_ext, sizeof(texture_name_no_ext));
 	{
@@ -3495,12 +5237,15 @@ pbr_material_t* MAT_Find(const char* name, imagetype_t type, imageflags_t flags)
 			if (!instance_base)
 			{
 				const q3shader_t* q3 = q3_shader_for(texture_name_no_ext, type);
+				const d3material_t* d3 = d3_material_for(texture_name_no_ext, type);
 				// a Quake III shader names its own colour image; the shader's
-				// name is not a file
-				autodetect_material_textures(mat, (q3 && q3_base_stage(q3)) ? NULL : texture_name,
+				// name is not a file - nor a Doom 3 material's
+				autodetect_material_textures(mat, ((q3 && q3_base_stage(q3)) || d3) ? NULL : texture_name,
 				                             texture_name_no_ext, type, flags);
 				if (q3)
 					apply_q3_shader(mat, q3, type, flags);
+				if (d3)
+					apply_d3_material(mat, d3, type, flags);
 			}
 		}
 		else
@@ -3540,7 +5285,8 @@ pbr_material_t* MAT_Find(const char* name, imagetype_t type, imageflags_t flags)
 				   would have replaced is the shader's colour stage, which
 				   apply_q3_shader below puts in the slot. */
 				const q3shader_t* q3 = instance_base ? NULL : q3_shader_for(texture_name_no_ext, type);
-				if (q3 && q3_base_stage(q3)) {
+				const d3material_t* d3 = instance_base ? NULL : d3_material_for(texture_name_no_ext, type);
+				if ((q3 && q3_base_stage(q3)) || d3) {
 					Com_DPrintf("Texture '%s' specified in material '%s' could not be found. Using the shader's own.\n", mat->filename_base, mat_name_no_ext);
 					mat->image_base = NULL;
 				} else {
@@ -3626,6 +5372,10 @@ pbr_material_t* MAT_Find(const char* name, imagetype_t type, imageflags_t flags)
 			const q3shader_t* q3 = q3_shader_for(texture_name_no_ext, type);
 			if (q3)
 				apply_q3_shader(mat, q3, type, flags);
+			// a Doom 3 material, likewise (apply_d3_material)
+			const d3material_t* d3 = d3_material_for(texture_name_no_ext, type);
+			if (d3)
+				apply_d3_material(mat, d3, type, flags);
 		}
 	}
 	else
@@ -3636,10 +5386,13 @@ pbr_material_t* MAT_Find(const char* name, imagetype_t type, imageflags_t flags)
 		if (!instance_base)
 		{
 			const q3shader_t* q3 = q3_shader_for(texture_name_no_ext, type);
-			autodetect_material_textures(mat, (q3 && q3_base_stage(q3)) ? NULL : texture_name,
+			const d3material_t* d3 = d3_material_for(texture_name_no_ext, type);
+			autodetect_material_textures(mat, ((q3 && q3_base_stage(q3)) || d3) ? NULL : texture_name,
 			                             texture_name_no_ext, type, flags);
 			if (q3)
 				apply_q3_shader(mat, q3, type, flags);
+			if (d3)
+				apply_d3_material(mat, d3, type, flags);
 		}
 	}
 
@@ -3666,7 +5419,62 @@ pbr_material_t* MAT_Find(const char* name, imagetype_t type, imageflags_t flags)
 
 	List_Append(&r_materialsHash[hash], &mat->entry);
 
+	// a model's skin made mid-game: its placed instances with it
+	if (!instance_base && type != IT_WALL)
+		register_instances_of_new_base(mat);
+
 	return mat;
+}
+
+// every "<base>#xxxxxxxx" entry in a sorted definition table (compare_materials
+// sorts by strcmp, so they are side by side right after "<base>#"), made
+static int make_declared_instances(pbr_material_t* base, const pbr_material_t* defs, uint32_t count)
+{
+	char key[MAT_NAME_MAX];
+	Q_concat(key, sizeof(key), base->name, "#");
+	const size_t key_len = strlen(key);
+
+	// the first entry not below (key)
+	uint32_t lo = 0, hi = count;
+	while (lo < hi)
+	{
+		const uint32_t mid = lo + (hi - lo) / 2;
+		if (strcmp(defs[mid].name, key) < 0)
+			lo = mid + 1;
+		else
+			hi = mid;
+	}
+
+	int made = 0;
+	for (uint32_t i = lo; i < count && !strncmp(defs[i].name, key, key_len); i++)
+	{
+		const char* sep = instance_separator(defs[i].name);
+		if (sep != defs[i].name + key_len - 1)
+			continue;
+		if (MAT_FindInstance(base, (uint32_t)strtoul(sep + 1, NULL, 16)))
+			made++;
+	}
+	return made;
+}
+
+/* A MODEL REGISTERED MID-GAME GETS ITS PLACED INSTANCES WHEN ITS SKIN IS MADE.
+   MAT_RegisterEntityInstances makes them at the end of the level's
+   registration, for the skins registered by then. Doom 3's game registers its
+   map objects as it draws (client doom3.c), after that - and again after every
+   reload of the same map, which lets them go (MOD_FreeUnused). So the instance
+   'mat create_instance' wrote for the klaxon on mc_underground was never
+   made: the model drew its base, 'mat print' kept offering to split it off,
+   and three tries left three copies of the stub in the map's .mat (Matt,
+   2026-12-01). A skin made outside a registration loads its own images at the
+   same point, so an instance's are no later than the base's. */
+static void register_instances_of_new_base(pbr_material_t* base)
+{
+	if (instance_separator(base->name))
+		return;
+	const int made = make_declared_instances(base, r_map_materials, num_map_materials)
+	               + make_declared_instances(base, r_global_materials, num_global_materials);
+	if (made)
+		base->has_entity_instances = true;
 }
 
 void MAT_InstanceName(const char* base_name, uint32_t instance_hash, char* out, size_t out_size)
@@ -3713,12 +5521,32 @@ bool MAT_RoughnessIsWhole(const pbr_material_t* mat)
 	return MAT_SPECIFIED(mat, MAT_ROUGHNESS_OVERRIDE) || !mat->q3_program;
 }
 
+/* A DOOM 3 DECAL'S OWN SURFACE (primary_rays.rgen skip_multiply_decals,
+   pt_d3_decal_surface; Matt, 2026-12-01: blood "more shiny ... like it was a
+   different texture"). A multiply decal took only its colour to the floor
+   under it. One whose entry or console states a surface - a map, a roughness,
+   a shine - gives the floor that surface where it covers it. Stated, not just
+   held: every Doom 3 decal holds the roughness_override 1 it was given at load
+   for having no specular map, and with none stated the floor stays as it was. */
+bool MAT_DecalHasSurface(const pbr_material_t* mat)
+{
+	if (!mat || !mat->multiply_decal)
+		return false;
+	return (MAT_SPECIFIED(mat, MAT_TEXTURE_ROUGHNESS) && mat->image_roughness)
+		|| (MAT_SPECIFIED(mat, MAT_TEXTURE_METALLIC) && mat->image_metallic)
+		|| (MAT_SPECIFIED(mat, MAT_TEXTURE_NORMALS) && mat->image_normals)
+		|| MAT_SPECIFIED(mat, MAT_ROUGHNESS_OVERRIDE)
+		|| MAT_SPECIFIED(mat, MAT_SPECULAR_FACTOR)
+		|| MAT_SPECIFIED(mat, MAT_METALNESS_FACTOR)
+		|| MAT_SPECIFIED(mat, MAT_BUMP_SCALE);
+}
+
 pbr_material_t* MAT_FindInstance(const pbr_material_t* base, uint32_t instance_hash)
 {
 	if (!base || !instance_hash)
 		return NULL;
 
-	char instance_name[MAX_QPATH];
+	char instance_name[MAT_NAME_MAX];
 	MAT_InstanceName(base->name, instance_hash, instance_name, sizeof(instance_name));
 
 	/* AN INSTANCE EXISTS ONLY BECAUSE A .mat SECTION DECLARES IT.
@@ -3820,7 +5648,7 @@ static int register_entity_instances_from(const pbr_material_t* defs, uint32_t c
 		if (!sep)
 			continue;
 
-		char base_name[MAX_QPATH];
+		char base_name[MAT_NAME_MAX];
 		Q_strlcpy(base_name, defs[i].name, min(sizeof(base_name), (size_t)(sep - defs[i].name) + 1));
 
 		pbr_material_t* base = find_material(base_name, Com_HashString(base_name, RMATERIALS_HASH),
@@ -3859,7 +5687,7 @@ const pbr_material_t* MAT_EntityInstance(const pbr_material_t* base, const float
 	if (!base || !base->has_entity_instances)
 		return NULL;
 
-	char name[MAX_QPATH];
+	char name[MAT_NAME_MAX];
 	MAT_InstanceName(base->name, MAT_EntityInstanceHash(origin), name, sizeof(name));
 
 	pbr_material_t* mat = find_material(name, Com_HashString(name, RMATERIALS_HASH), r_materials, MAX_PBR_MATERIALS);
@@ -3867,6 +5695,135 @@ const pbr_material_t* MAT_EntityInstance(const pbr_material_t* base, const float
 		return NULL;
 
 	return mat;
+}
+
+/* SPLIT FACES (models.c; 'mat split_face_emissive'). Every instance that states
+   split_faces: in the .mat files, or typed on its live material - whose value is
+   the one that counts, the way the material is drawn. */
+mat_model_pick_t mat_model_pick;
+
+static pbr_material_t* find_live_material(const char* name)
+{
+	return find_material(name, Com_HashString(name, RMATERIALS_HASH), r_materials, MAX_PBR_MATERIALS);
+}
+
+// the split_faces (name) has now: its live material's, else (def)'s
+static const char* split_faces_now(const char* name, const pbr_material_t* def)
+{
+	const pbr_material_t* live = find_live_material(name);
+	return live ? live->split_faces : def ? def->split_faces : NULL;
+}
+
+typedef void (*split_visit_t)(const char* name, const char* value, void* ctx);
+
+static void for_each_split(split_visit_t visit, void* ctx)
+{
+	for (uint32_t i = 0; i < num_global_materials; i++)
+	{
+		const pbr_material_t* def = r_global_materials + i;
+		if (MAT_SPECIFIED(def, MAT_SPLIT_FACES) && instance_separator(def->name))
+			visit(def->name, split_faces_now(def->name, def), ctx);
+	}
+	// typed in the console on one whose entry states none
+	for (uint32_t i = 0; i < MAX_PBR_MATERIALS; i++)
+	{
+		const pbr_material_t* mat = r_materials + i;
+		if (!mat->registration_sequence || !mat->split_faces || !instance_separator(mat->name))
+			continue;
+		const pbr_material_t* def = find_global_definition(mat->name);
+		if (!def || !MAT_SPECIFIED(def, MAT_SPLIT_FACES))
+			visit(mat->name, mat->split_faces, ctx);
+	}
+}
+
+// (value) names faces of (model_name)
+static bool split_names_model(const char* value, const char* model_name)
+{
+	char model[MAX_QPATH * 2];
+	return value && parse_split_faces(value, model, sizeof(model), NULL) > 0 && !Q_stricmp(model, model_name);
+}
+
+typedef struct {
+	const char*             model;
+	const pbr_material_t*   base;
+	mat_face_split_t*       out;
+	int                     max, count;
+} split_collect_t;
+
+static void collect_split(const char* name, const char* value, void* p)
+{
+	split_collect_t* c = p;
+	if (c->count >= c->max || !split_names_model(value, c->model))
+		return;
+	const char* sep = instance_separator(name);
+	const size_t base_len = strlen(c->base->name);
+	if ((size_t)(sep - name) != base_len || strncmp(name, c->base->name, base_len))
+		return;
+
+	pbr_material_t* mat = find_live_material(name);
+	if (mat && (uint32_t)(mat - r_materials) > MATERIAL_INDEX_MASK)
+		return;
+	if (!mat)
+		mat = MAT_FindInstance(c->base, (uint32_t)strtoul(sep + 1, NULL, 16));
+	if (!mat)
+		return;
+
+	int* tris = NULL;
+	const int n = parse_split_faces(value, NULL, 0, &tris);
+	if (n <= 0)
+	{
+		Z_Free(tris);
+		return;
+	}
+	c->out[c->count].mat = mat;
+	c->out[c->count].tris = tris;
+	c->out[c->count].numtris = n;
+	c->count++;
+}
+
+int MAT_FaceSplits(const char* model_name, const pbr_material_t* base, mat_face_split_t* out, int max_out)
+{
+	if (!model_name || !base || max_out <= 0 || instance_separator(base->name))
+		return 0;
+	split_collect_t c = { model_name, base, out, max_out, 0 };
+	for_each_split(collect_split, &c);
+	return c.count;
+}
+
+void MAT_FreeFaceSplits(mat_face_split_t* splits, int count)
+{
+	for (int i = 0; i < count; i++)
+	{
+		Z_Free(splits[i].tris);
+		splits[i].tris = NULL;
+	}
+}
+
+typedef struct {
+	const char* model;
+	uint32_t    sig;
+} split_sign_t;
+
+static void sign_split(const char* name, const char* value, void* p)
+{
+	split_sign_t* c = p;
+	if (!split_names_model(value, c->model))
+		return;
+	uint32_t h = 2166136261u;
+	for (const char* s = name; *s; s++)
+		h = (h ^ (unsigned char)*s) * 16777619u;
+	h = (h ^ '|') * 16777619u;
+	for (const char* s = value; *s; s++)
+		h = (h ^ (unsigned char)*s) * 16777619u;
+	c->sig += h | 1u;    // in any order; none at all is 0
+}
+
+uint32_t MAT_FaceSplitSignature(const char* model_name)
+{
+	split_sign_t c = { model_name, 0 };
+	if (model_name)
+		for_each_split(sign_split, &c);
+	return c.sig;
 }
 
 void MAT_UpdateRegistration(pbr_material_t * mat)
@@ -3888,7 +5845,42 @@ void MAT_UpdateRegistration(pbr_material_t * mat)
 	if (mat->image_height) mat->image_height->registration_sequence = registration_sequence;
 	if (mat->image_mask) mat->image_mask->registration_sequence = registration_sequence;
 	if (mat->image_stained_mask) mat->image_stained_mask->registration_sequence = registration_sequence;
+	if (mat->image_burn) mat->image_burn->registration_sequence = registration_sequence;
 	vkpt_q3_touch_program(mat);
+}
+
+/* THE CLIENT'S SWAPS KEPT THROUGH A RELOAD. A door's screen, the crane's, a
+   skin's part: materials the client asks for by number as it draws
+   (vkpt_d3_material), not as a map registers - so every reload of the map
+   ('mat is_light', 'mat kind', 'mat create_instance' all do one) let go of
+   them here, and the client asked again and got one made afresh from the .mat
+   file: the edit gone ("I set is_light 1 and it came back as 0 when I printed
+   the material again", Matt, 2026-11-29), or, its number kept while the slot
+   was emptied, the screen gone ("the screen surface disappeared the same way
+   the screen on the crane was"). The same map again keeps them and their
+   images; a new map lets them go.
+
+   AND EVERY MATERIAL WITH AN EDIT NOT YET SAVED. A model only Doom 3's game
+   registers (client doom3.c: its map objects, registered as it draws) is let
+   go by MOD_FreeUnused at the end of the reload the edit itself asked for, its
+   materials with it, and registered again a frame later - made afresh from the
+   texture, the edit gone. 'mat kind GLASS' on the klaxon dome of mc_underground
+   glowed with the light inside it for a moment (the GPU's copy), then 'mat
+   print' said REGULAR and moving the camera took the glow away (Matt,
+   2026-12-01; the log: "model loaded mid-game - klaxon.lwo" after each
+   "loading d3/mc_underground"). Kept, the model's next load finds it by name
+   (MAT_Find). Run before MAT_RegisterEntityInstances, so a kept base has its
+   placed instances made too. */
+void MAT_KeepD3Remaps(void)
+{
+	if (!same_map_reload)
+		return;
+	for (uint32_t i = 0; i < MAX_PBR_MATERIALS; i++)
+	{
+		pbr_material_t* mat = r_materials + i;
+		if (mat->registration_sequence && (mat->d3_remap || material_unsaved(mat)))
+			MAT_UpdateRegistration(mat);
+	}
 }
 
 //
@@ -4133,6 +6125,40 @@ void MAT_Print(pbr_material_t const * mat)
 	print_fields.count = 0;
 	Com_Printf("%s:\n", mat->name);
 
+	// a Doom 3 effect picture's (EFFECT MATERIALS, transparency.c): the four
+	// settings it reads, and nothing else applies
+	if (mat->effect)
+	{
+		Com_Printf("    (a Doom 3 effect picture - fire, sparks: these four apply, live)\n");
+		Com_Printf("    emissive_factor %g   (how bright it is drawn; 0 = hidden, no light)\n", mat->emissive_factor);
+		Com_Printf("    tint %g,%g,%g   (its colour times this)\n", mat->tint[0], mat->tint[1], mat->tint[2]);
+		Com_Printf("    is_light %d   (it lights what is round it)\n", (mat->flags & MATERIAL_FLAG_LIGHT) ? 1 : 0);
+		Com_Printf("    light_factor %g   (the light it casts only)\n", mat->light_factor);
+		// a particle system's own entry (MAT_ForEffectQuad): what it takes
+		// from the picture's
+		const pbr_material_t* pic = mat->effect_base > 0 && mat->effect_base <= MAX_PBR_MATERIALS
+			? r_materials + mat->effect_base - 1 : NULL;
+		if (pic && pic->registration_sequence && pic->effect)
+		{
+			static const struct { int attr; const char* name; } four[] = {
+				{ MAT_EMISSIVE_FACTOR, "emissive_factor" }, { MAT_TINT, "tint" },
+				{ MAT_IS_LIGHT, "is_light" }, { MAT_LIGHT_FACTOR, "light_factor" },
+			};
+			char stated[128] = "", taken[128] = "";
+			for (int i = 0; i < (int)q_countof(four); i++)
+			{
+				char* list = MAT_SPECIFIED(mat, four[i].attr) ? stated : taken;
+				if (list[0])
+					Q_strlcat(list, ", ", sizeof(stated));
+				Q_strlcat(list, four[i].name, sizeof(stated));
+			}
+			Com_Printf("    (this particle system's own entry for the picture: a change here changes no\n"
+			           "     other effect. Stated here: %s; taken from %s: %s)\n",
+			           stated[0] ? stated : "none", pic->name, taken[0] ? taken : "none");
+		}
+		return;
+	}
+
 	/* A filename with no image behind it renders exactly as if the slot were
 	   empty, and a plain listing cannot tell the two apart - which is the very
 	   case someone is trying to diagnose when they run this. "(NOT LOADED)"
@@ -4183,7 +6209,20 @@ void MAT_Print(pbr_material_t const * mat)
 			? "   (the roughness all over: no roughness map)" : "   (a floor under its maps)");
 	print_field("    metalness_factor %f\n", mat->metalness_factor);
 	print_field("    emissive_factor %f\n", mat->emissive_factor);
+	// a Doom 3 glow's colour (d3_glow_recolour)
+	if (mat->image_emissive && d3_material_for(mat->name, mat->image_type))
+		print_field("    tint %g,%g,%g   (its glow recoloured to this; 1,1,1 = as drawn)\n",
+			mat->tint[0], mat->tint[1], mat->tint[2]);
 	print_field("    light_factor %f   (the light it casts only)\n", mat->light_factor);
+	// the faces of a model file drawn with this (SPLIT FACES)
+	if (mat->split_faces)
+	{
+		const int n = parse_split_faces(mat->split_faces, NULL, 0, NULL);
+		if (strlen(mat->split_faces) < 400)
+			print_field("    split_faces %s   (%d triangle%s drawn with this)\n", mat->split_faces, n, n == 1 ? "" : "s");
+		else
+			print_field("    split_faces ...   (%d triangles of a model file drawn with this)\n", n);
+	}
 	// the nearest-neighbour upscales: shown for a map the material has, or a scale it states
 	{
 		const struct { const char* key; int scale; const image_t* image; } ups[3] = {
@@ -4245,7 +6284,10 @@ void MAT_Print(pbr_material_t const * mat)
 		(caustic || alpha) ? ")" : "",
 		stained ? "   (STAINEDGLASS = REGULAR + stained_glass + is_light)" : "");
 	print_field("    is_light %d\n", (mat->flags & MATERIAL_FLAG_LIGHT) != 0);
-	print_field("    light_styles %d\n", mat->light_styles ? 1 : 0);
+	print_field("    light_styles %d%s\n", mat->light_styles,
+		mat->light_styles == 0 ? "   (no light style)"
+		: mat->light_styles == 1 ? "   (the face's own; 2-63 = that light style)"
+		: "   (this light style on every face)");
 	print_field("    bsp_radiance %d\n", mat->bsp_radiance ? 1 : 0);
 	print_field("    default_radiance %f\n", mat->default_radiance);
 	print_field("    synth_emissive %d\n", mat->synth_emissive ? 1 : 0);
@@ -4253,7 +6295,14 @@ void MAT_Print(pbr_material_t const * mat)
 	if (mat->volumetric_scale >= 0.f)
 		print_field("    volumetric_scale %f\n", mat->volumetric_scale);
 	else
-		print_field("    volumetric_scale (class default)\n");
+	{
+		// the number the fog uses for this material's lights (vertex_buffer.c);
+		// negative on a Quake III map = they fog only inside its fog brushes
+		const char *knob = "";
+		float class_scale = vkpt_class_volumetric_scale(mat, &knob);
+		print_field("    volumetric_scale (class default %g = %s%s)\n", fabsf(class_scale), knob,
+			class_scale < 0.f ? ", inside fog brushes only" : "");
+	}
 	if (mat->dlss_guide_field >= 0)
 		print_field("    dlss_guide_field %d\n", mat->dlss_guide_field);
 	else
@@ -4414,6 +6463,7 @@ static void material_reapply_definition(pbr_material_t* mat, const pbr_material_
 	mat->rough_scale        = matdef->rough_scale;
 	mat->metal_scale        = matdef->metal_scale;
 	mat->emissive_scale     = matdef->emissive_scale;
+	mat->split_faces        = matdef->split_faces;
 	MAT_UploadScalesChanged();
 	// what the definition states ITSELF, which is what the auto-detection and
 	// the inheritance below are gated on
@@ -4492,6 +6542,9 @@ static void material_reapply_definition(pbr_material_t* mat, const pbr_material_
 		const q3shader_t* q3 = q3_shader_for(mat->name, mat->image_type);
 		if (q3)
 			apply_q3_shader(mat, q3, mat->image_type, mat->image_flags & ~IF_SRC_MASK);
+		const d3material_t* d3 = d3_material_for(mat->name, mat->image_type);
+		if (d3)
+			apply_d3_material(mat, d3, mat->image_type, mat->image_flags & ~IF_SRC_MASK);
 	}
 	else
 	{
@@ -4499,10 +6552,14 @@ static void material_reapply_definition(pbr_material_t* mat, const pbr_material_
 		autodetect_material_textures(mat, NULL, mat->name, mat->image_type,
 		                             mat->image_flags & ~IF_SRC_MASK);
 
-		// and what a Quake III shader says about the slots still empty
+		// and what a Quake III shader says about the slots still empty - or a
+		// Doom 3 material
 		const q3shader_t* q3 = q3_shader_for(mat->name, mat->image_type);
 		if (q3)
 			apply_q3_shader(mat, q3, mat->image_type, mat->image_flags & ~IF_SRC_MASK);
+		const d3material_t* d3 = d3_material_for(mat->name, mat->image_type);
+		if (d3)
+			apply_d3_material(mat, d3, mat->image_type, mat->image_flags & ~IF_SRC_MASK);
 
 		// and re-apply the classic material's tuning, which no .mat file records -
 		// without this a reload drops an md5 skin from the inherited base_factor
@@ -4735,7 +6792,35 @@ static void material_command_reload(void)
 			// still takes the classic skin's tuning, and that entry is one of
 			// the ones just re-read - without this an edit to it (base_factor,
 			// albedo_strength, ...) reached the md5 model only on a restart.
-			if (mat->inherit_source[0])
+			//
+			// AND EXCEPT WHAT WAS TYPED: a reload drops console changes not
+			// saved, but this kept them, so the material went on looking as
+			// typed - a Doom 3 door lamp's emissive_factor 0.1, default_radiance
+			// 0.5 still "changed, not saved" after 'mat reload' (Matt
+			// 2026-11-28: "I didn't save the material and did mat reload to go
+			// back ... the look of the material still had my changes"). Such a
+			// material is re-applied from a blank definition, which is what a
+			// cold load makes of it: the defaults, then its texture's sidecars,
+			// a Quake III shader or a Doom 3 material, its inherited tuning
+			// (material_reapply_definition).
+			if (mat->console_fields)
+			{
+				static pbr_material_t blank;
+				if (dropped < 4)
+				{
+					char fields[512];
+					material_console_field_names(mat, fields, sizeof(fields));
+					Q_strlcat(dropped_list, "\n    ", sizeof(dropped_list));
+					Q_strlcat(dropped_list, mat->name, sizeof(dropped_list));
+					Q_strlcat(dropped_list, ":", sizeof(dropped_list));
+					Q_strlcat(dropped_list, fields, sizeof(dropped_list));
+				}
+				++dropped;
+				MAT_Reset(&blank);
+				Q_strlcpy(blank.name, mat->name, sizeof(blank.name));
+				material_reapply_definition(mat, &blank);
+			}
+			else if (mat->inherit_source[0])
 				MAT_InheritScalars(mat, mat->inherit_source);
 			material_refresh_images(mat);
 			++generated;
@@ -4770,6 +6855,10 @@ static void material_command_reload(void)
 	// registered as an image of its own, a sprite, an image no map names)
 	int other_images = IMG_ReloadModified(NULL, false, false);
 
+	// a Doom 3 model file whose split faces changed in the files: made again
+	// with them (SPLIT FACES)
+	const int resplit = vkpt_d3_models_resplit();
+
 	// Some material changes reclassify a mesh as transparent or masked, which
 	// affects the static model BLAS, and emissive changes have to reach the
 	// light lists - both are rebuilt from here.
@@ -4778,6 +6867,8 @@ static void material_command_reload(void)
 
 	Com_Printf("Reloaded material definitions (%d materials updated, %d auto-generated with no .mat entry",
 	           updated, generated);
+	if (resplit)
+		Com_Printf(", %d model%s made again with split faces", resplit, resplit == 1 ? "" : "s");
 	if (stage_images)
 		Com_Printf(", %d stage image%s re-read", stage_images, stage_images == 1 ? "" : "s");
 	if (other_images)
@@ -4862,7 +6953,7 @@ static void write_instance_stub_values(qhandle_t file, const pbr_material_t* mat
 		FS_FPrintf(file, "#\tcurved_water 1\n");
 	if (mat->flags & MATERIAL_FLAG_DOUBLE_SIDED)
 		FS_FPrintf(file, "#\tdouble_sided 1\n");
-	FS_FPrintf(file, "#\tlight_styles %d\n", mat->light_styles ? 1 : 0);
+	FS_FPrintf(file, "#\tlight_styles %d\n", mat->light_styles);
 	FS_FPrintf(file, "#\tbsp_radiance %d\n", mat->bsp_radiance ? 1 : 0);
 	FS_FPrintf(file, "#\tdefault_radiance %g\n", mat->default_radiance);
 
@@ -4916,8 +7007,27 @@ static void material_create_instance(const pbr_material_t* mat)
 		return;
 	}
 
-	char instance_name[MAX_QPATH];
+	char instance_name[MAT_NAME_MAX];
 	MAT_InstanceName(mat->name, instance_hash, instance_name, sizeof(instance_name));
+
+	/* ONE ENTRY PER INSTANCE. A section already declared is not appended again:
+	   a Doom 3 model's instance was never made (register_instances_of_new_base),
+	   so each try wrote one more copy of the same stub - three for the klaxon
+	   on mc_underground (Matt, 2026-12-01) - and a line uncommented in a copy
+	   the loader's deduplication dropped would do nothing. */
+	{
+		const pbr_material_t* declared = find_material_sorted(instance_name, r_map_materials, num_map_materials);
+		if (!declared)
+			declared = find_material_sorted(instance_name, r_global_materials, num_global_materials);
+		if (declared)
+		{
+			Com_Printf("%s already has an entry", instance_name);
+			if (declared->source_matfile[0])
+				Com_Printf(" in %s line %u", declared->source_matfile, declared->source_line);
+			Com_Printf(" - not written again.\n");
+			return;
+		}
+	}
 
 	/* The hash is only meaningful inside one BSP, so the stub belongs in a file
 	   named after the map. materials/*.mat is already scanned wholesale at
@@ -4985,6 +7095,447 @@ static void material_create_instance(const pbr_material_t* mat)
 	material_command_reload();
 }
 
+/* The Doom 3 model file mesh the crosshair is on (mat_model_pick) and its model;
+   NULL, with (*why) saying what is there instead. */
+static const maliasmesh_t* picked_d3_mesh(const model_t** model_out, const char** why)
+{
+	*model_out = NULL;
+	*why = "No model under the crosshair";
+	if (mat_model_pick.model <= 0)
+		return NULL;
+	const model_t* model = MOD_ForHandle(mat_model_pick.model);
+	if (!model || model->type != MOD_ALIAS || !model->meshes
+		|| mat_model_pick.mesh < 0 || mat_model_pick.mesh >= model->nummeshes)
+		return NULL;
+	*model_out = model;
+	const maliasmesh_t* mesh = &model->meshes[mat_model_pick.mesh];
+	if (!mesh->d3_file_tris)
+	{
+		*why = "Not a Doom 3 model file (.lwo, .ase) under the crosshair";
+		return NULL;
+	}
+	if (mat_model_pick.tri < 0 || mat_model_pick.tri >= mesh->numtris)
+		return NULL;
+	*why = NULL;
+	return mesh;
+}
+
+/* (lines) into (text): before line (at) */
+static void mat_text_insert_lines(mat_text_t* t, int at, const char* const* lines, int count)
+{
+	if (at > 0 && at == t->count && t->lines[at - 1].eol[0] == 0)
+		t->lines[at - 1].eol = t->eol;  // the file's last line had no ending
+	for (int i = 0; i < count; i++)
+		mat_text_insert(t, at + i, Z_CopyString(lines[i]), strlen(lines[i]), t->eol, true);
+}
+
+/* The split's entry (split_name) in (matfile) - found near (near_line), or a new
+   one at the end - with split_faces (value) and, if given, texture_emissive
+   (emissive). Written through .tmp, the old file kept as .bak (mat_text_write).
+   (*line) gets the entry's header line, counted from 1. */
+static bool write_split_entry(const char* matfile, uint32_t near_line, const char* split_name,
+	const pbr_material_t* base, const char* model_name, const char* value, const char* emissive, uint32_t* line)
+{
+	char path[MAX_OSPATH];
+	if (material_file_real_path(matfile, path, sizeof(path)) != FS_REALPATH_DISK)
+	{
+		Com_WPrintf("%s is not a file on disk (inside a pack?): nothing written\n", matfile);
+		return false;
+	}
+	const char* shown = material_short_path(path);
+
+	FILE* f = fopen(path, "rb");
+	if (!f)
+	{
+		Com_WPrintf("Cannot read '%s': %s\n", shown, Q_ErrorString(Q_ERRNO));
+		return false;
+	}
+	fseek(f, 0, SEEK_END);
+	long size = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	char* buf = Z_Malloc(size > 0 ? (size_t)size : 1);
+	size_t got = size > 0 ? fread(buf, 1, (size_t)size, f) : 0;
+	fclose(f);
+	if (size < 0 || got != (size_t)size)
+	{
+		Com_WPrintf("Cannot read '%s'\n", shown);
+		Z_Free(buf);
+		return false;
+	}
+
+	mat_text_t text;
+	mat_text_parse(&text, buf, got);
+
+	int header, first, end, group_size;
+	if (!mat_text_find_entry(&text, split_name, near_line, &header, &first, &end, &group_size))
+	{
+		char comment1[MAX_QPATH * 3], comment2[MAX_QPATH * 3], head[MAT_NAME_MAX + 2];
+		Q_snprintf(comment1, sizeof(comment1), "# faces of %s split off %s ('mat split_face_emissive'):", model_name, base->name);
+		Q_snprintf(comment2, sizeof(comment2), "# they wear this, which inherits everything else from %s", base->name);
+		Q_snprintf(head, sizeof(head), "%s:", split_name);
+		const char* const lines[] = { "", comment1, comment2, head };
+		mat_text_insert_lines(&text, text.count, lines, (int)q_countof(lines));
+		header = text.count - 1;
+		first = end = text.count;
+	}
+
+	// a new line after the entry's last setting, or else after the comments
+	// right under its header - as 'mat save' puts one (save_changes_to_file)
+	int insert_at = -1;
+	{
+		char scratch[1024];
+		char *a, *b;
+		for (int l = first; l < end; l++)
+			if (mat_line_kind(text.lines + l, scratch, &a, &b, NULL) == MATLINE_SETTING)
+				insert_at = l + 1;
+		if (insert_at < 0)
+		{
+			insert_at = first;
+			while (insert_at < end && mat_line_kind(text.lines + insert_at, scratch, &a, &b, NULL) != MATLINE_BLANK)
+				insert_at++;
+		}
+	}
+	mat_text_set_setting(&text, first, &end, &insert_at, "split_faces", value);
+	if (emissive)
+		mat_text_set_setting(&text, first, &end, &insert_at, "texture_emissive", emissive);
+
+	const bool ok = mat_text_write(&text, path);
+	mat_text_free(&text);
+	Z_Free(buf);
+	if (ok)
+		Com_Printf("  written to %s, line %d (the old file kept as .bak)\n", shown, header + 1);
+	*line = (uint32_t)header + 1;
+	return ok;
+}
+
+/* The flat face of model file (model_name) that its triangle (seed) is on, by
+   the file's triangle numbers, ascending (Z_Malloc'd), (*count) of them; NULL
+   if the file does not load. For a model file baked into the world where an
+   entity stands (SPLIT FACES ON WHAT IS BAKED, bsp_mesh.c): grown as on a drawn
+   copy's mesh (MAT_AuthorMeshFace), over the triangles that copy draws as one
+   mesh - the seed's material's, in the same split of (base) as the seed, or in
+   none (models.c MOD_LoadD3Mesh_RTX's buckets). */
+static int* baked_face_tris(const char* model_name, const pbr_material_t* base, int seed, int* count)
+{
+	*count = 0;
+	d3mesh_t src;
+	if (!D3Model_Load(model_name, &src))
+		return NULL;
+	if (seed < 0 || seed >= src.numtris)
+	{
+		D3Model_Free(&src);
+		return NULL;
+	}
+
+	// each triangle's mesh: -2 another material's, -1 the material's own, else its split
+	mat_face_split_t splits[16];
+	const int numsplits = MAT_FaceSplits(model_name, base, splits, (int)q_countof(splits));
+	int* bucket = Z_Malloc(sizeof(int) * src.numtris);
+	for (int t = 0; t < src.numtris; t++)
+	{
+		bucket[t] = -2;
+		if (src.tris[t].material != src.tris[seed].material)
+			continue;
+		bucket[t] = -1;
+		for (int k = 0; k < numsplits; k++)
+		{
+			if (bsearch(&t, splits[k].tris, splits[k].numtris, sizeof(int), int_compare))
+			{
+				bucket[t] = k;
+				break;
+			}
+		}
+	}
+	MAT_FreeFaceSplits(splits, numsplits);
+
+	int n = 0;
+	for (int t = 0; t < src.numtris; t++)
+		n += bucket[t] == bucket[seed];
+	float* pos = Z_Malloc(sizeof(float) * 9 * n);
+	float* uv = Z_Malloc(sizeof(float) * 6 * n);
+	int* file = Z_Malloc(sizeof(int) * n);
+	int local_seed = 0;
+	n = 0;
+	for (int t = 0; t < src.numtris; t++)
+	{
+		if (bucket[t] != bucket[seed])
+			continue;
+		if (t == seed)
+			local_seed = n;
+		for (int k = 0; k < 3; k++)
+		{
+			VectorCopy(src.tris[t].v[k].xyz, pos + n * 9 + k * 3);
+			uv[n * 6 + k * 2] = src.tris[t].v[k].st[0];
+			uv[n * 6 + k * 2 + 1] = src.tris[t].v[k].st[1];
+		}
+		file[n++] = t;
+	}
+
+	byte* sel = Z_Malloc((size_t)max(n, 1));
+	const int picked = MAT_AuthorTriFace(pos, uv, n, local_seed, sel);
+	int* face = Z_Malloc(sizeof(int) * max(picked, 1));
+	for (int l = 0; l < n; l++)
+		if (sel[l])
+			face[(*count)++] = file[l];
+
+	Z_Free(sel);
+	Z_Free(file);
+	Z_Free(uv);
+	Z_Free(pos);
+	Z_Free(bucket);
+	D3Model_Free(&src);
+	return face;
+}
+
+/* 'mat split_face_emissive [emissive texture]' (Matt, 2026-12-01): "All around
+   the game are these little desk lights ... the bottom face of the lamp shares
+   the same material coordinates as the top of the lamp. So I can't make the
+   bottom of the lamp emissive without the top part being emissive ... maybe I
+   could do 'mat split_face_emissive' and it will give the model a different
+   emissive texture on that face and allow me to edit them separately in mat
+   author depending on if the new instance face is under the cross hair or not".
+
+   The flat face under the crosshair - grown as mat author's F grows one, but by
+   its triangles, not its texels, which the top shares - goes to
+   <material>#<hash of the model file>, an instance of the material it wears, on
+   that model file wherever it is drawn: every desk lamp. Its entry states the
+   faces (split_faces) in the material's game's main .mat (doom3.mat), and the
+   model is made again now (vkpt_d3_models_resplit). Another face of the same
+   model and material joins it; run on a face already split, the face goes
+   back. An emissive texture named is the instance's texture_emissive; without
+   one, 'mat author' on the face paints the instance a map of its own. */
+static void material_split_face_emissive(const char* emissive)
+{
+	const model_t* model;
+	const char* why;
+	const maliasmesh_t* mesh = picked_d3_mesh(&model, &why);
+	const pbr_material_t* here = NULL;
+	char model_name[MAX_QPATH * 2];
+	const bool baked = !mesh && mat_model_pick.model <= 0 && mat_model_pick.baked_model[0]
+		&& mat_model_pick.baked_tri >= 0 && vkpt_refdef.fd;
+	const int baked_tri = mat_model_pick.baked_tri;
+	if (mesh)
+	{
+		here = mesh->materials[0];
+		Q_strlcpy(model_name, model->name, sizeof(model_name));
+	}
+	else if (baked)
+	{
+		/* BAKED (SPLIT FACES ON WHAT IS BAKED, bsp_mesh.c): a model file the map
+		   bakes into the world where it stands - mars_city1's one desk lamp, a
+		   func_static (Matt, 2026-12-02: "I am trying to do a split face
+		   emissive on this desk lamp and it's not working"). The material the
+		   face is drawn with, the file and its triangle. */
+		here = MAT_ForIndex(vkpt_refdef.fd->feedback.view_material_index);
+		Q_strlcpy(model_name, mat_model_pick.baked_model, sizeof(model_name));
+	}
+	else
+	{
+		Com_Printf("%s: aim at the face to split (a Doom 3 model's - a desk lamp's underside).\n", why);
+		return;
+	}
+	if (!here)
+		return;
+	const bool split_now = here->split_faces && instance_separator(here->name);
+	const pbr_material_t* base = split_now ? find_instance_base(here->name) : here;
+	if (!base || instance_separator(base->name))
+	{
+		Com_Printf("%s is an instance already: a face splits off the material it is one of\n", here->name);
+		return;
+	}
+
+	// the face, by the file's triangle numbers
+	int* face;
+	int numface = 0;
+	if (baked)
+	{
+		face = baked_face_tris(model_name, base, baked_tri, &numface);
+		if (!face)
+		{
+			Com_Printf("Cannot read %s (triangle %d): nothing split\n", model_name, baked_tri);
+			return;
+		}
+	}
+	else
+	{
+		byte* sel = Z_Malloc((size_t)mesh->numtris);
+		const int picked = MAT_AuthorMeshFace(mesh, mat_model_pick.tri, sel);
+		face = Z_Malloc(sizeof(int) * max(picked, 1));
+		for (int t = 0; t < mesh->numtris; t++)
+			if (sel[t])
+				face[numface++] = mesh->d3_file_tris[t];
+		Z_Free(sel);
+	}
+	qsort(face, numface, sizeof(int), int_compare);
+
+	// <base>#<model file>: one split a model and material
+	uint32_t hash = 2166136261u;
+	for (const char* s = "split:"; *s; s++)
+		hash = (hash ^ (unsigned char)*s) * 16777619u;
+	for (const char* s = model_name; *s; s++)
+		hash = (hash ^ (unsigned char)Q_tolower(*s)) * 16777619u;
+	if (!hash)
+		hash = 1;
+	char split_name[MAT_NAME_MAX];
+	MAT_InstanceName(base->name, hash, split_name, sizeof(split_name));
+
+	// the faces it has now, with this one added - or taken out
+	const pbr_material_t* def = find_global_definition(split_name);
+	const char* old_value = split_faces_now(split_name, def);
+	int* old_tris = NULL;
+	int numold = split_names_model(old_value, model_name) ? parse_split_faces(old_value, NULL, 0, &old_tris) : 0;
+	numold = max(numold, 0);
+	int* tris = Z_Malloc(sizeof(int) * (numold + numface + 1));
+	int count = 0;
+	for (int i = 0, j = 0; i < numold || (!split_now && j < numface); )
+	{
+		if (split_now)
+		{
+			// out: the old ones not in the face
+			if (!bsearch(old_tris + i, face, numface, sizeof(int), int_compare))
+				tris[count++] = old_tris[i];
+			i++;
+			continue;
+		}
+		// in: the two merged
+		if (j >= numface || (i < numold && old_tris[i] < face[j]))
+			tris[count++] = old_tris[i++];
+		else if (i >= numold || face[j] < old_tris[i])
+			tris[count++] = face[j++];
+		else
+		{
+			tris[count++] = old_tris[i++];
+			j++;
+		}
+	}
+	Z_Free(old_tris);
+
+	char value[SPLIT_FACES_MAX_LEN + 1];
+	if (count)
+	{
+		char list[SPLIT_FACES_MAX_LEN + 1];
+		format_split_tris(tris, count, list, sizeof(list));
+		if (Q_snprintf(value, sizeof(value), "%s:%s", model_name, list) >= sizeof(value))
+		{
+			Com_WPrintf("%s: too many faces for one split_faces line (%d characters at most)\n", split_name,
+				SPLIT_FACES_MAX_LEN);
+			Z_Free(tris);
+			Z_Free(face);
+			return;
+		}
+	}
+	else
+		Q_strlcpy(value, "0", sizeof(value));
+
+	// the emissive texture named, if it loads
+	if (emissive && emissive[0])
+	{
+		if (IMG_FindFile(emissive, IT_SKIN, IF_NONE) == R_NOTEXTURE)
+		{
+			Com_WPrintf("Cannot load texture '%s': the face is split without it\n", emissive);
+			emissive = NULL;
+		}
+	}
+	else
+		emissive = NULL;
+
+	// the entry: where it is, or a new one in the game's main .mat
+	char matfile[MAX_QPATH];
+	uint32_t near_line = 0;
+	if (def && def->source_matfile[0])
+	{
+		Q_strlcpy(matfile, def->source_matfile, sizeof(matfile));
+		near_line = def->source_line;
+	}
+	else
+	{
+		const char* file = new_entry_matfile(base);
+		if (!file)
+		{
+			Com_WPrintf("No .mat file on disk to write %s's entry in (materials/doom3.mat, rerelease.mat)\n",
+				split_name);
+			Z_Free(tris);
+			Z_Free(face);
+			return;
+		}
+		Q_strlcpy(matfile, file, sizeof(matfile));
+	}
+
+	Com_Printf("%s: %d triangle%s of %s %s (the face under the crosshair: %d)\n", split_name, count,
+		count == 1 ? "" : "s", model_name, split_now ? "left" : "now", numface);
+	uint32_t line = 0;
+	if (!write_split_entry(matfile, near_line, split_name, base, model_name, value, emissive, &line))
+	{
+		Z_Free(tris);
+		Z_Free(face);
+		return;
+	}
+
+	// the definition as the file now has it, without reading every .mat again
+	// (which would drop the Quake III stage settings typed and not saved)
+	const char* interned = count ? intern_split_faces(value) : NULL;
+	pbr_material_t* def_now = find_material_sorted(split_name, r_global_materials, num_global_materials);
+	if (!def_now)
+	{
+		if (num_global_materials >= MAX_PBR_MATERIAL_DEFS)
+			Com_WPrintf("No room for %s's definition until 'mat reload'\n", split_name);
+		else
+		{
+			def_now = r_global_materials + num_global_materials;
+			MAT_Reset(def_now);
+			Q_strlcpy(def_now->name, split_name, sizeof(def_now->name));
+			// as load_material_file marks one read from that file
+			def_now->image_flags = (is_game_custom() && FS_FileExistsEx(matfile, FS_PATH_GAME))
+				? IF_SRC_GAME : IF_SRC_BASE;
+			def_now->registration_sequence = registration_sequence;
+		}
+	}
+	if (def_now)
+	{
+		def_now->split_faces = interned;
+		def_now->specified_fields |= 1ull << MAT_SPLIT_FACES;
+		Q_strlcpy(def_now->source_matfile, matfile, sizeof(def_now->source_matfile));
+		def_now->source_line = line;
+		if (emissive)
+			set_material_attribute(def_now, "texture_emissive", emissive, matfile, line, NULL);
+		if (def_now == r_global_materials + num_global_materials)
+		{
+			num_global_materials++;
+			sort_and_deduplicate_materials(r_global_materials, &num_global_materials);
+		}
+	}
+
+	// ...and the live one, if it is drawn already
+	pbr_material_t* live = find_live_material(split_name);
+	if (live)
+	{
+		live->split_faces = interned;
+		live->specified_fields |= 1ull << MAT_SPLIT_FACES;
+		live->console_fields &= ~(1ull << MAT_SPLIT_FACES);
+		if (emissive)
+		{
+			unsigned int flags = 0;
+			set_material_attribute(live, "texture_emissive", emissive, NULL, 0, &flags);
+			live->console_fields &= ~(1ull << MAT_TEXTURE_EMISSIVE);
+		}
+	}
+
+	const int made = vkpt_d3_models_resplit();
+	if (live && emissive)
+		vkpt_models_relight(live);
+	// ...and the world, where it bakes the file (SPLIT FACES ON WHAT IS BAKED)
+	const bool world = vkpt_world_bakes_d3_model(model_name);
+	if (world)
+		CL_PrepRefresh();
+	Com_Printf("  %d model%s made again%s; %s\n", made, made == 1 ? "" : "s",
+		world ? ", the world built again (it bakes the file where an entity stands)" : "",
+		count ? "'mat print' on the face shows its material, 'mat author' on it paints its own maps (4 = emissive)"
+		      : "the face is back on the material it was split from");
+
+	Z_Free(tris);
+	Z_Free(face);
+}
+
 /* 'mat print' puts the material's albedo in the top-right corner of the screen,
    over the console, so the surface the crosshair picked can be checked to be the
    one meant before tuning it. 'mat print normals' (emissive, mask, roughness,
@@ -5019,7 +7570,7 @@ static struct {
 	qhandle_t pic;                  // the map's r_images index; 0 = none
 	char label[48];                 // which map: "albedo", "stage2 roughness"
 	int width, height;
-	char material[MAX_QPATH];
+	char material[MAT_NAME_MAX];
 	char file[MAX_IMAGE_PATH + 16]; // the image, or why there is none
 	unsigned shown_ms;              // the print, or the last frame the console was open
 } mat_preview;
@@ -5320,7 +7871,7 @@ N (0, the gun's own, if left out) instead of the crosshair's. Matt,
 #define MAX_VIEW_WEAPON_MATERIALS 16
 
 static struct {
-	char material[MAX_QPATH];   // by name: a reload makes the materials anew
+	char material[MAT_NAME_MAX];   // by name: a reload makes the materials anew
 	char model[MAX_QPATH];      // what it is on
 } view_weapon_materials[MAX_VIEW_WEAPON_MATERIALS];
 static int num_view_weapon_materials;
@@ -5338,8 +7889,8 @@ static const pbr_material_t* view_weapon_mesh_material(const entity_t* e, const 
 
 	int wanted = e->skinnum + model->skin_base;
 	if (e->skinnum >= 0 && wanted < (int)q_countof(mesh->materials) && mesh->materials[wanted])
-		return mesh->materials[wanted];
-	return mesh->materials[0];
+		return MAT_Remapped(e, mesh->materials[wanted]);
+	return MAT_Remapped(e, mesh->materials[0]);
 }
 
 void MAT_NoteViewWeapon(const refdef_t* fd)
@@ -5384,6 +7935,19 @@ void MAT_NoteViewWeapon(const refdef_t* fd)
 			num_view_weapon_materials++;
 		}
 	}
+}
+
+/* The gun last seen in hand is made of it. Photo mode leaves the gun out of the
+   scene (client.h NO GUN IN PHOTO MODE), so 'mat author' can't find it in the
+   frame there: this list, kept from the frames before, says whose it is. */
+bool MAT_IsViewWeaponMaterial(const pbr_material_t* mat)
+{
+	if (!mat || !mat->name[0])
+		return false;
+	for (int k = 0; k < num_view_weapon_materials; k++)
+		if (!strcmp(view_weapon_materials[k].material, mat->name))
+			return true;
+	return false;
 }
 
 static bool view_weapon_is_number(const char* n)
@@ -5456,6 +8020,11 @@ static void material_command_view_weapon(void)
 		Com_Printf("Instances are keyed on the level's own surfaces: a weapon's material has none\n");
 		return;
 	}
+	if (!strcmp(sub, "split_face_emissive"))
+	{
+		Com_Printf("split_face_emissive splits the face at the crosshair: aim at it and type it alone\n");
+		return;
+	}
 	if (!strcmp(sub, "view_weapon"))
 		return;
 
@@ -5475,6 +8044,95 @@ static void material_command_view_weapon(void)
 	mat_command_target = mat;
 	material_command();
 	mat_command_target = NULL;
+}
+
+/*
+=================
+THE DECAL OVER THE CROSSHAIR ('mat decal')
+
+The crosshair cannot pick a Doom 3 multiply decal - blood, a stain, dirt: the
+camera ray goes through it to the floor (primary_rays.rgen
+skip_multiply_decals), and 'mat print' names the floor. That ray notes the
+one it went through - the nearest that shows at the crosshair, else the
+nearest (readback.decal_*, main.c process_render_feedback) - and
+'mat decal <command>' runs any 'mat' command on it: print, view, its
+attributes, author, save, create_instance (its own faces). A surface stated
+on it shows on the floor where it covers it (MAT_DecalHasSurface,
+pt_d3_decal_surface). Matt, 2026-12-01: "mat decal print", "mat decal author",
+"like it was a different texture that I could do everything with it I could a
+regular texture".
+=================
+*/
+mat_decal_pick_t mat_decal_pick = { -1, 0, 1e30f };
+
+// while 'mat decal' runs a command: its pick stands in for the crosshair's
+static bool mat_command_decal;
+
+static void material_command_decal(void)
+{
+	if (mat_command_target)
+	{
+		Com_Printf("'mat decal' is already picking the material\n");
+		return;
+	}
+
+	pbr_material_t* mat = mat_decal_pick.material_index >= 0 ? MAT_ForIndex(mat_decal_pick.material_index) : NULL;
+	// with pt_d3_decal_multiply 0 the camera ray stops on it: the crosshair's own
+	if (!mat && vkpt_refdef.fd)
+	{
+		pbr_material_t* own = MAT_ForIndex(vkpt_refdef.fd->feedback.view_material_index);
+		if (own && own->multiply_decal)
+			mat = own;
+	}
+	if (!mat || !mat->multiply_decal)
+	{
+		Com_Printf("No Doom 3 multiply decal (blood, a stain, dirt) over the surface at the crosshair\n");
+		return;
+	}
+
+	if (Cmd_Argc() < 3)
+	{
+		Com_Printf("The decal at the crosshair: %s\n", mat->name);
+		Com_Printf("'mat decal <command>' runs any 'mat' command on it: 'mat decal print', "
+		           "'mat decal roughness_override 0.2', 'mat decal author', 'mat save'\n");
+		return;
+	}
+	const char* sub = Cmd_Argv(2);
+	if (!strcmp(sub, "decal") || !strcmp(sub, "view_weapon"))
+		return;
+
+	// the rest of the line, as a 'mat' command of its own
+	char line[MAX_STRING_CHARS];
+	Q_concat(line, sizeof(line), "mat ", Cmd_RawArgsFrom(2));
+	Cmd_TokenizeString(line, false);
+
+	/* The decal's surface stands in for the crosshair's while the command runs:
+	   'print' names its group of faces, 'create_instance' splits those off. */
+	ref_feedback_t saved = { 0 };
+	if (vkpt_refdef.fd)
+	{
+		ref_feedback_t* fb = &vkpt_refdef.fd->feedback;
+		saved = *fb;
+		fb->view_prim_instance_hash = mat_decal_pick.prim_instance_hash;
+		fb->view_on_model = false;
+		fb->view_brush_model = 0;
+		fb->view_distance = mat_decal_pick.distance;
+	}
+
+	mat_command_target = mat;
+	mat_command_decal = true;
+	material_command();
+	mat_command_decal = false;
+	mat_command_target = NULL;
+
+	if (vkpt_refdef.fd)
+	{
+		ref_feedback_t* fb = &vkpt_refdef.fd->feedback;
+		fb->view_prim_instance_hash = saved.view_prim_instance_hash;
+		fb->view_on_model = saved.view_on_model;
+		fb->view_brush_model = saved.view_brush_model;
+		fb->view_distance = saved.view_distance;
+	}
 }
 
 static void material_command_help(void)
@@ -5506,9 +8164,17 @@ static void material_command_help(void)
 	Com_Printf("    view_weapon [N] <command>: any of these for the gun in your hands instead of\n");
 	Com_Printf("        the crosshair's material ('mat view_weapon print', 'mat view_weapon\n");
 	Com_Printf("        roughness_override 1'); alone, it lists the gun's materials and their N\n");
+	Com_Printf("    decal <command>: any of these for the Doom 3 decal (blood, a stain) over the surface\n");
+	Com_Printf("        at the crosshair ('mat decal print', 'mat decal author'); a roughness, shine or\n");
+	Com_Printf("        map set on it shows on the floor where it covers it (pt_d3_decal_surface)\n");
 	Com_Printf("    create_instance: give the surface (a door's too) or placed model (a torch) at the crosshair its\n");
 	Com_Printf("        own material, so it can be tuned without affecting other uses of the same texture.\n");
 	Com_Printf("        Writes an empty section to materials/<map>.mat and reloads.\n");
+	Com_Printf("    split_face_emissive [emissive texture]: give the flat face of a Doom 3 model at the\n");
+	Com_Printf("        crosshair (a desk lamp's underside) a material of its own, on every copy of the\n");
+	Com_Printf("        model - even where its texels are shared with another face. 'mat author' on it\n");
+	Com_Printf("        then paints its own maps (4 = emissive), or the texture named is its glow. Again on\n");
+	Com_Printf("        another face adds it; on a face already split, puts it back (split_faces)\n");
 	Com_Printf("    reload: re-read all .mat files, and any texture saved since it was loaded, from disk and rebuild\n");
 	Com_Printf("    save: write what 'mat <attribute> <value>' changed back into the .mat entries\n");
 	Com_Printf("        those materials came from - only those lines (the old file is kept as .bak)\n");
@@ -5517,6 +8183,35 @@ static void material_command_help(void)
 	Com_Printf("        option 'force': overwrite the output file if it exists\n");
 	Com_Printf("    <attribute> <value>: set an attribute of the current material\n");
 	Com_Printf("        use 'mat print' to list the available attributes\n");
+}
+
+/* 'mat tint r,g,b' on a Doom 3 surface or model: its glow recoloured now
+   (d3_glow_recolour). The material is made again from its Doom 3 material
+   with the glow picture it started from, and the new picture is put on the
+   GPU. No map reload, which would let go of the models only Doom 3's game
+   registers (the hell skull among them; is_light below). A glow that lights
+   things has its light made again: a model's light polys now, the world's
+   with the map. False when there is no Doom 3 glow of its own to recolour. */
+static bool d3_glow_retint(pbr_material_t* mat, unsigned int* reload_flags)
+{
+	const d3material_t* d3 = d3_material_for(mat->name, mat->image_type);
+	if (!d3 || !d3->glow[0] || MAT_SPECIFIED(mat, MAT_TEXTURE_EMISSIVE))
+		return false;
+	const image_t* before = mat->image_emissive;
+	mat->image_emissive = NULL;
+	mat->filename_emissive[0] = 0;
+	apply_d3_material(mat, d3, mat->image_type, mat->image_flags & ~IF_SRC_MASK);
+	if (!mat->image_emissive)
+		return false;
+	if (mat->image_emissive != before)
+		IMG_PixelsEdited(mat->image_emissive);
+	if (mat->flags & MATERIAL_FLAG_LIGHT)
+	{
+		vkpt_models_relight(mat);
+		if (vkpt_world_uses_material(mat))
+			*reload_flags |= RELOAD_MAP;
+	}
+	return true;
 }
 
 static void material_command(void)
@@ -5538,6 +8233,12 @@ static void material_command(void)
 	if (strcmp(key, "view_weapon") == 0)
 	{
 		material_command_view_weapon();
+		return;
+	}
+
+	if (strcmp(key, "decal") == 0)
+	{
+		material_command_decal();
 		return;
 	}
 
@@ -5630,7 +8331,7 @@ static void material_command(void)
 	}
 	else if (strcmp(key, "print") == 0 && Cmd_Argc() >= 3)
 	{
-		char name_no_ext[MAX_QPATH];
+		char name_no_ext[MAT_NAME_MAX];
 		truncate_extension(Cmd_Argv(2), name_no_ext, sizeof(name_no_ext));
 		Q_strlwr(name_no_ext);
 
@@ -5658,6 +8359,11 @@ static void material_command(void)
 	}
 
 	pbr_material_t* mat = mat_command_target;
+
+	// a Doom 3 effect - the pipe's fire - in front of the crosshair's surface
+	// (EFFECT MATERIALS, transparency.c)
+	if (!mat)
+		mat = MAT_PickEffectQuad();
 
 	if (!mat && vkpt_refdef.fd)
 		mat = MAT_ForIndex(vkpt_refdef.fd->feedback.view_material_index);
@@ -5687,10 +8393,10 @@ static void material_command(void)
 		   apart BEFORE committing to splitting them - aim at each in turn and
 		   compare. Nothing to report off the static world, where there is no
 		   geometry hash. */
-		if (!mat_command_target && vkpt_refdef.fd && vkpt_refdef.fd->feedback.view_prim_instance_hash)
+		if ((!mat_command_target || mat_command_decal) && vkpt_refdef.fd && vkpt_refdef.fd->feedback.view_prim_instance_hash)
 		{
 			uint32_t instance_hash = vkpt_refdef.fd->feedback.view_prim_instance_hash;
-			char instance_name[MAX_QPATH];
+			char instance_name[MAT_NAME_MAX];
 			MAT_InstanceName(mat->name, instance_hash, instance_name, sizeof(instance_name));
 
 			const ref_feedback_t* fb = &vkpt_refdef.fd->feedback;
@@ -5698,12 +8404,37 @@ static void material_command(void)
 			if (instance_separator(mat->name))
 				Com_Printf("    %s: this IS an instance\n", what);
 			else
-				Com_Printf("    %s: %s ('mat create_instance' to split it off)\n", what, instance_name);
+				Com_Printf("    %s: %s ('mat %screate_instance' to split it off)\n", what, instance_name,
+				           mat_command_decal ? "decal " : "");
 			if (fb->view_on_model)
 				Com_Printf("    (the model at %.0f %.0f %.0f - its instance stays at that spot)\n",
 				           fb->view_model_origin[0], fb->view_model_origin[1], fb->view_model_origin[2]);
 			else if (fb->view_brush_model > 0)
 				Com_Printf("    (on brush entity *%d - its instance moves with it)\n", fb->view_brush_model);
+		}
+
+		// a face of a Doom 3 model file, which can have a material of its own
+		// (SPLIT FACES)
+		if (!mat_command_target)
+		{
+			const model_t* pm;
+			const char* why;
+			const maliasmesh_t* pmesh = picked_d3_mesh(&pm, &why);
+			if (pmesh && pmesh->materials[0] && pmesh->materials[0]->split_faces)
+				Com_Printf("    face: split off its model's material ('mat split_face_emissive' here puts it back)\n");
+			else if (pmesh)
+				Com_Printf("    face: 'mat split_face_emissive' gives the flat face here a material of its own\n");
+		}
+
+		// a decal over the crosshair's surface, which the crosshair passed through
+		if (mat_command_decal)
+			Com_Printf("    a decal: a surface stated on it %s on what is under it where it covers it\n",
+			           MAT_DecalHasSurface(mat) ? "IS drawn" : "would be drawn (none stated yet)");
+		else if (!mat_command_target && mat_decal_pick.material_index >= 0)
+		{
+			const pbr_material_t* decal = MAT_ForIndex(mat_decal_pick.material_index);
+			if (decal && decal != mat && decal->multiply_decal)
+				Com_Printf("    under the decal %s ('mat decal print', 'mat decal author')\n", decal->name);
 		}
 		return;
 	}
@@ -5711,6 +8442,15 @@ static void material_command(void)
 	if (strcmp(key, "create_instance") == 0)
 	{
 		material_create_instance(mat);
+		return;
+	}
+
+	if (strcmp(key, "split_face_emissive") == 0)
+	{
+		if (mat_command_target)
+			Com_Printf("split_face_emissive splits the face at the crosshair: aim at it and type it alone\n");
+		else
+			material_split_face_emissive(Cmd_Argc() > 2 ? Cmd_Argv(2) : NULL);
 		return;
 	}
 
@@ -5797,12 +8537,77 @@ static void material_command(void)
 			IMG_PixelsEdited(mat->image_height);
 		}
 
+		// a Doom 3 glow's colour (d3_glow_recolour); an effect's is read every frame
+		if (attr->index == MAT_TINT && !mat->effect && !d3_glow_retint(mat, &reload_flags))
+			Com_Printf("%s: no Doom 3 glow of its own to recolour (tint recolours a Doom 3 glow or an effect)\n",
+			           mat->name);
+
+		/* A model's light polys are made as it loads (models.c
+		   extract_model_lights), and the map reload below keeps the models:
+		   'is_light 1' on a model's material never lit anything (Matt,
+		   2026-11-28, a Doom 3 swinging lamp). Made again now. */
+		if (attr->index == MAT_IS_LIGHT || attr->index == MAT_TEXTURE_EMISSIVE)
+		{
+			const int relit = vkpt_models_relight(mat);
+			if (relit)
+				Com_Printf("%d model%s using %s: light polys made again (%s)\n", relit, relit == 1 ? "" : "s",
+					mat->name, (mat->flags & MATERIAL_FLAG_LIGHT) ? "a light" : "not a light");
+
+			/* ...and on no wall, no map reload: its lights are the models', taken
+			   every frame, and the world has nothing of it to pick up. The reload
+			   let go of every model only Doom 3's game registers (client
+			   doom3.c), this material with them, made again from its texture with
+			   is_light 0 - "I tried to change it to 1 but my setting never takes"
+			   (Matt, 2026-11-28 #104; the log said "loading d3/admin" right after
+			   "light polys made again", 11-29). */
+			if (attr->index == MAT_IS_LIGHT && relit && !vkpt_world_uses_material(mat))
+				reload_flags &= ~RELOAD_MAP;
+
+			/* ...nor on a screen swapped onto a model (a door's, the crane's):
+			   its light polys are made every frame from the mesh it is swapped
+			   onto (main.c d3_screen_model_lights), so no model's are made
+			   again and the world has none of it. */
+			if (attr->index == MAT_IS_LIGHT && mat->d3_remap && !vkpt_world_uses_material(mat))
+				reload_flags &= ~RELOAD_MAP;
+		}
+
 		// a map typed in: the surface is no longer "basic diffuse"
 		if ((attr->index == MAT_TEXTURE_ROUGHNESS && mat->image_roughness)
 			|| (attr->index == MAT_TEXTURE_METALLIC && mat->image_metallic)
 			|| (attr->index == MAT_TEXTURE_NORMALS && mat->image_normals))
 			material_revive_specular(mat, attr->index == MAT_TEXTURE_METALLIC);
+
+		/* ... and a Doom 3 surface's roughness is the map's. One with no
+		   specular map was given roughness_override 1 at load (apply_d3_material:
+		   Doom 3 drew it with no shine), a floor under any map, so a roughness
+		   map typed in - or made by 'mat author' - showed nothing until the next
+		   load, when the map in the entry keeps that 1 off. Taken off now, as
+		   that load would. Not a value the entry or the console states. */
+		if (attr->index == MAT_TEXTURE_ROUGHNESS && mat->image_roughness
+			&& !MAT_SPECIFIED(mat, MAT_ROUGHNESS_OVERRIDE) && mat->roughness_override == 1.f
+			&& d3_material_for(mat->name, mat->image_type))
+		{
+			mat->roughness_override = -1.f;
+			Com_Printf("  roughness_override 1 -> none: Doom 3's \"no specular map\" roughness, "
+			           "which would have hidden the map\n");
+		}
+
+		// split faces typed in (SPLIT FACES): the models they name made again
+		if (attr->index == MAT_SPLIT_FACES)
+		{
+			// ...and the world, where it bakes the model (SPLIT FACES ON WHAT IS BAKED)
+			if (vkpt_world_uses_material(mat))
+				reload_flags |= RELOAD_MAP;
+			const int made = vkpt_d3_models_resplit();
+			Com_Printf("%d model%s made again with %s's faces ('mat save' keeps them)\n", made,
+			           made == 1 ? "" : "s", mat->name);
+		}
 	}
+
+	// an effect picture's settings are read every frame (EFFECT MATERIALS): no
+	// map reload, no light polys of models made again
+	if (mat->effect)
+		reload_flags = 0;
 
 	if ((reload_flags & RELOAD_EMISSIVE) != 0)
 	{
@@ -5867,21 +8672,26 @@ int MAT_SaveToSourceFiles(void)
 // 'mat view_weapon [N]', which takes the same commands for the gun
 static void material_complete_from(genctx_t* ctx, int argnum, int first)
 {
-	const bool weapon = first > 1;
+	const bool nested = first > 1;  // after 'mat view_weapon [N]' or 'mat decal'
+	const bool weapon = nested && !strcmp(Cmd_Argv(1), "view_weapon");
 
 	if (argnum == first) {
 		// sub-commands
-		
+
 		Prompt_AddMatch(ctx, "print");
 		Prompt_AddMatch(ctx, "view");
 		Prompt_AddMatch(ctx, "save");
 		Prompt_AddMatch(ctx, "which");
 		Prompt_AddMatch(ctx, "author");
-		if (!weapon) {
+		if (!nested) {
 			Prompt_AddMatch(ctx, "reload");
-			Prompt_AddMatch(ctx, "create_instance");
 			Prompt_AddMatch(ctx, "view_weapon");
+			Prompt_AddMatch(ctx, "decal");
 		}
+		if (!weapon)
+			Prompt_AddMatch(ctx, "create_instance");
+		if (!nested)
+			Prompt_AddMatch(ctx, "split_face_emissive");
 		for (int i = 0; i < Q3P_MAX_STAGES; i++)
 			Prompt_AddMatch(ctx, va("stage%d", i));
 
@@ -5929,7 +8739,8 @@ static void material_complete_from(genctx_t* ctx, int argnum, int first)
 				Prompt_AddMatch(ctx, vkpt_q3_stage_field_name(f));
 		}
 		else if((strcmp(sub, "which") == 0)
-			|| (strcmp(sub, "create_instance") == 0))
+			|| (strcmp(sub, "create_instance") == 0)
+			|| (strcmp(sub, "split_face_emissive") == 0))
 		{
 			// Nothing to complete for these
 		}
@@ -5995,6 +8806,12 @@ static void material_completer(genctx_t* ctx, int argnum)
 				Prompt_AddMatch(ctx, va("%d", i));
 		}
 		material_complete_from(ctx, argnum, digits ? 3 : 2);
+		return;
+	}
+	// 'mat decal ...': whatever 'mat' itself takes, for the decal at the crosshair
+	if (argnum >= 2 && !strcmp(Cmd_Argv(1), "decal"))
+	{
+		material_complete_from(ctx, argnum, 2);
 		return;
 	}
 	material_complete_from(ctx, argnum, 1);

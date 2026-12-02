@@ -119,6 +119,61 @@ get_iqm_triangle(uint model_id, uint prim_id, int matrix_offset)
 	return t;
 }
 
+// the middle of a triangle's bounds (Doom 3's island bounds.GetCenter())
+vec3 d3_eye_mid(Triangle m)
+{
+	vec3 lo = min(min(m.positions[0], m.positions[1]), m.positions[2]);
+	vec3 hi = max(max(m.positions[0], m.positions[1]), m.positions[2]);
+	return (lo + hi) * 0.5;
+}
+
+/* A DOOM 3 EYE (TEXTURE_FLAG_D3_EYE, models.c d3_eyeball_texcoords), in the
+   model's space, posed: Doom 3's R_EyeballDeform each frame. The iris is laid
+   on square to the line from the turning point to the point looked at, centred
+   on the turning point, an image unit to a unit of length times centerScale;
+   the turning point's triangle says which way is up. An eyeball's corners
+   follow the lids, so the iris stays its size however they squash it, and it
+   follows the eye-aim joint the looked-at triangle hangs from. The two marker
+   triangles are not drawn: collapsed to a point. */
+void d3_eye(inout Triangle t, ModelInstance mi, uint idx)
+{
+	const uint flags = t.texture_flags;
+	t.texture_flags &= ~TEXTURE_FLAG_D3_EYE_BITS;
+
+	if ((flags & TEXTURE_FLAG_D3_EYE_MARKER) != 0u)
+	{
+		t.positions[1] = t.positions[2] = t.positions[0];
+		t.positions_prev[1] = t.positions_prev[2] = t.positions_prev[0];
+		return;
+	}
+	if ((flags & TEXTURE_FLAG_D3_EYE) == 0u || global_ubo.pt_d3_eye_project == 0)
+		return;
+
+	const int to_origin = bitfieldExtract(int(flags), 8, 8);
+	const int to_focus = bitfieldExtract(int(flags), 16, 8);
+	Triangle o = get_iqm_triangle(mi.source_buffer_idx,
+		uint(int(idx) + to_origin) + mi.prim_offset_curr_pose_curr_frame, mi.iqm_matrix_offset_curr_frame);
+	Triangle f = get_iqm_triangle(mi.source_buffer_idx,
+		uint(int(idx) + to_focus) + mi.prim_offset_curr_pose_curr_frame, mi.iqm_matrix_offset_curr_frame);
+
+	const vec3 origin = d3_eye_mid(o);
+	const vec3 dir = normalize(d3_eye_mid(f) - origin);
+	// Doom 3's p1 p2 p3 are this triangle's corners 2 1 0 (models.c reversed them)
+	const vec3 v1 = normalize(o.positions[1] - o.positions[2]);
+	const vec3 v2 = normalize(o.positions[0] - o.positions[2]);
+	vec3 up = cross(v1, v2);
+	vec3 side = cross(up, dir);
+	up = normalize(up - dir * dot(up, dir));
+	side = normalize(side - dir * dot(side, dir));
+	const vec2 scale = o.tex_coords[0];
+
+	for (int vtx = 0; vtx < 3; vtx++)
+	{
+		const vec3 local = t.positions[vtx] - origin;
+		t.tex_coords[vtx] = vec2(0.5) + scale * vec2(dot(local, up), dot(local, side));
+	}
+}
+
 #define LOCAL_SIZE_X 512
 
 layout(local_size_x = LOCAL_SIZE_X, local_size_y = 1, local_size_z = 1) in;
@@ -148,6 +203,8 @@ main()
 
 			// Use only the triangle positions from the previous frame
 			t.positions_prev = t_prev.positions;
+
+			d3_eye(t, mi, idx);
 
 			// Apply the model-to-world transform
 			for (int vtx = 0; vtx < 3; vtx++)
@@ -204,7 +261,10 @@ main()
 
 		t.cluster = mi.cluster;
 		t.alpha *= mi.alpha;
-		t.texture_flags |= mi.texture_flags;	// the entity's own (TEXTURE_FLAG_Q3_QUAD)
+		// the entity's own (TEXTURE_FLAG_Q3_QUAD); its colour (TEXTURE_FLAG_D3_TINT)
+		// never over a face's own light
+		t.texture_flags |= ((t.texture_flags & TEXTURE_FLAG_D3_LIGHT) != 0u)
+			? (mi.texture_flags & ~uint(TEXTURE_FLAG_D3_LIGHT_BITS)) : mi.texture_flags;
 		t.instance_index = instance_index;
 		if (mi.material != 0)
 			t.material_id = mi.material;

@@ -230,9 +230,20 @@ float fog_debug_sky_vis  = 0.0;
    voxel). The caller then falls back to the straight-up ray. */
 layout(set = GOD_RAYS_DESC_SET_IDX, binding = 10, r32ui) uniform readonly uimage3D IMG_SKY_EXPOSURE_READ;
 
+float fog_sky_exposure_read(vec3 p);
+
 float fog_sky_exposure_lookup(vec3 p)
 {
-	if (global_ubo.sky_exposure_ready == 0 || global_ubo.pt_fog_sky_exposure <= 0.0)
+	if (global_ubo.pt_fog_sky_exposure <= 0.0)
+		return -1.0;
+	return fog_sky_exposure_read(p);
+}
+
+// the volume itself, whoever asks: the sky term (above, under
+// pt_fog_sky_exposure) or a Doom 3 map's haze colour (pt_fog_d3_sky_tint)
+float fog_sky_exposure_read(vec3 p)
+{
+	if (global_ubo.sky_exposure_ready == 0)
 		return -1.0;
 
 	ivec3 used = ivec3(global_ubo.sky_exposure_dim_x,
@@ -1814,6 +1825,22 @@ vec3 getFogColorMap(vec3 p)
 	// shafts yellow. So the colour only applies while the map's skybox is drawn.
 	if (global_ubo.environment_type == ENVIRONMENT_DYNAMIC)
 		return vec3(1.0);
+
+	/* A DOOM 3 MAP: white, going to the sky's hue by how much of the sky the
+	   point sees (pt_fog_d3_sky_tint; god_rays.c zeroes it on every other map
+	   and when pt_fog_sky_color is not 1). Inside, white - the lights' colour;
+	   out under the Mars sky, its red. */
+	if (global_ubo.pt_fog_d3_sky_tint > 0.0)
+	{
+		vec3 white = vec3(global_ubo.fog_color_r, global_ubo.fog_color_g, global_ubo.fog_color_b);
+		vec3 sky = vec3(global_ubo.fog_sky_r, global_ubo.fog_sky_g, global_ubo.fog_sky_b);
+		float sky_peak = max(sky.r, max(sky.g, sky.b));
+		float e = fog_sky_exposure_read(p);
+		if (e <= 0.0 || sky_peak <= 1e-6)
+			return white;
+		float w = 1.0 - pow(1.0 - clamp(e, 0.0, 1.0), global_ubo.pt_fog_d3_sky_tint);
+		return mix(white, sky / sky_peak, w);
+	}
 
 	if (global_ubo.fog_hf_density <= 0)
 		return vec3(global_ubo.fog_color_r, global_ubo.fog_color_g, global_ubo.fog_color_b);

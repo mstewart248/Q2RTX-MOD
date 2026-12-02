@@ -1741,13 +1741,26 @@ SAVEGAME CONTROL
 ===================================================================
 */
 
+/* The slot a save menu item means (server save.c EACH GAME ITS OWN SAVE
+   SLOTS): "<game>/<slot>" for the game of the page it was opened from
+   (_ui_save_game, set by each way in, baseq2/q2rtx.menu), or bare at "auto" -
+   the game being played. */
+const char *UI_SaveSlot(const char *slot)
+{
+    const char *game = Cvar_VariableString("_ui_save_game");
+
+    if (!*game || !Q_stricmp(game, "auto") || strchr(slot, '/'))
+        return slot;
+    return va("%s/%s", game, slot);
+}
+
 static void Savegame_Push(menuAction_t *a)
 {
     char *info;
 
     Z_Free(a->generic.name);
 
-    info = SV_GetSaveInfo(a->cmd);
+    info = SV_GetSaveInfo(UI_SaveSlot(a->cmd));
     if (info) {
         a->generic.name = info;
         a->generic.flags &= ~QMF_GRAYED;

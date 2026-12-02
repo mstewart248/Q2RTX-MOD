@@ -61,6 +61,7 @@ static int ogg_numsamples;        /* Number of sambles read from the current fil
 static ogg_status_t ogg_status;   /* Status indicator. */
 static stb_vorbis *ogg_file;      /* Ogg Vorbis file. */
 static bool ogg_started;      /* Initialization flag. */
+static bool ogg_held;         /* OGG_Hold: nothing streams (Doom 3's turn). */
 
 /* The rerelease numbers its music up into the 70s - rerelease/music ships
    track64..track79 - and the maps ask for tracks 64-77. At the old limit of 32
@@ -1007,7 +1008,7 @@ static OGG_Read(void)
 void
 OGG_Stream(void)
 {
-	if (!ogg_started)
+	if (!ogg_started || ogg_held)
 	{
 		return;
 	}
@@ -1301,6 +1302,38 @@ OGG_Stop(void)
 	ogg_file = NULL;
 	ogg_status = STOP;
 	ogg_numbufs = 0;
+}
+
+/*
+ * Q2RTX (2026-12-02): QUAKE II'S MUSIC HELD WHILE DOOM 3 HAS THE TURN. Matt:
+ * "when you select doom3 from the menu the quake2/demo music should stop."
+ * Quake II's music (a CD track, a Quake 1 or Quake III one - the attract
+ * demos' too) streams on under every menu, the pause included; Doom 3's own
+ * menus played theirs over it. While held nothing streams and what was queued
+ * is dropped, so it stops at once; a track a map starts meanwhile waits,
+ * silent, as well. Let go, it carries on from where it was. Doom 3's own
+ * sound is its engine's, not this. client/doom3.c CL_D3_Frame holds it while
+ * Doom 3's menus are up or its game is being played.
+ */
+void
+OGG_Hold(bool hold)
+{
+	if (hold == ogg_held)
+	{
+		return;
+	}
+
+	ogg_held = hold;
+	if (hold)
+	{
+		ogg_numbufs = 0;
+#ifdef USE_OPENAL
+		if (s_started == SS_OAL)
+		{
+			AL_UnqueueRawSamples();
+		}
+#endif
+	}
 }
 
 /*

@@ -3006,7 +3006,7 @@ bool d3d12_world_render(ID3D12GraphicsCommandList4 *cmd, const d3d12_world_frame
     d3d12_timer_mark(cmd, &timers, PROFILER_UPLOAD_LIGHTS, PROFILER_START);
 
     bool lights_copied = false;
-    for (uint32_t i = 0; i < frame->num_light_regions && i < 2; i++)
+    for (uint32_t i = 0; i < frame->num_light_regions && i < q_countof(frame->light_offsets); i++)
         if (frame->light_sizes[i]) {
             ID3D12GraphicsCommandList4_CopyBufferRegion(cmd, w.light_buffer, frame->light_offsets[i],
                                                         fr->staging[D3D12_WORLD_STAGING_LIGHTS],

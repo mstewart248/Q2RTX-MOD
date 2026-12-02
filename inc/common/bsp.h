@@ -119,6 +119,11 @@ typedef struct mface_s {
     byte            styles[MAX_LIGHTMAPS];
     int             numstyles;
 
+    // a Doom 3 map's (bsp_d3.c light_pass): the light this face is the fixture
+    // of, as bsp_t.d3lights index + 1 (0 none); it glows as that light is lit
+    // now (LIVE LIGHTS, refdef_t.d3_lights)
+    uint16_t        d3light;
+
     // BSPX DECOUPLED_LM, which is where the rerelease's maps keep all their
     // lighting: the lightmap's own size, and u = DotProduct(point, lm_axis[0])
     // + lm_axis[0][3] in luxels, one sample at each whole u from 0 to
@@ -409,6 +414,38 @@ typedef struct bsp_s {
     bool            q3;             // transcoded from a Quake III IBSP 46 (bsp_q3.c)
     bool            q1;             // transcoded from a Quake 1 BSP 29 / BSP2 (bsp_q1.c)
     q1bsp_t         *q1d;           // its clip hulls and textures
+    bool            d3;             // a Doom 3 map's .proc, for drawing (bsp_d3.c)
+    // Doom 3's flickers, as light styles on the faces that glow with them
+    // (bsp_d3.c): the client sets each style every frame from the material
+    // (client effects.c, common/d3material.c D3Material_Level / full)
+    int             numd3styles;
+    struct bspd3style_s *d3styles;
+    // the lights whose style reads their sound (bspd3style_t.sound)
+    int             numd3soundlights;
+    struct bspd3soundlight_s *d3soundlights;
+    // the .map's lights (bspd3light_t)
+    int             numd3lights;
+    struct bspd3light_s *d3lights;
+    // When Doom 3's own game runs (d3_game 1, client/doom3.c), it draws what
+    // moves: each brush entity it moves is an inline model "*1".. here, by its
+    // .proc model's name (d3modelnames[n], [0] the world's ""), and the model
+    // files baked into the world where they stand are listed so the client
+    // leaves the game's copies out (d3baked)
+    bool            d3game;
+    char            (*d3modelnames)[MAX_QPATH * 2];
+    int             numd3baked;
+    struct bspd3baked_s *d3baked;
+    // the GUI screens: surfaces the engine draws a GUI on, each with a
+    // material of its own (d3guis[k] is "<material>@k", D3Material_GuiSlot)
+    int             numd3guis;
+    struct bspd3gui_s *d3guis;
+    // the faces baked from a model file (.lwo, .ase) where an entity stands:
+    // per face, the file and its triangle there (d3facesrc, NULL when none
+    // is), so a split face (.mat split_faces, 'mat split_face_emissive')
+    // reaches a baked desk lamp as it does a drawn one
+    int             numd3filemodels;
+    char            (*d3filemodels)[MAX_QPATH * 2];    // "doom3/models/.../desklamp.lwo", lower case
+    struct bspd3facesrc_s *d3facesrc;                 // numfaces
 
 	// WARNING: the 'name' string is actually longer than this, and the bsp_t structure is allocated larger than sizeof(bsp_t) in BSP_Load
     char            name[1];
@@ -422,6 +459,106 @@ void BSP_Free(bsp_t *bsp);
 // does the validation and PVS work that follows for either format.
 int BSP_LoadQ3(bsp_t *bsp, const byte *buf, size_t filelen);
 void BSP_Q3_Init(void);
+
+// A Doom 3 flicker: light style `style` is D3Material_Level(material, time,
+// parms) / full - the glow's own expression, or the expression of the light
+// (lights/...) the glow belongs to, with that light entity's shaderParms.
+// `full` is the level the surface is drawn at still: a glow's own average
+// (its still colour reads its tables at their averages), a light's peak (the
+// fixture's glow is the light full on).
+#define BSP_D3_FIRST_STYLE  12      // 0-11 are Quake II's, set by its worldspawn
+#define BSP_D3_LAST_STYLE   62      // 63 the game's test style; 6 bits in the renderer
+typedef struct bspd3style_s {
+    int         style;
+    char        material[MAX_QPATH * 2];    // "doom3/lights/...", for D3Material_Find
+    float       parms[12];
+    float       full;
+    // it reads its light's "sound" (d3material_t.anim_sound): how loud the
+    // sound of the nearest of its lights (bspd3soundlight_t) is now, as the
+    // engine hears it (client doom3.c CL_D3_StyleSound)
+    bool        sound;
+    // not a flicker: the glows seen only in spectrum N's light (d3material_t.
+    // spectrum), as lit as the engine's lights of that spectrum are now
+    // (client doom3.c CL_D3_SpectrumLevel); material and parms unused
+    int         spectrum;
+    // the fixtures of lights the game changes (bsp_d3.c SCRIPTED LIGHTS): as
+    // lit as the brightest of its lights (bspd3light_t.style) is now against
+    // its _color - off, fading, broken - times its flicker as above
+    bool        scripted;
+} bspd3style_t;
+
+// a light of the .map (bsp_t.d3lights): what the client knows it by in the
+// engine's list of the world's lights as they are now (d3e_world_light_t,
+// matched by where it stands)
+#define BSP_D3LIGHT_START_OFF   1
+#define BSP_D3LIGHT_BOUND       2       // rides another entity ("bind")
+#define BSP_D3LIGHT_SCRIPTED    4       // the game changes it (bsp_d3.c light_changers)
+#define BSP_D3LIGHT_OWN_FLICKER 8       // its fixture flickers by its own material
+#define BSP_D3LIGHT_FIXTURE     16      // faces stand for it (mface_t.d3light)
+#define BSP_D3LIGHT_ON_LAMP     32      // BOUND to a swinging fixture or a desk lamp (bsp_d3.c LAMPS LIGHT THEMSELVES)
+// how many a map's faces can name (mface_t.d3light): vkpt's MAX_D3_LIGHTS
+#define BSP_D3_MAX_LIVE_LIGHTS  2048
+typedef struct bspd3light_s {
+    vec3_t      origin;
+    float       spawn;                  // its _color's brightest channel (at least 1/255)
+    vec3_t      colour;                 // its _color: what it is lit to at spawn
+    // its material's flicker: the client's level is the engine's shade over its
+    // colour times this (its _color's brightest channel over its material's
+    // peak at that colour), so the flicker's peak is 1; 0 it holds still
+    float       flicker;
+    int         style;                  // the scripted style of its fixture, 0 none
+    int         flags;                  // BSP_D3LIGHT_*
+    char        material[64];           // "lights/roundfire2", lower case
+    // lights standing where it does share one fixture (bsp_d3.c SHARED
+    // FIXTURES): the slot its faces name (mface_t.d3light), after the map's
+    // lights - their colours now summed, against the brightest one's _color
+    // (client/doom3.c d3sl_shares); 0 none
+    int         share;
+    // the light entity: its name, and where it stood as the map started -
+    // its origin and axis (rows) - so one that rides something (BOUND) is
+    // followed where the game moves it (client/doom3.c LIGHTS THAT RIDE)
+    char        name[64];
+    vec3_t      ent_origin;
+    vec3_t      ent_axis[3];
+    // the particle system of the func_emitter nearest where it shines from,
+    // if one is near ("firejet", lower case, "" none): a fire jet's lamp
+    // (client/doom3.c FIRE JETS' LAMPS)
+    char        emitter[32];
+} bspd3light_t;
+
+// a light whose style reads its sound: where it stands (its entity's origin,
+// as Doom 3's renderLight_t has it - d3e_light_sound_t)
+typedef struct bspd3soundlight_s {
+    int         style;
+    vec3_t      origin;
+} bspd3soundlight_t;
+
+// a model file the map loader baked into the world (bsp_t.d3baked)
+typedef struct bspd3baked_s {
+    char        model[MAX_QPATH * 2];       // as the .map names it, lower case, '/'
+    vec3_t      origin;
+} bspd3baked_t;
+
+// where a face came from, if a model file baked into the world (bsp_t.d3facesrc)
+typedef struct bspd3facesrc_s {
+    uint32_t    model;      // bsp_t.d3filemodels index + 1, 0 not from a model file
+    int32_t     tri;        // its triangle in the file, in D3Model_Load's order
+} bspd3facesrc_t;
+
+// a GUI screen (bsp_t.d3guis): what the client knows the engine's GUI by
+// (inc/doom3/d3engine.h d3e_gui_t) - the material, and where the surface is:
+// in the world for one baked into it (model ""), else in the space of the
+// brush model the game moves (model = its .proc model's name)
+typedef struct bspd3gui_s {
+    char        model[MAX_QPATH * 2];
+    char        material[MAX_QPATH * 2];    // "textures/common/entitygui", lower case
+    vec3_t      center;                     // the middle of its bounds
+} bspd3gui_t;
+
+// bsp_d3.c: a Doom 3 map - the .proc files.c gives for "maps/d3/<map>.bsp"
+// ("maps/d3xp/..." for Resurrection of Evil), with the entities from its .map.
+bool BSP_IsD3Header(const byte *buf, size_t filelen);
+int BSP_LoadD3(bsp_t *bsp, const byte *buf, size_t filelen);
 
 // bsp_q1.c: the same for a Quake 1 map. BSP_IsQ1Header says whether the
 // file's first four bytes name one (version 29, "BSP2" or "2PSB").

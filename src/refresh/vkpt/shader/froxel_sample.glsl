@@ -118,6 +118,12 @@ struct FroxelCellSample
 	vec3 view_dir;
 	vec3 light_rnd;   // .x picks the light, .yz place the point on it
 	uint seed;
+	vec3 jitter;      // where p sits inside its cell, 0..1 on each axis
+	/* pt_fog_froxel_no_leak: the scatter pass moved p off a point the camera
+	   cannot see (froxel_unhide_light_point). Only that pass sets it; the
+	   reservoir and spatial passes always see false, which is why a moved cell
+	   must not use their reservoir - it was chosen for the old point. */
+	bool unhidden;
 };
 
 /* base_rand is ONE blue-noise value for the whole column, passed in rather than
@@ -133,7 +139,9 @@ FroxelCellSample froxel_cell_sample(ivec3 cell, float base_rand)
 	float r2 = fract(base_rand + float(cell.z) * 0.3247179572);
 	float r3 = fract(base_rand + float(cell.z) * 0.7548776662);
 
-	s.p        = froxel_to_world(cell, vec3(r1, r2, r3));
+	s.jitter   = vec3(r1, r2, r3);
+	s.unhidden = false;
+	s.p        = froxel_to_world(cell, s.jitter);
 	s.p_centre = froxel_to_world(cell, vec3(0.5));
 
 	vec3 to_cell = s.p - global_ubo.cam_pos.xyz;

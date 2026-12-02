@@ -70,6 +70,23 @@ get_primary_ray(vec2 screen_pos)
 	return ray;
 }
 
+/* pt_glass_coat (global_ubo.h): how much more than its Fresnel term a pane
+   reflects where it is printed or smudged - Doom 3's panes, a reflection cube
+   map added through a mask (Matt, 2026-11-28: "These areas are still missing
+   glass"). The mask is the glass material's metallic map, which primary_rays
+   and the last bounce put in the G-buffer as any surface's metallic. Only a
+   glass material with a metallic map of its own: without one a surface's
+   metallic is its normal map's alpha (get_material), which on glass says
+   nothing of the kind. */
+float glass_coat(uint material_id, ivec2 ipos)
+{
+	if(global_ubo.pt_glass_coat <= 0.0)
+		return 0.0;
+	if(get_material_info(material_id).metallic_texture == 0)
+		return 0.0;
+	return clamp(texelFetch(TEX_PT_METALLIC_A, ipos, 0).x * global_ubo.pt_glass_coat, 0.0, 1.0);
+}
+
 void
 main() 
 {
@@ -606,6 +623,10 @@ main()
 			{
 				// Mix of reflection and refraction
 				float F = 0.05 + 0.95 * pow(1.0 - n_dot_v, 5.0);
+				// a printed or smudged pane reflects more (pt_glass_coat), on
+				// its face toward the air: one layer, as Doom 3's mask was
+				if(primary_medium == MEDIUM_NONE)
+					F = mix(F, 1.0, glass_coat(material_id, ipos));
 
 				// Do not re-declare do_refraction here: it would shadow the outer one
 				// that the DLSS reflection guides are written from.
@@ -725,6 +746,8 @@ main()
 		{
 
 			float F = 0.05 + 0.95 * pow(1.0 - abs(n_dot_v), 5.0);
+			// a printed or smudged pane reflects more (pt_glass_coat)
+			F = mix(F, 1.0, glass_coat(material_id, ipos));
 
 			if(dot(reflected_direction, geo_normal) < 0.01)
 				F = 0;
@@ -872,8 +895,8 @@ main()
 	int reflection_cull_mask = REFLECTION_RAY_CULL_MASK;
 	if(global_ubo.first_person_model != 0 && include_player_model)
 		reflection_cull_mask |= AS_FLAG_VIEWER_MODELS;
-	else if (!(primary_is_weapon && primary_is_transparent))
-		reflection_cull_mask |= AS_FLAG_VIEWER_WEAPON;
+	else if (!(primary_is_weapon && primary_is_transparent) || global_ubo.pt_weapon_see_through_gun != 0)
+		reflection_cull_mask |= AS_FLAG_VIEWER_WEAPON;	// pt_weapon_see_through_gun: a glow on the gun shows the gun behind it (global_ubo.h)
 
 	if(push_constants.bounce_index < int(global_ubo.pt_reflect_refract - 1))
 		reflection_cull_mask |= AS_FLAG_TRANSPARENT;

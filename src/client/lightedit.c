@@ -46,6 +46,11 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 //                                    the whole list
 //   light styles                     enumerate the lightstyles this map has
 //   light delete                     remove the light under the crosshair
+//   light attach  <joint|off>        the light under the crosshair onto that
+//                                    joint of the nearest model Doom 3's game
+//                                    moves, where it is - it rides it from then
+//                                    on, as the dropship's headlights do; bare,
+//                                    the nearest model's joints (LE_Attach_f)
 //   light debug_on / light debug_off show the lights as spheres
 //   light reload                     re-read the file from disk
 //   light probe [targetname]         same as probe_trigger, below
@@ -241,7 +246,43 @@ typedef struct {
     // no light, and the trigger is ignored), and whether to follow it inverted
     int         trigger_style;
     bool        trigger_invert;
+
+    // ATTACHED to a joint of a model Doom 3's game moves ("attach <model>
+    // <joint>", LE_UpdateAttached): local_origin and local_aim are in that
+    // joint's frame - what the file holds - and origin and aim the world's,
+    // worked out each frame from the first copy of the model in the scene. A
+    // light is lit on every copy; with none in the scene it is neither lit,
+    // drawn nor pickable. "" = a light that stays put.
+    char        attach_model[MAX_QPATH * 2];
+    char        attach_joint[LE_NAME_LEN];
+    vec3_t      local_origin;
+    vec3_t      local_aim;
+    bool        attach_live;
+
+    // RIDING with the Doom 3 light it stands in for (ent_index >= 0), one
+    // bound to something (doom3.c LIGHTS THAT RIDE): its "_d3light", 0 none.
+    // local_origin and local_aim are its place and aim as the map stood -
+    // what the file holds - and origin and aim where the game has it now
+    // (Matt, 2026-11-29: "I need to be able to edit those bound lights").
+    int         ride;
+    // made at map load for a bound Doom 3 light (LE_D3BoundLights): written to
+    // the file only once it differs from what it was made as
+    bool        automatic;
+
+    // each copy's place when it last came to rest, and since when
+    // (cls.realtime, 0 = not yet seen): LE_AttachedAtRest
+    vec3_t      rest_origin[4];
+    unsigned    rest_since[4];
 } editlight_t;
+
+// copies of an attached light's model lit at once
+#define LE_MAX_ATTACHED_COPIES  4
+typedef char le_rest_slots_match[(q_countof(((editlight_t *)0)->rest_since) == LE_MAX_ATTACHED_COPIES) ? 1 : -1];
+
+// An attached light rides the froxel fog's long history once its copy has
+// stayed within LE_REST_DRIFT units of one place for LE_REST_MS
+#define LE_REST_DRIFT   8.0f
+#define LE_REST_MS      500
 
 static editlight_t  *le_lights;
 static int          le_num_lights;
@@ -282,6 +323,28 @@ static cvar_t   *light_pick_size;
 static cvar_t   *light_debug_brightness;
 static cvar_t   *light_marker_opacity;
 static cvar_t   *light_dormant_markers;
+
+/* BOUND DOOM 3 LIGHTS ARE LIVE LIGHTS (Matt, 2026-11-29: "I need to be able
+   to edit those bound lights", "I am still not seeing the d3 bound lights in
+   the light debugger", "I turned off the dormant lights and I still wasn't
+   seeing them"). Every light of a Doom 3 map bound to something - a lift's
+   lamp, the bridge's floor lights, the crane's, a skull's fire - is made a
+   light of this editor's as the map loads: lit, its marker coloured, editable
+   and deletable like any other, standing in for its map light and riding with
+   it (doom3.c LIGHTS THAT RIDE), as lit as the game has it (LIVE LIGHTS). One
+   per place: lights standing on one spot get one. It is written to the file
+   only once it differs from what it was made as; deleted, the file keeps its
+   map light dormant ("mapdormant <entity x y z>"). light_d3_bound 0 (at map
+   load): they stay dormant, to replace by hand.
+   But not a swinging fixture's or a desk lamp's (bsp_d3.c LAMPS LIGHT
+   THEMSELVES, Matt 2026-12-02): their own glow lights the room, and they stay
+   dormant. light_d3_lamps 1 (at map load): made like the rest, as before. */
+static cvar_t   *light_d3_bound;
+static cvar_t   *light_d3_lamps;
+#define LE_MAX_KEPT_DORMANT 256
+static vec3_t   le_kept_dormant[LE_MAX_KEPT_DORMANT];
+static int      le_num_kept_dormant;
+static cvar_t   *light_attached_fog;
 
 // Emitter size for a light that does not name one. 10 is what V_AddLight uses
 // for an ordinary point light.
@@ -690,6 +753,7 @@ typedef struct {
     vec3_t  aim;
     bool    is_spot;
     bool    switched_on;    // the game may have the source entity turned off
+    int     d3light;        // the Doom 3 light it stands for (LIVE LIGHTS), 0 none
 } leresolved_t;
 
 static void LE_Resolve(const editlight_t *l, leresolved_t *out)
@@ -768,6 +832,137 @@ static void LE_Resolve(const editlight_t *l, leresolved_t *out)
     // and whether the game currently has the source entity lit
     if (c)
         out->switched_on = CL_DynamicLightSwitchedOn(c);
+    // and a Doom 3 light, how lit (LIVE LIGHTS)
+    if (c)
+        out->d3light = c->d3light;
+}
+
+/*
+=================================================================
+
+  attached lights
+
+  A light on a joint of a model Doom 3's game moves: the dropship's
+  headlights ride it as it lifts off (Matt 2026-11-28: "The spot
+  lights you attached to ship should be editable in the light editor
+  tool"). The file holds its place and aim in the joint's frame; each
+  frame they are put in the world from the first copy of the model in
+  the scene, so everything that reads origin and aim - the marker,
+  the pick, "light edit x / origin / aim" - works on it as on any
+  light, and LE_StoreAttached takes an edit back into the joint's
+  frame.
+
+=================================================================
+*/
+
+// (local) in the frame (origin, axis rows) -> the world
+static void LE_FromJoint(const vec3_t origin, const vec3_t axis[3], const vec3_t local, vec3_t out)
+{
+    VectorCopy(origin, out);
+    for (int c = 0; c < 3; c++)
+        VectorMA(out, local[c], axis[c], out);
+}
+
+static void LE_DirFromJoint(const vec3_t axis[3], const vec3_t local, vec3_t out)
+{
+    VectorClear(out);
+    for (int c = 0; c < 3; c++)
+        VectorMA(out, local[c], axis[c], out);
+    VectorNormalize(out);
+}
+
+// the world's place and aim of each copy of an attached light's model; how many
+static int LE_AttachedCopies(const editlight_t *l, vec3_t origins[LE_MAX_ATTACHED_COPIES],
+                             vec3_t aims[LE_MAX_ATTACHED_COPIES])
+{
+    vec3_t  joints[LE_MAX_ATTACHED_COPIES], axes[LE_MAX_ATTACHED_COPIES][3];
+    int     n = CL_D3_JointPoses(l->attach_model, l->attach_joint, joints, axes,
+                                 LE_MAX_ATTACHED_COPIES);
+
+    for (int i = 0; i < n; i++) {
+        LE_FromJoint(joints[i], axes[i], l->local_origin, origins[i]);
+        LE_DirFromJoint(axes[i], l->local_aim, aims[i]);
+    }
+    return n;
+}
+
+/*
+Whether copy k of an attached light, now at `origin`, has stood still long
+enough to ride the froxel fog's long history, as a light that stays put does
+(V_MarkLightFixture). Matt, 11-28, at the ship in mars_city1's hangar: "can we
+put these placed lights on the front of the ship on the long froxel history.
+The fog is too noisy here". The long history (pt_fog_froxel_history, ~1.7 s)
+would drag a flying ship's fog behind it, so with light_attached_fog 1 a copy
+rides it only once it has stayed within LE_REST_DRIFT units of one place for
+LE_REST_MS, and goes back to the short one the moment it leaves. 2 = always
+long, 0 = always short (the old rule).
+*/
+static bool LE_AttachedAtRest(editlight_t *l, int k, const vec3_t origin)
+{
+    if (light_attached_fog->integer >= 2)
+        return true;
+    if (light_attached_fog->integer <= 0 || k < 0 || k >= LE_MAX_ATTACHED_COPIES)
+        return false;
+
+    if (!l->rest_since[k] ||
+        DistanceSquared(origin, l->rest_origin[k]) > LE_REST_DRIFT * LE_REST_DRIFT) {
+        VectorCopy(origin, l->rest_origin[k]);
+        l->rest_since[k] = cls.realtime ? cls.realtime : 1;
+        return false;
+    }
+    return cls.realtime - l->rest_since[k] >= LE_REST_MS;
+}
+
+// each attached light's world place and aim, from the first copy; each riding
+// one's from where its Doom 3 light is now
+static void LE_UpdateAttached(void)
+{
+    CL_RideDynamicLights();
+    for (int i = 0; i < le_num_lights; i++) {
+        editlight_t *l = &le_lights[i];
+        vec3_t      origins[LE_MAX_ATTACHED_COPIES], aims[LE_MAX_ATTACHED_COPIES];
+
+        if (l->ride) {
+            CL_D3_LightRide(l->ride, l->local_origin, l->origin, 0);
+            if ((l->have & LE_HAVE_AIM) &&
+                CL_D3_LightRide(l->ride, l->local_aim, l->aim, RIDE_DIR))
+                VectorNormalize(l->aim);
+            continue;
+        }
+        if (!l->attach_model[0])
+            continue;
+        l->attach_live = LE_AttachedCopies(l, origins, aims) > 0;
+        if (!l->attach_live)
+            continue;
+        VectorCopy(origins[0], l->origin);
+        if (l->have & LE_HAVE_AIM)
+            VectorCopy(aims[0], l->aim);
+    }
+}
+
+// an edit of an attached light's world place or aim, back into its joint's
+// frame (the first copy's, as LE_UpdateAttached put it in the world)
+static void LE_StoreAttached(editlight_t *l)
+{
+    vec3_t  joints[1], axes[1][3], delta;
+
+    if (l->ride) {
+        CL_D3_LightRide(l->ride, l->origin, l->local_origin, RIDE_BACK);
+        if (l->have & LE_HAVE_AIM)
+            CL_D3_LightRide(l->ride, l->aim, l->local_aim, RIDE_BACK | RIDE_DIR);
+        else
+            VectorClear(l->local_aim);
+        return;
+    }
+    if (!l->attach_model[0] ||
+        CL_D3_JointPoses(l->attach_model, l->attach_joint, joints, axes, 1) < 1)
+        return;
+    VectorSubtract(l->origin, joints[0], delta);
+    for (int c = 0; c < 3; c++) {
+        l->local_origin[c] = DotProduct(delta, axes[0][c]);
+        l->local_aim[c] = (l->have & LE_HAVE_AIM) ? DotProduct(l->aim, axes[0][c]) : 0.0f;
+    }
+    l->attach_live = true;
 }
 
 /*
@@ -850,6 +1045,12 @@ static int LE_ApplyKeyedToken(editlight_t *l, int argc, int i)
         l->trigger_on = !strcmp(key, "trigger_on");
         l->have |= LE_HAVE_TRIGGER;
         return 2;
+    }
+    if (!strcmp(key, "attach")) {
+        NEED(2);
+        Q_strlcpy(l->attach_model, Cmd_Argv(i + 1), sizeof(l->attach_model));
+        Q_strlcpy(l->attach_joint, Cmd_Argv(i + 2), sizeof(l->attach_joint));
+        return 3;
     }
 
 #undef NEED
@@ -1011,6 +1212,94 @@ static void LE_Q1EntityLights(void)
     Com_Printf("%d lights from %s's own light entities (no light file)\n", le_num_lights, cl.mapname);
 }
 
+// the kept-dormant entry for a map light standing at `o`, -1 none
+static int LE_KeptDormant(const vec3_t o)
+{
+    for (int i = 0; i < le_num_kept_dormant; i++)
+        if (Distance(le_kept_dormant[i], o) <= 0.5f)  // the lift's are 4 apart
+            return i;
+    return -1;
+}
+
+// a Doom 3 light LE_D3BoundLights makes an editor light at load: one bound to
+// something, or a fire jet's lamp (doom3.c FIRE JETS' LAMPS)
+static bool LE_D3Automatic(int live)
+{
+    return CL_D3_LightBound(live) || CL_D3_LightFireLamp(live);
+}
+
+// one made at load (LE_D3BoundLights), nothing changed - where it stands as
+// the map stood too: a riding one's place now is the game's
+static bool LE_AutomaticUnchanged(const editlight_t *l)
+{
+    const float *at = l->ride ? l->local_origin : l->origin;
+    return l->automatic && !l->have && !l->trigger[0] &&
+           Distance(at, l->ent_origin) <= 0.05f;
+}
+
+// BOUND DOOM 3 LIGHTS ARE LIVE LIGHTS (above): one each, as the map loads -
+// and a fire jet's lamp (doom3.c FIRE JETS' LAMPS), which rides nothing
+static void LE_D3BoundLights(void)
+{
+    int made = 0, lamps = 0, on_lamps = 0, count = CL_NumDynamicLights();
+    const bool bound_ok = light_d3_bound && light_d3_bound->integer;
+    const bool on_lamp_ok = light_d3_lamps && light_d3_lamps->integer;
+
+    if (!cl.bsp || !cl.bsp->d3)
+        return;
+    if (!le_lights)
+        le_lights = Z_Mallocz(sizeof(editlight_t) * MAX_EDIT_LIGHTS);
+
+    for (int j = 0; j < count && le_num_lights < MAX_EDIT_LIGHTS; j++) {
+        cdynamiclight_t *c = CL_GetDynamicLight(j);
+        bool            taken = false;
+
+        if (!c->d3light || c->replaced)
+            continue;
+        const bool bound = CL_D3_LightBound(c->d3light);
+        const bool lamp = !bound && CL_D3_LightFireLamp(c->d3light);
+        if (!(bound && bound_ok) && !lamp)
+            continue;
+        // a swinging fixture's or a desk lamp's: its glow is the light
+        if (bound && !on_lamp_ok && CL_D3_LightOnLamp(c->d3light)) {
+            on_lamps++;
+            continue;
+        }
+        if (LE_KeptDormant(c->spawn_origin) >= 0)
+            continue;
+        // one per place: a light already stands in for one there
+        for (int i = 0; i < le_num_lights && !taken; i++) {
+            const editlight_t *o = &le_lights[i];
+            taken = o->ent_index >= 0 && Distance(o->ent_origin, c->spawn_origin) <= 1.0f;
+        }
+        if (taken)
+            continue;
+
+        editlight_t *l = &le_lights[le_num_lights];
+        memset(l, 0, sizeof(*l));
+        l->ent_index = j;
+        l->vol_scale = LIGHT_VOLUMETRIC_SCALE_UNSET;
+        l->radius = LIGHT_DEFAULT_RADIUS;
+        l->trigger_style = -1;
+        VectorCopy(c->spawn_origin, l->ent_origin);
+        VectorCopy(c->spawn_origin, l->origin);
+        VectorCopy(c->spawn_origin, l->local_origin);
+        l->ride = bound ? c->d3light : 0;
+        l->automatic = true;
+        c->replaced = true;
+        le_num_lights++;
+        made++;
+        lamps += lamp;
+    }
+    if (made)
+        Com_Printf("%d Doom 3 light%s made editor lights: %d bound (light_d3_bound), "
+                   "%d fire jets' lamps (d3_fire_lamp)\n",
+                   made, made == 1 ? "" : "s", made - lamps, lamps);
+    if (on_lamps)
+        Com_Printf("%d Doom 3 light%s on swinging fixtures and desk lamps left to their glow "
+                   "(light_d3_lamps 0)\n", on_lamps, on_lamps == 1 ? "" : "s");
+}
+
 /*
 =================
 LE_LoadLights
@@ -1048,6 +1337,7 @@ void LE_LoadLights(void)
             Com_EPrintf("Couldn't load %s: %s\n", path, Q_ErrorString(ret));
         else
             LE_Q1EntityLights();
+        LE_D3BoundLights();
         return;
     }
 
@@ -1081,6 +1371,16 @@ void LE_LoadLights(void)
 
         if (!argc)
             goto next;
+
+        // a bound Doom 3 light kept dormant (LE_D3BoundLights)
+        if (!strcmp(Cmd_Argv(0), "mapdormant")) {
+            if (argc >= 4 && le_num_kept_dormant < LE_MAX_KEPT_DORMANT) {
+                for (i = 0; i < 3; i++)
+                    le_kept_dormant[le_num_kept_dormant][i] = atof(Cmd_Argv(1 + i));
+                le_num_kept_dormant++;
+            }
+            goto next;
+        }
 
         if (le_num_lights == MAX_EDIT_LIGHTS) {
             Com_WPrintf("Too many lights in %s, stopping at %d\n",
@@ -1165,6 +1465,14 @@ void LE_LoadLights(void)
             Com_WPrintf("Line %d of %s: no switchable light is named \"%s\"; "
                         "that light ignores its trigger.\n", line, path, l->trigger);
 
+        // an attached light's columns are in its joint's frame; the world's
+        // come each frame (LE_UpdateAttached)
+        if (l->attach_model[0]) {
+            VectorCopy(l->origin, l->local_origin);
+            VectorCopy(l->aim, l->local_aim);
+            l->attach_live = false;
+        }
+
         le_num_lights++;
 
 next:
@@ -1193,7 +1501,7 @@ next:
             vec3_t  delta;
             float   dist;
 
-            VectorSubtract(c->origin, l->ent_origin, delta);
+            VectorSubtract(c->spawn_origin, l->ent_origin, delta);
             dist = VectorLength(delta);
 
             if (dist <= best_dist) {
@@ -1212,6 +1520,17 @@ next:
         }
 
         l->ent_index = best;
+
+        // standing in for a Doom 3 light that rides something: the file's
+        // place and aim are as the map stood
+        if (best >= 0) {
+            const cdynamiclight_t *c = CL_GetDynamicLight(best);
+            if (c->d3light && CL_D3_LightBound(c->d3light)) {
+                l->ride = c->d3light;
+                VectorCopy(l->origin, l->local_origin);
+                VectorCopy(l->aim, l->local_aim);
+            }
+        }
     }
 
     // and now suppress every entity that has a stand-in
@@ -1227,6 +1546,7 @@ next:
 
     Com_Printf("Loaded %d light%s from %s (%d replacing map lights)\n",
                le_num_lights, le_num_lights == 1 ? "" : "s", path, replacements);
+    LE_D3BoundLights();
 }
 
 void LE_FreeLights(void)
@@ -1237,6 +1557,7 @@ void LE_FreeLights(void)
     le_lights = NULL;
     le_num_lights = 0;
     le_moved = -1;
+    le_num_kept_dormant = 0;
 
     LE_FreeEnts();
 
@@ -1308,17 +1629,28 @@ static void LE_WriteLights(void)
     FS_FPrintf(f, "// placed lights for %s - written by \"light place\"\n", cl.mapname);
     FS_FPrintf(f, "// x y z   r g b   brightness   radius   [volumetric scale]"
                   "   [cone d] [style n] [aim x y z] [trigger_on|trigger_off name]"
-                  " [glow n]\n");
+                  " [glow n] [attach model joint]\n");
+    FS_FPrintf(f, "// (attach: x y z and aim in the joint's frame - \"light attach\")\n");
 
     for (int i = 0; i < le_num_lights; i++) {
+        editlight_t attached;
         const editlight_t *l = &le_lights[i];
         unsigned tail;
 
         if (l->ent_index >= 0) {
-            replacing++;
+            if (!LE_AutomaticUnchanged(l))
+                replacing++;
             continue;
         }
         placed++;
+
+        // an attached light is written in its joint's frame
+        if (l->attach_model[0]) {
+            attached = *l;
+            VectorCopy(l->local_origin, attached.origin);
+            VectorCopy(l->local_aim, attached.aim);
+            l = &attached;
+        }
 
         FS_FPrintf(f, "%.1f %.1f %.1f   %d %d %d   %g   %.1f",
                    l->origin[0], l->origin[1], l->origin[2],
@@ -1333,11 +1665,13 @@ static void LE_WriteLights(void)
         if (l->have & LE_HAVE_VOL) {
             FS_FPrintf(f, "   %.3f", l->vol_scale);
             tail |= LE_HAVE_VOL;
-        } else if (l->have & ~tail) {
+        } else if ((l->have & ~tail) || l->attach_model[0]) {
             FS_FPrintf(f, "   -");
         }
 
         LE_WriteKeyedTail(f, l, tail);
+        if (l->attach_model[0])
+            FS_FPrintf(f, "  attach \"%s\" \"%s\"", l->attach_model, l->attach_joint);
         FS_FPrintf(f, "\n");
     }
 
@@ -1345,16 +1679,26 @@ static void LE_WriteLights(void)
         FS_FPrintf(f, "\n// lights that STAND IN for the map's own dynamic_light\n");
         FS_FPrintf(f, "// entities, which stop emitting. The first origin is the\n");
         FS_FPrintf(f, "// ENTITY's, and is the link; the second is this light's own.\n");
+        FS_FPrintf(f, "// (a Doom 3 light that rides something: both as the map started,\n");
+        FS_FPrintf(f, "// and this light rides with it)\n");
         FS_FPrintf(f, "// Attributes not listed are inherited from the entity.\n");
         FS_FPrintf(f, "// maplight <entity x y z>  <x y z>  [rgb r g b] [bright n]"
                       " [radius r] [vol v] [cone d] [style n] [aim x y z]"
                       " [trigger_on|trigger_off name] [glow n]\n");
 
         for (int i = 0; i < le_num_lights; i++) {
+            editlight_t riding;
             const editlight_t *l = &le_lights[i];
 
-            if (l->ent_index < 0)
+            if (l->ent_index < 0 || LE_AutomaticUnchanged(l))
                 continue;
+            // one riding its Doom 3 light: as the map stood
+            if (l->ride) {
+                riding = *l;
+                VectorCopy(l->local_origin, riding.origin);
+                VectorCopy(l->local_aim, riding.aim);
+                l = &riding;
+            }
 
             FS_FPrintf(f, "maplight %.1f %.1f %.1f   %.1f %.1f %.1f",
                        l->ent_origin[0], l->ent_origin[1], l->ent_origin[2],
@@ -1363,6 +1707,14 @@ static void LE_WriteLights(void)
             LE_WriteKeyedTail(f, l, 0);
             FS_FPrintf(f, "\n");
         }
+    }
+
+    if (le_num_kept_dormant) {
+        FS_FPrintf(f, "\n// Doom 3 lights made at load (bound, fire jets' lamps) kept dormant (deleted):"
+                      " mapdormant <entity x y z>\n");
+        for (int i = 0; i < le_num_kept_dormant; i++)
+            FS_FPrintf(f, "mapdormant %.1f %.1f %.1f\n", le_kept_dormant[i][0],
+                       le_kept_dormant[i][1], le_kept_dormant[i][2]);
     }
 
     if (FS_CloseFile(f))
@@ -1397,9 +1749,14 @@ static void LE_WriteLights(void)
 // player down the player's view, not where the screen pointed (Matt, 11-18).
 // view.c records the camera each frame was drawn from, and whether the
 // renderer moved it (cl.render_view_moved); unmoved, nothing changes.
+// Doom 3 is the same story: CL_D3_RenderView writes the game's camera into
+// cl.refdef after CL_AddEntities, so the per-frame pick here saw Quake II's
+// player view, and cl.v_forward was never the Doom 3 one at all - every pick
+// said "No light under the crosshair" (Matt, 2026-11-28, the dropship's
+// headlights in mars_city1). There, aim from the camera last drawn.
 static void LE_ViewRay(vec3_t org, vec3_t forward)
 {
-    if (cl.render_view_moved) {
+    if (cl.render_view_moved || CL_D3_Active()) {
         VectorCopy(cl.render_vieworg, org);
         AngleVectors(cl.render_viewangles, forward, NULL, NULL);
     } else {
@@ -1485,6 +1842,8 @@ static lepick_t LE_Pick(void)
     for (int i = 0; i < le_num_lights; i++) {
         editlight_t *l = &le_lights[i];
 
+        if (l->attach_model[0] && !l->attach_live)
+            continue;           // its model is not in the scene
         if (!LE_RayHitsMarker(l->origin, LE_MarkerRadius(l), &along))
             continue;
 
@@ -1567,6 +1926,9 @@ static void LE_PrintLight(const editlight_t *l)
                (int)(l - le_lights),
                l->ent_index >= 0 ? " (replaces a map light)" : "",
                l->origin[0], l->origin[1], l->origin[2]);
+    if (l->ride)
+        Com_Printf("    rides with Doom 3's %s%s\n", CL_D3_LightName(l->ride) ? CL_D3_LightName(l->ride) : "light",
+                   LE_AutomaticUnchanged(l) ? " (made at load: written once changed)" : "");
 
     Com_Printf("    rgb %d %d %d%s   brightness %g%s   radius %.1f%s\n",
                (int)(r.color[0] * 255.0f + 0.5f),
@@ -1609,6 +1971,20 @@ static void LE_PrintLight(const editlight_t *l)
                    l->ent_origin[0], l->ent_origin[1], l->ent_origin[2],
                    r.switched_on ? "" : "   (switched OFF by the game right now)");
     }
+
+    if (l->attach_model[0])
+        Com_Printf("    attached to %s's joint %s, at %.1f %.1f %.1f in its frame%s\n",
+                   l->attach_model, l->attach_joint,
+                   l->local_origin[0], l->local_origin[1], l->local_origin[2],
+                   l->attach_live ? "" : "   (not in the scene right now)");
+
+    // The path tracer drops a light whose centre is in no cluster - inside a
+    // wall, or outside the map's sealed hull - before it reaches any light list
+    // (vkpt/main.c add_dlights), so it lights nothing while its marker still
+    // draws. Say so, rather than leave a light that looks placed and is dark.
+    if (cl.bsp && cl.bsp->nodes && BSP_PointLeaf(cl.bsp->nodes, l->origin)->cluster < 0)
+        Com_WPrintf("    in no cluster (inside solid, or outside the map): the renderer "
+                    "drops it - it lights NOTHING\n");
 }
 
 /*
@@ -2252,8 +2628,22 @@ static void LE_Replace_f(void)
     LE_ParseCreateArgs(l, 2);
 
     l->ent_index = index;
-    VectorCopy(pick.ent->origin, l->ent_origin);
+    VectorCopy(pick.ent->spawn_origin, l->ent_origin);
     LE_PlacementPoint(l->origin, LE_MarkerRadius(l));
+    // standing in for a Doom 3 light that rides something: it rides too
+    if (pick.ent->d3light && CL_D3_LightBound(pick.ent->d3light)) {
+        l->ride = pick.ent->d3light;
+        LE_StoreAttached(l);
+    }
+    // one made at load that was kept dormant: not any more
+    if (pick.ent->d3light && LE_D3Automatic(pick.ent->d3light)) {
+        const int kept = LE_KeptDormant(pick.ent->spawn_origin);
+        if (kept >= 0) {
+            memmove(le_kept_dormant[kept], le_kept_dormant[kept + 1],
+                    sizeof(vec3_t) * (le_num_kept_dormant - kept - 1));
+            le_num_kept_dormant--;
+        }
+    }
 
     le_moved = le_num_lights;   // the one x / y / z nudge next
     le_num_lights++;
@@ -2550,6 +2940,7 @@ static void LE_Edit_f(void)
         }
 
         LE_BindTrigger(l);
+        LE_StoreAttached(l);
         LE_PrintLight(l);
         LE_WriteLights();
         return;
@@ -2709,6 +3100,12 @@ static void LE_Delete_f(void)
 
     // hand the entity back before the array shifts under us
     ent = LE_Entity(pick.light);
+    if (ent && ent->d3light && LE_D3Automatic(ent->d3light) &&
+        LE_KeptDormant(ent->spawn_origin) < 0 && le_num_kept_dormant < LE_MAX_KEPT_DORMANT) {
+        // else the next load makes it again (LE_D3BoundLights)
+        VectorCopy(ent->spawn_origin, le_kept_dormant[le_num_kept_dormant]);
+        le_num_kept_dormant++;
+    }
     if (ent) {
         ent->replaced = false;
         Com_Printf("Map light at %.0f %.0f %.0f is dormant again.\n",
@@ -2731,13 +3128,78 @@ static void LE_Delete_f(void)
     LE_WriteLights();
 }
 
+/*
+=================
+LE_Attach_f
+
+light attach <joint>   the light under the crosshair (or the one last placed or
+                       moved) onto joint <joint> of the nearest model of Doom 3's
+                       game that has one, staying where it is: from then on it
+                       rides that joint, on every copy of the model
+light attach           the joints of the nearest such model
+light attach off       it stays where it is now, attached to nothing
+=================
+*/
+static void LE_Attach_f(void)
+{
+    lepick_t    pick = LE_Pick();
+    editlight_t *l = pick.light;
+    const char  *joint = Cmd_Argv(2);
+    char        model[MAX_QPATH * 2];
+
+    if (!l && !pick.ent && le_moved >= 0 && le_moved < le_num_lights)
+        l = &le_lights[le_moved];
+
+    if (!*joint) {
+        vec3_t  at;
+
+        if (l)
+            VectorCopy(l->origin, at);
+        else
+            LE_PlacementPoint(at, 0.0f);
+        if (!CL_D3_NearestJoint(at, NULL, model, sizeof(model)))
+            Com_Printf("No model with joints in the scene (Doom 3's game only).\n");
+        Com_Printf("Usage: %s attach <joint|off>\n", Cmd_Argv(0));
+        return;
+    }
+
+    if (!l) {
+        Com_Printf("No light under the crosshair.\n");
+        return;
+    }
+    if (l->ent_index >= 0) {
+        Com_Printf("A light standing in for a map light stays put; "
+                   "\"light place\" one to attach.\n");
+        return;
+    }
+
+    if (!Q_stricmp(joint, "off")) {
+        l->attach_model[0] = 0;
+        l->attach_joint[0] = 0;
+        l->attach_live = false;
+    } else {
+        if (!CL_D3_NearestJoint(l->origin, joint, model, sizeof(model))) {
+            Com_Printf("No model in the scene has a joint \"%s\" - \"%s attach\" "
+                       "lists the nearest one's.\n", joint, Cmd_Argv(0));
+            return;
+        }
+        Q_strlcpy(l->attach_model, model, sizeof(l->attach_model));
+        Q_strlcpy(l->attach_joint, joint, sizeof(l->attach_joint));
+        LE_StoreAttached(l);
+    }
+
+    le_moved = (int)(l - le_lights);
+    LE_PrintLight(l);
+    LE_WriteLights();
+}
+
 static void LE_Light_f(void)
 {
     const char *cmd = Cmd_Argv(1);
 
     if (!*cmd) {
         Com_Printf("Usage: %s <place|replace|edit|vol|print|styles|delete|"
-                   "debug_on|debug_off|reload|probe>\n", Cmd_Argv(0));
+                   "attach|debug_on|debug_off|reload|probe>\n", Cmd_Argv(0));
         return;
     }
 
@@ -2771,6 +3233,8 @@ static void LE_Light_f(void)
         LE_Styles_f();
     else if (!strcmp(cmd, "delete"))
         LE_Delete_f();
+    else if (!strcmp(cmd, "attach"))
+        LE_Attach_f();
     else if (!strcmp(cmd, "reload"))
         LE_LoadLights();
     else if (!strcmp(cmd, "probe"))
@@ -2804,7 +3268,7 @@ static void LE_Light_c(genctx_t *ctx, int argnum)
 {
     static const char *const subcommands[] = {
         "place", "replace", "edit", "vol", "print", "styles", "delete",
-        "debug_on", "debug_off", "reload", "probe", NULL
+        "attach", "debug_on", "debug_off", "reload", "probe", NULL
     };
 
     if (argnum == 1) {
@@ -2902,6 +3366,10 @@ void LE_AddLightsToScene(void)
 {
     lepick_t    pick = { NULL, NULL };
 
+    // the attached lights where their models are now, before anything reads
+    // origin or aim
+    LE_UpdateAttached();
+
     // The map's own lights get markers even with nothing placed, so this cannot
     // bail on an empty list.
     if (le_debug) {
@@ -2911,11 +3379,25 @@ void LE_AddLightsToScene(void)
     }
 
     for (int i = 0; i < le_num_lights; i++) {
-        const editlight_t *l = &le_lights[i];
+        editlight_t     *l = &le_lights[i];
         leresolved_t    r;
         float           intensity;
+        vec3_t          origins[LE_MAX_ATTACHED_COPIES], aims[LE_MAX_ATTACHED_COPIES];
+        int             copies = 1;
+
+        if (l->attach_model[0] && !l->attach_live)
+            continue;           // its model is not in the scene: no light, no marker
 
         LE_Resolve(l, &r);
+
+        // where it shines from: its place, or each copy of its model's
+        if (l->attach_model[0])
+            copies = LE_AttachedCopies(l, origins, aims);
+        else
+            VectorCopy(l->origin, origins[0]);
+        for (int k = 0; k < copies; k++)
+            if (!l->attach_model[0] || VectorLength(aims[k]) < 0.001f)
+                VectorCopy(r.aim, aims[k]);
 
         // The markers are ordinary particles, which the vkpt back end draws as
         // world-space camera-facing quads of exactly particle_t.radius - the
@@ -2958,6 +3440,11 @@ void LE_AddLightsToScene(void)
         if (!r.switched_on)
             continue;
 
+        // a fire jet's lamp: dark while its jet is Doom 3's particles, whose
+        // own glow lights the room then (doom3.c FIRE JETS' LAMPS)
+        if (r.d3light && !CL_D3_FireLampLit(r.d3light))
+            continue;
+
         intensity = r.intensity;
 
         // and its lightstyle, so a flickering map light goes on flickering
@@ -2968,6 +3455,19 @@ void LE_AddLightsToScene(void)
         // and the switch it has been tied to with trigger_on / trigger_off
         intensity *= LE_TriggerValue(l);
 
+        /* and a Doom 3 light's, as the game has it now (LIVE LIGHTS): its
+           flicker, the script switching and fading it, a colour it is given -
+           the hue against the replacement's own colour */
+        if (r.d3light) {
+            vec3_t rgb;
+            CL_D3_LiveLight(r.d3light, rgb);
+            const float peak = max(rgb[0], max(rgb[1], rgb[2]));
+            intensity *= peak;
+            if (peak > 0.0f)
+                for (int k = 0; k < 3; k++)
+                    r.color[k] *= rgb[k] / peak;
+        }
+
         if (intensity <= 0.0f)
             continue;
 
@@ -2975,46 +3475,51 @@ void LE_AddLightsToScene(void)
         // emitter, which camera rays and the rays through glass do see. Its
         // brightness follows the light's - brightness 255 and glow 1 is as
         // bright as a debug marker - and so its lightstyle and its trigger.
-        if ((l->have & LE_HAVE_GLOW) && l->glow > 0.0f) {
-            particle_t p;
+        for (int k = 0; k < copies; k++) {
+            if ((l->have & LE_HAVE_GLOW) && l->glow > 0.0f) {
+                particle_t p;
 
-            memset(&p, 0, sizeof(p));
-            VectorCopy(l->origin, p.origin);
-            p.color = -1;
-            p.rgba.u8[0] = (byte)(r.color[0] * 255.0f);
-            p.rgba.u8[1] = (byte)(r.color[1] * 255.0f);
-            p.rgba.u8[2] = (byte)(r.color[2] * 255.0f);
-            p.rgba.u8[3] = 255;
-            p.alpha = 1.0f;
-            p.radius = r.radius;
-            p.brightness = l->glow * intensity / max(LE_LightScale(), 1.0f);
-            V_AddParticle(&p);
+                memset(&p, 0, sizeof(p));
+                VectorCopy(origins[k], p.origin);
+                p.color = -1;
+                p.rgba.u8[0] = (byte)(r.color[0] * 255.0f);
+                p.rgba.u8[1] = (byte)(r.color[1] * 255.0f);
+                p.rgba.u8[2] = (byte)(r.color[2] * 255.0f);
+                p.rgba.u8[3] = 255;
+                p.alpha = 1.0f;
+                p.radius = r.radius;
+                p.brightness = l->glow * intensity / max(LE_LightScale(), 1.0f);
+                V_AddParticle(&p);
+            }
+
+            if (r.is_spot) {
+                // a targeted dynamic_light with no cone of its own is still a
+                // spot, just with the engine's default angle
+                float full = r.cone > 0.0f ? r.cone
+                                           : Cvar_VariableValue("cl_dynamic_light_cone");
+                float half = max(1.0f, full * 0.5f);
+
+                // V_AddSpotLight takes half angles from the axis; the inner one
+                // gives the cone a soft edge instead of a hard circle
+                V_AddSpotLight(origins[k], aims[k], intensity,
+                               r.color[0], r.color[1], r.color[2],
+                               half, half * 0.75f);
+            } else {
+                V_AddSphereLight(origins[k], intensity,
+                                 r.color[0], r.color[1], r.color[2], r.radius);
+            }
+
+            // has to follow the add - it retunes the light just pushed. A light
+            // still on LIGHT_VOLUMETRIC_SCALE_UNSET goes back to the class
+            // default, which is exactly what passing the sentinel straight
+            // through does.
+            V_SetLightVolumetricScale(r.vol_scale);
+
+            // a placed light stays put, so the fog keeps it on the long history;
+            // one riding a model only while that model stands still
+            if ((!l->attach_model[0] && !l->ride) || LE_AttachedAtRest(l, k, origins[k]))
+                V_MarkLightFixture();
         }
-
-        if (r.is_spot) {
-            // a targeted dynamic_light with no cone of its own is still a spot,
-            // just with the engine's default angle
-            float full = r.cone > 0.0f ? r.cone
-                                       : Cvar_VariableValue("cl_dynamic_light_cone");
-            float half = max(1.0f, full * 0.5f);
-
-            // V_AddSpotLight takes half angles from the axis; the inner one
-            // gives the cone a soft edge instead of a hard circle
-            V_AddSpotLight(l->origin, r.aim, intensity,
-                           r.color[0], r.color[1], r.color[2],
-                           half, half * 0.75f);
-        } else {
-            V_AddSphereLight(l->origin, intensity,
-                             r.color[0], r.color[1], r.color[2], r.radius);
-        }
-
-        // has to follow the add - it retunes the light just pushed. A light
-        // still on LIGHT_VOLUMETRIC_SCALE_UNSET goes back to the class default,
-        // which is exactly what passing the sentinel straight through does.
-        V_SetLightVolumetricScale(r.vol_scale);
-
-        // a placed light stays put, so the fog keeps it on the long history
-        V_MarkLightFixture();
     }
 }
 
@@ -3053,6 +3558,17 @@ void LE_Init(void)
     // unpickable, so a placed light sitting on top of one can be selected.
     // Live; "toggle light_dormant_markers" flips it.
     light_dormant_markers = Cvar_Get("light_dormant_markers", "1", CVAR_ARCHIVE);
+    // a Doom 3 map's bound lights made live editor lights as it loads
+    // (LE_D3BoundLights); 0 dormant, to replace by hand
+    light_d3_bound = Cvar_Get("light_d3_bound", "1", 0);
+    // ... but not a swinging fixture's or a desk lamp's (LAMPS LIGHT THEMSELVES)
+    light_d3_lamps = Cvar_Get("light_d3_lamps", "0", 0);
+
+    // Which froxel fog history a light attached to a moving model rides
+    // (LE_AttachedAtRest): 1 the long one while its model stands still, the
+    // short one while it moves; 2 always the long one (fog trails behind it
+    // as it moves); 0 always the short one, the old rule. Live.
+    light_attached_fog = Cvar_Get("light_attached_fog", "1", 0);
 
     Cmd_Register(c_lightedit);
 }

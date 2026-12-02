@@ -69,6 +69,7 @@ cvar_t  *cl_showclamp;
 
 cvar_t  *cl_player_model;
 bool    cl_photo_third_person;  // see client.h
+bool    cl_photo_no_gun;        // see client.h
 cvar_t  *cl_thirdperson_angle;
 cvar_t  *cl_thirdperson_range;
 
@@ -368,6 +369,12 @@ bool CL_ForwardToServer(void)
     if (cls.state != ca_active || *cmd == '-' || *cmd == '+') {
         return false;
     }
+
+    // Doom 3's game: the player is its, so noclip, god, give, notarget and
+    // kill go to its console. The Quake II game under it only holds the map
+    // (Matt 2026-11-28: noclip said it was on but did nothing).
+    if (CL_D3_Command(Cmd_RawArgsFrom(0)))
+        return true;
 
     CL_ClientCommand(Cmd_RawArgsFrom(0));
     return true;
@@ -834,6 +841,8 @@ void CL_Disconnect(error_type_t type)
     if (!cls.state) {
         return;
     }
+
+    CL_D3_Disconnect();     // Doom 3's game leaves its map too
 
     SCR_EndLoadingPlaque(); // get rid of loading plaque
 
@@ -3807,10 +3816,15 @@ unsigned CL_Frame(unsigned msec, int waterLevel)
         if (host_speeds->integer)
             time_before_ref = Sys_Milliseconds();
 
+        // Doom 3's game (doom3.c) runs its frame: the scene drawn below
+        CL_D3_Frame();
+
         SCR_UpdateScreen();
 
         // a levelshot reads back the frame just drawn
         CL_LevelshotFrame();
+        // and so does a picture Doom 3's game wants of a view
+        CL_D3_ShotFrame();
 
         if (host_speeds->integer)
             time_after_ref = Sys_Milliseconds();
@@ -4036,6 +4050,7 @@ void CL_Init(void)
 #endif
 
     CL_InitLocal();
+    CL_D3_Init();
     IN_Init();
 
 #if USE_ZLIB
@@ -4089,6 +4104,9 @@ void CL_Shutdown(void)
     CL_GTV_Shutdown();
 
     CL_Disconnect(ERR_FATAL);
+
+    // Doom 3's engine (doom3.c): it writes its config and stops for good
+    CL_D3_Shutdown();
 
 #if USE_ZLIB
     inflateEnd(&cls.z);

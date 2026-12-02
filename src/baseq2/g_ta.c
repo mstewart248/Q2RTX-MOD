@@ -104,8 +104,8 @@ static int TA_Team(const edict_t *ent)
     return ent && ent->client ? ent->client->resp.team : TEAM_NONE;
 }
 
-// what only this player hears (a bot hears nothing)
-static void TA_LocalSound(edict_t *ent, const char *sound)
+// what only this player hears (a bot hears nothing) - g_ctf.c's too
+void TA_LocalSound(edict_t *ent, const char *sound)
 {
     if (!ent || !ent->inuse || !ent->client || Bot_IsBot(ent))
         return;
@@ -115,7 +115,7 @@ static void TA_LocalSound(edict_t *ent, const char *sound)
 }
 
 // ... every player on a team (TEAM_NONE: everyone)
-static void TA_TeamSound(int team, const char *sound)
+void TA_TeamSound(int team, const char *sound)
 {
     int i;
 
@@ -332,7 +332,7 @@ static void TA_ObeliskTouch(edict_t *self, edict_t *other, cplane_t *plane, csur
     CTF_AddTeamScore(team, tokens);
     other->client->resp.score += TA_CAPTURE_BONUS * tokens;
     other->client->ta_skulls = 0;
-    gi.sound(self, CHAN_RELIABLE | CHAN_NO_PHS_ADD | CHAN_ITEM, gi.soundindex("ctf/flagcap.wav"), 1, ATTN_NONE, 0);
+    CTF_CaptureSound(self, team, false);     // Quake III's capture sounds; the score line next
     TA_ScoreSound(team);
 }
 

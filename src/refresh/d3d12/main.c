@@ -125,6 +125,7 @@ fail:
 static void R_Shutdown_D3D12(bool total)
 {
     (void)total;
+    vkpt_texture_on_gpu_hook = NULL;
 
     if (stage >= STAGE_DEVICE)
         d3d12_wait_idle();
@@ -320,12 +321,21 @@ static void R_BeginFrame_D3D12(void)
         for (int i = 1; i < marks; i++)
             ms[i] = (double)(mark[i] - mark[i - 1]) * 1e-3;
         const double work = (double)(mark[marks - 1] - mark[0]) * 1e-3 - ms[3];
-        if (work >= 4.0) {
+        // d3d12_slow_log 1 = the line below (Matt 12-01: it filled the console
+        // every frame on Doom 3 maps, so it is off unless asked for). Live.
+        static cvar_t *slow_log;
+        if (!slow_log)
+            slow_log = Cvar_Get("d3d12_slow_log", "0", 0);
+        if (slow_log->integer && work >= 4.0) {
             Con_SkipNotify(true);
+            // the textures step's (EDITED IN PLACE, textures.c): made new, rewritten
+            int made, edited;
+            double made_mb, edited_mb;
+            d3d12_textures_frame_stats(&made, &made_mb, &edited, &edited_mb);
             Com_Printf("D3D12: slow begin frame %.1f ms of work (waits %.1f apart) - frame generation %.1f, "
-                       "swapchain %.1f, garbage %.1f, allocators %.1f, profiler %.1f, textures %.1f, "
-                       "models %.1f, rest %.1f\n", work, ms[3], ms[1], ms[2], ms[4], ms[5], ms[6], ms[7],
-                       ms[8], ms[9]);
+                       "swapchain %.1f, garbage %.1f, allocators %.1f, profiler %.1f, textures %.1f "
+                       "(%d made %.1f MB, %d rewritten %.1f MB), models %.1f, rest %.1f\n", work, ms[3], ms[1],
+                       ms[2], ms[4], ms[5], ms[6], ms[7], made, made_mb, edited, edited_mb, ms[8], ms[9]);
             Con_SkipNotify(false);
         }
     }
@@ -469,9 +479,15 @@ void R_RegisterFunctionsD3D12(void)
 
     IMG_Load = IMG_Load_D3D12;
     IMG_Unload = IMG_Unload_D3D12;
+    // whether a picture has its texture yet is this renderer's (vkpt textures.c
+    // vkpt_texture_on_gpu: Doom 3's effect quads, the heat haze, spark lights)
+    vkpt_texture_on_gpu_hook = d3d12_texture_on_gpu;
     IMG_ReadPixels = IMG_ReadPixels_D3D12;
     IMG_ReadPixelsHDR = d3d12_read_frame_target_hdr;
     IMG_ReadPixelsTakesHDR = true;      // d3d12_read_frame_target: scRGB / ui_hdr_nits -> sRGB
+    // its frame target already has the 2D on it: Doom 3's view pictures stay black
+    R_GrabView = NULL;
+    IMG_ReadGrabbedView = NULL;
 
     // the 2D functions and model loaders are vkpt's, unchanged
     d3d12_frontend_register_functions();

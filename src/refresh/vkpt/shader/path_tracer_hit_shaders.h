@@ -118,11 +118,40 @@ bool pt_logic_masked(int primitiveID, int instanceID, int geometryIndex, uint in
 
 	Triangle triangle = load_and_transform_triangle(model_index, buffer_idx, prim);
 
+	/* THE BURN AWAY (vkpt main.c d3_burn_instance): a dead Doom 3 monster's
+	   skin is gone where its burn picture's alpha is under the edge level; at
+	   or over it, its skin or the fire at the hole's edge (get_material). The
+	   picture is laid as the skin is, read at its finest, as Doom 3's
+	   alphaTest read it. */
+	if (triangle.instance_index != ~0u)
+	{
+		const uint burn = instance_buffer.model_instances[triangle.instance_index].instance_pad0;
+		if (burn != 0u)
+		{
+			const vec3 bw = vec3(1.0 - bary.x - bary.y, bary.x, bary.y);
+			const vec2 burn_st = triangle.tex_coords * bw;
+			const float edge = uintBitsToFloat(instance_buffer.model_instances[triangle.instance_index].instance_pad2);
+			float level = global_textureLod(burn & 0xffffu, burn_st, 0).a;
+			/* THE BLOODY MELT (bit 30; client doom3.c d3_melt): mixed toward
+			   1 - the height over the floor it lies on, so it goes from the top
+			   down (pt_d3_melt_height; get_material wets the edge) */
+			if ((burn & 0x40000000u) != 0u)
+			{
+				const float z0 = instance_buffer.model_instances[triangle.instance_index].melt_z0;
+				const float height = max(instance_buffer.model_instances[triangle.instance_index].melt_height, 1.0);
+				const float z = (triangle.positions * bw).z;
+				level = mix(level, 1.0 - clamp((z - z0) / height, 0.0, 1.0), clamp(global_ubo.pt_d3_melt_height, 0.0, 1.0));
+			}
+			if (level < edge)
+				return false;
+		}
+	}
+
 	MaterialInfo minfo = get_material_info(triangle.material_id);
 
 	if (minfo.mask_texture == 0)
 		return true;
-	
+
 	vec2 tex_coord = triangle.tex_coords * vec3(1.0 - bary.x - bary.y, bary.x, bary.y);
 
 	perturb_tex_coord(triangle.material_id, triangle.texture_flags, global_ubo.time, tex_coord);
@@ -234,11 +263,57 @@ vec4 pt_logic_sprite(int primitiveID, vec2 bary)
 
 	const int sprite_index = primitiveID / 2;
 
-	uvec4 info = texelFetch(sprite_texure_buffer, sprite_index);
+	// two texels a sprite (transparency.c TR_SPRITE_INFO_SIZE): texture, alpha,
+	// tint, flags - then its corners' texture coordinates
+	uvec4 info = texelFetch(sprite_texure_buffer, sprite_index * 2);
+
+	// flags bit 2 (SPRITE_INFO_UV): each corner's own (s, t), 16-bit fixed
+	// point (1/4096ths) - a Doom 3 muzzle flash's frame of its strip, a turned
+	// plasma bolt; repeated past 0..1, or clamped with bit 3
+	if ((info.w & 4u) != 0u)
+	{
+		uvec4 st = texelFetch(sprite_texure_buffer, sprite_index * 2 + 1);
+		vec2 c[4];
+		for (int k = 0; k < 4; k++)
+			c[k] = vec2(float(int(st[k] << 16) >> 16), float(int(st[k]) >> 16)) * (1.0 / 4096.0);
+		if ((primitiveID & 1) == 0)
+			uv = c[0] * barycentric.x + c[1] * barycentric.y + c[2] * barycentric.z;
+		else
+			uv = c[2] * barycentric.x + c[3] * barycentric.y + c[0] * barycentric.z;
+		uv = ((info.w & 8u) != 0u) ? clamp(uv, 0.0, 1.0) : fract(uv);
+	}
 
 	uint texture_index = info.x;
 	float alpha = uintBitsToFloat(info.y);
 	vec4 color = global_textureLod(texture_index, uv, 0);
+
+	/* info.w bit 5 (SPRITE_INFO_GLOW): a Doom 3 added particle - fire, smoke
+	   puffs (transparency.c EFFECT MATERIALS). Doom 3 added its picture times
+	   its colour to the screen in the display's values: here the picture
+	   (encoded back, as the hardware decoded it) times its colour (its
+	   material's tint folded in) times its brightness (the alpha slot, its
+	   material's emissive_factor), handed back with the alpha -2 for the
+	   payload's display-space sum (RayPayloadEffects.d3_glow, pt_d3_glow),
+	   clipped and made light once. Each added as light on its own, the pipe
+	   fire was dim at 1 and bright smoke at 500 (Matt, 2026-11-30). */
+	if ((info.w & 32u) != 0u)
+	{
+		vec3 tint = (info.z != 0u) ? vec3(float((info.z >> 24) & 0xffu), float((info.z >> 16) & 0xffu),
+		                                  float((info.z >> 8) & 0xffu)) / 255.0 : vec3(1.0);
+		vec3 shown = pow(clamp(color.rgb, vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2)) * tint * max(alpha, 0.0);
+		return vec4(shown, -2.0);
+	}
+
+	/* info.w bit 7 (SPRITE_INFO_STAIN, with FILTER): a melted Doom 3 monster's
+	   blood pool on the floor (client doom3.c THE BLOODY MELT) - what is under
+	   it multiplied toward its tint by its picture's alpha (bloodpool01_jim's
+	   shape) times its own: a multiply on the surface's albedo, as a wound's */
+	if ((info.w & 192u) == 192u)
+	{
+		vec3 stain = vec3(float((info.z >> 24) & 0xffu), float((info.z >> 16) & 0xffu),
+		                  float((info.z >> 8) & 0xffu)) / 255.0;
+		return vec4(mix(vec3(1.0), stain, clamp(color.a * alpha, 0.0, 1.0)), -1.25);   // on the floor only (pt_d3_wound_reach)
+	}
 
 	// info.z is a packed RGBA tint, written as 0xffffffff by ordinary sprites
 	// and as the "rgba" key by a rerelease misc_flare. Zero means "no tint",
@@ -251,12 +326,51 @@ vec4 pt_logic_sprite(int primitiveID, vec2 bary)
 		color.rgb *= tint;
 	}
 
+	/* info.w bit 4 (SPRITE_INFO_COLOR): a Doom 3 blended particle - dust, smoke
+	   not taken as gas - is a colour laid over the view at its alpha, not a
+	   light. Below, every sprite is a glow at 2000 times the exposure, made
+	   linear by its luminance (which keeps its display hue): mars_city1's
+	   red-brown mc_blowdust (0.31 0.19 0.14) came out white puffs 13 times as
+	   bright as the sky behind (2026-11-29; Doom 3 drew a brown haze darker
+	   than the sky). Each channel to light, at the level the exposure shows
+	   as that colour: the adapted luminance is its middle grey, 0.18. */
+	if ((info.w & 16u) != 0u)
+	{
+		color.a *= alpha;
+		color.rgb = pow(max(color.rgb, vec3(0.0)), vec3(2.2)) * color.a * (global_ubo.prev_adapted_luminance / 0.18);
+		return color;
+	}
+
 	// info.w bit 1: a Quake III mark - a bullet hole or a scorch (client
 	// q3weapons.c, RF_DECAL). Quake III blends them GL_ZERO
 	// GL_ONE_MINUS_SRC_COLOR: what is under one is darkened by its brightness
 	// and nothing is added, which is black over the surface at that coverage.
+	// pt_decal_filter 1: as the game did it, what is under one times 1 - its
+	// colour - in the display's values, as the game's blend was (a splat
+	// black outside and cyan inside leaves the floor red) - handed back as a
+	// multiply, the alpha -1 (update_payload_filter; primary_rays.rgen puts it
+	// on the surface's albedo)
 	if ((info.w & 2u) != 0u)
+	{
+		// info.w bit 6 (SPRITE_INFO_FILTER): a Doom 3 wound on a body (client
+		// doom3.c WOUNDS: hurt02, GL_DST_COLOR GL_ZERO) - what is under it times
+		// its picture, handed back as a multiply whatever pt_decal_filter says
+		// (its old way would lay a black square over the skin)
+		// (the alpha -1.25: only on the surface right behind it, pt_d3_wound_reach),
+		// softened by pt_d3_wound_strength - stacked on a face they went black
+		if ((info.w & 64u) != 0u)
+		{
+			const vec3 m = mix(vec3(1.0), clamp(color.rgb, vec3(0), vec3(1)), clamp(alpha, 0.0, 1.0));
+			const float k = global_ubo.pt_d3_wound_strength;
+			return vec4(k > 0.0 ? pow(max(m, vec3(1e-4)), vec3(k)) : vec3(1.0), -1.25);
+		}
+		if (global_ubo.pt_decal_filter != 0)
+		{
+			vec3 shown = pow(clamp(color.rgb, vec3(0), vec3(1)), vec3(1.0 / 2.2)) * clamp(alpha, 0.0, 1.0);
+			return vec4(pow(vec3(1.0) - clamp(shown, vec3(0), vec3(1)), vec3(2.2)), -1.0);
+		}
 		return vec4(0.0, 0.0, 0.0, clamp(luminance(color.rgb) * alpha, 0.0, 1.0));
+	}
 
 	// info.w bit 0: the sprite is an additive corona - a rerelease misc_flare
 	// image is greyscale with no alpha channel at all, so its brightness is

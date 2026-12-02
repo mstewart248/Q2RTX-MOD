@@ -361,6 +361,14 @@ struct RayPayloadEffects {
    uint dominant_particle;
    float dominant_t;
    float dominant_alpha;
+   // pt_decal_filter: what the darkening decals the ray went through multiply the
+   // surface behind them by, packUnorm4x8 (0xffffffff = nothing). Multiplying
+   // does not care about the order the hits come in.
+   uint decal_filter;
+   // pt_d3_glow: Doom 3's added particles' sum in the display's values (half4x16,
+   // rgb), clipped and turned into light when read (d3_glow_radiance). Adding
+   // does not care about the order the hits come in.
+   uvec2 d3_glow;
 #ifndef KHR_RAY_QUERY
    // Store TMax in the payload because gl_RayTmaxEXT changes while the ray is being traced.
    // See the GLSL_EXT_ray_tracing spec near "description for gl_RayTminEXT and gl_RayTmaxEXT"

@@ -1018,15 +1018,20 @@ void R_RegisterFunctionsGL()
 	R_LatencySleep = NULL;
 	R_SoundTrace = NULL;
 	R_FlowEmit = NULL;
+	R_D3GuiUpdate = NULL;
+	R_D3Material = NULL;
 	IMG_Load = IMG_Load_GL;
 	IMG_Unload = IMG_Unload_GL;
 	IMG_ReadPixels = IMG_ReadPixels_GL;
 	IMG_ReadPixelsHDR = NULL;
 	IMG_ReadPixelsTakesHDR = false;
+	R_GrabView = NULL;
+	IMG_ReadGrabbedView = NULL;
 	MOD_LoadMD2 = MOD_LoadMD2_GL;
 	MOD_LoadMD3 = MOD_LoadMD3_GL;
     MOD_LoadIQM = NULL;
     MOD_LoadMD5 = MOD_LoadMD5_GL;   // skinned on the CPU, see GL_DrawAliasModel
+    MOD_LoadD3Mesh = NULL;          // Doom 3 models: the path tracers only
 	MOD_Reference = MOD_Reference_GL;
     // MOD_TraceMesh_RTX reads vkpt's maliasmesh_t; GL's has another layout
     MOD_TraceMesh = NULL;

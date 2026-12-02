@@ -1061,7 +1061,17 @@ void Con_RunConsole(void)
         return;
     }
 
-    if (!(cls.key_dest & KEY_MENU)) {
+    // not over Doom 3's loading screen while Quake II loads the map its game
+    // went to (doom3.c CL_D3_DrawLoading): only a console the player opens -
+    // not the one connecting pops up (Con_Popup), nor the forced ones below.
+    // Quake II's loading plaque would have hidden them, but a reconnect or the
+    // window's focus ends it (CL_Disconnect, CL_Activate)
+    const bool d3_loading = CL_D3_Loading();
+    if (d3_loading && con.mode == CON_POPUP) {
+        con.destHeight = con.currentHeight = 0;
+        return;
+    }
+    if (!(cls.key_dest & KEY_MENU) && !d3_loading) {
         if (cls.state == ca_disconnected) {
             // draw fullscreen console
             con.destHeight = con.currentHeight = 1;

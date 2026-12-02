@@ -149,6 +149,9 @@ void IMG_Shutdown(void);
 void IMG_GetPalette(void);
 int IMG_LoadColormap(byte *pixels);
 byte *IMG_LoadGlowMap(const image_t *image, int *width, int *height, bool *from_light);
+// Doom 3 roughness (images.c d3rough): its cvar, and remaking every live one
+cvar_t *IMG_D3RoughnessCvar(void);
+int IMG_RemakeD3Rough(void (*edited)(image_t *image));
 
 image_t *IMG_ForHandle(qhandle_t h);
 
@@ -167,6 +170,16 @@ extern float* (*IMG_ReadPixelsHDR)(int *width, int *height);
 // the UI's white), so PNG/JPG/TGA screenshots work in HDR mode. Every renderer's
 // R_RegisterFunctions sets it.
 extern bool IMG_ReadPixelsTakesHDR;
+
+// The 3D view alone, without the 2D over it (client/doom3.c: the pictures Doom
+// 3 wants of views - objective camera shots, savegame previews). R_GrabView
+// asks for the next frame's 3D as it reaches the screen; IMG_ReadGrabbedView,
+// after that frame is drawn, hands it over as IMG_ReadPixels does (RGB, bottom
+// row first, sRGB values; an HDR screen tone mapped to SDR) or NULL while no
+// frame's 3D has been grabbed. Both NULL where the renderer cannot (only vkpt
+// can so far).
+extern void (*R_GrabView)(void);
+extern byte* (*IMG_ReadGrabbedView)(int *width, int *height, int *rowbytes);
 
 // A map's thumbnail (client/levelshot.c): the last frame drawn, read back, its
 // middle 4:3 cut out and shrunk to width x height (averaged in linear light),
