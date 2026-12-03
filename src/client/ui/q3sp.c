@@ -1123,7 +1123,7 @@ static void SP_PlayVideo(const char *name, sp_after_t after)
 
     Q_concat(path, sizeof(path), "baseq3/video/", name, ".roq");
     sp_video_after = after;
-    if (!RoQ_Open(path)) {
+    if (!RoQ_Open(path, true)) {
         SP_VideoFinished();
         return;
     }

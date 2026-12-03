@@ -48,5 +48,6 @@ void OGG_Shutdown(void);
 void OGG_Stop(void);
 void OGG_Hold(bool hold);       // none streams while held (Doom 3's menus, its game: client/doom3.c)
 void OGG_Stream(void);
+int  OGG_DecodeFile(const char *path, int16_t **pcm, int *channels, int *rate);  // whole file, Z_Free it (cin.c)
 
 #endif

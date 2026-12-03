@@ -66,9 +66,11 @@ void vkpt_q3_build_overlay_program(pbr_material_t *mat, image_t *image, int mode
 // ... and a glow added on top of it, unlit: what the surface emits (a Doom 3
 // ghost, material.c)
 void vkpt_q3_overlay_add_glow(pbr_material_t *mat, image_t *glow);
-// A Doom 3 picture that spins (a rotate stage): its colour, normal and
-// roughness maps turned together at this many degrees a second.
-void vkpt_q3_build_spin_program(pbr_material_t *mat, float degrees_per_second, bool alpha_tested);
+// A Doom 3 picture that spins (a rotate stage) and/or slides (translate): its
+// colour, normal and roughness maps turned together at this many degrees a
+// second, and slid this many picture widths a second.
+void vkpt_q3_build_move_program(pbr_material_t *mat, float degrees_per_second, const float scroll[2],
+                                bool alpha_tested);
 
 // True if `mat`'s program has a reflection map that pt_q3_env_shine turns into
 // gloss (and *metal if the shader reads as metal), for the material's defaults.

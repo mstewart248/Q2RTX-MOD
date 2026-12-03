@@ -336,6 +336,11 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 // the floor's where it covers it (primary_rays.rgen skip_multiply_decals,
 // pt_d3_decal_surface)
 #define MATERIAL_W13_DECAL_SURFACE   0x00100000
+// bit 21: a Doom 3 decal that is only a see-through glow (material.c
+// decal_glow: a pentagram seen in its spectrum's light) - the camera ray goes
+// on through it as through a multiply decal, and its glow is added to the
+// surface it lies on (primary_rays.rgen skip_multiply_decals, pt_d3_decal_glow)
+#define MATERIAL_W13_DECAL_GLOW      0x00200000
 
 #define CHECKERBOARD_FLAG_PRIMARY    1
 #define CHECKERBOARD_FLAG_REFLECTION 2

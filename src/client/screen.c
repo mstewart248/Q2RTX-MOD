@@ -4534,12 +4534,16 @@ static void SCR_DrawActive(void)
 
             image_t* image = IMG_ForHandle(cl.image_precache[0]);
 
-            float zoomx = (float)r_config.width / (float)image->width;
-            float zoomy = (float)r_config.height / (float)image->height;
-            float zoom = min(zoomx, zoomy);
+            // a RoQ is shown 4:3 whatever its size (cin.c)
+            float aspect = SCR_CinematicAspect();
+            if (aspect <= 0)
+                aspect = (float)image->width / (float)image->height;
 
-            int w = (int)(image->width * zoom);
-            int h = (int)(image->height * zoom);
+            // the picture's height on the screen
+            float zoom = min((float)r_config.width / aspect, (float)r_config.height);
+
+            int w = min((int)(zoom * aspect + 0.5f), r_config.width);
+            int h = min((int)(zoom + 0.5f), r_config.height);
             int x = (r_config.width - w) / 2;
             int y = (r_config.height - h) / 2;
 

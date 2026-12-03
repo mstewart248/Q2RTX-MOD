@@ -548,6 +548,20 @@ static float eval_text_at(d3scripts_t *s, const char *text, float time)
     return expr_parse(&e, 0);
 }
 
+// how fast (text) grows a second when it grows steadily ("time * .05"); 0 for
+// one that does not (a sinTable sway), which is left still
+static float steady_rate(d3scripts_t *s, const char *text)
+{
+    const float v0 = eval_text_at(s, text, 0), v1 = eval_text_at(s, text, 1);
+    const float v2 = eval_text_at(s, text, 2), v5 = eval_text_at(s, text, 5);
+    const float rate = v1 - v0;
+
+    if (fabsf((v2 - v1) - rate) > 1e-4f + 1e-3f * fabsf(rate) ||
+        fabsf((v5 - v0) - 5 * rate) > 1e-4f + 5e-3f * fabsf(rate))
+        return 0;
+    return rate;
+}
+
 /*
 ===============================================================================
 
@@ -707,6 +721,7 @@ typedef struct {
     bool    invert;                 // gl_zero, gl_one_minus_src_color: multiplies by 1 - the image
     float   scale[2];               // scale su, sv (still), 1 1 = none: the image as laid (d3uvscale)
     float   rotate_rate;            // rotate: turns a second, a world surface's parms; 0 = still
+    float   scroll_rate[2];         // translate: picture widths a second; 0 0 = still
     // THE BURN AWAY (d3material_t.burn_image): an "if" that reads parm7 (a
     // body's time of death), its alphaTest "A + B * (time - parm7)" - A, and
     // B a second
@@ -899,9 +914,22 @@ static void parse_stage(d3scripts_t *s, mlex_t *x, d3stage_t *st)
             // (kw is the lexer's: the parse below moves it on)
             const bool centre = !strcmp(kw, "centerscale");
             const bool still_scale = !strcmp(kw, "scale");
-            float a = parse_expr(s, x, &flags);
+            const bool slide = !strcmp(kw, "translate") || !strcmp(kw, "scroll");
+            char ta[D3M_MAX_EXPR], tb[D3M_MAX_EXPR];
+            float a = parse_expr_text(s, x, &flags, ta, sizeof(ta));
             mlex_accept(x, ",");
-            float b = parse_expr(s, x, &flags);
+            float b = parse_expr_text(s, x, &flags, tb, sizeof(tb));
+            /* THE HELL FLESH CRAWLS (Matt 2026-12-02, admin's growths: "This
+               fleshy material should crawl and pulsate. Look at the doom game
+               code"): textures/hell/bacteria_6 & co slide their bump, colour
+               and specular stages together - translate time * .01, time * .05 -
+               and that is all Doom 3 does to them; the pulse is the lit bumps
+               and highlights going by under still lights. A steady slide only:
+               its rate (vkpt q3stages.c vkpt_q3_build_move_program slides it). */
+            if (slide && (flags & EX_DYNAMIC)) {
+                st->scroll_rate[0] += steady_rate(s, ta);
+                st->scroll_rate[1] += steady_rate(s, tb);
+            }
             if (centre && !(flags & EX_DYNAMIC)) {
                 st->center_scale[0] = a;
                 st->center_scale[1] = b;
@@ -917,7 +945,7 @@ static void parse_stage(d3scripts_t *s, mlex_t *x, d3stage_t *st)
                rotate parm4 + time * parm3, 1 turn a second on a world surface
                (Matt 2026-11-28: "These fan blades should be spinning"). Its
                rate, as a world surface's parms make it (vkpt q3stages.c
-               vkpt_q3_build_spin_program spins it). */
+               vkpt_q3_build_move_program spins it). */
             char text[D3M_MAX_EXPR];
             int flags = 0;
             parse_expr_text(s, x, &flags, text, sizeof(text));
@@ -1131,6 +1159,8 @@ static void take_stage(d3material_t *m, d3parse_t *P, const d3stage_t *st)
         if (plain && !P->diffuse[0]) {
             stage_image(st, P->diffuse, sizeof(P->diffuse));
             m->rotate_rate = st->rotate_rate;
+            m->scroll_rate[0] = st->scroll_rate[0];
+            m->scroll_rate[1] = st->scroll_rate[1];
             m->alpha_test = st->alpha_test;
         }
         break;
@@ -1301,8 +1331,16 @@ static void finish_material(d3material_t *m, d3parse_t *P, const char *rest)
        overlay below): no glow, no light's fixture. Not a glow that changes -
        the hell glyphs (glyphbet*, symbol*, pentagramfx) still glow.
        d3_paint_decals 0: a glow, as before (read as Doom 3 loads its
-       materials: a game restart). */
-    if (m->decal && m->translucent && !P->diffuse[0] && P->glow[0] && m->glow_colored &&
+       materials: a game restart).
+       A DECAL BY NAME TOO (Matt, 2026-12-02, alphalabs1's ALPHA / BLUE 16
+       doors: "This UAC thing on the door should be a metal decale not
+       emisisve"): textures/decals/ind_logo1a (mal.mtr) is ind_logo1's image as
+       one still colored gl_one,gl_one stage with no DECAL_MACRO, so it was a
+       glow - a bright white logo on every such door. Under textures/decals/
+       it is paint as the rest; stenameplate (cpu, delta2a/b, monorail) is the
+       only other one. Its metal is doom3.mat's. */
+    const bool decal_name = strstr(m->name, "/textures/decals/") != NULL;
+    if ((m->decal || decal_name) && m->translucent && !P->diffuse[0] && P->glow[0] && m->glow_colored &&
         !m->glow_dynamic && !P->anim_glow && !P->blend[0] && !P->has_filter && !P->bump[0] &&
         Cvar_Get("d3_paint_decals", "1", 0)->integer) {
         Q_strlcpy(P->diffuse, P->glow, sizeof(P->diffuse));
@@ -1994,6 +2032,9 @@ static void D3Material_Print_f(void)
         else
             Com_Printf("  overlay  %s: %s\n", kinds[m->overlay], m->overlay_image);
     }
+    if (m->rotate_rate != 0 || m->scroll_rate[0] != 0 || m->scroll_rate[1] != 0)
+        Com_Printf("  moves    %g turns/s, slides %g %g a second (its maps with it)\n",
+                   m->rotate_rate, m->scroll_rate[0], m->scroll_rate[1]);
     if (m->eyeball)
         Com_Printf("  eyeball: iris laid on along its two marker triangles, centerScale %g %g\n",
                    m->eye_scale[0], m->eye_scale[1]);

@@ -18,8 +18,10 @@ GNU General Public License for more details.
 ROQ - Quake III Arena's videos
 
 The campaign's intro, its tier videos and its ending (video/*.RoQ in Quake
-III's paks), played by the campaign's video page (client/ui/q3sp.c). The
-format, as Quake III's cl_cin.c and ffmpeg's roqvideodec.c read it:
+III's paks), played by the campaign's video page (client/ui/q3sp.c) - and
+Doom 3's id logo (video/idlogo.roq in its paks), one of the two logos the
+attract loop opens on (cin.c). The format, as Quake III's cl_cin.c and
+ffmpeg's roqvideodec.c read it:
 
   - chunks of an 8-byte header - id (16 bits), size (32), argument (16) -
     and their data, all little-endian;
@@ -62,6 +64,7 @@ typedef struct {
     byte        *file;
     int         len, pos;
     bool        open, done;
+    bool        silent;             // its sound chunks not played (RoQ_Open)
 
     int         width, height;
     int         fps;
@@ -130,10 +133,12 @@ bool RoQ_IsOpen(void)
 RoQ_Open
 
 Path as the filesystem takes it ("video/tier1.RoQ"). The first frame is due
-straight away.
+straight away. (sound) false leaves its sound chunks unplayed: Doom 3 never
+played a RoQ's own sound, its id logo's comes from a sound file of its own
+(cin.c).
 =================
 */
-bool RoQ_Open(const char *path)
+bool RoQ_Open(const char *path, bool sound)
 {
     void    *data;
     int     len;
@@ -162,8 +167,22 @@ bool RoQ_Open(const char *path)
         roq.fps = 30;
     roq.pos = 8;
     roq.open = true;
+    roq.silent = !sound;
     roq.start_time = cls.realtime;
     return true;
+}
+
+// the clock held (a menu over the video): the next frame is due as it goes on
+void RoQ_Hold(void)
+{
+    if (roq.open)
+        roq.start_time = cls.realtime - roq.decoded * 1000 / roq.fps;
+}
+
+// milliseconds into the video
+int RoQ_Time(void)
+{
+    return roq.open ? (int)(cls.realtime - roq.start_time) : 0;
 }
 
 // ---- pictures ----
@@ -416,10 +435,12 @@ static bool RoQ_DecodeNext(void)
             RoQ_Frame(data, size, arg);
             return true;
         case ROQ_SOUND_MONO:
-            RoQ_Sound(data, size, arg, false);
+            if (!roq.silent)
+                RoQ_Sound(data, size, arg, false);
             break;
         case ROQ_SOUND_STEREO:
-            RoQ_Sound(data, size, arg, true);
+            if (!roq.silent)
+                RoQ_Sound(data, size, arg, true);
             break;
         default:
             break;      // the JPEG frame and the rest: not in Quake III's videos

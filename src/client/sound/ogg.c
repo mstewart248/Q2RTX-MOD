@@ -492,6 +492,41 @@ static void WAV_Read(void)
 }
 
 /*
+ * A whole .ogg decoded at once, 16-bit interleaved, for a cinematic to feed
+ * as it plays (client/cin.c: Doom 3's id logo sound). Returns the sample
+ * frames, 0 if it would not read; free (*pcm) with Z_Free.
+ */
+int
+OGG_DecodeFile(const char *path, int16_t **pcm, int *channels, int *rate)
+{
+	void	*data;
+	short	*out = NULL;
+	int		len, frames, ch = 0, hz = 0;
+
+	*pcm = NULL;
+	len = FS_LoadFile(path, &data);
+	if (len <= 0 || !data)
+	{
+		return 0;
+	}
+
+	frames = stb_vorbis_decode_memory(data, len, &ch, &hz, &out);
+	FS_FreeFile(data);
+	if (frames <= 0 || !out || ch < 1 || ch > 2 || hz <= 0)
+	{
+		free(out);      // stb_vorbis's own malloc
+		return 0;
+	}
+
+	*pcm = Z_Malloc(frames * ch * sizeof(int16_t));
+	memcpy(*pcm, out, frames * ch * sizeof(int16_t));
+	free(out);
+	*channels = ch;
+	*rate = hz;
+	return frames;
+}
+
+/*
  * Play a Quake III map's music: (intro), then (loop) round and round. Paths
  * as the filesystem takes them. Leaves the same music playing alone.
  */

@@ -2084,6 +2084,9 @@ vkpt_light_buffer_upload_to_staging(bool render_world, bsp_mesh_t *bsp_mesh, bsp
 		// bit 20: ... with a surface of its own (MAT_DecalHasSurface, pt_d3_decal_surface)
 		if (material->multiply_decal && MAT_DecalHasSurface(material))
 			mat_data[13] |= MATERIAL_W13_DECAL_SURFACE;
+		// bit 21: a decal that is only a see-through glow (decal_glow)
+		if (material->decal_glow)
+			mat_data[13] |= MATERIAL_W13_DECAL_GLOW;
 		if (material->no_shadow)
 			mat_data[13] |= MATERIAL_W13_NO_SHADOW;
 		if (material->d3_colored)

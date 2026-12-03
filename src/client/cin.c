@@ -68,6 +68,65 @@ typedef struct
 
 static cinematics_t cin = { 0 };
 
+/* A .roq CINEMATIC: DOOM 3'S ID LOGO, the attract loop's other opening logo
+   (common.c Com_StartAttractLoop, "map doom3/video/idlogo.roq"; Matt,
+   2026-12-02: "randomize it with the quake2 intro cinematic after the engine
+   starts if the doom3 content is there"). Played the way Doom 3's main menu
+   played it (guis/mainmenu.gui, PlayIntro -> Squishy): the RoQ's picture
+   over its 640 x 480 screen, so 4:3 however square the video is (512 x 512);
+   the sound of guisounds_idlogo, sound/misc/idlogo_audio.ogg, from the first
+   frame (Doom 3 never played a RoQ's own sound); off the screen at 12.4 s.
+   The picture is decoded by roq.c, Quake III's videos' decoder. Any other
+   .roq plays to its end with its own sound. */
+#define CIN_D3_LOGO         "doom3/video/idlogo.roq"
+#define CIN_D3_LOGO_SOUND   "doom3/sound/misc/idlogo_audio.ogg"
+#define CIN_D3_LOGO_MS      12400   // Squishy's "onTime 12400": the logo's window shut
+#define CIN_ROQ_SOUND_LEAD  200     // ms of sound queued ahead of the picture
+
+static struct {
+    bool        active;
+    int         end_ms;     // 0 = the video's own end
+    int16_t     *pcm;       // the sound file, whole, interleaved (NULL = the RoQ's own)
+    int         channels, rate, frames;
+    int         fed;        // sample frames queued
+} cin_roq;
+
+static void CIN_RoQ_Stop(void)
+{
+    if (!cin_roq.active)
+        return;
+    cl.image_precache[0] = 0;   // roq.c's picture: RoQ_Close lets it go
+    RoQ_Close();
+    Z_Free(cin_roq.pcm);
+    memset(&cin_roq, 0, sizeof(cin_roq));
+}
+
+// the sound file up to a little past the picture, so a stall never runs it
+// ahead by more than that
+static void CIN_RoQ_Feed(void)
+{
+    if (!cin_roq.pcm)
+        return;
+
+    int want = (int)((int64_t)(RoQ_Time() + CIN_ROQ_SOUND_LEAD) * cin_roq.rate / 1000);
+    want = min(want, cin_roq.frames);
+
+    while (cin_roq.fed < want && S_NeedRawSamples()) {
+        const int n = min(want - cin_roq.fed, 4096);
+
+        S_RawSamples(n, cin_roq.rate, 2, cin_roq.channels,
+                     (byte *)(cin_roq.pcm + cin_roq.fed * cin_roq.channels), 1.0f);
+        cin_roq.fed += n;
+    }
+}
+
+// id's RoQs were drawn over a 640 x 480 screen whatever their own size -
+// Quake III's whole screen, Doom 3's GUI window
+float SCR_CinematicAspect(void)
+{
+    return cin_roq.active ? 4.0f / 3.0f : 0.0f;
+}
+
 /* How much of a backlog SCR_RunCinematic is allowed to decode-and-discard in one
    client frame. Theora decode of 1080p measures ~136 fps here, so 8 frames is
    roughly a 60 ms spike in the worst case - noticeable once, and far better than
@@ -134,6 +193,8 @@ void SCR_StopCinematic(void)
     cin.start_time = 0;	// done
 
     S_UnqueueRawSamples();
+
+    CIN_RoQ_Stop();
 
     if (cl.image_precache[0])
     {
@@ -504,6 +565,36 @@ void SCR_RunCinematic(void)
 
     if (cin.frame_index == -1)
         return; // static image
+
+    if (cin_roq.active)
+    {
+        if (cls.key_dest != KEY_GAME)
+        {
+            // held under the menu or console, as the others are; its sound
+            // goes on from the picture afterwards
+            RoQ_Hold();
+            S_UnqueueRawSamples();
+            cin_roq.fed = min((int)((int64_t)RoQ_Time() * cin_roq.rate / 1000), cin_roq.frames);
+            return;
+        }
+
+        // (closed under the menu: Quake III's campaign video page took the decoder)
+        bool more = RoQ_IsOpen() && RoQ_Update();
+        if (more && cin_roq.end_ms && RoQ_Time() >= cin_roq.end_ms)
+            more = false;
+        if (!more)
+        {
+            SCR_FinishCinematic();
+            cin.start_time = 1;	// hack to get the black screen behind loading
+            SCR_BeginLoadingPlaque();
+            cin.start_time = 0;
+            return;
+        }
+
+        CIN_RoQ_Feed();
+        cl.image_precache[0] = RoQ_Image(NULL, NULL);
+        return;
+    }
 
     cin_stats.calls++;
     CIN_StatsReport();
@@ -1396,6 +1487,8 @@ void SCR_PlayCinematic(const char *name)
     // make sure CD isn't playing music
     OGG_Stop();
 
+    CIN_RoQ_Stop();     // a .roq one still up
+
     cin.s_khz_original = 0;
 
     cin.frame_index = 0;
@@ -1506,6 +1599,41 @@ void SCR_PlayCinematic(const char *name)
         cin.frame_index = 0;
         cl.image_precache[0] = SCR_ReadNextFrame();
         cin.start_time = cls.realtime;
+    }
+    else if (!COM_CompareExtension(name, ".roq"))
+    {
+        // a path as the filesystem takes it (CIN_D3_LOGO above)
+        const bool d3_logo = !Q_stricmp(name, CIN_D3_LOGO);
+
+        if (!Cvar_VariableValue("cl_cinematics") || !RoQ_Open(name, !d3_logo))
+        {
+            SCR_SkipCinematic();
+            return;
+        }
+        cin_roq.active = true;
+        if (d3_logo)
+        {
+            cin_roq.end_ms = CIN_D3_LOGO_MS;
+            cin_roq.frames = OGG_DecodeFile(CIN_D3_LOGO_SOUND, &cin_roq.pcm,
+                                            &cin_roq.channels, &cin_roq.rate);
+            if (!cin_roq.frames)
+                Com_WPrintf("Cinematic \"%s\": no %s, playing it silent.\n", name, CIN_D3_LOGO_SOUND);
+        }
+
+        S_UnqueueRawSamples();
+        if (!RoQ_Update() || !(cl.image_precache[0] = RoQ_Image(&cin.width, &cin.height)))
+        {
+            Com_WPrintf("Cinematic \"%s\" decoded no frames. Skipping.\n", name);
+            SCR_SkipCinematic();
+            return;
+        }
+        CIN_RoQ_Feed();
+
+        Q_strlcpy(cin.file_name, name, sizeof(cin.file_name));
+        cin.fps_num = 30;   // (unused: roq.c keeps its own clock)
+        cin.fps_den = 1;
+        cin.start_time = cls.realtime;
+        Com_DPrintf("cin: %s, %dx%d\n", name, cin.width, cin.height);
     }
     else
     {

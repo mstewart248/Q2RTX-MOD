@@ -1625,7 +1625,9 @@ demoInfo_t *CL_GetDemoInfo(const char *path, demoInfo_t *info);
 //
 // roq.c - Quake III's RoQ videos, for the campaign (ui/q3sp.c)
 //
-bool        RoQ_Open(const char *path);
+bool        RoQ_Open(const char *path, bool sound);
+void        RoQ_Hold(void);         // a menu over it: the clock waits
+int         RoQ_Time(void);         // milliseconds into it
 void        RoQ_Close(void);
 bool        RoQ_IsOpen(void);
 bool        RoQ_Update(void);       // false once it has ended
@@ -1758,6 +1760,7 @@ void    SCR_FinishCinematic(void);
 void    SCR_StopCinematic(void);
 void    SCR_PlayCinematic(const char *name);
 void    SCR_RunCinematic(void);
+float   SCR_CinematicAspect(void);  // the shape its picture is shown at, 0 = the picture's own
 void    SCR_BeginLoadingPlaque(void);
 void    SCR_EndLoadingPlaque(void);
 void    SCR_TouchPics(void);

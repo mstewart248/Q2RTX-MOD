@@ -280,6 +280,7 @@ vec3 texture_scroll_prev_offset(Triangle triangle, vec2 tex_coord)
 #define DECAL_FLAG_SURFACE  0x01000000u   // a decal's surface waits in IMG_PT_VISBUF_PRIM_A
 #define DECAL_FLAG_NORMAL   0x02000000u   // ... and a normal of its own, in .y
 #define DECAL_FLAG_AUTHOR   0x04000000u   // 'mat author': the brush mask and cursor are a decal's here
+#define DECAL_FLAG_GLOW     0x08000000u   // a glow decal's light waits in IMG_PT_SHADING_POSITION
 bool decal_flag(uint tint, uint flag) { return (tint & flag) == 0u; }
 
 // the mip of a decal's map, its footprint being in map widths per pixel at 1 x 1 texel
@@ -327,6 +328,9 @@ uint skip_multiply_decals(Ray ray, int cull_mask, ivec2 ipos, bool readback_pixe
 	vec3 surf_n = vec3(0);
 	float surf_nw = 0.0;
 	bool picked_shows = false;   // 'mat decal': the one picked shows at the crosshair
+	// A DECAL THAT IS ONLY A GLOW (material.c decal_glow): what the ones passed
+	// add, each under the decals in front of it
+	vec3 glow = vec3(0);
 	const float pixel_angle = 2.0 / (abs(global_ubo.P[1][1]) * float(global_ubo.height));
 	// D3_DECAL_WALK deep: decals laid over one another each have a layer of
 	// their own (COPLANAR DECALS, bsp_d3.c) - stainwall, stainwallfade and
@@ -339,7 +343,8 @@ uint skip_multiply_decals(Ray ray, int cull_mask, ivec2 ipos, bool readback_pixe
 		const Triangle t = get_hit_triangle(ray_payload_geometry);
 		const uint row = (t.material_id & MATERIAL_INDEX_MASK) * MATERIAL_UINTS;
 		const uint w13 = light_buffer.material_table[row + 13];
-		if ((w13 & MATERIAL_W13_MULTIPLY_DECAL) == 0u)
+		const bool glow_decal = (w13 & MATERIAL_W13_DECAL_GLOW) != 0u;
+		if ((w13 & MATERIAL_W13_MULTIPLY_DECAL) == 0u && !glow_decal)
 			break;
 		const uint tex = light_buffer.material_table[row] & 0xffffu;
 		const float dist = ray_payload_geometry.hit_distance;
@@ -354,6 +359,41 @@ uint skip_multiply_decals(Ray ray, int cull_mask, ivec2 ipos, bool readback_pixe
 		const vec3 flat_n = n / world_area;
 		const float slant = max(abs(dot(flat_n, ray.direction)), 0.2);
 		const float footprint = dist * pixel_angle / slant * sqrt(abs(u1.x * u2.y - u1.y * u2.x) / world_area);
+
+		/* A DECAL THAT IS ONLY A GLOW (admin's pentagram over the hell office's
+		   blood): passed as a multiply decal is, its glow - as get_material
+		   gives it: the emissive map, its emissive factor, its light's level now
+		   (its spectrum's style) - added to the surface it lies on, darkened by
+		   the decals in front of it. One over no surface of its own (the next
+		   thing past it further than D3_DECAL_SUPPORT) stops the ray as before:
+		   the glow is then the surface. */
+		if (glow_decal)
+		{
+			vec3 g = vec3(0);
+			if (t.emissive_factor > 0.0)
+			{
+				const MaterialInfo gi = get_material_info(t.material_id);
+				if (gi.emissive_texture != 0u)
+					g = sample_emissive_texture(t.material_id, gi, uv, vec2(0), vec2(0),
+						decal_lod(gi.emissive_texture, footprint))
+						* t.emissive_factor * d3_light_level(t.texture_flags, t.material_id);
+			}
+			const float glow_t_min = ray.t_min;
+			ray.t_min = dist + 0.01;
+			trace_geometry_ray(ray, true, cull_mask);
+			const float past = found_intersection(ray_payload_geometry)
+				? abs(dot(ray.direction, flat_n)) * (ray_payload_geometry.hit_distance - dist)
+				: 1e30;
+			if (past > D3_DECAL_SUPPORT)
+			{
+				ray.t_min = max(dist - 0.01, glow_t_min);
+				trace_geometry_ray(ray, true, cull_mask);
+				break;
+			}
+			glow += tint * g;
+			continue;
+		}
+
 		vec3 c = vec3(1);
 		if (tex != 0u)
 			c = clamp(global_textureLod(tex, uv, decal_lod(tex, footprint)).rgb, vec3(0), vec3(1));
@@ -450,6 +490,13 @@ uint skip_multiply_decals(Ray ray, int cull_mask, ivec2 ipos, bool readback_pixe
 		// roughness, metallic, specular / 2 (0..2), and how much of the pixel they cover
 		const vec3 s = surf / surf_w;
 		imageStore(IMG_PT_VISBUF_PRIM_A, ipos, uvec4(packUnorm4x8(vec4(s.x, s.y, s.z * 0.5, surf_w)), packed_n, 0, 0));
+	}
+	// the glow of those passed: parked in IMG_PT_SHADING_POSITION, which main
+	// writes only after get_material (and nothing in between reads)
+	if (any(greaterThan(glow, vec3(0))))
+	{
+		flags |= DECAL_FLAG_GLOW;
+		imageStore(IMG_PT_SHADING_POSITION, ipos, vec4(glow, 0));
 	}
 	return packUnorm4x8(vec4(tint, 1.0)) & ~flags;
 }
@@ -1491,6 +1538,9 @@ main()
 			normal = normalize(mix(normal, n.xyz, n.w));
 		}
 	}
+	// A DECAL THAT IS ONLY A GLOW (skip_multiply_decals) on the surface it lies on
+	if (decal_flag(decal_tint, DECAL_FLAG_GLOW))
+		primary_emissive += imageLoad(IMG_PT_SHADING_POSITION, ipos).rgb;
 	imageStore(IMG_PT_VISBUF_PRIM_A, ipos, uvec4(triangle.instance_index, triangle.instance_prim, 0, 0));
 
 	// a see-through Quake III program says per pixel how much of it is there

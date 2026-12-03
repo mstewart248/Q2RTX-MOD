@@ -3093,6 +3093,7 @@ static void material_inherit_instance(pbr_material_t* mat, const pbr_material_t*
 	mat->d3_colored = base->d3_colored;
 	mat->no_shadow = base->no_shadow;
 	mat->multiply_decal = base->multiply_decal;
+	mat->decal_glow = base->decal_glow;
 	if (!MAT_SPECIFIED(mat, MAT_TEXTURE_EMISSIVE))
 	{
 		mat->live_picture = base->live_picture;
@@ -4466,6 +4467,7 @@ static void apply_d3_material(pbr_material_t* mat, const d3material_t* d3, image
 {
 	mat->live_picture = false;
 	mat->multiply_decal = false;
+	mat->decal_glow = false;
 	mat->no_shadow = d3->no_shadows;
 	mat->d3_colored = d3->glow[0] && d3->glow_colored;
 	// THE BURN AWAY (d3material_t.burn_image): a model's skin that a dead
@@ -4666,6 +4668,22 @@ static void apply_d3_material(pbr_material_t* mat, const d3material_t* d3, image
 		// skip_multiply_decals) unless pt_d3_decal_multiply is 0, when the
 		// program above draws it; other rays still see the program
 		mat->multiply_decal = mat->q3_program && d3->overlay == D3OVERLAY_FILTER;
+
+		/* A DECAL THAT IS ONLY A GLOW (pt_d3_decal_glow, read as the material
+		   loads). Admin's pentagram (pentastic1_spectrum) lies over the hell
+		   office's blood; the camera ray stopped on it - a see-through glow,
+		   not a multiply decal - and went on to the floor without the decals
+		   under it (reflect_refract.rgen knows none): a square of floor with
+		   the blood cut off at its edges, bright from its glow's light (Matt,
+		   2026-12-02, with pt_d3_spectrum_light above). Now the ray passes it as
+		   it passes a multiply decal, and its glow is added to the surface it
+		   lies on, under the decals in front of it (primary_rays.rgen
+		   skip_multiply_decals). pt_d3_decal_glow 0: it stops the ray, as before. */
+		static cvar_t* cvar_pt_d3_decal_glow;
+		if (!cvar_pt_d3_decal_glow)
+			cvar_pt_d3_decal_glow = Cvar_Get("pt_d3_decal_glow", "1", 0);
+		mat->decal_glow = cvar_pt_d3_decal_glow->integer && d3->decal && mat->q3_additive && !mat->q3_program
+			&& MAT_IsKind(mat->flags, MATERIAL_KIND_TRANSPARENT);
 	}
 
 	// glass and mirrors: white, the path tracer does what is seen in them
@@ -4767,11 +4785,28 @@ static void apply_d3_material(pbr_material_t* mat, const d3material_t* d3, image
 	}
 
 	/* EVERY GLOW IS A LIGHT - for Doom 3 the only lights there are, as bright
-	   as d3_emissive_factor says. */
+	   as d3_emissive_factor says.
+
+	   BUT NOT A SPECTRUM'S (pt_d3_spectrum_light 0, read as the material
+	   loads). Matt, 2026-12-02, admin's hell office: "Something is going on
+	   with how these blood decales are placed" - a hard-edged orange octagon
+	   over the floor's blood between the candles. It was the pentagram there
+	   (textures/hell/pentastic1_spectrum: a decal 0.35 units over the floor,
+	   facing down, two-sided), seen only in its spectrum's light, whose picture
+	   d3material.c makes its glow: as a light it shone the mean of the texels
+	   under each of its triangles down onto the floor right under it - bright
+	   where the circle is, dim at the black corners, so an octagon. In Doom 3
+	   it is a decal that the spectrum's light shows; it lights nothing. It
+	   still glows by its spectrum's style where it is seen.
+	   pt_d3_spectrum_light 1: a light, as before. */
+	static cvar_t* cvar_pt_d3_spectrum_light;
+	if (!cvar_pt_d3_spectrum_light)
+		cvar_pt_d3_spectrum_light = Cvar_Get("pt_d3_spectrum_light", "0", 0);
+	const bool dark_spectrum = d3->spectrum > 0 && !cvar_pt_d3_spectrum_light->integer;
 	if (type == IT_WALL && mat->image_emissive && !is_glass && !is_mirror
 		&& !MAT_IsKind(mat->flags, MATERIAL_KIND_INVISIBLE) && !MAT_IsKind(mat->flags, MATERIAL_KIND_SKY))
 	{
-		if (!MAT_SPECIFIED(mat, MAT_IS_LIGHT))
+		if (!MAT_SPECIFIED(mat, MAT_IS_LIGHT) && !dark_spectrum)
 			mat->flags |= MATERIAL_FLAG_LIGHT;
 		if (!MAT_SPECIFIED(mat, MAT_BSP_RADIANCE))
 			mat->bsp_radiance = false;
@@ -4782,11 +4817,18 @@ static void apply_d3_material(pbr_material_t* mat, const d3material_t* d3, image
 	if (!MAT_SPECIFIED(mat, MAT_DOUBLE_SIDED) && d3->two_sided)
 		mat->flags |= MATERIAL_FLAG_DOUBLE_SIDED;
 
-	// a picture that spins (the fans' fanspin): a program turns it, its maps
-	// with it (q3stages.c vkpt_q3_build_spin_program); Doom 3's turns, with
-	// tcMod rotate's sign
-	if (!mat->q3_program && d3->rotate_rate != 0 && mat->image_base && MAT_IsKind(mat->flags, MATERIAL_KIND_REGULAR))
-		vkpt_q3_build_spin_program(mat, -d3->rotate_rate * 360.f, d3->alpha_test > 0);
+	// a picture that spins (the fans' fanspin) or slides (the hell flesh's
+	// translate): a program moves it, its maps with it (q3stages.c
+	// vkpt_q3_build_move_program); Doom 3's turns, with tcMod rotate's sign,
+	// its slides as tcMod scroll's (both add to the coordinates)
+	if (!mat->q3_program && (d3->rotate_rate != 0 || d3->scroll_rate[0] != 0 || d3->scroll_rate[1] != 0)
+		&& mat->image_base && MAT_IsKind(mat->flags, MATERIAL_KIND_REGULAR))
+	{
+		vkpt_q3_build_move_program(mat, -d3->rotate_rate * 360.f, d3->scroll_rate, d3->alpha_test > 0);
+		// a program's glow is all it emits: one that glows keeps it (still)
+		if (mat->q3_program && mat->image_emissive)
+			vkpt_q3_overlay_add_glow(mat, mat->image_emissive);
+	}
 }
 
 /* pt_d3_emissive changed: every loaded Doom 3 glow takes it now. The material's
@@ -4810,10 +4852,11 @@ static void d3_emissive_changed(cvar_t* self)
 		if (!mat->registration_sequence || MAT_SPECIFIED(mat, MAT_EMISSIVE_FACTOR))
 			continue;
 		const bool screen = D3Material_GuiSlot(mat->name) >= 0;
-		if (!(mat->flags & MATERIAL_FLAG_LIGHT) && !screen)
+		if (!mat->image_emissive)
 			continue;
 		const d3material_t* d3 = d3_material_for(mat->name, mat->image_type);
-		if (!d3 || !mat->image_emissive)
+		// a spectrum's glow is no light (pt_d3_spectrum_light) but glows as the rest
+		if (!d3 || (!(mat->flags & MATERIAL_FLAG_LIGHT) && !screen && d3->spectrum <= 0))
 			continue;
 		mat->emissive_factor = screen ? d3_gui_emissive_factor(d3) : d3_emissive_factor(d3);
 		count++;

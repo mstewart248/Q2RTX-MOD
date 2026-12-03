@@ -391,6 +391,15 @@ doom3/textures/decals/alphabet4:
 	texture_roughness materialDev/doom3/textures/decals/alphabet4_d_rough.png
 	roughness_override -1
 
+# doom3/textures/decals/ind_logo1a: the UAC logo on alphalabs1's doors (mal.mtr),
+# metal as the ALPHA lettering beside it (Matt, 2026-12-02: "should be a metal
+# decale not emisisve"); paint, not a glow, since d3material.c's A DECAL BY NAME
+doom3/textures/decals/ind_logo1a:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/decals/ind_logo1_metal.png
+	texture_roughness materialDev/doom3/textures/decals/ind_logo1_rough.png
+	roughness_override -1
+
 # doom3/models/mapobjects/swinglights/swinglighttex2 had no entry: written by 'mat save' / mat author
 doom3/models/mapobjects/swinglights/swinglighttex2:
 	is_light 1
@@ -402,7 +411,7 @@ doom3/models/mapobjects/elevators/elevator_cop:
 
 # doom3/textures/base_light/striplight3 had no entry: written by 'mat save' / mat author
 doom3/textures/base_light/striplight3:
-	emissive_factor 1
+	emissive_factor 2
 	is_light 1
 	volumetric_scale 0.5
 
@@ -1072,3 +1081,52 @@ doom3/textures/base_wall/sopanel9:
 # doom3/textures/base_wall/skpanel25b had no entry: written by 'mat save' / mat author
 doom3/textures/base_wall/skpanel25b:
 	metalness_factor 1
+
+# doom3/models/mapobjects/hell/site3/archviletemple/candle_b had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/hell/site3/archviletemple/candle_b:
+	is_light 1
+	light_factor 2
+
+# doom3/textures/object/tecserver1 had no entry: written by 'mat save' / mat author
+doom3/textures/object/tecserver1:
+	emissive_factor 5
+	texture_emissive materialDev/doom3/textures/object/tecserver1_d_emit.png
+
+# doom3/textures/base_wall/sopanel19#ff9e36 had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/sopanel19#ff9e36:
+	emissive_factor 2
+	texture_emissive materialDev/doom3/textures/base_wall/sopanel19_d_emit_2.png
+
+# doom3/textures/object/tecserver1#e6ffe6 had no entry: written by 'mat save' / mat author
+doom3/textures/object/tecserver1#e6ffe6:
+	emissive_factor 5
+	texture_emissive materialDev/doom3/textures/object/tecserver1_d_emit_2.png
+
+# doom3/models/monsters/pinky/pinky_metal had no entry: written by 'mat save' / mat author
+doom3/models/monsters/pinky/pinky_metal:
+	metalness_factor 1
+
+# doom3/models/weapons/machinegun/machinegun had no entry: written by 'mat save' / mat author
+doom3/models/weapons/machinegun/machinegun:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/models/weapons/machinegun/machinegun_metal.png
+	emissive_factor 2
+	texture_emissive materialDev/doom3/models/weapons/machinegun/machinegun_emit.png
+
+# doom3/models/items/shells_ammo/shells_small had no entry: written by 'mat save' / mat author
+doom3/models/items/shells_ammo/shells_small:
+	metalness_factor 1
+	base_factor 2.5
+	texture_metallic materialDev/doom3/models/items/shells_ammo/shells_small_metal.png
+
+# doom3/textures/base_wall/skpanel26 had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/skpanel26:
+	metalness_factor 1
+
+# doom3/models/weapons/shell1/mshell had no entry: written by 'mat save' / mat author
+doom3/models/weapons/shell1/mshell:
+	metalness_factor 1
+
+# doom3/textures/common/entitygui@108 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@108:
+	is_light 1

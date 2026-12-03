@@ -1348,11 +1348,21 @@ static bool Com_StartAttractLoop(bool now)
         return false;
     }
 
+    /* THE LOGO: Quake II's idlog.cin, or - with Doom 3's data installed - a
+       coin toss between it and Doom 3's id logo (Matt, 2026-12-02: "randomize
+       it with the quake2 intro cinematic after the engine starts if the
+       doom3 content is there. So basically it should randomly pick one if you
+       have both"). Doom 3's engine no longer plays it when its menu is picked
+       (client/doom3.c d3_start). The client plays it (cin.c). */
+    const char *logo = "idlog.cin";
+    if (Cvar_VariableInteger("fs_doom3") && FS_FileExists("doom3/video/idlogo.roq") && Q_rand_uniform(2))
+        logo = "doom3/video/idlogo.roq";
+
     if (!now) {
-        Cbuf_InsertText(&cmd_buffer, "map idlog.cin; set nextserver attract_next\n");
+        Cbuf_InsertText(&cmd_buffer, va("map %s; set nextserver attract_next\n", logo));
         return true;
     }
-    Cbuf_AddText(&cmd_buffer, "map idlog.cin; set nextserver attract_next\n");
+    Cbuf_AddText(&cmd_buffer, va("map %s; set nextserver attract_next\n", logo));
     Cbuf_Execute(&cmd_buffer);
     return true;
 }

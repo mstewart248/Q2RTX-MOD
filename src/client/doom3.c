@@ -492,11 +492,17 @@ static bool d3_start(const char *game, const char *map)
     if (!strcmp(game, "d3xp"))
         ARG3("+set", "fs_game", "d3xp");
 #undef ARG3
-    // no map: the engine opens its main menu by itself (Common.cpp: no
-    // command but "set"s on its command line)
+    // no map: not the main menu the engine opens by itself either (Common.cpp:
+    // no command but "set"s on its command line -> StartMenu(true)), which
+    // plays its id logo first. CL_D3_MenuOpen opens it without (Matt,
+    // 2026-12-02: "It shouldn't play when you select doom from the menu"):
+    // the logo is one of the two the attract loop opens on (common.c). A
+    // "wait" is a command that does nothing.
     if (map) {
         argv[argc++] = "+map";
         argv[argc++] = mapcmd;
+    } else {
+        argv[argc++] = "+wait";
     }
 
     Com_Printf("Doom 3: starting the engine (%s), %s %s\n", game, map ? "map" : "its", map ? map : "menu");
@@ -2451,6 +2457,7 @@ bool CL_D3_MenuOpen(const char *game)
     if (d3.state == D3_OFF) {
         if (!d3_start(game, NULL))
             return false;
+        d3.api->menu(1);    // its main menu, without the id logo (d3_start)
     } else if (strcmp(game, d3.game)) {
         // one game per engine: its file system is set up at start
         Com_WPrintf("Doom 3: the engine runs %s; restart Q2RTX to play %s\n", d3.game, game);

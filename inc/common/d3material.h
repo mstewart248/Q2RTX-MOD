@@ -108,6 +108,7 @@ typedef struct {
 
     float       alpha_test;                 // the colour's alphaTest, 0 = none
     float       rotate_rate;                // the colour stage's rotate, turns a second (a world surface's parms); 0 = still
+    float       scroll_rate[2];             // the colour stage's translate, picture widths a second (the hell flesh crawling); 0 0 = still
     bool        translucent;
     // a translucent colour with a glow of its own (ghostskull3, the plasma
     // and BFG cells): an ADD overlay drawn see-through, its colour lit and

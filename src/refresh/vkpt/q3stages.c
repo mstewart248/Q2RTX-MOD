@@ -1044,11 +1044,18 @@ void vkpt_q3_overlay_add_glow(pbr_material_t *mat, image_t *glow)
    does (the q3dm11 fan), with the material's normal and roughness maps as
    its own surface (STAGE SETTINGS) - turned with it - and its alphaTest as
    the cut-out, which the any-hit reads through the same turn
-   (q3_mask_coords). */
-void vkpt_q3_build_spin_program(pbr_material_t *mat, float degrees_per_second, bool alpha_tested)
+   (q3_mask_coords).
+   AND ONE THAT SLIDES (a "translate time * a, time * b" stage: the hell
+   flesh crawling, Matt 2026-12-02): tcMod scroll (scroll), picture widths a
+   second, its maps sliding with it as Doom 3 slid its bump, colour and
+   specular stages together. A slide wraps round; only a turn alone is
+   clamped (the fan's blades). */
+void vkpt_q3_build_move_program(pbr_material_t *mat, float degrees_per_second, const float scroll[2],
+                                bool alpha_tested)
 {
     const int index = MAT_IndexOf(mat);
-    if (index < 0 || !mat->image_base || degrees_per_second == 0) {
+    const bool slides = scroll[0] != 0 || scroll[1] != 0;
+    if (index < 0 || !mat->image_base || (degrees_per_second == 0 && !slides)) {
         mat->q3_program = 0;
         return;
     }
@@ -1078,10 +1085,19 @@ void vkpt_q3_build_spin_program(pbr_material_t *mat, float degrees_per_second, b
     ps->src_blend = Q3BF_ONE;
     ps->dst_blend = Q3BF_ZERO;
     ps->alpha_func = alpha_tested ? Q3ALPHA_GE128 : Q3ALPHA_NONE;
-    ps->flags = Q3P_STAGE_LIT | Q3P_STAGE_CLAMP;
-    ps->num_tcmods = 1;
-    ps->tcmods[0].type = Q3TCMOD_ROTATE;
-    ps->tcmods[0].v[0] = degrees_per_second;
+    ps->flags = Q3P_STAGE_LIT | (slides ? 0 : Q3P_STAGE_CLAMP);
+    ps->num_tcmods = 0;
+    if (degrees_per_second != 0) {
+        ps->tcmods[ps->num_tcmods].type = Q3TCMOD_ROTATE;
+        ps->tcmods[ps->num_tcmods].v[0] = degrees_per_second;
+        ps->num_tcmods++;
+    }
+    if (slides) {
+        ps->tcmods[ps->num_tcmods].type = Q3TCMOD_SCROLL;
+        ps->tcmods[ps->num_tcmods].v[0] = scroll[0];
+        ps->tcmods[ps->num_tcmods].v[1] = scroll[1];
+        ps->num_tcmods++;
+    }
 
     ps->prop_values[0] = mat->roughness_override;
     ps->prop_values[1] = mat->metalness_factor;

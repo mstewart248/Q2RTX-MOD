@@ -1657,6 +1657,21 @@ static bool is_light_entity(const d3ent_t *e)
     return !Q_stricmp(e->classname, "light") && Q_strncasecmp(light_material(e), "fogs/", 5);
 }
 
+/* A SPECTRUM'S LIGHT LIGHTS ONLY ITS SPECTRUM (d3_spectrum_lights 0, read at
+   map load). A light whose material says "spectrum N" - admin's
+   lights/roundfire_spectrumLight over the hell office's pentagram (light_5496,
+   orange, no shadows), mc_underground's biground1_snd_spectrum in the
+   invasion - shows in Doom 3 the surfaces of that spectrum and lights nothing
+   else; those glow by it already (spectrum_style, client CL_D3_SpectrumLevel).
+   As a fill light it lit the room round it: light_5496 was a 300-unit orange
+   light over admin's floor (Matt, 2026-12-02). d3_spectrum_lights 1: a fill
+   light again, as before. */
+static bool spectrum_light(const char *game, const d3ent_t *e)
+{
+    const d3material_t *m = find_material(game, light_material(e));
+    return m && m->spectrum > 0 && !Cvar_Get("d3_spectrum_lights", "0", 0)->integer;
+}
+
 // the style for (material, parms), a new one if there is room; 0 if not, or
 // if it holds still (a sound's light, which nothing here hears). A fill
 // light's style is its own: bsp_mesh.c's light_style_reaches_surf holds a
@@ -3994,7 +4009,7 @@ static void build_entity_string(d3load_t *L, const char *game, const char *mapna
     L->numfill = 0;
     for (int i = 0; i < L->ents.count && L->numfill < D3_MAX_FILL_LIGHTS; i++) {
         d3ent_t *e = &ARRAY_AT(L->ents, d3ent_t, i);
-        if (!is_light_entity(e))
+        if (!is_light_entity(e) || spectrum_light(game, e))
             continue;
         if ((e->fixture || e->start_off || e->hide) && !e->scripted && !e->bound && !e->script_carried)
             continue;

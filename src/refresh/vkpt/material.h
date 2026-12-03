@@ -191,6 +191,10 @@ typedef struct pbr_material_s {
 	// a Doom 3 multiply decal (word 13 bit 17, MATERIAL_W13_MULTIPLY_DECAL): the
 	// camera ray passes it and multiplies the albedo under it by its colour
 	bool multiply_decal;
+	// a Doom 3 decal that is only a see-through glow (word 13 bit 21,
+	// MATERIAL_W13_DECAL_GLOW): the camera ray passes it as it passes a
+	// multiply decal, and its glow goes on the surface under it
+	bool decal_glow;
 	// 'split_faces <model>:<triangles>' ('mat split_face_emissive'): this
 	// material - an instance of the one those faces wear - is drawn on those
 	// triangles of that Doom 3 model file instead (models.c MOD_LoadD3Mesh_RTX).
