@@ -22,6 +22,7 @@ time (fence ~0, GPU well under the frame) with no existing way to say where.
     CPUPROF_DO(CL_EVENTS,   "events")  \
     CPUPROF_DO(DEMO,        "demo")    \
     CPUPROF_DO(PREDICT,     "predict") \
+    CPUPROF_DO(D3_GAME,     "doom3")   /* client/doom3.c CL_D3_Frame: its engine's frame and what the client takes from it */ \
     CPUPROF_DO(R_BEGIN,     "rbegin")  \
     CPUPROF_DO(VIEW_PREP,   "viewprep") \
     CPUPROF_DO(R_RENDER,    "rrender") \
@@ -94,7 +95,11 @@ extern uint64_t cpuprof_wait_us;
     CPUPROF_DD(BLOOD_COPY,   "blood copy")    /* record: blood regions into staging */ \
     CPUPROF_DD(WAIT_BEGIN,   "wait begin")    /* rbegin: fence, swapchain, acquire */ \
     CPUPROF_DD(WAIT_FENCE,   "wait fence")    /* wait begin: the frame slot's fence (the rest: the swapchain) */ \
-    CPUPROF_DD(WAIT_PRESENT, "wait present")  /* rend: the present */
+    CPUPROF_DD(WAIT_PRESENT, "wait present")  /* rend: the present */ \
+    CPUPROF_DD(D3_ENGINE,    "d3 engine")     /* doom3: the engine's frame() - its game tic, its renderer's front end, the GUI pictures taken */ \
+    CPUPROF_DD(D3_ENTITIES,  "d3 entities")   /* doom3: the scene's entities recorded */ \
+    CPUPROF_DD(D3_HUD,       "d3 hud")        /* doom3: the HUD picture handed to the renderer */ \
+    CPUPROF_DD(D3_GUIS,      "d3 screens")    /* doom3: the in-world screens' pictures handed to the renderer */
 
 typedef enum {
 #define CPUPROF_DD(id, name) CPUPROF_D_##id,
@@ -124,7 +129,14 @@ typedef enum {
     CPUPROF_DC(GLOW_SAMPLES)        /* their samples (n x n each) */ \
     CPUPROF_DC(GLOW_INLINE)         /* glows the copy had to work out itself */ \
     CPUPROF_DC(GLOW_RUNS)           /* material runs the set-up looked at */ \
-    CPUPROF_DC(GLOW_IMAGES)         /* light images made (each one a box filter of a texture) */
+    CPUPROF_DC(GLOW_IMAGES)         /* light images made (each one a box filter of a texture) */ \
+    CPUPROF_DC(D3_TIC)              /* 1: Doom 3's engine ran a game tic this frame */ \
+    CPUPROF_DC(D3_HUD_NEW)          /* 1: its HUD picture changed */ \
+    CPUPROF_DC(D3_GUIS_NEW)         /* its in-world screens whose pictures changed */ \
+    CPUPROF_DC(TEX_MADE)            /* textures made new (D3D12: a resource each) */ \
+    CPUPROF_DC(TEX_MADE_KB)         /* their level 0s, KB */ \
+    CPUPROF_DC(TEX_EDITED)          /* textures rewritten in place (D3D12) */ \
+    CPUPROF_DC(TEX_EDITED_KB)       /* their level 0s, KB */
 
 typedef enum {
 #define CPUPROF_DC(id) CPUPROF_C_##id,
@@ -158,3 +170,4 @@ extern cpuprof_frame_t cpuprof_ring[CPUPROF_RING];
 #define CPUPROF_DETAIL_END(id)   (cpuprof_detail_us[CPUPROF_D_##id] += Sys_Microseconds() - cpuprof_dt0_##id)
 #define CPUPROF_DETAIL_ADD(id, us) (cpuprof_detail_us[CPUPROF_D_##id] += (uint64_t)(us))
 #define CPUPROF_COUNT_SET(id, n) (cpuprof_count[CPUPROF_C_##id] = (uint32_t)(n))
+#define CPUPROF_COUNT_ADD(id, n) (cpuprof_count[CPUPROF_C_##id] += (uint32_t)(n))

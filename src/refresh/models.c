@@ -40,6 +40,11 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 // want to free anything until we are sure we won't need it.
 model_t      r_models[MAX_RMODELS];
 int          r_numModels;
+// bumped whenever a model's registration_3d / registration_2d changes, so the
+// path tracer knows to look again at which materials only the 2D layer draws
+int          r_model_layer_changes;
+// R_RegisterModel2D's call into R_RegisterModel
+static bool  register_2d;
 
 cvar_t    *cl_md5_models;
 cvar_t    *cl_classic_railgun;
@@ -858,6 +863,16 @@ qhandle_t R_RegisterModel(const char *name)
 		Com_DPrintf("%s: %s drawn from %s, skins +%d\n", __func__, normalized, source, skin_base);
 
 done:
+    // which layer it was registered for, this map (registration_3d, models.h)
+    if (register_2d) {
+        if (model->registration_2d != registration_sequence) {
+            model->registration_2d = registration_sequence;
+            r_model_layer_changes++;
+        }
+    } else if (model->registration_3d != registration_sequence) {
+        model->registration_3d = registration_sequence;
+        r_model_layer_changes++;
+    }
     index = (model - r_models) + 1;
     return index;
 
@@ -866,6 +881,24 @@ fail2:
 fail1:
     Com_EPrintf("Couldn't load %s: %s\n", normalized, Q_ErrorString(ret));
     return 0;
+}
+
+/* A MODEL FOR THE 2D LAYER ONLY. The Quake III HUD's 3D icons (hud_q3.c: the ammo
+   boxes, the armor, Team Arena's flags and orbs) are drawn by R_DrawModel2D,
+   transformed and sorted on the CPU into the 2D queue - never path traced. Their
+   skins are Quake III shader programs (the ammo boxes' rotating env layer, the
+   armor's scrolling energy), and every registered material with a program turned
+   the Quake III code on in the path tracer's heavy passes (main.c update_q3_shaders):
+   since 11-22 every Quake II map ran with it - primary rays at 168 registers
+   instead of 128 (Matt, 2026-12-03: base1 75-80 fps, 83 with pt_q3_shaders 0).
+   Registered through here, a model's materials count only if a 3D registration
+   shares them (vkpt vertex_buffer.c LAYER2D_ONLY). */
+qhandle_t R_RegisterModel2D(const char *name)
+{
+    register_2d = true;
+    qhandle_t handle = R_RegisterModel(name);
+    register_2d = false;
+    return handle;
 }
 
 /*

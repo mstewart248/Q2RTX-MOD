@@ -60,7 +60,7 @@ const d3e_scene_t *D3E_GetScene( void );
 void D3E_CaptureView( const viewDef_t *viewDef );
 void D3E_GuiBeginFrame( void );								// d3e_gui.cpp
 void D3E_GetGuis( int *num, const d3e_gui_t **guis );
-void D3E_GetScreen( const unsigned char **rgba, int *width, int *height, int *serial, int *frame );	// d3e_gui.cpp
+void D3E_GetScreen( const unsigned char **rgba, int *width, int *height, int *serial, int *frame, int *covered );	// d3e_gui.cpp
 int D3E_SceneFrame( void );
 int D3E_MenuState( int *inGame );								// d3e_menu.cpp
 int D3E_MenuExits( void );										// d3e_menu.cpp
@@ -95,7 +95,7 @@ void D3E_BeginScene( void ) {
 	D3E_GuiBeginFrame();
 	// the 2D over the view, whether there is a view or not (the PDA)
 	D3E_GetScreen( &scene.screen_rgba, &scene.screen_width, &scene.screen_height, &scene.screen_serial,
-				   &scene.screen_frame );
+				   &scene.screen_frame, &scene.screen_covered );
 }
 
 const d3e_scene_t *D3E_GetScene( void ) {

@@ -1882,7 +1882,10 @@ is_light_material(uint32_t material)
 /* A Quake III program's glow (light_poly_t q3_glow): copy_light takes the
    light's colour from the program every frame, averaged over the triangle with
    these texture coordinates (1 = one repeat). Every light made here goes
-   through this, so the fields are never left as the stack had them. */
+   through this, so the fields are never left as the stack had them.
+   The coordinates are kept for every light that has them, glow or not: the
+   PER-TEXEL LIGHT reads the texel there (light_poly_t texel_image, which this
+   clears - the caller says when the colour is a texel mean, set_light_texel). */
 static void
 set_light_q3_glow(light_poly_t *light, bool q3_glow, const float *uv0, const float *uv1, const float *uv2)
 {
@@ -1892,13 +1895,17 @@ set_light_q3_glow(light_poly_t *light, bool q3_glow, const float *uv0, const flo
 	VectorClear(light->q3_glow_rgb);
 	VectorClear(light->q3_glow_stages_rgb);
 	light->q3_samples = 1;
+	light->texel_image = NULL;
+	VectorClear(light->texel_mean);
 	memset(light->q3_uv, 0, sizeof(light->q3_uv));
-	if (!q3_glow)
+	if (!uv0 || !uv1 || !uv2)
 		return;
 
 	light->q3_uv[0] = uv0[0]; light->q3_uv[1] = uv0[1];
 	light->q3_uv[2] = uv1[0]; light->q3_uv[3] = uv1[1];
 	light->q3_uv[4] = uv2[0]; light->q3_uv[5] = uv2[1];
+	if (!q3_glow)
+		return;
 
 	// a sample grid two to a repeat along the longest side, 1 to 4 a side
 	float longest = 0.f;
@@ -1908,6 +1915,21 @@ set_light_q3_glow(light_poly_t *light, bool q3_glow, const float *uv0, const flo
 		longest = max(longest, sqrtf((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1])));
 	}
 	light->q3_samples = (uint8_t)max(1, min(4, (int)ceilf(2.f * longest)));
+}
+
+/* PER-TEXEL LIGHT (light_poly_t texel_image): this light's colour is `mean`, a
+   mean of `image`'s texels, times factors - so the shader may shine the texel
+   under the point it picks instead (pt_light_texel). Not for a Quake III
+   program's light (the program says what it emits, not the map), a stained
+   glass fill (not the map's colour) or a Doom 3 screen (drawn every frame).
+   After set_light_q3_glow, which clears it and keeps the texture coordinates. */
+static void
+set_light_texel(light_poly_t *light, const pbr_material_t *material, const image_t *image, const vec3_t mean)
+{
+	if (!image || !material || material->q3_program || material->stained_glass || material->d3_gui_slot1 > 0)
+		return;
+	light->texel_image = image;
+	VectorCopy(mean, light->texel_mean);
 }
 
 static void
@@ -1965,6 +1987,9 @@ collect_one_light_poly_entire_texture(bsp_t *bsp, mface_t *surf, mtexinfo_t *tex
 		VectorCopy(positions + i2 * 3, light.positions + 6);
 		VectorScale(light_color, emissive_factor, light.color);
 		set_light_q3_glow(&light, q3_glow, tex_coords, tex_coords + i1 * 2, tex_coords + i2 * 2);
+		// the whole map's mean (its glow box is the whole map): the per-texel light
+		if (!q3_glow && material->image_emissive && VectorCompare(light_color, material->image_emissive->light_color))
+			set_light_texel(&light, material, material->image_emissive, light_color);
 
 		light.material = material;
 		light.style = light_style;
@@ -2231,6 +2256,10 @@ collect_one_light_poly(bsp_t *bsp, mface_t *surf, mtexinfo_t *texinfo, pbr_mater
 				VectorScale(tri_color, emissive_factor, light->color);
 				// the clipped polygon is in texture space already, in repeats
 				set_light_q3_glow(light, q3_glow, &instance.v[0].x, &instance.v[i1].x, &instance.v[i2].x);
+				// its colour is the glow box's mean or its own texels' (pt_light_texel_mean):
+				// the per-texel light
+				if (!q3_glow && glow && (texel_mean || VectorCompare(light_color, glow->light_color)))
+					set_light_texel(light, material, glow, tri_color);
 				
 				get_triangle_off_center(light->positions, light->off_center, NULL, 1.f);
 
@@ -3372,12 +3401,17 @@ static void
 build_cluster_light_lists(bsp_mesh_t *wm, bsp_t *bsp, light_poly_t *lights, int num_lights, int index_base,
                           int max_total, int *out_num, int **out_offsets, int **out_lights)
 {
-#define MAX_LIGHTS_PER_CLUSTER 3064
-	int* cluster_lights = Z_Malloc(MAX_LIGHTS_PER_CLUSTER * wm->num_clusters * sizeof(int));
+	/* NO CAP PER CLUSTER. A cluster gets every light in its PVS that faces it.
+	   It was a table of 3064 a cluster, past which a cluster's later lights were
+	   dropped without a word - and is_light 1 on many textures reaches that
+	   (Matt, 2026-12-03, e1u1: "Can we handle all these light sources?"). Each
+	   (cluster, light) pair is kept as found and counted per cluster; the lists
+	   are laid out from the counts and filled in the order found, so a cluster's
+	   lights stay in light order, as before. */
+	typedef struct { int cluster, light; } cluster_light_pair_t;
+	cluster_light_pair_t *pairs = NULL;
+	size_t num_pairs = 0, alloc_pairs = 0;
 	int* cluster_light_counts = Z_Mallocz(wm->num_clusters * sizeof(int));
-
-	// Construct an array of visible lights for each cluster.
-	// The array is in `cluster_lights`, with MAX_LIGHTS_PER_CLUSTER stride.
 
 	for (int nlight = 0; nlight < num_lights; nlight++)
 	{
@@ -3392,23 +3426,22 @@ build_cluster_light_lists(bsp_mesh_t *wm, bsp_t *bsp, light_poly_t *lights, int 
 			aabb_t* cluster_aabb = wm->cluster_aabbs + other_cluster;
 			if (light_affects_cluster(light, cluster_aabb))
 			{
-				int* num_cluster_lights = cluster_light_counts + other_cluster;
-				if (*num_cluster_lights < MAX_LIGHTS_PER_CLUSTER)
+				if (num_pairs == alloc_pairs)
 				{
-					cluster_lights[other_cluster * MAX_LIGHTS_PER_CLUSTER + *num_cluster_lights] = index_base + nlight;
-					(*num_cluster_lights)++;
+					alloc_pairs = max(alloc_pairs * 2, (size_t)65536);
+					pairs = Z_Realloc(pairs, alloc_pairs * sizeof(*pairs));
 				}
+				pairs[num_pairs].cluster = other_cluster;
+				pairs[num_pairs].light = index_base + nlight;
+				num_pairs++;
+				cluster_light_counts[other_cluster]++;
 			}
 		FOREACH_BIT_END
 	}
 
-	// Count the total number of cluster <-> light relations to allocate memory
+	// the total number of cluster <-> light relations, to allocate the list
 
-	int num_relations = 0;
-	for (int cluster = 0; cluster < wm->num_clusters; cluster++)
-	{
-		num_relations += cluster_light_counts[cluster];
-	}
+	int num_relations = (int)min(num_pairs, (size_t)INT_MAX);
 
 	if (max_total > 0 && num_relations > max_total)
 	{
@@ -3422,35 +3455,40 @@ build_cluster_light_lists(bsp_mesh_t *wm, bsp_t *bsp, light_poly_t *lights, int 
 
 	// Com_Printf("Total interactions: %d, culled bbox: %d, culled proj: %d\n", num_relations, lights_culled_bbox, lights_culled_proj);
 
-	// Compact the previously constructed array into `list`
+	// Lay the lists out from the counts (past max_total, the later clusters get
+	// what is left: none), then fill them in the order the pairs were found
 
 	int list_offset = 0;
 	for (int cluster = 0; cluster < wm->num_clusters; cluster++)
 	{
 		assert(list_offset >= 0);
 		offsets[cluster] = list_offset;
-		int count = min(cluster_light_counts[cluster], num_relations - list_offset);
-		memcpy(
-			list + list_offset,
-			cluster_lights + MAX_LIGHTS_PER_CLUSTER * cluster,
-			count * sizeof(int));
-		list_offset += count;
+		list_offset += min(cluster_light_counts[cluster], num_relations - list_offset);
 	}
 	offsets[wm->num_clusters] = list_offset;
+
+	int *fill = cluster_light_counts;   // reused: each cluster's next free entry
+	memcpy(fill, offsets, wm->num_clusters * sizeof(int));
+	for (size_t i = 0; i < num_pairs; i++)
+	{
+		const int cluster = pairs[i].cluster;
+		if (fill[cluster] < offsets[cluster + 1])
+			list[fill[cluster]++] = pairs[i].light;
+	}
 
 	*out_num = list_offset;
 	*out_offsets = offsets;
 	*out_lights = list;
 
-	Z_Free(cluster_lights);
+	Z_Free(pairs);
 	Z_Free(cluster_light_counts);
-#undef MAX_LIGHTS_PER_CLUSTER
 }
 
 static void
 collect_cluster_lights(bsp_mesh_t *wm, bsp_t *bsp)
 {
-	build_cluster_light_lists(wm, bsp, wm->light_polys, wm->num_light_polys, 0, 0,
+	// no more than the light buffer holds: copy_bsp_lights copies them whole
+	build_cluster_light_lists(wm, bsp, wm->light_polys, wm->num_light_polys, 0, MAX_LIGHT_LIST_NODES,
 	                          &wm->num_cluster_lights, &wm->cluster_light_offsets, &wm->cluster_lights);
 }
 
@@ -3986,6 +4024,13 @@ static void animate_light_polys(int num_light_polys, light_poly_t *light_polys)
 			VectorScale(new_material->image_emissive->light_color, emissive_factor, light_polys[i].color);
 		else
 			VectorSet(light_polys[i].color, 0, 0, 0);
+		// a per-texel light reads this frame's map, its mean the colour's (a frame
+		// with no map is black: copy_light finds no image there and shines flat)
+		if (light_polys[i].texel_image && new_material->image_emissive)
+		{
+			light_polys[i].texel_image = new_material->image_emissive;
+			VectorCopy(new_material->image_emissive->light_color, light_polys[i].texel_mean);
+		}
 	}
 }
 

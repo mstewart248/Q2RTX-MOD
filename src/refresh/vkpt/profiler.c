@@ -203,6 +203,12 @@ enum {
 	CPUROW_HUD,
 	CPUROW_END,
 	CPUROW_SERVER,
+	// client/doom3.c CL_D3_Frame (12-03: it was all "other")
+	CPUROW_D3,
+	CPUROW_D3_ENGINE,
+	CPUROW_D3_ENTITIES,
+	CPUROW_D3_HUD,
+	CPUROW_D3_GUIS,
 	CPUROW_CLIENT,
 	CPUROW_SOUND,
 	CPUROW_OTHER,
@@ -248,6 +254,11 @@ static const struct {
 	[CPUROW_RENDER_REST]  = { "rest of render", 1 },
 	[CPUROW_END]          = { "end frame", 0 },
 	[CPUROW_SERVER]       = { "server", 0 },
+	[CPUROW_D3]           = { "doom 3 game", 0 },
+	[CPUROW_D3_ENGINE]    = { "engine: tic, front end", 1 },	// its frame(): game tic, renderer front end, GUI capture
+	[CPUROW_D3_ENTITIES]  = { "entities", 1 },
+	[CPUROW_D3_HUD]       = { "hud picture", 1 },
+	[CPUROW_D3_GUIS]      = { "screens (guis)", 1 },
 	[CPUROW_CLIENT]       = { "net, demo, predict", 0 },
 	[CPUROW_SOUND]        = { "sound", 0 },
 	[CPUROW_OTHER]        = { "other", 0 },
@@ -296,6 +307,11 @@ cpu_rows_of(const cpuprof_frame_t *f, float *row, uint32_t *count)
 	row[CPUROW_HUD]          = SECT(HUD);
 	row[CPUROW_END]          = max(SECT(R_END) - DET(WAIT_PRESENT), 0.f);
 	row[CPUROW_SERVER]       = SECT(SERVER);
+	row[CPUROW_D3]           = SECT(D3_GAME);
+	row[CPUROW_D3_ENGINE]    = DET(D3_ENGINE);
+	row[CPUROW_D3_ENTITIES]  = DET(D3_ENTITIES);
+	row[CPUROW_D3_HUD]       = DET(D3_HUD);
+	row[CPUROW_D3_GUIS]      = DET(D3_GUIS);
 	row[CPUROW_CLIENT]       = SECT(CL_EVENTS) + SECT(DEMO) + SECT(PREDICT);
 	row[CPUROW_SOUND]        = SECT(SOUND);
 	row[CPUROW_OTHER]        = (float)f->us[CPUPROF_COUNT] * 1e-3f;
@@ -337,6 +353,28 @@ lights_count_text(char *line1, char *line2, size_t size, const uint32_t *c)
 	Q_snprintf(line2, size, "q3 glow: %u runs, %u on workers (%u samples), %u inline, %u images made",
 		c[CPUPROF_C_GLOW_RUNS], c[CPUPROF_C_GLOW_EVALS], c[CPUPROF_C_GLOW_SAMPLES], c[CPUPROF_C_GLOW_INLINE],
 		c[CPUPROF_C_GLOW_IMAGES]);
+}
+
+/* "textures: ..." and "doom 3: ..." (12-03, Matt's CPU spikes in Doom 3): textures
+   made new (D3D12: a resource each, the old one released) and rewritten in place,
+   and Doom 3's tics and new pictures - over `frames` frames (c summed over them), or
+   one frame. Empty lines when there were none. */
+static void
+d3_tex_count_text(char *line1, char *line2, size_t size, const uint32_t *c, int frames)
+{
+	line1[0] = line2[0] = 0;
+	char over[48];
+	if (frames > 1)
+		Q_snprintf(over, sizeof(over), " in the last %d frames", frames);
+	else
+		Q_strlcpy(over, " this frame", sizeof(over));
+	if (c[CPUPROF_C_TEX_MADE] || c[CPUPROF_C_TEX_EDITED])
+		Q_snprintf(line1, size, "textures: %u made new (%.1f MB), %u rewritten in place (%.1f MB)%s",
+			c[CPUPROF_C_TEX_MADE], (float)c[CPUPROF_C_TEX_MADE_KB] / 1024.f,
+			c[CPUPROF_C_TEX_EDITED], (float)c[CPUPROF_C_TEX_EDITED_KB] / 1024.f, over);
+	if (c[CPUPROF_C_D3_TIC] || c[CPUPROF_C_D3_HUD_NEW] || c[CPUPROF_C_D3_GUIS_NEW])
+		Q_snprintf(line2, size, "doom 3: %u game tics, %u new hud pictures, %u new screen pictures%s",
+			c[CPUPROF_C_D3_TIC], c[CPUPROF_C_D3_HUD_NEW], c[CPUPROF_C_D3_GUIS_NEW], over);
 }
 
 static struct {
@@ -861,6 +899,11 @@ capture_take(const char *which, int nth)
 	Com_Printf("PROFCAPTURE   %s\nPROFCAPTURE   %s\n", line1, line2);
 	lights_count_text(line1, line2, sizeof(line1), cap.held_counts);
 	Com_Printf("PROFCAPTURE   %s\nPROFCAPTURE   %s\n", line1, line2);
+	d3_tex_count_text(line1, line2, sizeof(line1), cap.held_counts, 1);
+	if (line1[0])
+		Com_Printf("PROFCAPTURE   %s\n", line1);
+	if (line2[0])
+		Com_Printf("PROFCAPTURE   %s\n", line2);
 	Con_SkipNotify(false);
 }
 
@@ -1805,6 +1848,8 @@ typedef struct {
 	float gap[3];	// the GPU idle between frames, before this one
 	float cpu_rows[3][NUM_CPUROWS];
 	uint32_t counts[CPUPROF_COUNTER_COUNT];	// the shown frame's
+	uint32_t count_sum[CPUPROF_COUNTER_COUNT];	// over the key's frames (the texture and Doom 3 lines)
+	int count_frames;
 	int columns;	// 3 with the worst, 2 without
 } key_values_t;
 
@@ -2011,12 +2056,23 @@ draw_key_footer(float scale, qhandle_t font, int x, int y, int row, const key_va
 	blood_count_text(line1, line2, sizeof(line1), k->counts);
 	graph_text(scale, x, y, grey, line1, font);
 	graph_text(scale, x, y + row, grey, line2, font);
+	y += 2 * row;
 	if (k->counts[CPUPROF_C_LIGHT_POLYS] > 0)
 	{
 		lights_count_text(line1, line2, sizeof(line1), k->counts);
-		graph_text(scale, x, y + 2 * row, grey, line1, font);
-		graph_text(scale, x, y + 3 * row, grey, line2, font);
+		graph_text(scale, x, y, grey, line1, font);
+		graph_text(scale, x, y + row, grey, line2, font);
+		y += 2 * row;
 	}
+	d3_tex_count_text(line1, line2, sizeof(line1), cap.hold ? k->counts : k->count_sum,
+		cap.hold ? 1 : k->count_frames);
+	if (line1[0])
+	{
+		graph_text(scale, x, y, grey, line1, font);
+		y += row;
+	}
+	if (line2[0])
+		graph_text(scale, x, y, grey, line2, font);
 	R_ClearColor();
 	R_SetScale(1.0f);
 }
@@ -2061,6 +2117,8 @@ key_cpu_rows(key_values_t *k, int n)
 			k->cpu_rows[1][r] += v[r];
 			k->cpu_rows[2][r] = max(k->cpu_rows[2][r], v[r]);
 		}
+		for (int c = 0; c < CPUPROF_COUNTER_COUNT; c++)
+			k->count_sum[c] += graph.counts[s][c];
 		counted++;
 	}
 	if (n > 0)
@@ -2068,6 +2126,7 @@ key_cpu_rows(key_values_t *k, int n)
 		const int latest = (graph.next - 1 + GRAPH_SAMPLES) % GRAPH_SAMPLES;
 		for (int r = 0; r < NUM_CPUROWS; r++)
 			k->cpu_rows[1][r] /= (float)max(counted, 1);
+		k->count_frames = counted;
 		memcpy(k->cpu_rows[0], graph.cpu_rows[latest], sizeof(k->cpu_rows[0]));
 		memcpy(k->counts, graph.counts[latest], sizeof(k->counts));
 	}

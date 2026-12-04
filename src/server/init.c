@@ -456,7 +456,7 @@ bool SV_ParseMapCmd(mapcmd_t *cmd)
         }
         cmd->state = ss_pic;
     }
-    // (.roq: Doom 3's id logo, which the attract loop may open on - client
+    // (.roq: Doom 3's or Quake III's id logo, which the attract loop may open on - client
     // cin.c; the client finds out whether it is there, as for a .cin)
     else if (!COM_CompareExtension(s, ".cin") || !COM_CompareExtension(s, ".roq")) {
         ret = Q_ERR_SUCCESS;

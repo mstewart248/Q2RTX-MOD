@@ -358,6 +358,7 @@ doom3/textures/common/entitygui@67:
 	roughness_override -1
 	kind GLASS
 	texture_roughness materialDev/d3gui/black_K_rough_9.png
+	emissive_factor 0.1
 
 # doom3/textures/common/entitygui@97 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@97:
@@ -403,7 +404,7 @@ doom3/textures/decals/ind_logo1a:
 # doom3/models/mapobjects/swinglights/swinglighttex2 had no entry: written by 'mat save' / mat author
 doom3/models/mapobjects/swinglights/swinglighttex2:
 	is_light 1
-	emissive_factor 2
+	emissive_factor 1
 
 # doom3/models/mapobjects/elevators/elevator_cop had no entry: written by 'mat save' / mat author
 doom3/models/mapobjects/elevators/elevator_cop:
@@ -480,6 +481,7 @@ doom3/textures/base_wall/mcuswatch_y:
 doom3/textures/common/entitygui@257:
 	is_light 1
 	volumetric_scale 0.25
+	emissive_factor 0.25
 
 # doom3/textures/base_light/striplight3_break#ffd573 had no entry: written by 'mat save' / mat author
 doom3/textures/base_light/striplight3_break#ffd573:
@@ -663,7 +665,7 @@ doom3/textures/particles/fbeam:
 
 # doom3/models/mapobjects/doors/mcitydoorframeglow had no entry: written by 'mat save' / mat author
 doom3/models/mapobjects/doors/mcitydoorframeglow:
-	light_factor 0.25
+	light_factor 0.1
 	emissive_factor 0.25
 
 # doom3/models/mapobjects/mcity/bioscanner/bioscannereye had no entry: written by 'mat save' / mat author
@@ -672,8 +674,8 @@ doom3/models/mapobjects/mcity/bioscanner/bioscannereye:
 
 # doom3/models/mapobjects/doors/doorlocklightg had no entry: written by 'mat save' / mat author
 doom3/models/mapobjects/doors/doorlocklightg:
-	emissive_factor 0.5
-	light_factor 1
+	emissive_factor 0.25
+	light_factor 0.25
 
 # doom3/textures/common/entitygui2@124 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui2@124:
@@ -807,6 +809,7 @@ doom3/textures/base_light/gottubelight:
 # doom3/textures/common/entitygui@26 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@26:
 	is_light 1
+	emissive_factor 0.1
 
 # doom3/textures/common/entitygui@4 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@4:
@@ -948,10 +951,11 @@ doom3/textures/decals/splat11:
 # they wear this, which inherits everything else from doom3/models/mapobjects/lamps/desklamp
 doom3/models/mapobjects/lamps/desklamp#f83a9765:
 	split_faces doom3/models/mapobjects/lamps/desklamp.lwo:0-1
-	emissive_factor 500
+	emissive_factor 100
 	texture_emissive materialDev/doom3/models/mapobjects/lamps/desklamp_emit.png
 	is_light 1
 	default_radiance 2
+	light_factor 0.5
 
 # doom3/textures/common/entitygui@89 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@89:
@@ -1130,3 +1134,83 @@ doom3/models/weapons/shell1/mshell:
 # doom3/textures/common/entitygui@108 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@108:
 	is_light 1
+
+# doom3/textures/common/entitygui2@121 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui2@121:
+	is_light 1
+	volumetric_scale 1
+	light_factor 0.25
+
+# doom3/textures/common/entitygui@120 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@120:
+	is_light 1
+	volumetric_scale 1
+	light_factor 0.25
+
+# doom3/textures/common/entitygui2@119 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui2@119:
+	is_light 1
+	volumetric_scale 1
+	light_factor 0.25
+
+# doom3/textures/common/entitygui@118 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@118:
+	is_light 1
+	volumetric_scale 1
+	light_factor 0.25
+
+# doom3/models/mapobjects/doors/doorlocklightg%1 had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/doors/doorlocklightg%1:
+	light_factor 0.25
+
+# doom3/textures/glass/glass2 had no entry: written by 'mat save' / mat author
+doom3/textures/glass/glass2:
+	caustic 0
+
+# doom3/textures/common/entitygui2@256 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui2@256:
+	emissive_factor 0.1
+	is_light 1
+
+# doom3/models/characters/common/rightplayer had no entry: written by 'mat save' / mat author
+doom3/models/characters/common/rightplayer:
+	specular_factor 0.5
+
+# doom3/textures/common/entitygui@80 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@80:
+	emissive_factor 0.1
+
+# doom3/textures/common/entitygui@102 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@102:
+	emissive_factor 0.1
+
+# doom3/textures/common/entitygui@83 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@83:
+	emissive_factor 0.1
+
+# doom3/textures/common/entitygui@95 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@95:
+	emissive_factor 0.1
+
+# doom3/models/mapobjects/cpu/comrack had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/cpu/comrack:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/models/mapobjects/cpu/comrack_d_metal.png
+
+# doom3/textures/common/entitygui@94 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@94:
+	emissive_factor 0.1
+
+# doom3/textures/base_floor/stetile4 had no entry: written by 'mat save' / mat author
+doom3/textures/base_floor/stetile4:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_floor/stetile4_d_metal.png
+
+# doom3/textures/mcity/mcityc7 had no entry: written by 'mat save' / mat author
+doom3/textures/mcity/mcityc7:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/mcity/mcityc7_metal.png
+
+# doom3/textures/common/entitygui@103 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@103:
+	emissive_factor 0.1

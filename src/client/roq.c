@@ -19,8 +19,8 @@ ROQ - Quake III Arena's videos
 
 The campaign's intro, its tier videos and its ending (video/*.RoQ in Quake
 III's paks), played by the campaign's video page (client/ui/q3sp.c) - and
-Doom 3's id logo (video/idlogo.roq in its paks), one of the two logos the
-attract loop opens on (cin.c). The format, as Quake III's cl_cin.c and
+Doom 3's id logo (video/idlogo.roq in its paks) and Quake III's own, two of
+the logos the attract loop opens on (cin.c). The format, as Quake III's cl_cin.c and
 ffmpeg's roqvideodec.c read it:
 
   - chunks of an 8-byte header - id (16 bits), size (32), argument (16) -

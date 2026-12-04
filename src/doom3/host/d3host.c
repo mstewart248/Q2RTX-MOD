@@ -508,8 +508,14 @@ static void write_screen(const d3e_scene_t *sc, const char *path)
     if (!f)
         return;
     fprintf(f, "P6\n%d %d\n255\n", sc->screen_width, sc->screen_height);
-    for (int p = 0; p < sc->screen_width * sc->screen_height; p++)
-        fwrite(sc->screen_rgba + p * 4, 1, 3, f);
+    // the colours are straight since API 26: over black, each is its alpha times itself
+    for (int p = 0; p < sc->screen_width * sc->screen_height; p++) {
+        const unsigned char *in = sc->screen_rgba + p * 4;
+        unsigned char rgb[3];
+        for (int c = 0; c < 3; c++)
+            rgb[c] = (unsigned char)((in[c] * in[3] + 127) / 255);
+        fwrite(rgb, 1, 3, f);
+    }
     fclose(f);
 }
 

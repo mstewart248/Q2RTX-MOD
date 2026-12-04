@@ -92,7 +92,7 @@ void D3E_GuiBeginFrame( void );
 void D3E_CaptureGui( const drawSurf_t *drawSurf, idGuiModel *model );
 void D3E_GetGuis( int *num, const d3e_gui_t **guis );
 void D3E_CaptureScreen( const viewDef_t *view );
-void D3E_GetScreen( const unsigned char **rgba, int *width, int *height, int *serial, int *frame );
+void D3E_GetScreen( const unsigned char **rgba, int *width, int *height, int *serial, int *frame, int *covered );
 int D3E_SceneFrame( void );		// d3e_scene.cpp
 bool D3E_HostWantsLoading( void );	// d3e_main.cpp
 void D3E_HostLoading( const unsigned char *rgba, int width, int height );
@@ -660,6 +660,11 @@ struct guiSlot_t {
 	std::vector<int>	bandPixels;		// [band * stages + stage] (d3e_guiStats)
 	double				queuedAt;
 	int					shownFrame;		// the screen's: the sceneFrame of what it shows
+	// the screen's (API 26): its colours written straight, not over black; and
+	// whether any pixel covers the view - the job's, and what it shows
+	bool				straight;
+	std::atomic<int>	covered;
+	int					shownCovered;
 };
 
 enum { SLOT_IDLE, SLOT_QUEUED, SLOT_DONE };
@@ -723,11 +728,39 @@ static void DrawJob( guiSlot_t *s, int band, std::vector<float> &targetBuf, std:
 	}
 	// the colour, and the coverage as its alpha (d3e_gui_t, d3e_scene_t.screen_rgba)
 	byte *out = s->back + rowMin * width * 4;
+	if ( !s->straight ) {
+		for ( int i = 0; i < bandPixelsN; i++ ) {
+			out[i * 4 + 0] = (byte)( target[i * 4 + 0] * 255.0f + 0.5f );
+			out[i * 4 + 1] = (byte)( target[i * 4 + 1] * 255.0f + 0.5f );
+			out[i * 4 + 2] = (byte)( target[i * 4 + 2] * 255.0f + 0.5f );
+			out[i * 4 + 3] = (byte)( Min( 1.0f, Max( 0.0f, cover[i] ) ) * 255.0f + 0.5f );
+		}
+		return;
+	}
+	/* THE SCREEN'S COLOURS STRAIGHT (API 26; Matt, 2026-12-03: CPU spikes
+	   standing still). Composited over black, a colour is the coverage times
+	   itself: the host divided it back out for its blend, over all 1280 x 960
+	   pixels on its main thread at every new picture (1.4 ms, ~47 times a
+	   second with the HUD up). Here, on the workers that drew the band, with
+	   the host's own sums: the same bytes it made. And whether any pixel
+	   covers, for screen_covered. */
+	bool any = false;
 	for ( int i = 0; i < bandPixelsN; i++ ) {
-		out[i * 4 + 0] = (byte)( target[i * 4 + 0] * 255.0f + 0.5f );
-		out[i * 4 + 1] = (byte)( target[i * 4 + 1] * 255.0f + 0.5f );
-		out[i * 4 + 2] = (byte)( target[i * 4 + 2] * 255.0f + 0.5f );
-		out[i * 4 + 3] = (byte)( Min( 1.0f, Max( 0.0f, cover[i] ) ) * 255.0f + 0.5f );
+		const int a = (byte)( Min( 1.0f, Max( 0.0f, cover[i] ) ) * 255.0f + 0.5f );
+		byte *o = out + i * 4;
+		if ( !a ) {
+			o[0] = o[1] = o[2] = o[3] = 0;
+			continue;
+		}
+		any = true;
+		for ( int c = 0; c < 3; c++ ) {
+			const int premultiplied = (byte)( target[i * 4 + c] * 255.0f + 0.5f );
+			o[c] = (byte)Min( 255, ( premultiplied * 255 + a / 2 ) / a );
+		}
+		o[3] = (byte)a;
+	}
+	if ( any ) {
+		s->covered.store( 1 );
 	}
 }
 
@@ -804,6 +837,7 @@ static void TakeJob( guiSlot_t *s ) {
 		s->rgba = s->back;
 		s->back = shown;
 		s->serial++;
+		s->shownCovered = s->covered.load();
 	}
 	s->shownFrame = s->job.sceneFrame;
 	if ( d3e_guiStats.GetInteger() ) {
@@ -842,6 +876,7 @@ static void QueueJob( guiSlot_t *s, int bands, bool first ) {
 	}
 	bands = idMath::ClampInt( 1, Max( 1, s->height ), bands );
 	s->numBands = bands;
+	s->covered.store( 0 );
 	s->bandsLeft.store( bands );
 	s->bandPixels.assign( bands * s->job.draws.size(), 0 );
 	s->queuedAt = Sys_MillisecondsPrecise();
@@ -926,6 +961,8 @@ void D3E_GuiBeginFrame( void ) {
 			screenSlot.height = GUI_H * scale;
 			screenSlot.rgba = (byte *)Mem_ClearedAlloc( screenSlot.width * screenSlot.height * 4 );
 			screenSlot.back = (byte *)Mem_ClearedAlloc( screenSlot.width * screenSlot.height * 4 );
+			screenSlot.straight = true;		// API 26 (DrawJob)
+			screenSlot.shownCovered = 0;	// all clear
 			screenSlot.inUse = true;
 			screenSlot.entityIndex = -1;
 			screenSlot.model = "the screen";
@@ -1428,12 +1465,13 @@ static void CaptureWorldInto( guiSlot_t &slot, const viewDef_t *view ) {
 	}
 }
 
-void D3E_GetScreen( const unsigned char **rgba, int *width, int *height, int *serial, int *frame ) {
+void D3E_GetScreen( const unsigned char **rgba, int *width, int *height, int *serial, int *frame, int *covered ) {
 	*rgba = screenSlot.rgba;
 	*width = screenSlot.width;
 	*height = screenSlot.height;
 	*serial = screenSlot.serial;
 	*frame = screenSlot.shownFrame;
+	*covered = screenSlot.shownCovered;
 }
 
 void D3E_GetGuis( int *num, const d3e_gui_t **guis ) {

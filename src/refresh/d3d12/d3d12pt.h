@@ -689,10 +689,14 @@ const d3d12_set_t *d3d12_flow_frame(const d3d12_world_flow_t *flow, int slot, D3
                                     d3d12_flow_passes_t *out);
 
 // pt_q3_shaders (main.c's update_q3_shaders) - vkpt_prep_backend's set_q3_shaders:
-// the passes with the Quake III code in (on) or compiled out, made the first time
-// that set is wanted; sets vkpt_spec_q3 when it switched
-bool d3d12_world_set_q3_shaders(bool on);
-extern uint32_t vkpt_spec_q3;   // vkpt/main.c (vkpt.h)
+// the passes with the Quake III code in or compiled out - the path tracer's (pt) and
+// the fog's (fog) apart - made the first time they are wanted; sets vkpt_spec_q3 and
+// vkpt_spec_q3_fog when it switched
+bool d3d12_world_set_q3_shaders(bool pt, bool fog);
+// ... prepare_q3_shaders: that set made ahead, not used
+void d3d12_world_prepare_q3_shaders(bool pt, bool fog);
+extern uint32_t vkpt_spec_q3;       // vkpt/main.c (vkpt.h)
+extern uint32_t vkpt_spec_q3_fog;   // vkpt/main.c (vkpt.h)
 
 // The fog's resources: the sun's shadow map, the bake's mask, the god rays sets (made
 // with the world; without them there is no fog)

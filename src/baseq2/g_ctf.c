@@ -358,6 +358,82 @@ void CTF_Init(void)
 
 /*
 =================
+EVERY GAME'S CTF MAPS, MIXED
+
+GitHub #38 (Wobb0: "The potential for mixing quake 2, 3, and TA CTF maps
+would be awesome"; Matt, 2026-12-03: "yeah lets add that"). With bot_ctf_mix
+1 a bot match's or Start Server's capture the flag goes on, as each match
+ends, to another CTF map: Quake II's (the remaster's pak0), Quake III
+Arena's and Team Arena's, whichever are installed, in a shuffled order that
+plays every one before any comes round again. 0, the default, stays on the
+map as before. Each level dresses its flags in its own game's art
+(CTF_ChooseArt) and the server tells the game which game's map it is
+(sv_map_q3), so nothing else changes between them.
+
+EndDMLevel asks after sv_maplist: a server's own list, when the map is in
+it, still wins. Not a Quake III skirmish or campaign (bot_match 0), which go
+their own way.
+=================
+*/
+static const char *const ctf_mix_maps[] = {
+    // Quake II's (the remaster's)
+    "q2ctf1", "q2ctf2", "q2ctf3", "q2ctf4", "q2ctf5", "q2kctf1", "q2kctf2", "ndctf0",
+    // Quake III Arena's
+    "q3ctf1", "q3ctf2", "q3ctf3", "q3ctf4", "q3tourney6_ctf",
+    // Team Arena's
+    "mpteam1", "mpteam2", "mpteam3", "mpteam4", "mpteam5", "mpteam6", "mpteam7", "mpteam8",
+    "mpterra1", "mpterra2", "mpterra3",
+    "mpq3ctf1", "mpq3ctf2", "mpq3ctf3", "mpq3ctf4", "mpq3tourney6",
+};
+
+#define CTF_MIX_MAPS    ((int)q_countof(ctf_mix_maps))
+
+// played since the shuffle last came round (the game stays loaded from one
+// map to the next, so this lasts the whole rotation)
+static bool ctf_mix_played[CTF_MIX_MAPS];
+
+const char *CTF_MixNextMap(void)
+{
+    static cvar_t   *bot_ctf_mix, *bot_match;
+    int             installed[CTF_MIX_MAPS], unplayed[CTF_MIX_MAPS];
+    int             i, num_installed = 0, num_unplayed = 0, current = -1;
+
+    if (!bot_ctf_mix) {
+        bot_ctf_mix = gi.cvar("bot_ctf_mix", "0", 0);
+        bot_match = gi.cvar("bot_match", "0", 0);
+    }
+    if (!G_CTF() || !bot_ctf_mix->integer || !bot_match->integer)
+        return NULL;
+
+    for (i = 0; i < CTF_MIX_MAPS; i++) {
+        if (!Q_stricmp(level.mapname, ctf_mix_maps[i]))
+            current = i;
+        if (CTF_HaveFile(va("maps/%s.bsp", ctf_mix_maps[i])))
+            installed[num_installed++] = i;
+    }
+    if (num_installed < 2)
+        return NULL;
+
+    // this one is played; a new round once every other one is
+    if (current >= 0)
+        ctf_mix_played[current] = true;
+    for (int pass = 0; pass < 2 && !num_unplayed; pass++) {
+        if (pass)
+            memset(ctf_mix_played, 0, sizeof(ctf_mix_played));
+        for (i = 0; i < num_installed; i++)
+            if (installed[i] != current && !ctf_mix_played[installed[i]])
+                unplayed[num_unplayed++] = installed[i];
+    }
+    if (!num_unplayed)
+        return NULL;
+
+    i = unplayed[Q_rand_uniform(num_unplayed)];
+    ctf_mix_played[i] = true;
+    return ctf_mix_maps[i];
+}
+
+/*
+=================
 CTF_Precache
 
 SP_worldspawn: the HUD's icons, the flags worn on the back, the techs and the

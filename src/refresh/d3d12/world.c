@@ -428,26 +428,46 @@ static void make_pass_pso(void *ctx, int i)
         d3d12_set_name((ID3D12Object *)pp->pso[i], pp->name[i]);
 }
 
-// pass i's slot in pass_pso for spec_q3 `q3`: [1] for a pass with no Quake III code
-static int pass_slot(int i, int q3)
+/* The fog's passes (vkpt_spec_q3_fog, main.c's q3_fog_content_present): god_rays.c's
+   and flow.c's ambient light, which the Vulkan renderer makes with the fog's value. */
+static bool pass_is_fog(int i)
 {
-    return d3d12_pass_info[i].q2_shader ? q3 : 1;
+    switch (i) {
+    case D3D12_PASS_GOD_RAYS:
+    case D3D12_PASS_GOD_RAYS_FILTER:
+    case D3D12_PASS_FROXEL_RESERVOIR:
+    case D3D12_PASS_FROXEL_SPATIAL:
+    case D3D12_PASS_FROXEL_SCATTER:
+    case D3D12_PASS_FLOW_AMBIENT:
+        return true;
+    default:
+        return false;
+    }
 }
 
-/* The pipelines spec_q3 `q3` uses that pass_pso does not have yet, made across
+// pass i's slot in pass_pso for the path tracer's spec_q3 `q3` and the fog's `q3_fog`:
+// [1] for a pass with no Quake III code
+static int pass_slot(int i, int q3, int q3_fog)
+{
+    if (!d3d12_pass_info[i].q2_shader)
+        return 1;
+    return pass_is_fog(i) ? q3_fog : q3;
+}
+
+/* The pipelines (`q3`, `q3_fog`) uses that pass_pso does not have yet, made across
    threads. False when one could not be: what was made is kept (released with the
-   rest), the set is not used. */
-static bool make_pass_set(int q3)
+   rest), the set is not used, and the slot it was for is marked failed. */
+static bool make_pass_set(int q3, int q3_fog)
 {
     bool ok = true;
     int wanted = 0;
     const unsigned start = Sys_Milliseconds();
     pass_psos_t *pp = Z_Mallocz(sizeof(*pp));
     for (int i = 0; i < D3D12_NUM_PASSES; i++) {
-        if (w.pass_pso[pass_slot(i, q3)][i])
+        const int slot = pass_slot(i, q3, q3_fog);
+        if (w.pass_pso[slot][i])
             continue;
-        pp->name[i] = q3 ? d3d12_pass_info[i].shader : (d3d12_pass_info[i].q2_shader ? d3d12_pass_info[i].q2_shader
-                                                                                     : d3d12_pass_info[i].shader);
+        pp->name[i] = slot ? d3d12_pass_info[i].shader : d3d12_pass_info[i].q2_shader;
         pp->code[i] = d3d12_load_shader(pp->name[i], &pp->size[i]);
         wanted++;
     }
@@ -457,9 +477,11 @@ static bool make_pass_set(int q3)
             continue;
         if (pp->code[i])
             FS_FreeFile(pp->code[i]);
-        w.pass_pso[pass_slot(i, q3)][i] = pp->pso[i];
+        const int slot = pass_slot(i, q3, q3_fog);
+        w.pass_pso[slot][i] = pp->pso[i];
         if (!pp->pso[i]) {
             ok = false;
+            w.pass_set_failed[slot] = true;
             if (pp->code[i])
                 Com_EPrintf("D3D12: no pipeline for %s against the %s layout\n", pp->name[i],
                             d3d12_pipeline_layouts[d3d12_pass_info[i].layout].name);
@@ -467,35 +489,62 @@ static bool make_pass_set(int q3)
     }
     Z_Free(pp);
     if (wanted)
-        Com_Printf("D3D12: %d pipelines made in %u ms (%d threads), Quake III code %s\n", wanted,
-                   Sys_Milliseconds() - start, threads, q3 ? "in" : "out");
+        Com_Printf("D3D12: %d pipelines made in %u ms (%d threads), Quake III code: path tracer %s, fog %s\n",
+                   wanted, Sys_Milliseconds() - start, threads, q3 ? "in" : "out", q3_fog ? "in" : "out");
     return ok;
 }
 
-// the frame's pipelines: spec_q3 `q3`'s set, which make_pass_set has made
-static void select_pass_set(int q3)
+// the frame's pipelines: (`q3`, `q3_fog`)'s set, which make_pass_set has made
+static void select_pass_set(int q3, int q3_fog)
 {
     for (int i = 0; i < D3D12_NUM_PASSES; i++)
-        w.passes[i] = w.pass_pso[pass_slot(i, q3)][i];
+        w.passes[i] = w.pass_pso[pass_slot(i, q3, q3_fog)][i];
 }
 
 /* vkpt_prep_backend's set_q3_shaders (pt_q3_shaders, main.c's update_q3_shaders):
-   spec_q3 `on`'s set from the next pass recorded on. The frames in flight keep the
-   pipelines they were recorded with - both sets live until d3d12_world_shutdown. */
-bool d3d12_world_set_q3_shaders(bool on)
+   the set for the path tracer's `pt` and the fog's `fog` from the next pass recorded
+   on. The frames in flight keep the pipelines they were recorded with - every
+   pipeline made lives until d3d12_world_shutdown. Without the Quake II builds (a
+   spec_q3 0 that failed) either part runs the full code instead: right, only slower. */
+bool d3d12_world_set_q3_shaders(bool pt, bool fog)
 {
-    const int q3 = on ? 1 : 0;
-    if (!w.initialized || w.pass_set_failed[q3])
+    int q3 = pt ? 1 : 0, q3_fog = fog ? 1 : 0;
+    if (!w.initialized)
         return false;
-    if (!make_pass_set(q3)) {
-        w.pass_set_failed[q3] = true;
-        Com_WPrintf("D3D12: the pipelines with the Quake III code %s are missing - keeping the others\n",
-                    q3 ? "in" : "out");
+    if (w.pass_set_failed[0]) {
+        q3 = 1;
+        q3_fog = 1;
+    }
+    if (w.pass_set_failed[1] && (q3 || q3_fog))
+        return false;
+    if (q3 == (vkpt_spec_q3 ? 1 : 0) && q3_fog == (vkpt_spec_q3_fog ? 1 : 0))
+        return false;
+    if (!make_pass_set(q3, q3_fog)) {
+        Com_WPrintf("D3D12: the pipelines for the Quake III code (path tracer %s, fog %s) are missing - keeping the others\n",
+                    q3 ? "in" : "out", q3_fog ? "in" : "out");
         return false;
     }
-    select_pass_set(q3);
+    select_pass_set(q3, q3_fog);
     vkpt_spec_q3 = (uint32_t)q3;
+    vkpt_spec_q3_fog = (uint32_t)q3_fog;
     return true;
+}
+
+/* vkpt_prep_backend's prepare_q3_shaders: the set for (`pt`, `fog`) made now and kept,
+   not used - a model skin that will need it is registered but not drawn yet (main.c).
+   A pass loop when it is all there already; a set that failed is not tried again. */
+void d3d12_world_prepare_q3_shaders(bool pt, bool fog)
+{
+    const int q3 = pt ? 1 : 0, q3_fog = fog ? 1 : 0;
+    if (!w.initialized || w.pass_set_failed[0] || w.pass_set_failed[1])
+        return;
+    for (int i = 0; i < D3D12_NUM_PASSES; i++) {
+        if (!w.pass_pso[pass_slot(i, q3, q3_fog)][i]) {
+            if (!make_pass_set(q3, q3_fog))
+                Com_WPrintf("D3D12: the pipelines for the Quake III code could not be made ahead\n");
+            return;
+        }
+    }
 }
 
 /* SHADER EXECUTION REORDERING (pt_ser), Matt's A/B: the indirect lighting bounces built
@@ -2114,9 +2163,9 @@ bool d3d12_world_init(void)
        makes as many as it did before the sets; the other is made by
        d3d12_world_set_q3_shaders on the first frame that wants it. A shader folder
        without the spec_q3 0 builds falls back to the full set. */
-    int q3 = vkpt_spec_q3 ? 1 : 0;
-    bool psos = make_pass_set(q3);
-    if (!psos && !q3) {
+    int q3 = vkpt_spec_q3 ? 1 : 0, q3_fog = vkpt_spec_q3_fog ? 1 : 0;
+    bool psos = make_pass_set(q3, q3_fog);
+    if (!psos && (!q3 || !q3_fog)) {
         bool only_q2_builds = true;     // every pass with no Quake III code was made
         for (int i = 0; i < D3D12_NUM_PASSES; i++)
             if (!d3d12_pass_info[i].q2_shader && !w.pass_pso[1][i])
@@ -2124,12 +2173,13 @@ bool d3d12_world_init(void)
         if (only_q2_builds) {
             w.pass_set_failed[0] = true;
             Com_WPrintf("D3D12: the pipelines without the Quake III code are missing - using the full ones\n");
-            q3 = 1;
-            psos = make_pass_set(q3);
+            q3 = q3_fog = 1;
+            psos = make_pass_set(q3, q3_fog);
         }
     }
     vkpt_spec_q3 = (uint32_t)q3;
-    select_pass_set(q3);
+    vkpt_spec_q3_fog = (uint32_t)q3_fog;
+    select_pass_set(q3, q3_fog);
     // [d3d.hdr]: the frame target's sRGB view, or the scRGB target (vid_hdr)
     w.blit[0] = blit_pso("final_blit.vert", "film_grain.frag", D3D12_FRAME_TARGET_RTV_FORMAT);
     w.blit[1] = blit_pso("final_blit.vert", "film_grain.frag", D3D12_HDR_FORMAT);

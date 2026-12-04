@@ -94,6 +94,9 @@ uint q3_program_offset(uint material_id)
 	// spec_q3 0 (global_ubo.h): no programs, and all of the code below goes
 	if (!Q3_SHADERS)
 		return 0u;
+	// pt_q3_program_eval 0: the code stays, no program runs (an A/B, global_ubo.h)
+	if (global_ubo.pt_q3_program_eval == 0)
+		return 0u;
 	uint index = material_id & MATERIAL_INDEX_MASK;
 	return light_buffer.material_table[index * MATERIAL_UINTS + 9] >> 16;
 }

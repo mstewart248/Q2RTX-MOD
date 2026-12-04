@@ -460,6 +460,12 @@ void EndDMLevel(void)
         free(s);
     }
 
+    // capture the flag through every game's CTF maps (bot_ctf_mix, g_ctf.c)
+    if ((t = (char *)CTF_MixNextMap()) != NULL) {
+        BeginIntermission(CreateTargetChangeLevel(t));
+        return;
+    }
+
     if (level.nextmap[0]) // go to a specific map
         BeginIntermission(CreateTargetChangeLevel(level.nextmap));
     else {  // search for a changelevel

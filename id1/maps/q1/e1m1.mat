@@ -42,6 +42,7 @@ textures/q1/comp1_2:
 	texture_metallic materialDev/remix/solid*M1.wal
 	metalness_factor 0.8
 	light_styles 0
+	is_light 1
 
 textures/q1/comp1_3:
 	texture_base overrides/comp1_3.tga
@@ -52,6 +53,7 @@ textures/q1/comp1_3:
 	texture_metallic materialDev/remix/solid*M1.wal
 	metalness_factor 0.805
 	light_styles 0
+	is_light 1
 
 textures/q1/comp1_6:
 	texture_base materialDev/textures/q1/comp1_6.png

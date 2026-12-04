@@ -124,6 +124,7 @@ void AL_Shutdown(void);
 sfxcache_t *AL_UploadSfx(sfx_t *s);
 void AL_DeleteSfx(sfx_t *s);
 void AL_StopChannel(channel_t *ch);
+float AL_LoopVoiceGain(const channel_t *ch);
 void AL_PlayChannel(channel_t *ch);
 void AL_StopAllChannels(void);
 void AL_Update(void);

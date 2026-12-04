@@ -113,6 +113,9 @@ primary ray and reflection that crosses the box round the blocks. So:
     each block that can show anything, and the march only samples those -
     measured headless, 12-21% of the steps it would take through allocated
     blocks. Reflections march pt_flow_reflect_step times coarser.
+  - What starts out of the view's sight - outside its PVS - is not simulated
+    at all, and a railgun shot only where it is in it (FLOW OUT OF SIGHT,
+    pt_flow_skip_unseen).
   - Fire's leftover fuel fades (pt_flow_fuel_fade), or it smoulders on just
     above Flow's ignition temperature, making smoke too thin to see that
     keeps its blocks for seconds.
@@ -133,7 +136,9 @@ Two things in the menu go further (pt_flow_lighting, pt_flow_collision):
   - COLLISION. The world's opaque triangles near the gas go to Flow as a
     collision mesh (flow_collision_update): Flow stops the gas from moving in
     a band from pt_flow_collision_depth units behind each face to
-    pt_flow_collision_margin in front, which holds smoke in a room.
+    pt_flow_collision_margin in front, which holds smoke in a room. "Near"
+    is cells of FLOW_MESH_CELL units round the blocks and emitters, not one
+    box round them all (WHERE THE GAS MAY GO).
 
 ==============================================================================
 */
@@ -192,9 +197,16 @@ Two things in the menu go further (pt_flow_lighting, pt_flow_collision):
 // The most collision triangles handed to Flow at once.
 #define FLOW_MAX_MESH_TRIS  65536
 
-// The collision mesh is cut for a box round the gas in steps of this, so it
-// is cut again only when the gas has moved on by about as much.
-#define FLOW_MESH_STEP      128.f
+// The collision mesh is cut for the cells of this size near the gas, with a
+// cell more round them, so it is cut again only when the gas has moved on by
+// about as much (flow_collision_update) ...
+#define FLOW_MESH_CELL      64.f
+// ... and no more cells than this over the box round all of them: past it
+// the cells are made bigger.
+#define FLOW_MESH_MAX_CELLS (1 << 18)
+// What the gas may reach before the mesh is cut again: at least this far
+// round each of its blocks and emitters.
+#define FLOW_MESH_PAD       96.f
 
 // Trails pt_flow_pool_stats tells apart in its second; past that it stops counting.
 #define FLOW_REFUSED_TRAILS 64
@@ -371,6 +383,7 @@ static cvar_t *cvar_pt_flow_stats;
 static cvar_t *cvar_pt_flow_profile;
 static cvar_t *cvar_pt_flow_collision_layers;
 static cvar_t *cvar_pt_flow_pool_stats;
+static cvar_t *cvar_pt_flow_skip_unseen;
 static cvar_t *cvar_pt_flow_glow_floor;
 static cvar_t *cvar_pt_flow_rate;
 static cvar_t *cvar_pt_flow_reflect_step;
@@ -402,6 +415,10 @@ static cvar_t *cvar_pt_flow_bfg_trail_light;
 static cvar_t *cvar_pt_flow_rocket_radius;
 static cvar_t *cvar_pt_flow_rocket_expansion;
 static cvar_t *cvar_pt_flow_rocket_smoke;
+static cvar_t *cvar_pt_flow_rocket_smoke_damping;
+static cvar_t *cvar_pt_flow_rocket_smoke_fade;
+static cvar_t *cvar_pt_flow_lava_smoke;
+static cvar_t *cvar_pt_flow_lava_trail_layer;
 static cvar_t *cvar_pt_flow_rocket_temperature;
 static cvar_t *cvar_pt_flow_rocket_glow;
 static cvar_t *cvar_pt_flow_rocket_brightness;
@@ -786,6 +803,16 @@ static struct {
 	vec3_t                  view_origin;
 	float                   view_zoom;
 
+	// FLOW OUT OF SIGHT (pt_flow_skip_unseen): the map's BSP (vkpt_flow_set_bsp);
+	// the view's cluster the mask is for, -2 for none yet; true when the view
+	// may see everything (outside the map, no vis); the clusters its PVS has;
+	// and the effects left to the client since the last FLOWPOOL line.
+	bsp_t                   *vis_bsp;
+	int                     vis_cluster;
+	bool                    vis_all;
+	byte                    vis_mask[VIS_MAX_BYTES];
+	uint32_t                unseen;
+
 	// Laying a plasma beam's gas again under a pause (flow_heatbeam_relay):
 	// the frame of it this is - -1 none, 0 its clearing, 1 to relay_steps its
 	// steps - and how long each step is; where the view was when it was last
@@ -800,9 +827,15 @@ static struct {
 	bool                    heatbeam_clear;     // this simulation clears the plasma beam's layer
 	bool                    every_frame;        // Flow steps every frame: your own plasma beam is on (flow_every_frame)
 
-	// The corners of every block Flow had last frame, for the collision mesh.
-	vec3_t                  blocks_min, blocks_max;
+	// Flow had blocks last frame; and, for the collision mesh, those of the
+	// layers that collide, and how far round them their gas may get before
+	// it is cut again (gas_pad, flow_gas_boxes_update) - and after them this
+	// frame's emitters' boxes (flow_collision_update).
 	bool                    have_blocks;
+	float                   (*gas_boxes)[6];
+	int                     num_gas_boxes;
+	int                     gas_box_capacity;
+	vec3_t                  gas_pad;
 
 	// The world's opaque triangles, 9 floats each (vkpt_flow_set_world), and
 	// the ones near the gas, as Flow's mesh emitter wants them.
@@ -814,9 +847,35 @@ static struct {
 	int                     mesh_capacity;      // triangles
 	int                     num_mesh_tris;
 	NvFlowUint64            mesh_version;
-	int                     mesh_region[6];     // what the mesh was cut for, in FLOW_MESH_STEPs
+	// What the mesh was cut for: cells of mesh_cell units in the box
+	// mesh_region (in cells, the last corner in it too), mesh_cells_volume of
+	// them; which ones, as running sums (cell_sums, flow_cut_cells_in).
+	float                   mesh_cell;
+	int                     mesh_region[6];
+	size_t                  mesh_cells_volume;
 	bool                    mesh_region_valid;
+	int                     *cell_sums;
+	size_t                  cell_sums_capacity;
 	uint32_t                mesh_grille_sig;    // ... and the vents' grilles it was cut round (flow_steam_grilles)
+	// Scratch: four sets of the cells, when it is cut (flow_collision_update).
+	uint8_t                 *cell_scratch;
+	size_t                  cell_scratch_capacity;  // cells a set
+	// Cut how many times, in how long, since pt_flow_profile last printed.
+	unsigned                mesh_cuts;
+	uint64_t                mesh_cut_us;
+
+	// The world's triangles by where they are (flow_world_bins_build): bins
+	// of world_bin units, world_bin_dims of them from world_bin_min (in bins);
+	// bin b's are world_bin_tris[world_bin_start[b] .. world_bin_start[b + 1]).
+	// A triangle is in every bin its box is; world_tri_stamp marks the ones
+	// a cut has seen.
+	int                     *world_bin_start;
+	int                     *world_bin_tris;
+	float                   world_bin;
+	int                     world_bin_min[3];
+	int                     world_bin_dims[3];
+	uint32_t                *world_tri_stamp;
+	uint32_t                world_stamp;
 
 	// Light slots as they went to the GPU for each set: which generation of
 	// the slot, and its seed, which the sums are relative to; and how many
@@ -1698,6 +1757,321 @@ static bool flow_in_grille(const flow_grille_t *g, const float *v)
 	return true;
 }
 
+static bool flow_doom3(void);
+
+// A box round `mins` to `maxs`, `pad` more each way, for the collision mesh
+// (flow.gas_boxes), as the *count-th; *count goes up by one.
+static void flow_gas_box(int *count, const vec3_t mins, const vec3_t maxs, float pad)
+{
+	if (*count >= flow.gas_box_capacity) {
+		flow.gas_box_capacity = max(flow.gas_box_capacity * 2, 256);
+		flow.gas_boxes = Z_Realloc(flow.gas_boxes, sizeof(flow.gas_boxes[0]) * flow.gas_box_capacity);
+	}
+	float *b = flow.gas_boxes[(*count)++];
+	for (int k = 0; k < 3; k++) {
+		b[k] = mins[k] - pad;
+		b[k + 3] = maxs[k] + pad;
+	}
+}
+
+// A layer whose gas goes through the walls: Doom 3's dust, and its vents'
+// steam with pt_flow_d3_steam_collide 0 (flow_layer_params).
+static bool flow_layer_passes_walls(int l)
+{
+	return flow_doom3() && (l == FLOW_LAYER_D3_DUST
+		|| (l == FLOW_LAYER_D3_STEAM && !cvar_pt_flow_d3_steam_collide->integer));
+}
+
+// After Flow's step: its blocks of the layers that collide, for the next
+// frame's collision mesh (flow_collision_update), and how far their gas may
+// get from them before the mesh is cut again: into the blocks next to them -
+// a block more of the layer, and the band the mesh holds the gas in - and no
+// less than FLOW_MESH_PAD.
+static void flow_gas_boxes_update(const NvFlowSparseParams *sparse)
+{
+	flow.num_gas_boxes = 0;
+	VectorClear(flow.gas_pad);
+	if (!cvar_pt_flow_collision->integer || flow.num_world_tris == 0 || !sparse->locations)
+		return;
+
+	const float band = max(max(cvar_pt_flow_collision_depth->value, cvar_pt_flow_collision_margin->value), 0.f);
+	vec3_t size[FLOW_LAYERS];
+	bool use[FLOW_LAYERS] = { false };
+	for (NvFlowUint i = 0; i < sparse->layerCount; i++) {
+		const NvFlowSparseLayerParams *layer = &sparse->layers[i];
+		const NvFlowInt2 ll = NvFlow_unpackLayerAndLevel(layer->layerAndLevel);
+		if (ll.y != 0 || ll.x < 0 || ll.x >= FLOW_LAYERS || layer->numLocations == 0 || flow_layer_passes_walls(ll.x))
+			continue;
+		use[ll.x] = true;
+		VectorCopy(&layer->blockSizeWorld.x, size[ll.x]);
+		for (int k = 0; k < 3; k++)
+			flow.gas_pad[k] = max(flow.gas_pad[k], max(size[ll.x][k] + band, FLOW_MESH_PAD));
+	}
+
+	for (NvFlowUint64 i = 0; i < sparse->locationCount; i++) {
+		const NvFlowInt4 loc = sparse->locations[i];
+		const NvFlowInt2 ll = NvFlow_unpackLayerAndLevel(loc.w);
+		if (ll.y != 0 || ll.x < 0 || ll.x >= FLOW_LAYERS || !use[ll.x])
+			continue;
+		const float *s = size[ll.x];
+		const vec3_t lo = { loc.x * s[0], loc.y * s[1], loc.z * s[2] };
+		const vec3_t hi = { (loc.x + 1) * s[0], (loc.y + 1) * s[1], (loc.z + 1) * s[2] };
+		flow_gas_box(&flow.num_gas_boxes, lo, hi, 0.f);
+	}
+}
+
+// Sets the cells of `cells` - the box `region` of them, `dims` wide, of
+// `cell` units each - that the boxes overlap.
+static void flow_mark_cells(uint8_t *cells, const int region[6], const int dims[3], float cell, float (*boxes)[6], int num)
+{
+	const float inv = 1.f / cell;
+	for (int i = 0; i < num; i++) {
+		int lo[3], hi[3];
+		for (int k = 0; k < 3; k++) {
+			lo[k] = max((int)floorf(boxes[i][k] * inv) - region[k], 0);
+			hi[k] = min((int)floorf(boxes[i][k + 3] * inv) - region[k], dims[k] - 1);
+		}
+		if (hi[0] < lo[0])
+			continue;
+		for (int z = lo[2]; z <= hi[2]; z++)
+			for (int y = lo[1]; y <= hi[1]; y++)
+				memset(cells + ((size_t)z * dims[1] + y) * dims[0] + lo[0], 1, hi[0] - lo[0] + 1);
+	}
+}
+
+// `dst` is `src`, grown by `r` cells along `axis`: set where any within r is.
+static void flow_grow_axis(uint8_t *dst, const uint8_t *src, const int dims[3], int axis, int r)
+{
+	const size_t stride = axis == 0 ? 1 : axis == 1 ? (size_t)dims[0] : (size_t)dims[0] * dims[1];
+	const int len = dims[axis];
+	const int oa = axis == 0 ? 1 : 0, ob = axis == 2 ? 1 : 2;
+	for (int j = 0; j < dims[ob]; j++) {
+		for (int i = 0; i < dims[oa]; i++) {
+			int c[3];
+			c[axis] = 0;
+			c[oa] = i;
+			c[ob] = j;
+			const size_t base = ((size_t)c[2] * dims[1] + c[1]) * dims[0] + c[0];
+			const uint8_t *s = src + base;
+			uint8_t *d = dst + base;
+			// how many are set from n - r to n + r
+			int run = 0;
+			for (int n = 0; n < min(r, len); n++)
+				run += s[n * stride];
+			for (int n = 0; n < len; n++) {
+				if (n + r < len)
+					run += s[(size_t)(n + r) * stride];
+				d[n * stride] = run > 0;
+				if (n - r >= 0)
+					run -= s[(size_t)(n - r) * stride];
+			}
+		}
+	}
+}
+
+// `dst` is `src` grown by r[k] cells along each axis k; `tmp` is scratch.
+static void flow_grow_cells(uint8_t *dst, uint8_t *tmp, const uint8_t *src, const int dims[3], const int r[3])
+{
+	flow_grow_axis(dst, src, dims, 0, r[0]);
+	flow_grow_axis(tmp, dst, dims, 1, r[1]);
+	flow_grow_axis(dst, tmp, dims, 2, r[2]);
+}
+
+// The world's triangles are put in bins of this size, and no more bins than
+// this over the world's box: past it the bins are made bigger.
+#define FLOW_WORLD_BIN      256.f
+#define FLOW_WORLD_MAX_BINS (1 << 18)
+
+static void flow_world_bins_free(void)
+{
+	Z_Free(flow.world_bin_start);
+	Z_Free(flow.world_bin_tris);
+	Z_Free(flow.world_tri_stamp);
+	flow.world_bin_start = NULL;
+	flow.world_bin_tris = NULL;
+	flow.world_tri_stamp = NULL;
+	flow.world_stamp = 0;
+}
+
+// The bins a world triangle's box is in, lo to hi (both in), from world_bin_min.
+static void flow_world_tri_bins(const float *v, int lo[3], int hi[3])
+{
+	const float inv = 1.f / flow.world_bin;
+	for (int k = 0; k < 3; k++) {
+		lo[k] = (int)floorf(min(v[k], min(v[k + 3], v[k + 6])) * inv) - flow.world_bin_min[k];
+		hi[k] = (int)floorf(max(v[k], max(v[k + 3], v[k + 6])) * inv) - flow.world_bin_min[k];
+	}
+}
+
+/* The world's triangles by where they are, so that the collision mesh is cut
+   from the ones near the gas without a look at the rest (flow_collision_update:
+   it was every triangle of the map, each time it was cut). Cells and bins
+   are both powers of two units, so a triangle's bins and cells agree to the
+   unit. With no bins - a world too big for them - every triangle is looked at. */
+static void flow_world_bins_build(void)
+{
+	flow_world_bins_free();
+	if (flow.num_world_tris == 0)
+		return;
+
+	vec3_t mins, maxs;
+	ClearBounds(mins, maxs);
+	for (int t = 0; t < flow.num_world_tris; t++) {
+		for (int j = 0; j < 3; j++)
+			AddPointToBounds(flow.world_tris + t * 9 + j * 3, mins, maxs);
+	}
+	for (int k = 0; k < 3; k++) {
+		if (!isfinite(mins[k]) || !isfinite(maxs[k]))
+			return;
+	}
+
+	float bin = FLOW_WORLD_BIN;
+	size_t num_bins = 0;
+	for (int tries = 0; tries < 16; tries++, bin *= 2.f) {
+		num_bins = 1;
+		for (int k = 0; k < 3; k++) {
+			flow.world_bin_min[k] = (int)floorf(mins[k] / bin);
+			flow.world_bin_dims[k] = (int)floorf(maxs[k] / bin) - flow.world_bin_min[k] + 1;
+			num_bins *= (size_t)flow.world_bin_dims[k];
+		}
+		if (num_bins <= FLOW_WORLD_MAX_BINS)
+			break;
+	}
+	if (num_bins > FLOW_WORLD_MAX_BINS)
+		return;
+	flow.world_bin = bin;
+
+	// how many in each bin, and from that where each bin's start
+	int *start = Z_Mallocz(sizeof(int) * (num_bins + 1));
+	size_t refs = 0;
+	const int *dims = flow.world_bin_dims;
+	for (int t = 0; t < flow.num_world_tris; t++) {
+		int lo[3], hi[3];
+		flow_world_tri_bins(flow.world_tris + t * 9, lo, hi);
+		for (int z = lo[2]; z <= hi[2]; z++)
+			for (int y = lo[1]; y <= hi[1]; y++)
+				for (int x = lo[0]; x <= hi[0]; x++)
+					start[((size_t)z * dims[1] + y) * dims[0] + x + 1]++;
+		refs += (size_t)(hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1);
+	}
+	if (refs > INT_MAX / 4) {
+		Z_Free(start);
+		return;
+	}
+	for (size_t b = 0; b < num_bins; b++)
+		start[b + 1] += start[b];
+
+	int *tris = Z_Malloc(sizeof(int) * max(refs, (size_t)1));
+	int *fill = Z_Malloc(sizeof(int) * num_bins);
+	memcpy(fill, start, sizeof(int) * num_bins);
+	for (int t = 0; t < flow.num_world_tris; t++) {
+		int lo[3], hi[3];
+		flow_world_tri_bins(flow.world_tris + t * 9, lo, hi);
+		for (int z = lo[2]; z <= hi[2]; z++)
+			for (int y = lo[1]; y <= hi[1]; y++)
+				for (int x = lo[0]; x <= hi[0]; x++)
+					tris[fill[((size_t)z * dims[1] + y) * dims[0] + x]++] = t;
+	}
+	Z_Free(fill);
+
+	flow.world_bin_start = start;
+	flow.world_bin_tris = tris;
+	flow.world_tri_stamp = Z_Mallocz(sizeof(uint32_t) * flow.num_world_tris);
+	flow.world_stamp = 0;
+}
+
+// The box of cells of `cell` units round the gas: round the blocks, if
+// `cores`, the reach of their gas (reach[k] cells, from gas_pad); and round
+// everything a cell more, for the cells the mesh is cut for. Returns how
+// many cells it holds.
+static size_t flow_mesh_region(float cell, const vec3_t core_min, const vec3_t core_max, bool cores,
+	const vec3_t emit_min, const vec3_t emit_max, bool emits, int region[6], int dims[3], int reach[3])
+{
+	size_t num_cells = 1;
+	for (int k = 0; k < 3; k++) {
+		reach[k] = (int)ceilf(flow.gas_pad[k] / cell);
+		int lo = INT_MAX, hi = INT_MIN;
+		if (cores) {
+			lo = (int)floorf(core_min[k] / cell) - reach[k] - 1;
+			hi = (int)floorf(core_max[k] / cell) + reach[k] + 1;
+		}
+		if (emits) {
+			lo = min(lo, (int)floorf(emit_min[k] / cell) - 1);
+			hi = max(hi, (int)floorf(emit_max[k] / cell) + 1);
+		}
+		region[k] = lo;
+		region[k + 3] = hi;
+		dims[k] = hi - lo + 1;
+		num_cells *= (size_t)dims[k];
+	}
+	return num_cells;
+}
+
+// How many cells the mesh was cut for from lo to hi (in cells, both ends in),
+// from their running sums.
+static int flow_cut_cells_in(const int lo[3], const int hi[3])
+{
+	const int *o = flow.mesh_region;
+	int a[3], b[3];
+	for (int k = 0; k < 3; k++) {
+		a[k] = max(lo[k], o[k]) - o[k];
+		b[k] = min(hi[k], o[k + 3]) - o[k] + 1;
+		if (b[k] <= a[k])
+			return 0;
+	}
+	const size_t sx = (size_t)(o[3] - o[0] + 2), sy = (size_t)(o[4] - o[1] + 2);
+	const int *s = flow.cell_sums;
+#define FLOW_SUM(x, y, z) s[((size_t)(z) * sy + (y)) * sx + (x)]
+	return FLOW_SUM(b[0], b[1], b[2]) - FLOW_SUM(a[0], b[1], b[2]) - FLOW_SUM(b[0], a[1], b[2]) - FLOW_SUM(b[0], b[1], a[2])
+		+ FLOW_SUM(a[0], a[1], b[2]) + FLOW_SUM(a[0], b[1], a[2]) + FLOW_SUM(b[0], a[1], a[2]) - FLOW_SUM(a[0], a[1], a[2]);
+#undef FLOW_SUM
+}
+
+// The mesh was cut for every cell from lo to hi.
+static bool flow_cut_cells_cover(const int lo[3], const int hi[3])
+{
+	const int *o = flow.mesh_region;
+	for (int k = 0; k < 3; k++) {
+		if (lo[k] < o[k] || hi[k] > o[k + 3])
+			return false;
+	}
+	return flow_cut_cells_in(lo, hi) == (hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1);
+}
+
+// A world triangle (9 floats) into the mesh as its count-th, if its box has
+// a cell the mesh is cut for (`inv` one over their size) and no vent's
+// grille has it. Returns the count after.
+static int flow_mesh_add_tri(const float *v, float inv, const flow_grille_t *grilles, int num_grilles, int count)
+{
+	int lo[3], hi[3];
+	for (int k = 0; k < 3; k++) {
+		lo[k] = (int)floorf(min(v[k], min(v[k + 3], v[k + 6])) * inv);
+		hi[k] = (int)floorf(max(v[k], max(v[k + 3], v[k + 6])) * inv);
+	}
+	if (!flow_cut_cells_in(lo, hi))
+		return count;
+	for (int g = 0; g < num_grilles; g++) {
+		if (flow_in_grille(&grilles[g], v))
+			return count;
+	}
+
+	if (count == flow.mesh_capacity) {
+		flow.mesh_capacity = flow.mesh_capacity ? flow.mesh_capacity * 2 : 4096;
+		flow.mesh_positions = Z_Realloc(flow.mesh_positions, sizeof(NvFlowFloat3) * 3 * flow.mesh_capacity);
+		flow.mesh_indices = Z_Realloc(flow.mesh_indices, sizeof(int) * 3 * flow.mesh_capacity);
+		flow.mesh_counts = Z_Realloc(flow.mesh_counts, sizeof(int) * flow.mesh_capacity);
+	}
+	for (int j = 0; j < 3; j++) {
+		NvFlowFloat3 *p = &flow.mesh_positions[count * 3 + j];
+		p->x = v[j * 3 + 0];
+		p->y = v[j * 3 + 1];
+		p->z = v[j * 3 + 2];
+		flow.mesh_indices[count * 3 + j] = count * 3 + j;
+	}
+	flow.mesh_counts[count] = 3;
+	return count + 1;
+}
+
 static bool flow_collision_update(void)
 {
 	if (!cvar_pt_flow_collision->integer || flow.num_world_tris == 0)
@@ -1707,91 +2081,204 @@ static bool flow_collision_update(void)
 	uint32_t grille_sig;
 	const int num_grilles = flow_steam_grilles(grilles, &grille_sig);
 
-	vec3_t mins, maxs;
-	ClearBounds(mins, maxs);
-	if (flow.have_blocks) {
-		AddPointToBounds(flow.blocks_min, mins, maxs);
-		AddPointToBounds(flow.blocks_max, mins, maxs);
-	}
+	/* WHERE THE GAS MAY GO. The mesh was cut to one box round all the gas;
+	   a railgun's trail across a room took every wall of the room, up to
+	   50,000 triangles on Team Arena's attract demo for Flow to sort and
+	   search each step (EmitterMeshClosestCS 0.5 ms, 12-03). Now it is cut
+	   to the cells near the gas alone: round last frame's blocks of the
+	   layers that collide, by as far as their gas may get into the next
+	   blocks before the mesh is cut again (gas_pad, flow_gas_boxes_update),
+	   and round this step's emitters, whose gas may be new. A triangle the
+	   gas could reach is in it as it was in the box. */
+	const int num_core = flow.have_blocks ? flow.num_gas_boxes : 0;
+	int num_boxes = num_core;
 	for (int i = 0; i < flow.num_emitters; i++) {
 		const flow_emitter_t *e = &flow.emitters[i];
 		// a vent's steam goes through the walls (pt_flow_d3_steam_collide 0)
 		if (e->kind == R_FLOW_STEAM && !cvar_pt_flow_d3_steam_collide->integer)
 			continue;
-		const float reach = 128.f * e->scale;
-		vec3_t p;
-		for (int k = 0; k < 3; k++) p[k] = e->origin[k] - reach;
-		AddPointToBounds(p, mins, maxs);
-		for (int k = 0; k < 3; k++) p[k] = e->origin[k] + reach;
-		AddPointToBounds(p, mins, maxs);
-		if (e->kind == R_FLOW_BEAM)
-			AddPointToBounds(e->end, mins, maxs);
+		const float reach = 128.f * e->scale + FLOW_MESH_PAD;
+		if (e->kind == R_FLOW_BEAM) {
+			// a box round each stretch of it, not one round a long diagonal
+			const int pieces = max(min((int)ceilf(Distance(e->origin, e->end) / 128.f), 64), 1);
+			for (int p = 0; p < pieces; p++) {
+				vec3_t a, b, lo, hi;
+				LerpVector(e->origin, e->end, (float)p / pieces, a);
+				LerpVector(e->origin, e->end, (float)(p + 1) / pieces, b);
+				for (int k = 0; k < 3; k++) {
+					lo[k] = min(a[k], b[k]);
+					hi[k] = max(a[k], b[k]);
+				}
+				flow_gas_box(&num_boxes, lo, hi, reach);
+			}
+		}
+		else
+			flow_gas_box(&num_boxes, e->origin, e->origin, reach);
 	}
 	// the warm-up's emitters, for Flow to make the mesh's buffers too
-	if (flow.warm_now) {
-		vec3_t p;
-		for (int k = 0; k < 3; k++) p[k] = flow.warm_origin[k] - 128.f;
-		AddPointToBounds(p, mins, maxs);
-		for (int k = 0; k < 3; k++) p[k] = flow.warm_origin[k] + 128.f;
-		AddPointToBounds(p, mins, maxs);
-	}
-	if (mins[0] > maxs[0])
+	if (flow.warm_now)
+		flow_gas_box(&num_boxes, flow.warm_origin, flow.warm_origin, 128.f + FLOW_MESH_PAD);
+	if (num_boxes == 0)
 		return false;
 
-	int region[6];
+	vec3_t core_min, core_max, emit_min, emit_max;
+	ClearBounds(core_min, core_max);
+	ClearBounds(emit_min, emit_max);
+	for (int i = 0; i < num_boxes; i++) {
+		float *lo = i < num_core ? core_min : emit_min;
+		float *hi = i < num_core ? core_max : emit_max;
+		AddPointToBounds(flow.gas_boxes[i], lo, hi);
+		AddPointToBounds(flow.gas_boxes[i] + 3, lo, hi);
+	}
 	for (int k = 0; k < 3; k++) {
-		region[k] = (int)floorf((mins[k] - 96.f) / FLOW_MESH_STEP);
-		region[k + 3] = (int)ceilf((maxs[k] + 96.f) / FLOW_MESH_STEP);
+		if (!isfinite(core_min[k]) || !isfinite(core_max[k]) || !isfinite(emit_min[k]) || !isfinite(emit_max[k]))
+			return false;
 	}
 
-	if (!flow.mesh_region_valid || memcmp(region, flow.mesh_region, sizeof(region))
-		|| grille_sig != flow.mesh_grille_sig) {
+	// Still cut for all of it? Each box's cells, grown by as far as its gas
+	// may get, must be ones the mesh was cut for - which the running sums of
+	// those tell box by box, with no pass over the cells - and the gas must
+	// not have left most of them.
+	bool recut = !flow.mesh_region_valid || grille_sig != flow.mesh_grille_sig;
+	if (!recut) {
+		int region[6], dims[3], reach[3];
+		const float cell = flow.mesh_cell;
+		const size_t num_cells = flow_mesh_region(cell, core_min, core_max, num_core > 0,
+			emit_min, emit_max, num_boxes > num_core, region, dims, reach);
+		recut = flow.mesh_cells_volume > 4 * num_cells;
+		static const int no_reach[3] = { 0, 0, 0 };
+		const float inv = 1.f / cell;
+		for (int i = 0; i < num_boxes && !recut; i++) {
+			const int *r = i < num_core ? reach : no_reach;
+			int lo[3], hi[3];
+			for (int k = 0; k < 3; k++) {
+				lo[k] = (int)floorf(flow.gas_boxes[i][k] * inv) - r[k];
+				hi[k] = (int)floorf(flow.gas_boxes[i][k + 3] * inv) + r[k];
+			}
+			recut = !flow_cut_cells_cover(lo, hi);
+		}
+	}
+
+	if (recut) {
+		const uint64_t cut_t0 = Sys_Microseconds();
+
+		// The cells, and the box of them; bigger cells where that would be
+		// too many.
+		float cell = FLOW_MESH_CELL;
+		int region[6], dims[3], reach[3];
+		size_t num_cells = 0;
+		for (int tries = 0; tries < 16; tries++, cell *= 2.f) {
+			num_cells = flow_mesh_region(cell, core_min, core_max, num_core > 0,
+				emit_min, emit_max, num_boxes > num_core, region, dims, reach);
+			if (num_cells <= FLOW_MESH_MAX_CELLS)
+				break;
+		}
+		if (num_cells > FLOW_MESH_MAX_CELLS)
+			return false;
+
+		if (num_cells > flow.cell_scratch_capacity) {
+			Z_Free(flow.cell_scratch);
+			flow.cell_scratch_capacity = max(num_cells, (size_t)4096);
+			flow.cell_scratch = Z_Malloc(4 * flow.cell_scratch_capacity);
+		}
+		uint8_t *core = flow.cell_scratch;
+		uint8_t *need = core + flow.cell_scratch_capacity;
+		uint8_t *cut = need + flow.cell_scratch_capacity;
+		uint8_t *tmp = cut + flow.cell_scratch_capacity;
+
+		// The cells the gas may reach: the blocks', grown by the reach of
+		// their gas, and the emitters' boxes, which have theirs ...
+		memset(core, 0, num_cells);
+		memset(need, 0, num_cells);
+		flow_mark_cells(core, region, dims, cell, flow.gas_boxes, num_core);
+		if (num_core > 0)
+			flow_grow_cells(need, tmp, core, dims, reach);
+		flow_mark_cells(need, region, dims, cell, flow.gas_boxes + num_core, num_boxes - num_core);
+		// ... and the ones it is cut for: a cell more round them, so it is
+		// cut again only when the gas has gone on by about a cell.
+		static const int one_cell[3] = { 1, 1, 1 };
+		flow_grow_cells(cut, tmp, need, dims, one_cell);
+
 		memcpy(flow.mesh_region, region, sizeof(region));
+		flow.mesh_cell = cell;
+		flow.mesh_cells_volume = num_cells;
 		flow.mesh_region_valid = true;
 		flow.mesh_grille_sig = grille_sig;
 
-		vec3_t box_min, box_max;
-		for (int k = 0; k < 3; k++) {
-			box_min[k] = region[k] * FLOW_MESH_STEP;
-			box_max[k] = region[k + 3] * FLOW_MESH_STEP;
+		// Running sums of the cut cells: sum(x, y, z) is how many are set
+		// below x, y and z, so 0 along the first row of each axis
+		// (flow_cut_cells_in).
+		const size_t sx = (size_t)dims[0] + 1, sy = (size_t)dims[1] + 1, sz = (size_t)dims[2] + 1;
+		if (sx * sy * sz > flow.cell_sums_capacity) {
+			Z_Free(flow.cell_sums);
+			flow.cell_sums_capacity = sx * sy * sz;
+			flow.cell_sums = Z_Malloc(sizeof(int) * flow.cell_sums_capacity);
 		}
+		int *sums = flow.cell_sums;
+#define FLOW_SUM(x, y, z) sums[((size_t)(z) * sy + (y)) * sx + (x)]
+		memset(sums, 0, sizeof(int) * sx * sy * sz);
+		for (int z = 0; z < dims[2]; z++) {
+			for (int y = 0; y < dims[1]; y++) {
+				const uint8_t *row = cut + ((size_t)z * dims[1] + y) * dims[0];
+				int run = 0;
+				for (int x = 0; x < dims[0]; x++) {
+					run += row[x];
+					FLOW_SUM(x + 1, y + 1, z + 1) = run + FLOW_SUM(x + 1, y, z + 1)
+						+ FLOW_SUM(x + 1, y + 1, z) - FLOW_SUM(x + 1, y, z);
+				}
+			}
+		}
+#undef FLOW_SUM
 
+		// The world's triangles with a cut cell in their box: only those in
+		// the bins with one (flow_world_bins_build), each once.
+		const float inv = 1.f / cell;
 		int count = 0;
-		for (int t = 0; t < flow.num_world_tris && count < FLOW_MAX_MESH_TRIS; t++) {
-			const float *v = flow.world_tris + t * 9;
-			bool outside = false;
-			for (int k = 0; k < 3 && !outside; k++) {
-				const float lo = min(v[k], min(v[k + 3], v[k + 6]));
-				const float hi = max(v[k], max(v[k + 3], v[k + 6]));
-				outside = hi < box_min[k] || lo > box_max[k];
+		if (flow.world_bin_start) {
+			if (++flow.world_stamp == 0) {
+				memset(flow.world_tri_stamp, 0, sizeof(flow.world_tri_stamp[0]) * flow.num_world_tris);
+				flow.world_stamp = 1;
 			}
-			if (outside)
-				continue;
-			bool grille = false;
-			for (int g = 0; g < num_grilles && !grille; g++)
-				grille = flow_in_grille(&grilles[g], v);
-			if (grille)
-				continue;
-
-			if (count == flow.mesh_capacity) {
-				flow.mesh_capacity = flow.mesh_capacity ? flow.mesh_capacity * 2 : 4096;
-				flow.mesh_positions = Z_Realloc(flow.mesh_positions, sizeof(NvFlowFloat3) * 3 * flow.mesh_capacity);
-				flow.mesh_indices = Z_Realloc(flow.mesh_indices, sizeof(int) * 3 * flow.mesh_capacity);
-				flow.mesh_counts = Z_Realloc(flow.mesh_counts, sizeof(int) * flow.mesh_capacity);
+			const float bin = flow.world_bin;
+			const int *bmin = flow.world_bin_min, *bdims = flow.world_bin_dims;
+			int blo[3], bhi[3];
+			for (int k = 0; k < 3; k++) {
+				blo[k] = max((int)floorf(region[k] * cell / bin) - bmin[k], 0);
+				bhi[k] = min((int)floorf((region[k + 3] + 1) * cell / bin) - bmin[k], bdims[k] - 1);
 			}
-			for (int j = 0; j < 3; j++) {
-				NvFlowFloat3 *p = &flow.mesh_positions[count * 3 + j];
-				p->x = v[j * 3 + 0];
-				p->y = v[j * 3 + 1];
-				p->z = v[j * 3 + 2];
-				flow.mesh_indices[count * 3 + j] = count * 3 + j;
+			for (int bz = blo[2]; bz <= bhi[2]; bz++) {
+				for (int by = blo[1]; by <= bhi[1]; by++) {
+					for (int bx = blo[0]; bx <= bhi[0]; bx++) {
+						const int b[3] = { bx, by, bz };
+						int lo[3], hi[3];
+						for (int k = 0; k < 3; k++) {
+							const float w = (float)(b[k] + bmin[k]) * bin;
+							lo[k] = (int)floorf(w * inv);
+							hi[k] = (int)floorf((w + bin) * inv);
+						}
+						if (!flow_cut_cells_in(lo, hi))
+							continue;
+						const size_t bi = ((size_t)bz * bdims[1] + by) * bdims[0] + bx;
+						for (int j = flow.world_bin_start[bi]; j < flow.world_bin_start[bi + 1] && count < FLOW_MAX_MESH_TRIS; j++) {
+							const int t = flow.world_bin_tris[j];
+							if (flow.world_tri_stamp[t] == flow.world_stamp)
+								continue;
+							flow.world_tri_stamp[t] = flow.world_stamp;
+							count = flow_mesh_add_tri(flow.world_tris + t * 9, inv, grilles, num_grilles, count);
+						}
+					}
+				}
 			}
-			flow.mesh_counts[count] = 3;
-			count++;
+		}
+		else {
+			for (int t = 0; t < flow.num_world_tris && count < FLOW_MAX_MESH_TRIS; t++)
+				count = flow_mesh_add_tri(flow.world_tris + t * 9, inv, grilles, num_grilles, count);
 		}
 
 		flow.num_mesh_tris = count;
 		flow.mesh_version++;
+		flow.mesh_cuts++;
+		flow.mesh_cut_us += Sys_Microseconds() - cut_t0;
 	}
 
 	if (flow.num_mesh_tris == 0)
@@ -2109,7 +2596,8 @@ static void flow_layer_simulate(NvFlowGridSimulateLayerParams *simulate, int lay
 	// it goes - the same share a second, and the same flat fade, which moves
 	// the ratio only in the last faint wisps. No collision for the dust: its
 	// clouds are outdoors and thousands of units across, and the collision
-	// mesh is cut to the box round all the gas (flow_collision_update).
+	// mesh would be cut for all of that (flow_collision_update, which leaves
+	// its blocks out: flow_layer_passes_walls).
 	if (flow_d3_layer(layer)) {
 		const float damping = Cvar_ClampValue(cvar_pt_flow_d3_damping, 0.f, 1.f);
 		const float fade = max(cvar_pt_flow_d3_fade->value, 0.f);
@@ -2190,6 +2678,16 @@ static void flow_layer_simulate(NvFlowGridSimulateLayerParams *simulate, int lay
 		// off the thin wisps that would otherwise hang about.
 		advection->smoke.damping = Cvar_ClampValue(cvar_pt_flow_smoke_damping, 0.f, 1.f);
 		advection->smoke.fade = max(cvar_pt_flow_smoke_fade->value, 0.f);
+		// The trails' smoke goes sooner than the blasts': a rocket's and a
+		// Quake lava ball's (pt_flow_lava_trail_layer) - and what burns on
+		// this layer, R_FLOW_BURN's and a calm fire jet's (Matt, 12-03:
+		// "the fog trail from that seems to last for about 5 seconds", the
+		// rockets' "only shorten it by 1 to 1.5 seconds ... just for the
+		// rocket trails"). The same thinning at first, a faster finish.
+		if (layer == FLOW_LAYER_FIRE_TRAIL) {
+			advection->smoke.damping = Cvar_ClampValue(cvar_pt_flow_rocket_smoke_damping, 0.f, 1.f);
+			advection->smoke.fade = max(cvar_pt_flow_rocket_smoke_fade->value, 0.f);
+		}
 		// Flow's fuel never goes but by burning, and what the fireball did
 		// not burn smoulders on just above the ignition temperature: no glow,
 		// smoke too thin to see, and blocks kept for seconds. Fading it takes
@@ -2371,10 +2869,12 @@ static void flow_emitter_gas(const flow_emitter_t *e, float *radius, float *expa
 		if (e->lava) {
 			// a Quake lava ball's: the smoke a rocket leaves, without its
 			// flame (Matt, 11-21: "get rid of the flame and just have the
-			// smoke trail"), lifted only as a grenade's is
+			// smoke trail"), lifted only as a grenade's is - and a little
+			// thinner than a rocket's (pt_flow_lava_smoke, 12-03: "a little
+			// less thick not by a lot but by a little bit")
 			*radius = cvar_pt_flow_rocket_radius->value;
 			*expansion = cvar_pt_flow_rocket_expansion->value;
-			*smoke = cvar_pt_flow_rocket_smoke->value;
+			*smoke = cvar_pt_flow_lava_smoke->value;
 		}
 	}
 	else if (e->kind == R_FLOW_TRAIL && e->layer == R_FLOW_FIRE) {
@@ -2722,7 +3222,10 @@ static int flow_grenade_spheres(flow_emitter_t *e, int num_spheres, float cell_s
 		NvFlowGridEmitterSphereParams *sphere = &flow.spheres[num_spheres];
 		*sphere = NvFlowEmitterSphereParams_default;
 		sphere->luid = e->luid | ((uint64_t)i << 40);
-		sphere->layer = e->layer;
+		// a lava ball's smoke on the rockets' trails' layer, to fade as theirs
+		// (pt_flow_rocket_smoke_fade), not the blasts' (12-03); no heat, so
+		// their brighter glow never shows on it
+		sphere->layer = e->lava && cvar_pt_flow_lava_trail_layer->integer ? FLOW_LAYER_FIRE_TRAIL : e->layer;
 		sphere->position.x = e->last[0] + path[0] * f + offset[0];
 		sphere->position.y = e->last[1] + path[1] * f + offset[1];
 		sphere->position.z = e->last[2] + path[2] * f + offset[2];
@@ -4573,6 +5076,154 @@ static bool flow_heatbeam_room(float share)
 	return (float)flow.num_blocks < share * budget * (float)flow.max_blocks;
 }
 
+/*
+FLOW OUT OF SIGHT (pt_flow_skip_unseen). Matt, 12-03, in a Team Arena CTF: "the
+framerate will drop from a huge flow cost that I can't even see that's happening
+somewhere else on the map ... Could we not simulate that". The server sends an
+explosion, a railgun shot or a flying rocket to everyone who could HEAR it (the
+PHS: on a Quake III map, every cluster seen from any cluster the view's sees),
+so fights far across the map came here and were simulated in full.
+
+Now an effect starts in Flow only if some cluster it touches is in the view's
+PVS - the clusters the map's vis says could be seen from the view's at all, so
+nothing in sight is ever left out. The rest goes back to the client (R_FlowEmit
+gives 0), which draws its classic effect: some particles nobody sees. A
+railgun shot is cut to the part of it in the PVS (flow_rail_stretch). A trail
+is asked for again every frame, so a rocket that flies into sight starts its
+gas there, and one that flies out of it ends its trail. Gas already made lives
+out its time. Doom 3's smoke, steam and fire jets are the map's own, steady
+effects that would come up from nothing as they were walked into: left alone.
+
+The PVS is the last world frame's (vkpt_flow_update), worked out again only
+when the view moves into another cluster.
+*/
+
+// Each sample of a line (flow_line_seen) is this far from the next, and the
+// box tested round it this far out each way: the gas round a railgun's thread
+#define FLOW_SEEN_STEP      64.f
+#define FLOW_SEEN_LINE_PAD  48.f
+
+// The view's PVS, for the world frame seen from `vieworg`.
+static void flow_vis_update(const vec3_t vieworg)
+{
+	bsp_t *bsp = flow.vis_bsp;
+	int cluster = -1;
+	if (bsp && bsp->nodes && bsp->vis)
+		cluster = BSP_PointLeaf(bsp->nodes, vieworg)->cluster;
+	if (cluster == flow.vis_cluster)
+		return;
+	flow.vis_cluster = cluster;
+	// outside the map (noclip) or no vis: anything could be seen
+	flow.vis_all = cluster < 0;
+	if (!flow.vis_all)
+		BSP_ClusterVis(bsp, flow.vis_mask, cluster, DVIS_PVS);
+}
+
+static bool flow_box_seen_r(const mnode_t *node, const vec3_t mins, const vec3_t maxs)
+{
+	while (node->plane) {
+		const int side = BoxOnPlaneSideFast(mins, maxs, node->plane);
+		if (side == BOX_INFRONT) {
+			node = node->children[0];
+		} else if (side == BOX_BEHIND) {
+			node = node->children[1];
+		} else {
+			if (flow_box_seen_r(node->children[0], mins, maxs))
+				return true;
+			node = node->children[1];
+		}
+	}
+	const int cluster = ((const mleaf_t *)node)->cluster;
+	return cluster >= 0 && Q_IsBitSet(flow.vis_mask, cluster);
+}
+
+// Whether any leaf the box touches is in the view's PVS.
+static bool flow_box_seen(const vec3_t mins, const vec3_t maxs)
+{
+	if (flow.vis_all || flow.vis_cluster < 0 || !flow.vis_bsp)
+		return true;
+	return flow_box_seen_r(flow.vis_bsp->nodes, mins, maxs);
+}
+
+static bool flow_point_seen(const vec3_t p, float pad)
+{
+	vec3_t mins, maxs;
+	for (int k = 0; k < 3; k++) {
+		mins[k] = p[k] - pad;
+		maxs[k] = p[k] + pad;
+	}
+	return flow_box_seen(mins, maxs);
+}
+
+// Whether any of the line a..b is in the view's PVS; and if so, which stretch
+// of it: *seen_from to *seen_to units from `a`, a sample either way past the
+// first and the last sample seen.
+static bool flow_line_seen(const vec3_t a, const vec3_t b, float *seen_from, float *seen_to)
+{
+	vec3_t dir;
+	VectorSubtract(b, a, dir);
+	const float length = VectorNormalize(dir);
+	*seen_from = 0.f;
+	*seen_to = length;
+	if (flow.vis_all || flow.vis_cluster < 0 || !flow.vis_bsp)
+		return true;
+
+	const int steps = min(max((int)ceilf(length / FLOW_SEEN_STEP), 1), 1024);
+	const float step = length / (float)steps;
+	int first = -1, last = -1;
+	for (int i = 0; i <= steps; i++) {
+		vec3_t p;
+		VectorMA(a, step * (float)i, dir, p);
+		if (flow_point_seen(p, FLOW_SEEN_LINE_PAD)) {
+			if (first < 0)
+				first = i;
+			last = i;
+		}
+	}
+	if (first < 0)
+		return false;
+	*seen_from = max((float)(first - 1) * step, 0.f);
+	*seen_to = min((float)(last + 1) * step, length);
+	return true;
+}
+
+// Whether the emit is to go into Flow at all (FLOW OUT OF SIGHT); for a beam,
+// the stretch of it seen, as flow_line_seen's - all of it for anything else.
+static bool flow_emit_seen(const r_flow_emit_t *emit, float *seen_from, float *seen_to)
+{
+	*seen_from = 0.f;
+	*seen_to = FLT_MAX;
+	if (!cvar_pt_flow_skip_unseen->integer)
+		return true;
+
+	vec3_t mins, maxs;
+	switch (emit->kind) {
+	case R_FLOW_PUFF:
+	case R_FLOW_STEAM:
+	case R_FLOW_JET:
+		return true;
+	case R_FLOW_BEAM:
+		// your own plasma beam, down the barrel or in a mirror
+		if (emit->style == R_FLOW_HEATBEAM && emit->view != R_FLOW_VIEW_ALL)
+			return true;
+		return flow_line_seen(emit->origin, emit->end, seen_from, seen_to);
+	case R_FLOW_BURN:
+		// the box, and its flames and smoke above it
+		for (int k = 0; k < 3; k++) {
+			mins[k] = min(emit->origin[k], emit->end[k]) - 32.f;
+			maxs[k] = max(emit->origin[k], emit->end[k]) + (k == 2 ? 96.f : 32.f);
+		}
+		return flow_box_seen(mins, maxs);
+	case R_FLOW_BLAST:
+		return flow_point_seen(emit->origin, 256.f * max(emit->scale, 0.5f));
+	case R_FLOW_TRAIL:
+		return flow_point_seen(emit->origin, 32.f);
+	default:
+		// a fireball's room: a blast against a wall reaches both sides' leaves
+		return flow_point_seen(emit->origin, max(emit->radius, 64.f) * max(emit->scale, 1.f));
+	}
+}
+
 // The shortest piece of a railgun's trail put on a grid of its own: a shorter
 // one goes with the piece next to it, so that no sliver is left out.
 #define FLOW_RAIL_MIN_PIECE 16.f
@@ -4588,7 +5239,10 @@ static bool flow_heatbeam_room(float share)
 // here, once, from where the shot was seen when it came in: the gas stays on
 // the grid it started on for the second or so it lasts, and moving the cut
 // while the shot still emits would leave a ragged seam.
-static void flow_rail_stretch(flow_emitter_t *e)
+//
+// All of it within seen_from to seen_to units from `origin`: the part of the
+// shot in the view's PVS (FLOW OUT OF SIGHT).
+static void flow_rail_stretch(flow_emitter_t *e, float seen_from, float seen_to)
 {
 	vec3_t dir, to_view;
 	VectorSubtract(e->end, e->origin, dir);
@@ -4599,11 +5253,13 @@ static void flow_rail_stretch(flow_emitter_t *e)
 	const float along = DotProduct(to_view, dir);
 	const float across2 = max(DotProduct(to_view, to_view) - along * along, 0.f);
 
-	e->from = 0.f;
-	e->to = length;
-	if (length > keep) {
-		const float nearest = min(max(along, 0.f), length);
-		e->from = min(max(nearest - 0.5f * keep, 0.f), length - keep);
+	const float lo = min(max(seen_from, 0.f), length);
+	const float hi = min(max(seen_to, lo), length);
+	e->from = lo;
+	e->to = hi;
+	if (hi - lo > keep) {
+		const float nearest = min(max(along, lo), hi);
+		e->from = min(max(nearest - 0.5f * keep, lo), hi - keep);
 		e->to = e->from + keep;
 	}
 
@@ -4775,15 +5431,15 @@ static void flow_pool_stats(void)
 		for (uint32_t i = 0; i < flow.num_refused; i++)
 			counts[flow.refused[i].grenade][flow.refused[i].cut]++;
 
-		if (flow.peak_blocks || flow.num_refused || flow.refused_rail || flow.refused_heatbeam) {
+		if (flow.peak_blocks || flow.num_refused || flow.refused_rail || flow.refused_heatbeam || flow.unseen) {
 			Com_Printf("FLOWPOOL %u/%u blocks, peak %u | fire %u (+%u rocket trails) plasma %u bubbles %u rail %u (+%u far) plasma beam %u (+%u first person, +%u mirror) | "
-				"to particles: rockets %u (+%u cut), grenades %u (+%u cut), rail shots %u, plasma beam frames %u\n",
+				"to particles: rockets %u (+%u cut), grenades %u (+%u cut), rail shots %u, plasma beam frames %u | out of sight %u\n",
 				flow.num_blocks, flow.max_blocks, flow.peak_blocks,
 				flow.layer_blocks[R_FLOW_FIRE], flow.layer_blocks[FLOW_LAYER_FIRE_TRAIL], flow.layer_blocks[R_FLOW_PLASMA],
 				flow.layer_blocks[R_FLOW_BUBBLES], flow.layer_blocks[R_FLOW_RAIL],
 				flow.layer_blocks[FLOW_LAYER_RAIL_FAR], flow.layer_blocks[R_FLOW_HEATBEAM],
 				flow.layer_blocks[FLOW_LAYER_HEATBEAM_VIEW], flow.layer_blocks[FLOW_LAYER_HEATBEAM_MIRROR],
-				counts[0][0], counts[0][1], counts[1][0], counts[1][1], flow.refused_rail, flow.refused_heatbeam);
+				counts[0][0], counts[0][1], counts[1][0], counts[1][1], flow.refused_rail, flow.refused_heatbeam, flow.unseen);
 		}
 	}
 
@@ -4792,6 +5448,7 @@ static void flow_pool_stats(void)
 	flow.num_refused = 0;
 	flow.refused_rail = 0;
 	flow.refused_heatbeam = 0;
+	flow.unseen = 0;
 }
 
 // A trail of fire sent back to the client's particles, for flow_pool_stats:
@@ -5023,9 +5680,10 @@ static void flow_prof_update(void)
 	for (int k = 0; k < flow_prof.num; k++)
 		total += flow_prof.e[k].gpu;
 	Com_Printf("FLOWPROF %d frames, %d captures: Flow passes %.3f ms GPU a frame; flow_simulate CPU %.3f ms "
-		"(emitters %.3f) a frame; %u blocks, %d collision triangles\n", flow_prof.frames, flow_prof.captures, total * per,
+		"(emitters %.3f) a frame; %u blocks, %d collision triangles, cut %u times (%.3f ms CPU a frame)\n",
+		flow_prof.frames, flow_prof.captures, total * per,
 		flow_prof.cpu_us / 1000.0 / flow_prof.frames, flow_prof.build_us / 1000.0 / flow_prof.frames, flow.num_blocks,
-		flow.mesh_ptr ? flow.num_mesh_tris : 0);
+		flow.mesh_ptr ? flow.num_mesh_tris : 0, flow.mesh_cuts, flow.mesh_cut_us / 1000.0 / flow_prof.frames);
 	// the passes, the costliest first, while they are worth a line
 	for (int printed = 0; printed < 16; printed++) {
 		int best = -1;
@@ -5041,6 +5699,8 @@ static void flow_prof_update(void)
 	flow_prof.num = 0;
 	flow_prof.frames = flow_prof.captures = 0;
 	flow_prof.cpu_us = flow_prof.build_us = 0;
+	flow.mesh_cuts = 0;
+	flow.mesh_cut_us = 0;
 	flow_prof.start_ms = ms;
 }
 
@@ -5253,13 +5913,13 @@ static bool flow_simulate_inner(const refdef_t *fd, int set, FlowParams *params)
 			}
 
 			// for next frame's collision mesh
-			VectorCopy(world_min, flow.blocks_min);
-			VectorCopy(world_max, flow.blocks_max);
 			flow.have_blocks = have_blocks;
+			flow_gas_boxes_update(sparse);
 		}
 		else {
 			flow.have_blocks = false;
 			flow.num_blocks = 0;
+			flow.num_gas_boxes = 0;
 		}
 
 		flow.params_iface->unmapParamsDesc(flow.grid_params, snapshot);
@@ -5599,6 +6259,14 @@ static int vkpt_flow_emit(const r_flow_emit_t *emit)
 	if (!flow.grid || !emit || emit->scale <= 0.f || (int)emit->style < 0 || emit->style >= R_FLOW_STYLES)
 		return 0;
 
+	// out of the view's sight: the client's classic effect (FLOW OUT OF SIGHT)
+	float seen_from, seen_to;
+	if (!flow_emit_seen(emit, &seen_from, &seen_to)) {
+		if (cvar_pt_flow_pool_stats->integer)
+			flow.unseen++;
+		return 0;
+	}
+
 	int result = R_FLOW_DRAWN;
 
 	switch (emit->kind) {
@@ -5741,7 +6409,7 @@ static int vkpt_flow_emit(const r_flow_emit_t *emit)
 			}
 			flow_emitter_t *e = flow_new_emitter(R_FLOW_BEAM, R_FLOW_RAIL, emit->origin, emit->scale);
 			VectorCopy(emit->end, e->end);
-			flow_rail_stretch(e);
+			flow_rail_stretch(e, seen_from, seen_to);
 			flow.rail_age = 0.f;
 			flow.rail_smoke = max(max(cvar_pt_flow_rail_smoke->value, cvar_pt_flow_rail_core_smoke->value), 0.f);
 			flow.rail_heat = Cvar_ClampValue(cvar_pt_flow_rail_temperature, 0.f, 1.f);
@@ -6492,6 +7160,11 @@ VkResult vkpt_flow_initialize(void)
 	// 1: print how full the block pool is, once a second (FLOWPOOL, see
 	// flow_pool_stats), and which trails went to particles for want of room.
 	cvar_pt_flow_pool_stats = Cvar_Get("pt_flow_pool_stats", "0", 0);
+	// 1: an effect that starts where the view cannot see - no cluster of it in
+	// the view's PVS - is left to the client's classic one, and a railgun shot
+	// is cut to the part in it (FLOW OUT OF SIGHT); 0 = everything into Flow,
+	// as before. Read on every emit, so it can be flipped in play.
+	cvar_pt_flow_skip_unseen = Cvar_Get("pt_flow_skip_unseen", "1", 0);
 	// The least share of the fire's glow smoke in front of it lets through
 	// (flow_step_add in flow.glsl): a rocket's own trail, seen down its length
 	// from where it was fired, hid the middle of the explosion at its end
@@ -6961,12 +7634,30 @@ VkResult vkpt_flow_initialize(void)
 	// of glow, measured headless); how lumpy the smoke comes out (0: a smooth
 	// tube); and the share of pt_flow_max_blocks the gas may fill for a new
 	// trail to start - past it the client's particle flame goes instead, and
-	// a trail stops at half as much again. One rocket's smoke lasts some 3 s
-	// and peaks at 250 blocks over a 2000-unit flight. The flame was 1 / 1.5
-	// / 16 until Matt asked for it smaller (10-25).
+	// a trail stops at half as much again. One rocket's smoke lasted some 3 s
+	// and peaked at 250 blocks over a 2000-unit flight (at the blasts' smoke
+	// fade, before 12-03). The flame was 1 / 1.5 / 16 until Matt asked for
+	// it smaller (10-25).
 	cvar_pt_flow_rocket_radius = Cvar_Get("pt_flow_rocket_radius", "8", 0);
 	cvar_pt_flow_rocket_expansion = Cvar_Get("pt_flow_rocket_expansion", "120", 0);
 	cvar_pt_flow_rocket_smoke = Cvar_Get("pt_flow_rocket_smoke", "4", 0);
+	// The trails' layer's own smoke loss (FLOW_LAYER_FIRE_TRAIL), as
+	// pt_flow_smoke_damping / _fade are the blasts': the larger of damping
+	// of itself and fade each second. 0.5 / 0.65, the blasts', until Matt
+	// asked for the rockets' smoke trails 1 to 1.5 s shorter (12-03): the
+	// same halving each second, then 1.25 a second where 0.65 was for the
+	// thin end, takes 4 of smoke to nothing in some 3/4 of the time - by
+	// reckoning, not measured. Live.
+	cvar_pt_flow_rocket_smoke_damping = Cvar_Get("pt_flow_rocket_smoke_damping", "0.5", 0);
+	cvar_pt_flow_rocket_smoke_fade = Cvar_Get("pt_flow_rocket_smoke_fade", "1.25", 0);
+	// A Quake lava ball's smoke trail (CL_LavaBallTrail): its smoke, a
+	// rocket's 4 until 12-03 ("a little less thick ... by a little bit");
+	// and 1 puts it on the rockets' trails' layer, to fade as theirs do,
+	// 0 on the blasts' (R_FLOW_FIRE), as before. The thinner smoke and the
+	// trails' fade together take it from about 5 s to about 3 s, as Matt
+	// asked - by reckoning, not measured. Live.
+	cvar_pt_flow_lava_smoke = Cvar_Get("pt_flow_lava_smoke", "3.2", 0);
+	cvar_pt_flow_lava_trail_layer = Cvar_Get("pt_flow_lava_trail_layer", "1", 0);
 	cvar_pt_flow_rocket_temperature = Cvar_Get("pt_flow_rocket_temperature", "3", 0);
 	cvar_pt_flow_rocket_flame = Cvar_Get("pt_flow_rocket_flame", "0.65", 0);
 	cvar_pt_flow_rocket_glow = Cvar_Get("pt_flow_rocket_glow", "12", 0);
@@ -7189,6 +7880,17 @@ VkResult vkpt_flow_destroy(void)
 	flow.mesh_capacity = 0;
 	flow.num_mesh_tris = 0;
 	flow.mesh_region_valid = false;
+	flow_world_bins_free();
+	Z_Free(flow.gas_boxes);
+	Z_Free(flow.cell_scratch);
+	Z_Free(flow.cell_sums);
+	flow.gas_boxes = NULL;
+	flow.gas_box_capacity = 0;
+	flow.num_gas_boxes = 0;
+	flow.cell_scratch = NULL;
+	flow.cell_scratch_capacity = 0;
+	flow.cell_sums = NULL;
+	flow.cell_sums_capacity = 0;
 #endif
 	if (vkpt_flow_backend) {
 		vkpt_flow_backend->destroy();
@@ -7226,9 +7928,9 @@ VkResult vkpt_flow_create_pipelines(void)
 	// The world's light on the smoke, where flow_env_create made its layout.
 	if (flow.env_pipeline_layout) {
 		// spec_q3 (global_ubo.h): a Quake III sky's clouds, compiled out on maps
-		// without one (main.c, update_q3_shaders)
+		// without one - the fog's own value, vkpt_spec_q3_fog (main.c, update_q3_shaders)
 		pipeline_info.stage = (VkPipelineShaderStageCreateInfo)SHADER_STAGE_SPEC(QVK_MOD_FLOW_AMBIENT_COMP,
-			VK_SHADER_STAGE_COMPUTE_BIT, vkpt_spec_q3_info());
+			VK_SHADER_STAGE_COMPUTE_BIT, vkpt_spec_q3_fog_info());
 		pipeline_info.layout = flow.env_pipeline_layout;
 		_VK(vkCreateComputePipelines(qvk.device, 0, 1, &pipeline_info, 0, &flow.env_pipeline));
 		ATTACH_LABEL_VARIABLE(flow.env_pipeline, PIPELINE);
@@ -7322,6 +8024,7 @@ void vkpt_flow_set_world(const bsp_mesh_t *wm)
 	flow.num_world_tris = 0;
 	flow.num_mesh_tris = 0;
 	flow.mesh_region_valid = false;
+	flow_world_bins_free();
 
 	if (!wm || !wm->primitives)
 		return;
@@ -7352,8 +8055,21 @@ void vkpt_flow_set_world(const bsp_mesh_t *wm)
 		}
 	}
 	flow.num_world_tris = n;
+	flow_world_bins_build();
 #else
 	(void)wm;
+#endif
+}
+
+// The map's BSP, for the view's PVS (FLOW OUT OF SIGHT); NULL as it is freed.
+void vkpt_flow_set_bsp(bsp_t *bsp)
+{
+#if USE_FLOW
+	flow.vis_bsp = bsp;
+	flow.vis_cluster = -2;
+	flow.vis_all = true;
+#else
+	(void)bsp;
 #endif
 }
 
@@ -7915,6 +8631,7 @@ void vkpt_flow_update(const refdef_t *fd, bool render_world)
 
 	if (render_world) {
 		VectorCopy(fd->vieworg, flow.view_origin);
+		flow_vis_update(fd->vieworg);
 		// 90 degrees across at 4:3 is about 73.7 up and down, whatever the
 		// screen's shape (cl_adjustfov keeps the height)
 		const float half_y = 0.5f * (float)DEG2RAD(fd->fov_y);

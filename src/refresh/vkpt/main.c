@@ -406,6 +406,21 @@ const VkSpecializationInfo *vkpt_spec_q3_info(void)
 	return &info;
 }
 
+// the fog's own spec_q3 (vkpt.h): god_rays.c's and flow.c's pipelines read this one
+uint32_t vkpt_spec_q3_fog = 0;
+
+const VkSpecializationInfo *vkpt_spec_q3_fog_info(void)
+{
+	static const VkSpecializationMapEntry entry = {
+		.constantID = SPEC_Q3_CONSTANT_ID, .offset = 0, .size = sizeof(uint32_t),
+	};
+	static VkSpecializationInfo info = {
+		.mapEntryCount = 1, .pMapEntries = &entry, .dataSize = sizeof(uint32_t),
+	};
+	info.pData = &vkpt_spec_q3_fog;
+	return &info;
+}
+
 VkImage GetDLSSImage();
 VkExtent2D GetDLSSExtent();
 
@@ -3978,6 +3993,18 @@ static uint32_t compute_mesh_material_flags(const entity_t* entity, const model_
 		return 0;
 	}
 
+	/* a model skin's Quake III program counts once it is drawn (vertex_buffer.c) -
+	   but not on your own first-person body (RF_VIEWERMODEL, seen only in mirrors and
+	   shadows) unless pt_q3_viewer_model 1. Doom's default skin has one program, the
+	   visor's (doom_f: its picture + an additive environment-map glint), and with
+	   cl_player_model 2 it kept the Quake III code in on every Quake II map, ~1 ms
+	   (Matt's base1, 12-03). Off, the visor in a mirror is its plain picture. */
+	static cvar_t *cvar_pt_q3_viewer_model;
+	if (!cvar_pt_q3_viewer_model)
+		cvar_pt_q3_viewer_model = Cvar_Get("pt_q3_viewer_model", "0", CVAR_ARCHIVE);
+	if (!(entity->flags & RF_VIEWERMODEL) || cvar_pt_q3_viewer_model->integer)
+		vkpt_material_drawn(material);
+
 	uint32_t material_id = material->flags;
 
 	if (MAT_IsKind(material_id, MATERIAL_KIND_INVISIBLE))
@@ -4523,6 +4550,10 @@ static void instance_model_lights(int num_light_polys, const light_poly_t* light
 		memcpy(dst_light->q3_uv, src_light->q3_uv, sizeof(dst_light->q3_uv));
 		dst_light->q3_glow_key = 0;     // a copy made every frame: nothing kept
 		dst_light->q3_glow_frame = 0;
+		// the per-texel light's map and mean (copy_light shines flat when the
+		// material swapped above draws another map)
+		dst_light->texel_image = src_light->texel_image;
+		VectorCopy(src_light->texel_mean, dst_light->texel_mean);
 
 		hash.mesh = nlight; //More a light index than a mesh
 		light_entity_ids[entity_frame_num][num_model_lights] = *(uint32_t*)&hash;
@@ -4556,6 +4587,12 @@ static void q1_alternate_model_lights(int first)
 			VectorScale(alt->image_emissive->light_color, light->emissive_factor, light->color);
 		else
 			VectorClear(light->color);
+		// a per-texel light reads that frame's map, as animate_light_polys has it
+		if (light->texel_image && alt->image_emissive)
+		{
+			light->texel_image = alt->image_emissive;
+			VectorCopy(alt->image_emissive->light_color, light->texel_mean);
+		}
 	}
 }
 
@@ -7769,20 +7806,29 @@ static void vulkan_upload_envmap(int w, int h, byte *data)
 }
 
 /* pt_q3_shaders (update_q3_shaders): the pipelines that read spec_q3 made again
-   with the new value - a shader reload of just these three entries. Called from
+   with the new value - a shader reload of just the entries whose value changed:
+   "pt|" for the path tracer's, "godrays|" and "flow|" for the fog's. Called from
    vkpt_prepare_frame, before this frame records anything that uses them; the GPU
    idles first, so nothing in flight still holds the old ones. */
-static bool vulkan_set_q3_shaders(bool on)
+static bool vulkan_set_q3_shaders(bool pt, bool fog)
 {
-	static const char *const entries[] = { "pt|", "godrays|", "flow|" };
+	const char *entries[3];
+	int num_entries = 0;
+	if ((vkpt_spec_q3 != 0) != pt)
+		entries[num_entries++] = "pt|";
+	if ((vkpt_spec_q3_fog != 0) != fog) {
+		entries[num_entries++] = "godrays|";
+		entries[num_entries++] = "flow|";
+	}
 	const unsigned start = Sys_Milliseconds();
 
 	vkpt_device_wait_idle();
-	vkpt_spec_q3 = on ? 1 : 0;
+	vkpt_spec_q3 = pt ? 1 : 0;
+	vkpt_spec_q3_fog = fog ? 1 : 0;
 
 	for (int i = LENGTH(vkpt_initialization) - 1; i >= 0; i--) {
 		VkptInit_t *init = vkpt_initialization + i;
-		for (int e = 0; e < LENGTH(entries); e++) {
+		for (int e = 0; e < num_entries; e++) {
 			if (strcmp(init->name, entries[e]) || !init->is_initialized)
 				continue;
 			init->is_initialized = init->destroy ? !(init->destroy() == VK_SUCCESS) : 0;
@@ -7790,7 +7836,7 @@ static bool vulkan_set_q3_shaders(bool on)
 	}
 	for (int i = 0; i < LENGTH(vkpt_initialization); i++) {
 		VkptInit_t *init = vkpt_initialization + i;
-		for (int e = 0; e < LENGTH(entries); e++) {
+		for (int e = 0; e < num_entries; e++) {
 			if (strcmp(init->name, entries[e]) || init->is_initialized)
 				continue;
 			init->is_initialized = init->initialize ? (init->initialize() == VK_SUCCESS) : 1;
@@ -7799,8 +7845,8 @@ static bool vulkan_set_q3_shaders(bool on)
 		}
 	}
 
-	Com_DPrintf("Quake III shader code %s: pipelines made in %u ms\n", on ? "in" : "out",
-		Sys_Milliseconds() - start);
+	Com_DPrintf("Quake III shader code: path tracer %s, fog %s: pipelines made in %u ms\n",
+		pt ? "in" : "out", fog ? "in" : "out", Sys_Milliseconds() - start);
 	return true;
 }
 
@@ -7857,6 +7903,60 @@ static bool q3_content_present(const QVKUniformBuffer_t *ubo)
 	return false;
 }
 
+/* THE FOG'S OWN ANSWER (12-03). The fog's pipelines - god rays, their filter, the
+   froxel grid's reservoir / spatial / scatter passes, Flow's ambient light - read
+   only four of the features above: fog brushes, the map's own sun, Quake III sky
+   clouds and stained glass (their spec_q3 0 builds are byte-identical to the 1
+   builds with just those four compiled out: build/tools/spvstats/variants.py).
+   A Doom 3 map has programs and caustic glass but none of the four, so it ran
+   the fog's Quake III code for nothing: +0.1 ms in froxel reservoir + spatial at
+   mc_underground's start (d3perf.cfg). */
+/* The first thing that wants the code, for the switch's console line: a Quake II map
+   with the code in pays ~1 ms for it, so the line names its cause. */
+static const char *q3_content_reason(const QVKUniformBuffer_t *ubo, bool render_world, int mode)
+{
+	static char reason[MAT_NAME_MAX + 32];
+	const bsp_mesh_t *wm = &vkpt_refdef.bsp_mesh_world;
+
+	if (mode != 1)
+		return mode >= 2 ? "pt_q3_shaders 2" : "pt_q3_shaders 0";
+	if (!render_world)
+		return vkpt_q3_materials_in_use ? "a model's material, no world" : "no world";
+	if (wm->q3)
+		return "a Quake III map";
+	if (vkpt_q3_materials_in_use && vkpt_q3_materials_first >= 0) {
+		const pbr_material_t *m = &r_materials[vkpt_q3_materials_first];
+		Q_snprintf(reason, sizeof(reason), "material %s%s%s%s%s%s", m->name,
+			m->q3_program ? " program" : "", m->alpha_glass ? " alpha_glass" : "",
+			m->glass_caustic > 0.f ? " caustic" : "", m->caustic_ripple > 0.f ? " caustic_ripple" : "",
+			m->stained_glass ? " stained_glass" : "");
+		return reason;
+	}
+	if (ubo->q3_sky_num_layers > 0)
+		return "Quake III sky layers";
+	if (ubo->map_sun_active)
+		return "the map's own sun";
+	if (ubo->q3_quad_active)
+		return "a quad shell";
+	for (int i = 0; i < MAX_FOG_VOLUMES && ubo->fog_volumes[i].is_active; i++)
+		if (ubo->fog_volumes[i].is_active == 2)
+			return "a Quake III fog brush";
+	for (int i = 0; i < wm->num_cameras; i++)
+		if (wm->cameras[i].portal)
+			return "a portal";
+	return "nothing";
+}
+
+static bool q3_fog_content_present(const QVKUniformBuffer_t *ubo)
+{
+	if (ubo->q3_sky_num_layers > 0 || ubo->map_sun_active || vkpt_q3_stained_in_use)
+		return true;
+	for (int i = 0; i < MAX_FOG_VOLUMES && ubo->fog_volumes[i].is_active; i++)
+		if (ubo->fog_volumes[i].is_active == 2)     // fog.c: a Quake III fog brush
+			return true;
+	return false;
+}
+
 /* A FRAME WITH NO WORLD - the player setup preview, the model grid - decides too,
    but only ever to switch the code ON, for its models' programs. It used to be
    left out altogether, so the menu drew whatever the last world frame had chosen:
@@ -7875,14 +7975,30 @@ static void update_q3_shaders(const QVKUniformBuffer_t *ubo, bool render_world)
 		cvar_pt_q3_shaders = Cvar_Get("pt_q3_shaders", "1", 0);
 
 	const int mode = cvar_pt_q3_shaders->integer;
-	bool want;
-	if (render_world)
+	bool want, want_fog;
+	if (render_world) {
 		want = mode >= 2 || (mode == 1 && q3_content_present(ubo));
-	else
+		want_fog = mode >= 2 || (mode == 1 && q3_fog_content_present(ubo));
+	} else {
 		want = mode >= 2 || (mode == 1 && (vkpt_spec_q3 != 0 || vkpt_q3_materials_in_use));
-	if ((vkpt_spec_q3 != 0) == want || !vkpt_prep_backend->set_q3_shaders)
+		// a frame without a world keeps the fog's (it draws no fog), except for cvar 0 / 2
+		want_fog = mode >= 2 || (mode == 1 && vkpt_spec_q3_fog != 0);
+	}
+	/* A model skin that would need the code is registered but not drawn (MODEL SKINS
+	   COUNT WHEN DRAWN, vertex_buffer.c): its pipelines are made now, as the map
+	   starts, so the frame it first appears on only swaps sets - not a half-second
+	   stop in the middle of a bot match. Free once they exist. */
+	if (render_world && mode == 1 && !want && vkpt_q3_materials_registered
+		&& vkpt_prep_backend->prepare_q3_shaders)
+		vkpt_prep_backend->prepare_q3_shaders(true, want_fog);
+
+	if (((vkpt_spec_q3 != 0) == want && (vkpt_spec_q3_fog != 0) == want_fog)
+		|| !vkpt_prep_backend->set_q3_shaders)
 		return;
-	vkpt_prep_backend->set_q3_shaders(want);
+	// what asked for the code - a Quake II map turning it on costs ~1 ms (12-03)
+	Com_Printf("Quake III code: path tracer %s, fog %s (%s)\n", want ? "in" : "out", want_fog ? "in" : "out",
+		q3_content_reason(ubo, render_world, mode));
+	vkpt_prep_backend->set_q3_shaders(want, want_fog);
 }
 
 /* THE FRAME'S CPU HALF, shared with the D3D12 renderer: everything
@@ -8308,6 +8424,13 @@ vkpt_prepare_frame(refdef_t *fd, int waterLevel, vkpt_frame_prep_t *prep)
 	vkpt_light_buffer_upload_to_staging(render_world, &vkpt_refdef.bsp_mesh_world, bsp_world_model, num_model_lights, model_lights, sky_radiance);
 	// LIGHT PINS (vertex_buffer.c): where the table the lists were staged with is
 	vkpt_light_pins(&ubo->light_pin_base, &ubo->light_pin_slots);
+	/* THE DECAL WALK ONLY WHERE THERE ARE DECALS (12-03): primary_rays'
+	   skip_multiply_decals reads the hit's material on every pixel to see whether
+	   it is a Doom 3 multiply or glow decal - on every map, ~0.2 ms at
+	   mc_underground's start. With no such material registered it cannot find
+	   one, so it is off: lossless. The table was just built (above). */
+	if (!vkpt_d3_decals_in_use)
+		ubo->pt_d3_decal_multiply = 0;
 
 	float shadowmap_view_proj[16];
 	float shadowmap_depth_scale;
@@ -12835,6 +12958,7 @@ vkpt_begin_registration(const char *name)
 	}
 
 	if(bsp_world_model) {
+		vkpt_flow_set_bsp(NULL);
 		BSP_Free(bsp_world_model);
 		bsp_world_model = NULL;
 		vkpt_fog_set_world(NULL);
@@ -12854,6 +12978,7 @@ vkpt_begin_registration(const char *name)
 	}
 	bsp_world_model = bsp;
 	vkpt_fog_set_world(bsp);  // a Quake III map's fog brushes
+	vkpt_flow_set_bsp(bsp);   // the view's PVS: Flow skips effects out of sight
 	vkpt_q1_sun_load(bsp->q1 ? bsp->entitystring : NULL);  // a Quake 1 map's sun
 	// Map load: the map's cfgs and BSP file, its textures (read and decoded on
 	// this thread), its mesh and light lists, then the renderer's GPU side
@@ -12946,6 +13071,7 @@ vkpt_unload_world(void)
 	}
 
 	if (bsp_world_model) {
+		vkpt_flow_set_bsp(NULL);
 		BSP_Free(bsp_world_model);
 		bsp_world_model = NULL;
 		vkpt_fog_set_world(NULL);
@@ -13228,6 +13354,7 @@ void R_RegisterFunctionsRTX()
 	R_LatencySleep = Reflex_SleepAndBeginFrame;
 	R_D3GuiUpdate = vkpt_d3_gui_update;
 	R_D3Material = vkpt_d3_material;
+	R_UpdateRawImage = vkpt_update_raw_image;
 	vkpt_sound_register();
 	vkpt_flow_register();
 	vkpt_texture_on_gpu_hook = NULL;    // Vulkan's own views (textures.c)

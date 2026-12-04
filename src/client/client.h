@@ -1683,7 +1683,6 @@ void CL_D3_MenuClosed(void);                    // its pop
 bool CL_D3_MenuKey(unsigned key, bool down);    // false = not the engine's: the page is left
 void CL_D3_MenuChar(int ch);
 bool CL_D3_MenuDraw(float width, float height, float mx, float my, bool our_pointer);  // false = done, close it
-const char *CL_D3_GameMenu(void);   // Doom 3's game is played: the page Escape opens ("doom3"/"doom3xp"), else NULL
 // lightedit.c "attach": joint (joint) of every .md5mesh (model) in the scene,
 // in the world - origin and axes (rows) - at most max; how many
 int CL_D3_JointPoses(const char *model, const char *joint, vec3_t *origins, vec3_t (*axes)[3], int max_poses);

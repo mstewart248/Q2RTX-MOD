@@ -232,14 +232,11 @@ void UI_OpenMenu(uiMenu_t type)
         menu = UI_FindMenu("main");
         break;
     case UIMENU_GAME:
-        // Doom 3's game: its own menu (client/doom3.c CL_D3_GameMenu); ours
-        // when that page does not open
-        if (CL_D3_GameMenu()) {
-            UI_PushMenu(UI_FindMenu(CL_D3_GameMenu()));
-            if (uis.activeMenu) {
-                return;
-            }
-        }
+        /* Quake II's game menu in Doom 3's game too. Doom 3's own page opened
+           here from 12-02; Matt, 2026-12-03: "having the doom3 menu come up
+           every time you hit escape while playing doom3 was the wrong move.
+           Lets only show it if they go to start a new doom3 game" - the
+           single player "doom 3" entry (q2rtx.menu pushmenu doom3). */
         menu = UI_FindMenu("game");
         if (!menu) {
             menu = UI_FindMenu("main");
@@ -1068,6 +1065,9 @@ static void UI_BotInit(void)
     Cvar_Get("bot_map_q3ctf", "q3ctf1", CVAR_ARCHIVE);
     Cvar_Get("bot_map_q1", "q1/dm4", CVAR_ARCHIVE);
     Cvar_Get("bot_map_q1ctf", "q1/ctf/ctf1", CVAR_ARCHIVE);
+    // capture the flag: 1 = when a match ends, on to another of every game's
+    // CTF maps, mixed (baseq2 g_ctf.c CTF_MixNextMap); 0 the same map again
+    Cvar_Get("bot_ctf_mix", "0", CVAR_ARCHIVE);
 
     // the game's own, registered here too so the menu has a value to show
     // before any game has run

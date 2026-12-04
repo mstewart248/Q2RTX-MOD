@@ -768,6 +768,9 @@ extern void        (*R_Shutdown)(bool total);
 // slash will not use the "pics/" prefix or the ".pcx" postfix)
 extern void    (*R_BeginRegistration)(const char *map);
 qhandle_t R_RegisterModel(const char *name);
+// for a model only R_DrawModel2D draws (models.c): kept out of the path tracer's
+// decision to compile the Quake III code in
+qhandle_t R_RegisterModel2D(const char *name);
 qhandle_t R_RegisterImage(const char *name, imagetype_t type,
                           imageflags_t flags, int *err_p);
 qhandle_t R_RegisterRawImage(const char *name, int width, int height, byte* pic, imagetype_t type,
@@ -1060,6 +1063,12 @@ extern void    (*R_D3GuiUpdate)(int slot, const byte *rgba, int width, int heigh
 // "d3xp/<material>", a screen's "<material>@<slot>"), loaded if it is not yet:
 // for entity_t.material_remap. 0 = none; NULL on renderers without them.
 extern int     (*R_D3Material)(const char *name);
+
+// A raw image (R_RegisterRawImage) given new pixels in place, the same size: its
+// texture rewritten, not made new (D3D12 keeps the resource). `name` is the name it
+// was registered by: false when the handle is not that image any more, or the size
+// differs - register a new one then. NULL on renderers without it.
+extern bool    (*R_UpdateRawImage)(qhandle_t pic, const char *name, const byte *rgba, int width, int height);
 
 #if REF_GL
 void R_RegisterFunctionsGL(void);

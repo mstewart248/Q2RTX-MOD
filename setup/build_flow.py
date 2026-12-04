@@ -272,6 +272,101 @@ PATCHES = [
      '            }\n'
      '            else if (gInstanceParams[instanceIdx].multisample != 0u)\n'
      '            {\n', 1),
+
+    # EmitterMesh: the collision mesh's tree of faces - their boxes, a 32-bit
+    # radix sort of them in eight passes, the tree over them - was built again
+    # for every layer that collides, every step (EmitterMesh_executeSingleEmitter),
+    # though it is a function of the mesh alone: the passes that build it read
+    # the mesh's arrays and localToWorld and nothing of the layer, and with one
+    # sub-step the step's time does not move a face. The game's mesh changes a
+    # few times a second (flow.c flow_collision_update), so the tree is kept in
+    # the op's buffers - which last across frames and are made again only to
+    # grow, when the face count changes and with it the mesh's versions - and
+    # built again only when the mesh (luid, versions, counts, localToWorld)
+    # differs or there are sub-steps. The radix sort's eight passes leave its
+    # output in the buffers its input was in, which getOutputBuffers gives as
+    # they are. Team Arena's attract demo, 12-03: RadixSort1-3CS 0.11 ms a frame
+    # for 13 sorts.
+    ('source/nvflowext/EmitterMesh.cpp',
+     '        NvFlowRadixSortInterface radixSortInterface = {};\n'
+     '        NvFlowRadixSort* radixSort = nullptr;\n',
+     '        NvFlowRadixSortInterface radixSortInterface = {};\n'
+     '        NvFlowRadixSort* radixSort = nullptr;\n'
+     '\n'
+     '        // q2rtx: the faces\' tree last built, kept while the mesh is the same, see setup/build_flow.py\n'
+     '        NvFlowBool32 treeValid = NV_FLOW_FALSE;\n'
+     '        NvFlowUint64 treeKey[6] = {};\n'
+     '        NvFlowFloat4x4 treeLocalToWorld = {};\n', 1),
+    ('source/nvflowext/EmitterMesh.cpp',
+     '        ptr->radixSortInterface.reserve(in->context, ptr->radixSort, face1Count);\n'
+     '\n'
+     '        for (NvFlowUint subStepIdx = numSubSteps - 1u; subStepIdx < numSubSteps; subStepIdx--)\n'
+     '        {\n',
+     '        ptr->radixSortInterface.reserve(in->context, ptr->radixSort, face1Count);\n'
+     '\n'
+     '        // q2rtx: the faces\' tree is the mesh\'s alone, not the layer\'s or the step\'s - see setup/build_flow.py\n'
+     '        NvFlowUint64 treeKey[6] = { params->luid, params->meshPositionVersion, params->meshFaceVertexIndexVersion,\n'
+     '            params->meshFaceVertexCountVersion, params->meshPositionCount, params->meshFaceVertexCountCount };\n'
+     '        NvFlowBool32 treeCacheable = numSubSteps == 1u && params->meshPositionVersion != 0llu &&\n'
+     '            params->meshFaceVertexIndexVersion != 0llu && params->meshFaceVertexCountVersion != 0llu;\n'
+     '        NvFlowBool32 treeCached = treeCacheable && ptr->treeValid &&\n'
+     '            memcmp(treeKey, ptr->treeKey, sizeof(treeKey)) == 0 &&\n'
+     '            memcmp(&params->localToWorld, &ptr->treeLocalToWorld, sizeof(NvFlowFloat4x4)) == 0;\n'
+     '        if (!treeCached)\n'
+     '        {\n'
+     '            ptr->treeValid = treeCacheable;\n'
+     '            memcpy(ptr->treeKey, treeKey, sizeof(treeKey));\n'
+     '            ptr->treeLocalToWorld = params->localToWorld;\n'
+     '        }\n'
+     '\n'
+     '        for (NvFlowUint subStepIdx = numSubSteps - 1u; subStepIdx < numSubSteps; subStepIdx--)\n'
+     '        {\n', 1),
+    ('source/nvflowext/EmitterMesh.cpp',
+     '            for (NvFlowUint64 face1BatchIdx = 0u; face1BatchIdx < face1Batches.size; face1BatchIdx++)\n'
+     '            {\n'
+     '                EmitterMeshBounds1CS_PassParams passParams = {};\n',
+     '            // q2rtx: the tree\'s passes only when the mesh changed, see setup/build_flow.py\n'
+     '            NvFlowBufferTransient* keyBuffer = nullptr;\n'
+     '            NvFlowBufferTransient* valBuffer = nullptr;\n'
+     '            if (treeCached)\n'
+     '            {\n'
+     '                ptr->radixSortInterface.getOutputBuffers(in->context, ptr->radixSort, &keyBuffer, &valBuffer);\n'
+     '            }\n'
+     '            else\n'
+     '            {\n'
+     '            for (NvFlowUint64 face1BatchIdx = 0u; face1BatchIdx < face1Batches.size; face1BatchIdx++)\n'
+     '            {\n'
+     '                EmitterMeshBounds1CS_PassParams passParams = {};\n', 1),
+    ('source/nvflowext/EmitterMesh.cpp',
+     '            NvFlowBufferTransient* keyBuffer = nullptr;\n'
+     '            NvFlowBufferTransient* valBuffer = nullptr;\n'
+     '            ptr->radixSortInterface.getInputBuffers(in->context, ptr->radixSort, &keyBuffer, &valBuffer);\n',
+     '            // q2rtx: keyBuffer and valBuffer are declared above the tree\'s passes\n'
+     '            ptr->radixSortInterface.getInputBuffers(in->context, ptr->radixSort, &keyBuffer, &valBuffer);\n', 1),
+    ('source/nvflowext/EmitterMesh.cpp',
+     '                EmitterMeshBounds2CS_addPassCompute(in->context, &ptr->emitterMeshBounds2CS, gridDim, &passParams);\n'
+     '            }\n'
+     '\n'
+     '            //NvFlowReadbackBuffer_copy(in->context, &ptr->readback1,',
+     '                EmitterMeshBounds2CS_addPassCompute(in->context, &ptr->emitterMeshBounds2CS, gridDim, &passParams);\n'
+     '            }\n'
+     '            } // q2rtx: the end of the tree\'s passes\n'
+     '\n'
+     '            //NvFlowReadbackBuffer_copy(in->context, &ptr->readback1,', 1),
+    # ... and the box round the whole mesh, which the sort keys are quantised
+    # in (EmitterMeshGenSortKeysCS), came from the last tree built, not this
+    # mesh: Bounds1CS puts each 256 faces' box in bounds2, but the reduction
+    # after it read bounds1 - the last tree's faces - into bounds2, and
+    # Bounds3CS reduced the last tree's bounds3 into bounds4. Rebuilt every
+    # step, the second step's tree was right; kept, the first one's keys - in
+    # another mesh's box, most of them clamped - made boxes so loose that the
+    # closest-face search took 25% longer (Team Arena's attract demo, 12-03).
+    # bounds2 -> bounds3 -> bounds4, as the tree's own reduction after Tree1CS.
+    ('source/nvflowext/EmitterMesh.cpp',
+     '                passParams.bounds2In = bounds1Buffer;\n'
+     '                passParams.bounds3Out = bounds2Buffer;\n',
+     '                passParams.bounds2In = bounds2Buffer; // q2rtx: was bounds1Buffer, see setup/build_flow.py\n'
+     '                passParams.bounds3Out = bounds3Buffer; // q2rtx: was bounds2Buffer\n', 1),
 ]
 
 # The functions flow.c looks up in each DLL.

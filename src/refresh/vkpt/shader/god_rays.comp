@@ -48,18 +48,42 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "water.glsl"
 #include "q3_sky.glsl"      // q3_cloud_shadow
 
-float GetShadow(vec3 worldPos, out float distanceToWater)
+/* THE SUN'S SHADOW MAP ALONG THE MARCH, STEPPED NOT PROJECTED (12-03).
+
+   A point's place in the shadow map is shadow_map_VP times it, with no divide by
+   w, so it is affine in the point: along the ray it is where the ray starts plus
+   offset times where its direction goes. The march takes 16 sun lookups a step
+   (pt_fog_sun_substeps), and each one was a whole 4x4 matrix product; now the
+   ray's two are made once and every lookup is three multiply-adds away. The
+   same places, to rounding. */
+
+// a point's (u, v, depth) in the shadow map
+vec3 ShadowUVZ(vec3 worldPos)
 {
 	vec4 uvzShadow = global_ubo.shadow_map_VP * vec4(worldPos, 1);
-	uvzShadow.x = uvzShadow.x * 0.5 + 0.5;
-	uvzShadow.y = 0.5 - 0.5 * uvzShadow.y;
+	return vec3(uvzShadow.x * 0.5 + 0.5, 0.5 - 0.5 * uvzShadow.y, uvzShadow.z);
+}
 
+// how far ShadowUVZ moves per unit along a direction
+vec3 ShadowUVZDirection(vec3 direction)
+{
+	vec4 uvzShadow = global_ubo.shadow_map_VP * vec4(direction, 0);
+	return vec3(uvzShadow.x * 0.5, -0.5 * uvzShadow.y, uvzShadow.z);
+}
+
+// whether the sun reaches it
+float GetShadow(vec3 uvzShadow)
+{
 	float depthOpaque = textureLod(TEX_SHADOW_MAP, vec3(uvzShadow.xy, 0), 0).x;
-	float depthWater = textureLod(TEX_SHADOW_MAP, vec3(uvzShadow.xy, 1), 0).x;
-
-	distanceToWater = max(0, uvzShadow.z - depthWater) * global_ubo.shadow_map_depth_scale;
-
 	return depthOpaque > uvzShadow.z ? 1 : 0;
+}
+
+// how much water the sun's light crossed to get there - only a leg in a
+// medium reads it, so only one fetches the water layer
+float GetDistanceToWater(vec3 uvzShadow)
+{
+	float depthWater = textureLod(TEX_SHADOW_MAP, vec3(uvzShadow.xy, 1), 0).x;
+	return max(0, uvzShadow.z - depthWater) * global_ubo.shadow_map_depth_scale;
 }
 
 uint pcg_hash(uint v)
@@ -160,6 +184,35 @@ bool fog_field1_may_split(ivec2 pos1)
 	uint mat0 = floatBitsToUint(texelFetch(TEX_PT_SHADING_POSITION, pos0, 0).w);
 	uint mat1 = floatBitsToUint(texelFetch(TEX_PT_SHADING_POSITION, pos1, 0).w);
 	return IS_REFLECT_REFRACT_KIND(mat0) || IS_REFLECT_REFRACT_KIND(mat1);
+}
+
+/* THE MEDIUM AT A MARCH POINT, LOOKED UP ONCE (12-03).
+
+   getDensity, getFogColor and q3_fog_sigma (fog_medium.glsl, fog_q3.glsl) each
+   walk the Quake III fog brushes, and the first two each work out the map's own
+   fog as well. The march wants all three at the same point - the end of one
+   step, where the next step's density is read too - so it did all of that three
+   times over a step. This is the three of them from one walk, the same values. */
+struct MarchMedium
+{
+	float density;  // getDensity
+	vec3  color;    // getFogColor
+	float q3_sigma; // q3_fog_sigma
+};
+
+MarchMedium GetMarchMedium(vec3 p)
+{
+	vec3 qc;
+	float s = q3_fog_at(p, qc);
+	float q3 = s * max(global_ubo.pt_fog_q3_density, 0.0);
+	float d = getDensityMap(p);
+	vec3 base = getFogColorMap(p);
+
+	MarchMedium m;
+	m.q3_sigma = s;
+	m.density = (q3 > 0.0) ? min(d + q3, max(global_ubo.pt_fog_density_max, d)) : d;
+	m.color = (q3 > 0.0) ? (base * d + qc * q3) / (d + q3) : base;
+	return m;
 }
 
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
@@ -408,6 +461,14 @@ void main()
 
 	offset += getStep(offset, density) * (rand(pixelPos.xy) - 1);
 
+	// Where this ray goes in the shadow map (ShadowUVZ), and the density each step
+	// is taken with: read where the one before it ended (GetMarchMedium), the
+	// first one's where the ray enters.
+	const vec3 shadowBias = -global_ubo.sun_direction * 20;
+	vec3 uvz_origin = ShadowUVZ(original_pos + shadowBias);
+	vec3 uvz_dir = ShadowUVZDirection(direction);
+	float next_density = density;
+
 	/* A workgroup sparse rendering leaves unlit this frame (see sparse_lit above):
 	   the same steps, only what dims the picture behind the fog - a Quake III fog
 	   brush's extinction and the map medium's. No rays, no shadow-map lookups, and
@@ -416,14 +477,16 @@ void main()
 	{
 		while (true)
 		{
-			float density = getDensity(currentPos);
+			float density = next_density;
 			float stepLength = getStep(offset, density);
 			offset += stepLength;
 			if (offset >= distance)
 				break;
 			currentPos = original_pos + direction * offset;
 
-			float q3_sigma = q3_fog_sigma(currentPos);
+			MarchMedium end_medium = GetMarchMedium(currentPos);
+			next_density = end_medium.density;
+			float q3_sigma = end_medium.q3_sigma;
 			if (q3_sigma > 0.0)
 			{
 				fog_transmittance *= exp(-stepLength * q3_sigma);
@@ -440,7 +503,7 @@ void main()
 	}
 	else while(true)
 	{
-		float density = getDensity(currentPos);
+		float density = next_density;
 		float stepLength = getStep(offset, density);
 
 		float seg_begin = max(offset, ray_begin);
@@ -451,6 +514,11 @@ void main()
 
 		currentPos = original_pos + direction * offset;
 		step_index++;
+
+		// the medium where this step ends: its colour, its fog brushes, and the
+		// density of the next step
+		MarchMedium end_medium = GetMarchMedium(currentPos);
+		next_density = end_medium.density;
 
 		if (fog_lights && density > 0)
 		{
@@ -497,7 +565,7 @@ void main()
 				          ^ uint(global_ubo.current_frame_idx) * 2654435761u;
 
 				localInscatter += (stepLength * density) * throughput
-				                * getFogColor(currentPos)
+				                * end_medium.color
 				                * getVolumeLightInscatter(step_cluster, currentPos, currentPos, direction, rnd, seed);
 			}
 			else
@@ -508,14 +576,14 @@ void main()
 				const float isotropic_phase = FOG_ISOTROPIC_PHASE;
 
 				localInscatter += (isotropic_phase * stepLength * density) * throughput
-				                * getFogColor(currentPos)
+				                * end_medium.color
 				                * getClusterLightInscatter(step_cluster, currentPos, currentPos, r);
 			}
 		}
 
-		const vec3 shadowBias = -global_ubo.sun_direction * 20;
-		float distanceToWater;
-		float shadow = GetShadow(currentPos + shadowBias, distanceToWater);
+		vec3 uvz = uvz_origin + uvz_dir * offset;
+		float shadow = GetShadow(uvz);
+		float distanceToWater = (medium != MEDIUM_NONE) ? GetDistanceToWater(uvz) : 0.0;
 
 		// SUN VISIBILITY IS AVERAGED OVER THE WHOLE STEP, not read at its end.
 		// The step is tens of units long, and a shaft through a grate goes lit /
@@ -536,8 +604,7 @@ void main()
 				// first one starts behind ray_begin (see above), and sampling there
 				// lit fog from behind the camera or inside the reflecting wall.
 				float back = max(offset - seg_begin, 0.0) * (float(k) - 1.0 + sub_jitter) / float(sun_substeps - 1);
-				float dw;
-				vis += GetShadow(currentPos - direction * back + shadowBias, dw);
+				vis += GetShadow(uvz - uvz_dir * back);
 			}
 			shadow = vis / float(sun_substeps);
 		}
@@ -584,7 +651,7 @@ void main()
 		// tint on the accumulated result would lose exactly the variation the
 		// map author was going for. Treated as a scattering albedo, which is what
 		// "the colour the fog appears" physically means.
-		differentialInscatter *= getFogColor(currentPos);
+		differentialInscatter *= end_medium.color;
 
 		inscatter += differentialInscatter;
 		throughput *= exp(-(stepLength * density) * extinction_factors);
@@ -593,7 +660,7 @@ void main()
 		// (fog_medium.glsl q3_fog_sigma), so it dims both the light that gets
 		// through it and the picture behind it, as Quake III's fog does.
 		{
-			float q3_sigma = q3_fog_sigma(currentPos);
+			float q3_sigma = end_medium.q3_sigma;
 			if (q3_sigma > 0.0)
 			{
 				float q3_t = exp(-stepLength * q3_sigma);

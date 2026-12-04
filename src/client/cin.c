@@ -68,8 +68,9 @@ typedef struct
 
 static cinematics_t cin = { 0 };
 
-/* A .roq CINEMATIC: DOOM 3'S ID LOGO, the attract loop's other opening logo
-   (common.c Com_StartAttractLoop, "map doom3/video/idlogo.roq"; Matt,
+/* A .roq CINEMATIC: DOOM 3'S ID LOGO, one of the attract loop's opening logos
+   with Quake II's and Quake III's (common.c Com_StartAttractLoop, "map
+   doom3/video/idlogo.roq" / "map baseq3/video/idlogo.roq"; Matt,
    2026-12-02: "randomize it with the quake2 intro cinematic after the engine
    starts if the doom3 content is there"). Played the way Doom 3's main menu
    played it (guis/mainmenu.gui, PlayIntro -> Squishy): the RoQ's picture

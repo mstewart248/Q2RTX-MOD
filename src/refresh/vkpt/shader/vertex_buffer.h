@@ -24,8 +24,13 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 
 //#define MAX_LIGHT_LISTS         (1 << 15)
 #define MAX_LIGHT_LISTS         (1 << 14)
-//#define MAX_LIGHT_LIST_NODES    (1 << 22)
-#define MAX_LIGHT_LIST_NODES    (3200000)
+/* Every (cluster, light) pair the light lists hold. 1 << 22 in stock, cut to
+   3200000 in 2023 when the whole LightBuffer was copied every frame; now
+   pt_upload_ranges copies only as far as the lists were ever written, so the
+   room costs memory only (4 B an entry, in the device buffer and each staging
+   one). e1u1 with is_light 1 on many textures needed 3301397 and lost every
+   model light (Matt, 2026-12-03: "Can we handle all these light sources?"). */
+#define MAX_LIGHT_LIST_NODES    (1 << 23)
 // PINNED LIGHTS (pt_light_pin, vertex_buffer.c LIGHT PINS): at most this many per
 // cluster - a uvec4 in the samplers (light_lists.h light_pins)
 #define LIGHT_PIN_MAX           4
@@ -52,7 +57,13 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 // (positions in xyz, colour in the three w's, then style/prev-style/type/spot
 // profile), so there was no spare lane to steal and a fifth vec4 is the honest
 // answer. Costs MAX_LIGHT_POLYS * 16 bytes = 512 KB of the light buffer.
-#define LIGHT_POLY_VEC4S        5
+/* 7 since 2026-12-03, the PER-TEXEL LIGHT (pt_light_texel): the sixth vec4 and
+   the seventh's xy are the texture coordinates at the corners, the seventh's zw
+   the texel-to-radiance scale and the emissive map's index (vertex_buffer.c
+   copy_light, light_lists.h light_texel_color). Read only there - not by
+   get_light_polygon, so nothing else holds them. Another 1 MB of the buffer;
+   the upload copies only the lights in use. */
+#define LIGHT_POLY_VEC4S        7
 // 7th uint carries the dedicated roughness/metallic texture indices
 /* Raised from 7 for dlss_guide_field. There are three spare bits beside
    next_frame in data[4] (MAX_PBR_MATERIALS is 8192, so next_frame needs 13 of
@@ -726,6 +737,23 @@ load_and_transform_triangle(int instance_idx, uint buffer_idx, uint prim_id)
 	}
 
 	return t;
+}
+
+/* The material_id load_and_transform_triangle gives, and nothing else: for a test
+   that most hits fail (primary_rays' decal walk asks whether each hit is a Doom 3
+   decal, on every pixel), before the whole triangle is fetched for the few that pass. */
+uint
+load_and_transform_material_id(int instance_idx, uint buffer_idx, uint prim_id)
+{
+	uint material_id = primitive_buffers[nonuniformEXT(buffer_idx)].primitives[prim_id].material_id;
+	if (instance_idx >= 0)
+	{
+		const uint instance_material = instance_buffer.model_instances[instance_idx].material;
+		if (instance_material != 0)
+			material_id = instance_material;
+		material_id = animate_material(material_id, instance_buffer.model_instances[instance_idx].frame);
+	}
+	return material_id;
 }
 
 #ifndef VERTEX_READONLY

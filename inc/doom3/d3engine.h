@@ -20,7 +20,7 @@ thread during the next frame.
 extern "C" {
 #endif
 
-#define D3E_API_VERSION     25
+#define D3E_API_VERSION     26
 
 /*
 THE SCENE (version 2, M3): what the engine's renderer front end saw in the
@@ -317,8 +317,11 @@ typedef struct d3e_scene_s {
     // version 5: the 2D the game draws over its view - the HUD and its
     // crosshair, the PDA, the GUI cursor, fades, blood on the screen - as an
     // image of Doom 3's 640 x 480 virtual screen, top row first, stretched
-    // over the whole view. Display (sRGB) values composited over black; alpha
-    // is how much of the view each pixel covers. NULL until the first frame.
+    // over the whole view. Display (sRGB) values; alpha is how much of the
+    // view each pixel covers. Since version 26 the colours are straight (as
+    // the pixel shows where it covers: laid over with an ordinary blend), not
+    // composited over black, and 0 0 0 0 where nothing covers. NULL until the
+    // first frame.
     const unsigned char *screen_rgba;
     int                 screen_width, screen_height;
     int                 screen_serial;  // changes whenever the pixels do
@@ -355,6 +358,9 @@ typedef struct d3e_scene_s {
     // its page of the menus for its attract loop when this changes
     // (src/doom3/sys/d3e_menu.cpp THE WAYS OUT, client/doom3.c)
     int                 menu_exits;
+    // version 26: 1 when any pixel of screen_rgba covers the view; 0 = there
+    // is nothing to lay over it (the host need not look at the pixels)
+    int                 screen_covered;
 } d3e_scene_t;
 
 /*

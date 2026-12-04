@@ -1597,6 +1597,14 @@ begin startserver
     endif
     ifeq bot_mode 2
         field --integer --status "0 - no capture limit" --width 3 "capture limit" capturelimit
+    // after a match, another CTF map: every game's that are installed -
+    // Quake II's (the remaster's), Quake III's, Team Arena's - shuffled
+    // (baseq2 g_ctf.c CTF_MixNextMap, GitHub #38); offered where two are
+    ifeq fs_quake3 1
+    ifeqor fs_rerelease 1 fs_quake3_ta 1
+        pairs --status "when a match ends: the same map again, or another ctf map from quake ii, quake iii arena and team arena, whichever are installed - each once before any comes round again (bot_ctf_mix)" "next map" bot_ctf_mix "the same one" 0 "every game's, mixed" 1
+    endif
+    endif
     endif
     endif
     field --integer --status "0 - no time limit" --width 3 "time limit" timelimit
@@ -2034,6 +2042,14 @@ begin botmatch
     endif
     ifeq bot_mode 2
         field --integer --status "0 - no capture limit" --width 3 "capture limit" capturelimit
+    // after a match, another CTF map: every game's that are installed -
+    // Quake II's (the remaster's), Quake III's, Team Arena's - shuffled
+    // (baseq2 g_ctf.c CTF_MixNextMap, GitHub #38); offered where two are
+    ifeq fs_quake3 1
+    ifeqor fs_rerelease 1 fs_quake3_ta 1
+        pairs --status "when a match ends: the same map again, or another ctf map from quake ii, quake iii arena and team arena, whichever are installed - each once before any comes round again (bot_ctf_mix)" "next map" bot_ctf_mix "the same one" 0 "every game's, mixed" 1
+    endif
+    endif
     endif
         field --integer --status "0 - no time limit" --width 3 "time limit" timelimit
     endif

@@ -665,6 +665,13 @@ static int AL_LoopCmp(const void *p1, const void *p2)
     return (la < lb) - (la > lb);
 }
 
+// How loud a loop's voice is heard now: its level as set (share, fade) times
+// its distance attenuation. S_PickChannel gives a gameplay sound the quietest.
+float AL_LoopVoiceGain(const channel_t *ch)
+{
+    return ch->master_vol * AL_LoopGain(ch->entnum, ch->dist_mult);
+}
+
 // a voice nothing is playing on: a loop sound never cuts another off
 static channel_t *AL_FreeChannel(void)
 {

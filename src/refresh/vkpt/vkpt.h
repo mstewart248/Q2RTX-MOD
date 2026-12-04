@@ -835,9 +835,14 @@ typedef struct vkpt_prep_backend_s {
 	void (*wait_idle)(void);
 	void (*free_model)(int index);
 	// pt_q3_shaders (main.c, update_q3_shaders): the pipelines that read spec_q3
-	// made with `on` instead, and vkpt_spec_q3 set to it - true when they now are.
-	// Called only with a value different from vkpt_spec_q3, between frames' work.
-	bool (*set_q3_shaders)(bool on);
+	// made with `pt` (the path tracer's) and `fog` (the fog's: god rays, the froxel
+	// grid, Flow's ambient light) instead, and vkpt_spec_q3 / vkpt_spec_q3_fog set to
+	// them - true when they now are. Called only when one differs, between frames' work.
+	bool (*set_q3_shaders)(bool pt, bool fog);
+	// ... made ahead, not used yet: a model skin that needs the code is registered but
+	// not drawn (main.c), so its first appearance switches without making pipelines.
+	// NULL where a switch makes them anyway (Vulkan).
+	void (*prepare_q3_shaders)(bool pt, bool fog);
 } vkpt_prep_backend_t;
 
 extern const vkpt_prep_backend_t *vkpt_prep_backend;
@@ -847,11 +852,29 @@ extern const vkpt_prep_backend_t *vkpt_prep_backend;
    path_tracer.c, god_rays.c and flow.c make their pipelines with it; the D3D12
    renderer picks its PSOs by it (world.c, pass sets). Starts at 0. */
 extern uint32_t vkpt_spec_q3;
+/* ... and of the FOG's pipelines (god_rays.c's: the march, its filter, the froxel
+   grid; flow.c's ambient light), decided on its own (12-03): their Quake III code is
+   the map's alone - fog brushes, its own sun, Quake III sky clouds - and stained
+   glass, so a Doom 3 map's programs and caustics leave it out. */
+extern uint32_t vkpt_spec_q3_fog;
 // a VkSpecializationInfo for a shader whose only constant set here is spec_q3
 const VkSpecializationInfo *vkpt_spec_q3_info(void);
+// the same for the fog's pipelines (vkpt_spec_q3_fog)
+const VkSpecializationInfo *vkpt_spec_q3_fog_info(void);
 // vertex_buffer.c: this frame's material table has a Quake III shader program,
 // alpha_glass, or glass caustics (caustic / caustic_ripple) in it
 extern bool vkpt_q3_materials_in_use;
+// ... and stained glass (material.h), which the fog's light reads too
+extern bool vkpt_q3_stained_in_use;
+// the first material that set vkpt_q3_materials_in_use (r_materials index), -1 none
+extern int vkpt_q3_materials_first;
+// a registered material would need the code, drawn or not: a model skin counts in
+// vkpt_q3_materials_in_use only once an entity draws it (vertex_buffer.c)
+extern bool vkpt_q3_materials_registered;
+// main.c's compute_mesh_material_flags: an entity draws this material (vertex_buffer.c)
+struct pbr_material_s;
+void vkpt_material_drawn(const struct pbr_material_s *mat);
+extern bool vkpt_d3_decals_in_use;
 
 /* R_SetSky for both renderers: the six faces, the sky rotation the UBO's
    environment matrix uses, the map's skybox scope; the cube map goes to the
@@ -1632,6 +1655,8 @@ VkResult vkpt_flow_create_pipelines(void);
 VkResult vkpt_flow_destroy_pipelines(void);
 // the world's opaque triangles, which hold the gas in (pt_flow_collision)
 void vkpt_flow_set_world(const struct bsp_mesh_s *wm);
+// the map's BSP, for the view's PVS (pt_flow_skip_unseen); NULL as it is freed
+void vkpt_flow_set_bsp(bsp_t *bsp);
 // the lights the fire and plasma cast (pt_flow_lighting); how many
 int vkpt_flow_lights(dlight_t *lights, int max_lights);
 void vkpt_flow_describe_lights(char *buf, size_t size);
@@ -1882,6 +1907,8 @@ bool IMG_ReloadFrom(image_t *image, const char *filepath);
 bool IMG_ReloadIfModified(image_t *image);
 // its pixels were changed in place ('mat author'): make its GPU texture again
 void IMG_PixelsEdited(image_t *image);
+// R_UpdateRawImage: a raw image's pixels rewritten in place (Doom 3's HUD picture)
+bool vkpt_update_raw_image(qhandle_t handle, const char *name, const byte *rgba, int width, int height);
 
 // 'mat author' (mat_author.c): painting a material's maps in photo mode
 bool MAT_AuthorActive(void);

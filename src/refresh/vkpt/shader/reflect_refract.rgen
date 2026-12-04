@@ -892,11 +892,30 @@ main()
 		checkerboard_mirror_flag = CHECKERBOARD_FLAG_MIRROR_MODEL;
 	}
 
+	/* YOUR BODY, NOT YOUR GUN, ON A FOLDED PATH (pt_reflect_folded_body). The
+	   refraction branches above hide your body for a ray leaving your own eye.
+	   A path an earlier bounce reflected is a mirror's view coming back at you:
+	   it sees your body, as that reflection did, and never the gun in hand,
+	   which hangs where the camera is - thick glass's inner reflection drew it
+	   as floating view-model hands (Matt, 2026-12-03, Doom 3). */
+	if(global_ubo.pt_reflect_folded_body != 0 && path_already_folded && !primary_is_weapon)
+		include_player_model = true;
+
 	int reflection_cull_mask = REFLECTION_RAY_CULL_MASK;
 	if(global_ubo.first_person_model != 0 && include_player_model)
 		reflection_cull_mask |= AS_FLAG_VIEWER_MODELS;
 	else if (!(primary_is_weapon && primary_is_transparent) || global_ubo.pt_weapon_see_through_gun != 0)
 		reflection_cull_mask |= AS_FLAG_VIEWER_WEAPON;	// pt_weapon_see_through_gun: a glow on the gun shows the gun behind it (global_ubo.h)
+
+	// pt_debug_player_rays (global_ubo.h): one of your own models out of one kind of ray
+	{
+		const int dbg = int(global_ubo.pt_debug_player_rays);
+		const bool mirror_view = path_already_folded || bounce_folds_path;
+		if((dbg == 1 && !mirror_view) || (dbg == 2 && mirror_view))
+			reflection_cull_mask &= ~AS_FLAG_VIEWER_MODELS;
+		else if(dbg == 3)
+			reflection_cull_mask &= ~AS_FLAG_VIEWER_WEAPON;
+	}
 
 	if(push_constants.bounce_index < int(global_ubo.pt_reflect_refract - 1))
 		reflection_cull_mask |= AS_FLAG_TRANSPARENT;

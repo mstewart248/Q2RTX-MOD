@@ -286,6 +286,64 @@ light_selection_mass(LightPolygon light, vec3 p, vec3 n, vec3 V, float phong_exp
 	return m;
 }
 
+/* PER-TEXEL LIGHT (pt_light_texel, global_ubo.h; Matt, 2026-12-03). The radiance
+   of light `index` at `pos`, the point on its triangle a shadow ray goes to: the
+   texel of its emissive map under that point, read as a hit reads it
+   (correct_emissive: + EMISSIVE_TRANSFORM_BIAS, not below 0), times the scale
+   vertex_buffer.c copy_light worked out - the light's colour over the mean texel
+   that colour was made of. So a light panel's dark frame is dark and its strips
+   bright, and the panel still sends out what it did. The light's own colour
+   when it has no map to read (copy_light left index 0: dynamic lights, the sky,
+   Quake III programs, stained glass, Doom 3 screens) or pt_light_texel is 0.
+
+   Once per shading, for the sample the pick settled on. The pick keeps going by
+   the colour (light_selection_mass, ReSTIR's target): still unbiased, as RTX
+   Remix's NEE cache reads the texel at the point its learned pick chose - just
+   noisier where one triangle mixes bright texels and dark, which
+   pt_light_texel_blur trades back by reading a coarser mip. */
+vec3
+light_texel_color(uint index, LightPolygon light, vec3 pos)
+{
+	if (global_ubo.pt_light_texel == 0)
+		return light.color;
+	const vec4 p6 = light_buffer.light_polys[index * LIGHT_POLY_VEC4S + 6];
+	const uint packed = floatBitsToUint(p6.w);
+	const uint tex = packed >> 16;
+	if (tex == 0u)
+		return light.color;
+	const vec4 p5 = light_buffer.light_polys[index * LIGHT_POLY_VEC4S + 5];
+
+	// where the point is on the triangle, and so on the texture
+	const vec3 e1 = light.positions[1] - light.positions[0];
+	const vec3 e2 = light.positions[2] - light.positions[0];
+	const vec3 d = pos - light.positions[0];
+	const float d11 = dot(e1, e1), d12 = dot(e1, e2), d22 = dot(e2, e2);
+	const float denom = d11 * d22 - d12 * d12;
+	if (!(denom > 0.0))
+		return light.color;
+	const float d1 = dot(d, e1), d2 = dot(d, e2);
+	const float b1 = clamp((d22 * d1 - d12 * d2) / denom, 0.0, 1.0);
+	const float b2 = clamp((d11 * d2 - d12 * d1) / denom, 0.0, 1.0 - b1);
+	const vec2 du1 = p5.zw - p5.xy;
+	const vec2 du2 = p6.xy - p5.xy;
+	const vec2 uv = p5.xy + du1 * b1 + du2 * b2;
+
+	// pt_light_texel_blur: a read spanning that share of the triangle's width
+	float lod = 0.0;
+	const float blur = global_ubo.pt_light_texel_blur;
+	if (blur > 0.0)
+	{
+		const vec2 size = vec2(global_textureSize(tex, 0));
+		const vec2 a = du1 * size, b = du2 * size;
+		const float texels = abs(a.x * b.y - a.y * b.x);   // twice its area, in texels
+		lod = log2(max(blur * sqrt(texels), 1.0));
+	}
+
+	const vec3 texel = max(vec3(0), global_textureLod(tex, uv, lod).rgb + vec3(EMISSIVE_TRANSFORM_BIAS));
+	const vec3 scale = vec3(unpackHalf2x16(floatBitsToUint(p6.z)), unpackHalf2x16(packed & 0xffffu).x);
+	return texel * scale;
+}
+
 void
 sample_lights(
 	uint list_idx,
@@ -524,7 +582,9 @@ sample_lights(
 			}
 			else if (light.color.r >= 0)
 			{
-				light_color = light.color * (inv_pdfw * spotlight * light.light_style_scale);
+				// the texel under the point where the light has a map (PER-TEXEL LIGHT)
+				light_color = light_texel_color(uint(current_idx), light, position_light)
+					* (inv_pdfw * spotlight * light.light_style_scale);
 			}
 			else
 			{

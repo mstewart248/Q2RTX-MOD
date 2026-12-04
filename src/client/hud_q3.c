@@ -182,8 +182,8 @@ static void q3_register_media(void)
 
     // the 3D icons (cg_draw3dIcons): only for a renderer that draws them
     for (i = 0; i < q_countof(q3_ammo_icons); i++)
-        q3h.ammo_model[i] = R_DrawModel2D ? R_RegisterModel(q3_ammo_icons[i].model) : 0;
-    q3h.armor_model = R_DrawModel2D ? R_RegisterModel("models/powerups/armor/armor_yel.md3") : 0;
+        q3h.ammo_model[i] = R_DrawModel2D ? R_RegisterModel2D(q3_ammo_icons[i].model) : 0;
+    q3h.armor_model = R_DrawModel2D ? R_RegisterModel2D("models/powerups/armor/armor_yel.md3") : 0;
 
     q3h.head_for[0] = 0;
     q3h.head = 0;
@@ -1289,11 +1289,11 @@ static void ta_register_media(void)
         tah.task[i] = q3_register(va("/ui/assets/statusbar/%s.tga", tasks[i]), IT_PIC);
 
     // the 3D icons, for a renderer that draws them (cg_draw3dIcons)
-    tah.flag_model[1] = R_DrawModel2D ? R_RegisterModel("models/flags/r_flag.md3") : 0;
-    tah.flag_model[2] = R_DrawModel2D ? R_RegisterModel("models/flags/b_flag.md3") : 0;
-    tah.flag_model[3] = R_DrawModel2D ? R_RegisterModel("models/flags/n_flag.md3") : 0;
-    tah.orb_model[1] = R_DrawModel2D ? R_RegisterModel("models/powerups/orb/r_orb.md3") : 0;
-    tah.orb_model[2] = R_DrawModel2D ? R_RegisterModel("models/powerups/orb/b_orb.md3") : 0;
+    tah.flag_model[1] = R_DrawModel2D ? R_RegisterModel2D("models/flags/r_flag.md3") : 0;
+    tah.flag_model[2] = R_DrawModel2D ? R_RegisterModel2D("models/flags/b_flag.md3") : 0;
+    tah.flag_model[3] = R_DrawModel2D ? R_RegisterModel2D("models/flags/n_flag.md3") : 0;
+    tah.orb_model[1] = R_DrawModel2D ? R_RegisterModel2D("models/powerups/orb/r_orb.md3") : 0;
+    tah.orb_model[2] = R_DrawModel2D ? R_RegisterModel2D("models/powerups/orb/b_orb.md3") : 0;
 
     tah.registered = true;
 }

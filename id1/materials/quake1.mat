@@ -383,6 +383,7 @@ progs/soldier_00_00:
 	texture_emissive materialDev/progs/soldier_00_00_emit.png
 	emissive_factor 10
 	specular_factor 0
+	is_light 1
 
 # Remix mat_72D3E6665C2AE0E4: progs/spike.mdl skin 0
 progs/spike_mdl_00_00:
@@ -1434,6 +1435,7 @@ textures/q1/cop4_3:
 # Remix mat_E2E09835CE5D0536: crate0_side
 textures/q1/crate0_side:
 	texture_base materialDev/textures/q1/crate0_side.png
+	specular_factor 0.45
 #	Remix roughness constant 0.715 - off, Q2RTX roughness = the maps: texture_roughness 0
 #	roughness_override 0.715
 #	Remix metallic constant 1 - off, Q2RTX shades a metal map only:
@@ -1451,8 +1453,11 @@ textures/q1/crate0_top:
 # Remix mat_8B43C18CBE78BB90: crate1_side
 textures/q1/crate1_side:
 	texture_base materialDev/textures/q1/crate1_side.png
+	specular_factor 0.5
+	texture_metallic materialDev/textures/q1/crate1_side_metal.png
 #	Remix's default roughness 0.5 - off (this material did not set one):
-#	texture_roughness 0
+	texture_roughness materialDev/textures/q1/crate1_side_rough.png
+	texture_normals materialDev/textures/q1/crate1_side_n.png
 #	roughness_override 0.5
 #	Remix metallic constant 0.76 - off, Q2RTX shades a metal map only:
 #	texture_metallic materialDev/remix/solid*M1.wal + metalness_factor 0.76
@@ -2204,6 +2209,7 @@ textures/q1/quake:
 	texture_metallic materialDev/textures/q1/quake_metal_2.png
 	metalness_factor 1
 	specular_factor 0
+	base_factor 2
 
 # Remix mat_CC327B3979846F24: rock0sid
 textures/q1/rock0sid:
@@ -2889,7 +2895,7 @@ textures/q1/wbrick1_5:
 #	texture_metallic materialDev/remix/solid*M1.wal + metalness_factor 0.575
 	texture_height materialDev/remix/TextureDev/BrownBricks_height.png
 	displace_in 0.065
-	stained_light_distance 0.01
+	stained_light_distance 0.5
 	stained_scatter 0.6
 	stained_light_height 1
 	specular_factor 0.2
@@ -11599,6 +11605,7 @@ textures/q1/mmetal1_8:
 	texture_normals materialDev/textures/q1/mmetal1_8_n.png
 	texture_roughness materialDev/textures/q1/mmetal1_8_rough.png
 	texture_metallic materialDev/textures/q1/mmetal1_8_metal.png
+	rough_scale 1
 #	texture_height materialDev/textures/q1/mmetal1_8_height.png
 
 textures/q1/mmetal1_81_jm:
@@ -19553,13 +19560,14 @@ progs/nailslarge_00_00:
 
 progs/nailssmall_00_00:
 	texture_base materialDev/progs/nailssmall_00_00.png
-#	texture_normals materialDev/progs/nailssmall_00_00_n.png
+	texture_normals materialDev/progs/nailssmall_00_00_n.png
 	texture_roughness materialDev/progs/nailssmall_00_00_rough.png
 	texture_metallic materialDev/progs/nailssmall_00_00_metal.png
 	emissive_factor 2
 	texture_emissive materialDev/progs/nailssmall_00_00_emit.png
 	metal_scale 4
 	rough_scale 4
+	base_factor 2.5
 #	texture_height materialDev/progs/nailssmall_00_00_height.png
 
 progs/ogre_mdl_00_00:

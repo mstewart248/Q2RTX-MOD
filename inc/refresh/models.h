@@ -168,9 +168,25 @@ typedef struct light_poly_s {
 	// sample grid (n x n). Only read when `material` has a program, so the
 	// sites that make lights without a material need not set it; bsp_mesh.c's
 	// do, and the model-light copy carries it.
+	// Since 12-03 q3_uv is filled for every light cut from a texture (bsp_mesh.c
+	// set_light_q3_glow, models.c), glow or not: the PER-TEXEL LIGHT reads it.
 	bool q3_glow;
 	uint8_t q3_samples;
 	float q3_uv[6];
+	/* PER-TEXEL LIGHT (pt_light_texel; vertex_buffer.c copy_light, shader
+	   light_lists.h light_texel_color). The emissive map `color` was measured
+	   from, and the mean of its texels - max(0, sRGB decoded +
+	   EMISSIVE_TRANSFORM_BIAS), no factor in it - that `color` is made of: over
+	   the glow box (image light_color) or over this triangle (triangle_emission).
+	   The shader shines the texel under the point it picks, scaled as copy_light
+	   scaled this mean, so the light's power is what it was and only its spread
+	   over the triangle changes. NULL: `color` is no texel mean (sky, lava,
+	   stained glass fill, a Quake III program, a Doom 3 screen) and the light
+	   shines flat. copy_light also needs material->image_emissive to be this
+	   image, so a light whose material was swapped (MAT_Remapped, an entity
+	   instance, a later animation frame) without this following shines flat. */
+	const struct image_s *texel_image;
+	vec3_t texel_mean;
 	// a still program's glow, worked out once (q3_glow_key = the program's
 	// vkpt_q3_program_key when it was; 0 = not yet)
 	uint32_t q3_glow_key;
@@ -194,6 +210,12 @@ typedef struct model_s {
     } type;
     char name[MAX_QPATH];
     int registration_sequence;
+    // the registration_sequence of its last registration for the 3D scene
+    // (R_RegisterModel), and of its last for the 2D layer alone (R_RegisterModel2D:
+    // the Quake III HUD's icons). A model with only the second this map is
+    // never path traced - see vkpt vertex_buffer.c LAYER2D_ONLY.
+    int registration_3d;
+    int registration_2d;
     memhunk_t hunk;
 
     // alias models
@@ -253,6 +275,7 @@ typedef struct model_s {
 
 extern model_t      r_models[MAX_RMODELS];
 extern int          r_numModels;
+extern int          r_model_layer_changes;  // registration_3d / registration_2d moved (models.c)
 
 extern int registration_sequence;
 

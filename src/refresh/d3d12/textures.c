@@ -14,6 +14,7 @@ upload (mipgen.c) - a map load's on every logical processor (make_pending_textur
 #include "d3d12pt.h"
 #include "mipgen.h"
 #include "system/system.h"
+#include "common/cpuprof.h"     // the profiler's texture counts
 #include <SDL.h>
 #include "../vkpt/shader/constants.h"
 #include "../vkpt/texture_mips.h"
@@ -993,6 +994,11 @@ void d3d12_textures_begin_frame(void)
         // the edits first: one that cannot be kept is dropped there and made below
         edit_pending_textures();
         make_pending_textures();
+        // the profiler's "textures:" line (profiler.c), this frame's two calls added
+        CPUPROF_COUNT_ADD(TEX_MADE, tex_stats.made);
+        CPUPROF_COUNT_ADD(TEX_MADE_KB, tex_stats.made_bytes / 1024);
+        CPUPROF_COUNT_ADD(TEX_EDITED, tex_stats.edited);
+        CPUPROF_COUNT_ADD(TEX_EDITED_KB, tex_stats.edited_bytes / 1024);
     }
 
     if (sampler_table_dirty) {

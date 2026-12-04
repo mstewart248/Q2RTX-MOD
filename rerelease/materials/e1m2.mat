@@ -58,7 +58,7 @@ id1/id1/progs/flame2_mdl_00_00#b284b5eb:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 1
-	light_factor 8
+	light_factor 16
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -80,7 +80,7 @@ id1/id1/progs/flame2_mdl_00_00#cd02d78c:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 1
-	light_factor 8
+	light_factor 16
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -454,12 +454,12 @@ id1/id1/progs/flame2_mdl_00_00#0d6d0242:
 #	specular_factor 1
 #	base_factor 1
 #	emissive_factor 1
-	light_factor 8
+	light_factor 12
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
 #	bsp_radiance 1
-#	default_radiance 1
+	default_radiance 2
 
 # instance of textures/q1/dem5_3
 # e1m2, created at (476 -377 342)
@@ -467,15 +467,16 @@ id1/id1/progs/flame2_mdl_00_00#0d6d0242:
 # it inherits now. Uncomment one and change it, then 'mat reload'.
 textures/q1/dem5_3#9f330fba:
 #	texture_base materialDev/textures/q1/dem5_3.png
-#	texture_emissive materialDev/remix/TextureDev2/DemonWall_Glowing_emissive.png
+	texture_emissive materialDev/textures/q1/dem5_3_emit.png
 #	bump_scale 1
 #	displace_in 0.05
 #	displace_out 0
 #	metalness_factor 1
 #	specular_factor 1
 #	base_factor 1
-#	emissive_factor 1
-#	light_factor 1
+	emissive_factor 1
+	volumetric_scale 0.5
+	light_factor 16
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -502,3 +503,47 @@ textures/q1/dem5_3#712bc0aa:
 #	light_styles 1
 #	bsp_radiance 1
 #	default_radiance 1
+	volumetric_scale 0.5
+
+# instance of textures/q1/dem5_3
+# e1m2, created at (760 129 342)
+# Inherits everything from textures/q1/dem5_3; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/dem5_3#161356d0:
+#	texture_base materialDev/textures/q1/dem5_3.png
+#	texture_emissive materialDev/remix/TextureDev2/DemonWall_Glowing_emissive.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 1
+	light_factor 16
+	volumetric_scale 0.25
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/wizwood1_5
+# e1m2, created at (809 219 342)
+# Inherits everything from textures/q1/wizwood1_5; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/wizwood1_5#6eb76a8a:
+#	texture_base materialDev/textures/q1/wizwood1_5.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	albedo_strength 1

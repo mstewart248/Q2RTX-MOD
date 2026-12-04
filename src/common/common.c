@@ -298,6 +298,21 @@ static void logfile_open(void)
         }
     }
 
+    /* THE LAST RUN'S LOG KEPT (Matt, 2026-12-03: the game hung switching from
+       D3D12 to Vulkan in Doom 3, and the relaunch wrote over the log that would
+       have said where - not the first time). The first time this process writes
+       the log anew, the one there now becomes <name>.prev.log. */
+    static bool prev_kept;
+    if (!prev_kept && (mode & FS_MODE_MASK) == FS_MODE_WRITE) {
+        char cur[MAX_OSPATH], prev[MAX_OSPATH];
+        prev_kept = true;
+        if (Q_concat(cur, sizeof(cur), fs_gamedir, "/logs/", logfile_name->string, ".log") < sizeof(cur) &&
+            Q_concat(prev, sizeof(prev), fs_gamedir, "/logs/", logfile_name->string, ".prev.log") < sizeof(prev)) {
+            remove(prev);
+            rename(cur, prev);
+        }
+    }
+
     f = FS_EasyOpenFile(buffer, sizeof(buffer), mode | FS_FLAG_TEXT,
                         "logs/", logfile_name->string, ".log");
     if (!f) {
@@ -1190,6 +1205,7 @@ read every time a demo ends and flipping it takes effect on the next one.
 */
 #if USE_CLIENT
 static cvar_t      *cl_attract_random;
+static cvar_t      *cl_attract_logo;    // the id logo the last launch opened on (Com_StartAttractLoop)
 static const char  *attract_demos[32];  // a .dm2's name, a Quake 1 demo's path ("id1/..."), a Team Arena one's ("missionpack/...")
 static int          attract_count;
 static int          attract_last = -1;  // demo playing now, -1 = still the logo
@@ -1348,15 +1364,48 @@ static bool Com_StartAttractLoop(bool now)
         return false;
     }
 
-    /* THE LOGO: Quake II's idlog.cin, or - with Doom 3's data installed - a
-       coin toss between it and Doom 3's id logo (Matt, 2026-12-02: "randomize
-       it with the quake2 intro cinematic after the engine starts if the
-       doom3 content is there. So basically it should randomly pick one if you
-       have both"). Doom 3's engine no longer plays it when its menu is picked
-       (client/doom3.c d3_start). The client plays it (cin.c). */
+    /* THE LOGO: one of the id logos installed, at random - Quake II's
+       idlog.cin, Quake III Arena's video/idlogo.RoQ (fs_quake3), Doom 3's
+       video/idlogo.roq (fs_doom3) - and never the one the last launch opened
+       on while there is another (cl_attract_logo, archived). Matt, 2026-12-02:
+       "randomize it with the quake2 intro cinematic ... if the doom3 content
+       is there"; 2026-12-03: "I have been seeing the doom3 id intro every time
+       so far. It should be randomized between which ever ones are available
+       (quake2, Quake3, Doom3)". (The 12-02 coin toss was fair - a simulated
+       400 launches came up 52% heads - just a run of Doom 3's.) Doom 3's
+       engine no longer plays its own when its menu is picked (client/doom3.c
+       d3_start). The client plays them (cin.c); a .roq other than Doom 3's
+       plays with its own sound, as Quake III played it. With none installed,
+       idlog.cin is still asked for and skipped as a missing one always was. */
+    static const struct {
+        const char *cvar;   // the game's data installed, or NULL
+        const char *file;   // what has to be there
+        const char *map;    // "map <this>"
+    } logos[] = {
+        { NULL,        "video/idlog.cin",         "idlog.cin" },                // Quake II
+        { "fs_quake3", "baseq3/video/idlogo.roq", "baseq3/video/idlogo.roq" },  // Quake III Arena
+        { "fs_doom3",  "doom3/video/idlogo.roq",  "doom3/video/idlogo.roq" },   // Doom 3
+    };
+    const char *installed[q_countof(logos)];
     const char *logo = "idlog.cin";
-    if (Cvar_VariableInteger("fs_doom3") && FS_FileExists("doom3/video/idlogo.roq") && Q_rand_uniform(2))
-        logo = "doom3/video/idlogo.roq";
+    int num_installed = 0, num_fresh = 0;
+
+    for (i = 0; i < (int)q_countof(logos); i++) {
+        if (logos[i].cvar && !Cvar_VariableInteger(logos[i].cvar))
+            continue;
+        if (FS_FileExists(logos[i].file))
+            installed[num_installed++] = logos[i].map;
+    }
+    // the ones the last launch didn't open on (kept in place: num_fresh <= i)
+    for (i = 0; i < num_installed; i++) {
+        if (Q_stricmp(installed[i], cl_attract_logo->string))
+            installed[num_fresh++] = installed[i];
+    }
+    if (num_fresh)
+        logo = installed[Q_rand_uniform(num_fresh)];
+    else if (num_installed)
+        logo = installed[0];    // the only one there is
+    Cvar_Set("cl_attract_logo", logo);
 
     if (!now) {
         Cbuf_InsertText(&cmd_buffer, va("map %s; set nextserver attract_next\n", logo));
@@ -1435,6 +1484,7 @@ void Qcommon_Init(int argc, char **argv)
     cl_running = Cvar_Get("cl_running", "0", CVAR_ROM);
     cl_paused = Cvar_Get("cl_paused", "0", CVAR_ROM);
     cl_attract_random = Cvar_Get("cl_attract_random", "1", CVAR_ARCHIVE);
+    cl_attract_logo = Cvar_Get("cl_attract_logo", "", CVAR_ARCHIVE);
     Cmd_AddCommand("attract_next", Com_AttractNext_f);
     Cmd_AddCommand("attract", Com_Attract_f);
 #else

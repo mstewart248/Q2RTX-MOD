@@ -267,6 +267,9 @@ static void extract_model_lights(model_t* model)
 			assert(mesh->numskins == 1);
 			assert(mesh->indices);
 			assert(mesh->positions);
+			// as above: each triangle's colour is its own texels' mean (triangle_emission)
+			const image_t *img = mat->image_emissive;
+			const bool readable = mesh->tex_coords && img->pix_data && img->pixel_format == PF_R8G8B8A8_UNORM;
 
 			for (int tri_idx = 0; tri_idx < mesh->numtris; tri_idx++, k++)
 			{
@@ -310,6 +313,21 @@ static void extract_model_lights(model_t* model)
 				// its own glow; copy_light scales it by the material's emissive and light factors
 				VectorCopy(emit[k], light->color);
 				light->emissive_factor = 1.f;
+
+				/* PER-TEXEL LIGHT (light_poly_t texel_image, pt_light_texel): where its
+				   corners sit on the skin, and the texels its colour is the mean of.
+				   The array is zeroed: an unread skin keeps no image and shines flat. */
+				if (mesh->tex_coords)
+				{
+					light->q3_uv[0] = mesh->tex_coords[i0][0]; light->q3_uv[1] = mesh->tex_coords[i0][1];
+					light->q3_uv[2] = mesh->tex_coords[i1][0]; light->q3_uv[3] = mesh->tex_coords[i1][1];
+					light->q3_uv[4] = mesh->tex_coords[i2][0]; light->q3_uv[5] = mesh->tex_coords[i2][1];
+				}
+				if (readable)
+				{
+					light->texel_image = img;
+					VectorCopy(emit[k], light->texel_mean);
+				}
 
 				get_triangle_off_center(light->positions, light->off_center, NULL, 1.f);
 			}

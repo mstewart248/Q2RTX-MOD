@@ -340,12 +340,14 @@ uint skip_multiply_decals(Ray ray, int cull_mask, ivec2 ipos, bool readback_pixe
 	{
 		if (!found_intersection(ray_payload_geometry))
 			break;
-		const Triangle t = get_hit_triangle(ray_payload_geometry);
-		const uint row = (t.material_id & MATERIAL_INDEX_MASK) * MATERIAL_UINTS;
+		// the material alone first: most pixels' first hit is no decal, and
+		// stop here without the rest of the triangle (12-03)
+		const uint row = (get_hit_material_id(ray_payload_geometry) & MATERIAL_INDEX_MASK) * MATERIAL_UINTS;
 		const uint w13 = light_buffer.material_table[row + 13];
 		const bool glow_decal = (w13 & MATERIAL_W13_DECAL_GLOW) != 0u;
 		if ((w13 & MATERIAL_W13_MULTIPLY_DECAL) == 0u && !glow_decal)
 			break;
+		const Triangle t = get_hit_triangle(ray_payload_geometry);
 		const uint tex = light_buffer.material_table[row] & 0xffffu;
 		const float dist = ray_payload_geometry.hit_distance;
 		const vec3 bary = get_hit_barycentric(ray_payload_geometry);

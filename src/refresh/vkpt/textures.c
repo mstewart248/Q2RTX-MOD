@@ -1746,6 +1746,26 @@ void IMG_PixelsEdited(image_t *image)
     retire_texture(image - r_images);
 }
 
+/* R_UpdateRawImage (refresh.h): new pixels for a raw image the client registered,
+   written over its own (IMG_PixelsEdited) - on D3D12 its texture rewritten in place
+   (d3d12/textures.c EDITED IN PLACE), not made new. Doom 3's HUD picture changes
+   ~47 times a second standing still (Matt, 2026-12-03: CPU spikes in mc_underground),
+   and each change was a new 1280 x 960 image: on D3D12 a new texture resource and
+   the old one released. False when the handle is no longer that image (a map's
+   registration let it go, the slot given to another) or the size is not its own:
+   the caller registers a new one. Both renderers. */
+bool vkpt_update_raw_image(qhandle_t handle, const char *name, const byte *rgba, int width, int height)
+{
+    image_t *image = handle > 0 && name && rgba ? IMG_ForHandle(handle) : NULL;
+    if (!image || image == R_NOTEXTURE || !image->pix_data || image->registration_sequence <= 0
+        || strcmp(image->name, name) || image->upload_width != width || image->upload_height != height)
+        return false;
+    image->registration_sequence = registration_sequence;
+    memcpy(image->pix_data, rgba, (size_t)width * height * 4);
+    IMG_PixelsEdited(image);
+    return true;
+}
+
 static const char *reload_time_string(uint64_t t, char *buf, size_t size)
 {
     time_t tt = (time_t)t;

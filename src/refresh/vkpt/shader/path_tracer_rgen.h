@@ -221,6 +221,16 @@ get_hit_triangle(RayPayloadGeometry rp)
 		rp.primitive_id);
 }
 
+// get_hit_triangle(rp).material_id, without the rest of the triangle
+uint
+get_hit_material_id(RayPayloadGeometry rp)
+{
+	return load_and_transform_material_id(
+		/* instance_idx = */ rp.buffer_and_instance_idx >> 16,
+		/* buffer_idx = */ rp.buffer_and_instance_idx & 0xffff,
+		rp.primitive_id);
+}
+
 vec3
 get_hit_barycentric(RayPayloadGeometry rp)
 {
@@ -2493,6 +2503,9 @@ vec2 parallax_occlusion(Triangle triangle, MaterialInfo minfo, vec3 geo_normal, 
 // bounce (pt_bounce_material 1) - where parallax occlusion would cost a whole
 // height-field trace per pixel for detail the bounce light cannot show.
 bool get_material_allow_pom = true;
+// a Quake III program's STAGE SETTINGS pass in get_material (set from a constant,
+// so the code goes where it is false: indirect_lighting.rgen's second bounce)
+bool get_material_stage_props = true;
 
 /* EMISSION IS NOT PREFILTERED BY THE BOUNCE LOBE. Set by the indirect bounce
    (pt_bounce_material 1) to the mip of the PIXEL footprint alone - what photo
@@ -2918,7 +2931,15 @@ get_material(
 	   pass over the program, for the few that have them (see
 	   q3_program_material's want_props). */
 	float specular_own = minfo.specular_factor;
-	if (q3_program && q3_program_has_props(triangle.material_id))
+	/* get_material_stage_props false (indirect_lighting.rgen, the second bounce):
+	   not there. This second pass over the program is what takes indirect
+	   lighting past 96 registers with the Quake III code in (12-03, Matt:
+	   "optimize everything you can"). Measured at mc_underground's start, D3D12:
+	   without it the second bounce -0.10 ms, but the FIRST +0.21 ms (more spill),
+	   so only the second goes without. Its hit keeps the material's own
+	   roughness, metallic, specular and normal map under a stage's; roughness is
+	   floored there anyway (pt_bounce_min_roughness). */
+	if (get_material_stage_props && q3_program && q3_program_has_props(triangle.material_id))
 	{
 		vec3 props_albedo, props_emission;
 		float props_alpha;

@@ -2205,6 +2205,7 @@ extern  cvar_t  *ctf;
 
 bool G_CTF(void);
 void CTF_Init(void);
+const char *CTF_MixNextMap(void);   // bot_ctf_mix: the next CTF map, of every game's, or NULL
 void CTF_Precache(void);
 const char *CTF_StatusBar(const char *dm_statusbar);
 void CTF_LevelStart(void);

@@ -73,6 +73,7 @@ static cvar_t   *d3_draw_entities;  // 0: the game's camera only, none of its en
 static cvar_t   *d3_show;           // 1: print what the scene had, once a second
 static cvar_t   *d3_smooth;         // 1: the camera glides between the game's 60 Hz views
 static cvar_t   *d3_smooth_joints;  // 1: and the models' poses (d3_joints_smooth)
+static cvar_t   *d3_volume_dB;      // Doom 3's sound against Quake II's (d3_sound_volume_db)
 static cvar_t   *d3_flashlight;     // 1: Doom 3's flashlight casts Q2RTX's flashlight beam
 static cvar_t   *d3_flashlight_beam;    // 1: the beam's shape and width are Doom 3's
 static cvar_t   *d3_muzzle_light;   // a gun's flash of light: its radius times this as the intensity, 0 none
@@ -183,7 +184,7 @@ static struct {
     float               sensitivity, m_pitch;
     int                 mouse_pace;     // d3_mouse_pace as given (-1 not yet)
     float               burn_delay;     // d3_burn_delay as given
-    float               volume;         // Quake II's s_volume, as the game's s_volume_dB
+    float               volume_db;      // the s_volume_dB last given the game (d3_sound_volume_db)
     bool                sound_paused;   // api->pause(1) given: no frames are being run
 
     // the models of this map
@@ -250,6 +251,11 @@ static struct {
     // picture it last gave, as an image of ours; 0 = nothing covers the view
     int                 screen_serial;
     qhandle_t           screen_pic;
+    // the image itself, kept while nothing covers the view too, and the name
+    // it was registered by: each new picture is written into it
+    // (R_UpdateRawImage) rather than made a new image
+    qhandle_t           screen_image;
+    char                screen_name[MAX_QPATH];
     // this map's first view (d3e_scene_t.frame; 0 = none yet) and when it
     // came (cls.realtime): CL_D3_Waiting holds the view back until the
     // screen is of a frame from then
@@ -415,6 +421,30 @@ static bool d3_split_map(const char *mapname, char *game, size_t gamesize, char 
     return false;
 }
 
+/* DOOM 3 AS LOUD AS QUAKE II (d3_volume_dB, live; Matt, 2026-12-03: "the sound
+   in doom3 is still really quiet when compared with quake and quake2"). The
+   game's sound is its own (the DLL's OpenAL), at the s_volume_dB given here.
+   - Quake II's s_volume is a perceptual slider, S_GetLinearVolume's 50 dB
+     curve (0.7 = -15 dB); it was taken as a linear gain (0.7 = -3 dB). At 1
+     both are 0 dB.
+   - dhewm3's s_scaleDownAndClamp (on) clamps each sound at full gain and then
+     takes it to 0.333, -9.5 dB, against OpenAL's limiter; stock Doom 3 played a
+     sound at full gain, and Quake II plays its own (as hot, peaks at 0 dBFS)
+     at full gain. d3_volume_dB is added on top: 9.5 brings a full sound back
+     to full, the mix as it was and the slider as before (nothing reaches
+     OpenAL's per-source clamp until past 9.5, where the loudest stop rising).
+     0 = as before. */
+static float d3_sound_volume_db(void)
+{
+    static cvar_t *s_volume;
+    if (!s_volume)
+        s_volume = Cvar_FindVar("s_volume");
+    const float gain = S_GetLinearVolume(s_volume ? s_volume->value : 1.0f);
+    if (gain <= 0.0f)
+        return -80.0f;      // Quake II's own floor: silent
+    return 20.0f * log10f(gain) + d3_volume_dB->value;
+}
+
 static bool d3_start(const char *game, const char *map)
 {
     char        path[MAX_OSPATH];
@@ -459,9 +489,8 @@ static bool d3_start(const char *game, const char *map)
     // DLL's OpenAL, at Quake II's volume (CL_D3_Frame)
     char sens[32], pitch[32], vol[32], burn[32], mapcmd[MAX_QPATH + 8];
     Q_snprintf(sens, sizeof(sens), "%g", sensitivity->value);
-    cvar_t *s_volume = Cvar_FindVar("s_volume");
-    d3.volume = s_volume ? s_volume->value : 1.f;
-    Q_snprintf(vol, sizeof(vol), "%g", d3.volume > 0.01f ? 20.f * log10f(d3.volume) : -40.f);
+    d3.volume_db = d3_sound_volume_db();
+    Q_snprintf(vol, sizeof(vol), "%g", d3.volume_db);
     d3.sound_paused = false;
     d3.mouse_pace = -1;
     // BURN DELAY (d3engine d3e_main.cpp): on the command line, so the defs
@@ -619,6 +648,8 @@ static void d3_clear_models(void)
     // the screen's image goes with the registration; given again
     d3_fx_clear();
     d3.screen_pic = 0;
+    d3.screen_image = 0;
+    d3.screen_name[0] = 0;
     d3.screen_serial = -1;
     d3.loading_pic = 0;     // made again from loading_rgba while it is up
     d3.beam_pic = 0;
@@ -1931,43 +1962,58 @@ THE SCREEN: what the game draws in 2D over its view - the HUD, the PDA, the
 cursor, fades (d3e_scene_t.screen_rgba). A new picture becomes an image of
 ours, as a cinematic's frames do (cin.c); one nothing covers is none.
 */
+static void d3_drop_screen_image(void)
+{
+    if (d3.screen_image)
+        R_UnregisterImage(d3.screen_image);
+    d3.screen_image = d3.screen_pic = 0;
+    d3.screen_name[0] = 0;
+}
+
+/* ONE IMAGE, REWRITTEN (Matt, 2026-12-03: CPU spikes standing still in
+   mc_underground). The HUD's picture changes ~47 times a second with nothing
+   moving, and each change was a new 1280 x 960 image: 4.9 MB allocated, its
+   colours divided out of the coverage pixel by pixel here (1.4 ms on this
+   thread), and on D3D12 a new texture resource made and the old one
+   released. The engine's workers now hand the colours over straight (API 26,
+   d3e_gui.cpp DrawJob) with whether anything covers the view, and a new
+   picture is written into the image there is (R_UpdateRawImage: D3D12
+   rewrites the same texture). A new image only for the first picture, a new
+   size, or after a map's registration let it go. */
 static void d3_update_screen(const d3e_scene_t *scene)
 {
     if (!scene->screen_rgba || scene->screen_serial == d3.screen_serial)
         return;
     d3.screen_serial = scene->screen_serial;
-    if (d3.screen_pic) {
-        R_UnregisterImage(d3.screen_pic);
-        d3.screen_pic = 0;
-    }
+    CPUPROF_COUNT_SET(D3_HUD_NEW, 1);
 
     const int w = scene->screen_width, h = scene->screen_height;
-    if (w <= 0 || h <= 0 || w > 4096 || h > 4096)
+    if (w <= 0 || h <= 0 || w > 4096 || h > 4096) {
+        d3_drop_screen_image();
         return;
-    /* The colours are composited over black, so premultiplied by the
-       coverage: divided back out here for the 2D renderer's blend. The
-       image takes the pixels and frees them (IMG_Load_RTX, as cin.c's
-       frames): a new buffer each time - reusing one crashed, 11-28. */
-    byte *pixels = Z_Malloc(w * h * 4);
-    const byte *in = scene->screen_rgba;
-    byte *out = pixels;
-    bool any = false;
-    for (int i = 0; i < w * h; i++, in += 4, out += 4) {
-        const int a = in[3];
-        if (!a) {
-            out[0] = out[1] = out[2] = out[3] = 0;
-            continue;
-        }
-        any = true;
-        for (int c = 0; c < 3; c++)
-            out[c] = (byte)min(255, (in[c] * 255 + a / 2) / a);
-        out[3] = (byte)a;
     }
-    if (any)
-        d3.screen_pic = R_RegisterRawImage(va("**d3screen**[%d]", d3.screen_serial), w, h, pixels,
-                                           IT_SPRITE, IF_SRGB | IF_NO_MIPMAPS | IF_VIDEO);
-    if (!d3.screen_pic)
+    // nothing covers the view: no picture (the image waits for the next)
+    d3.screen_pic = 0;
+    if (!scene->screen_covered)
+        return;
+    if (d3.screen_image && R_UpdateRawImage &&
+        R_UpdateRawImage(d3.screen_image, d3.screen_name, scene->screen_rgba, w, h)) {
+        d3.screen_pic = d3.screen_image;
+        return;
+    }
+
+    // a new image. It takes the pixels and frees them (IMG_Load_RTX, as
+    // cin.c's frames): its own buffer - the engine's is rewritten
+    d3_drop_screen_image();
+    byte *pixels = Z_Malloc(w * h * 4);
+    memcpy(pixels, scene->screen_rgba, (size_t)w * h * 4);
+    Q_snprintf(d3.screen_name, sizeof(d3.screen_name), "**d3screen**[%d]", d3.screen_serial);
+    d3.screen_image = R_RegisterRawImage(d3.screen_name, w, h, pixels, IT_SPRITE, IF_SRGB | IF_NO_MIPMAPS | IF_VIDEO);
+    if (!d3.screen_image) {
         Z_Free(pixels);
+        d3.screen_name[0] = 0;
+    }
+    d3.screen_pic = d3.screen_image;
 }
 
 /*
@@ -1991,7 +2037,22 @@ bool CL_D3_DrawScreen(int width, int height)
     return true;
 }
 
+static void d3_frame(void);
+
+/* THE PROFILER'S "doom 3 game" (Matt, 2026-12-03: CPU spikes standing still in
+   mc_underground). This frame ran outside every section of the CPU profiler,
+   so its 4-10 ms showed as "other". Its own section now, and its parts as
+   details: the engine's frame (a game tic, its renderer's front end), the
+   entities recorded, the HUD picture and the screens' pictures handed over -
+   with counters for whether a tic ran and how many pictures were new. */
 void CL_D3_Frame(void)
+{
+    CPUPROF_BEGIN(D3_GAME);
+    d3_frame();
+    CPUPROF_END(D3_GAME);
+}
+
+static void d3_frame(void)
 {
     // the loading screen's image, if a registration let it go (before the frame)
     d3_loading_register();
@@ -2001,8 +2062,15 @@ void CL_D3_Frame(void)
     const bool active = CL_D3_Active();
     const bool menu = d3.menu && d3.state == D3_RUNNING;
     // Quake II's music (the attract demo's too) waits while Doom 3 has the
-    // turn: its menus, or its game (sound/ogg.c OGG_Hold)
-    OGG_Hold(active || menu);
+    // turn: its menus, its game (sound/ogg.c OGG_Hold) - and the load in
+    // between, its loading screen up and Quake II following it to its map.
+    // A loaded game closes our menus as Quake II connects, and its map is
+    // the engine's only once it is up (CL_D3_MapLoaded): with menu and
+    // active alone the hold let go across Quake II's load, and the demo's
+    // track played for half a second before the game showed (Matt,
+    // 2026-12-03). A level's exit went the same way.
+    const bool between = d3.state == D3_RUNNING && (d3.following || d3.loading);
+    OGG_Hold(active || menu || between);
     if (!active && !menu)
         return;
 
@@ -2026,15 +2094,12 @@ void CL_D3_Frame(void)
     if (stopped)
         return;
 
-    // the volume is Quake II's: s_volume 0..1 as decibels (1 = the game's 0 dB)
-    static cvar_t *s_volume;
-    if (!s_volume)
-        s_volume = Cvar_FindVar("s_volume");
-    if (s_volume && s_volume->value != d3.volume) {
+    // the volume is Quake II's, and d3_volume_dB's (d3_sound_volume_db)
+    const float volume_db = d3_sound_volume_db();
+    if (fabsf(volume_db - d3.volume_db) > 0.005f) {
         char cmd[64];
-        d3.volume = s_volume->value;
-        Q_snprintf(cmd, sizeof(cmd), "set s_volume_dB %g\n",
-                   d3.volume > 0.01f ? 20.f * log10f(d3.volume) : -40.f);
+        d3.volume_db = volume_db;
+        Q_snprintf(cmd, sizeof(cmd), "set s_volume_dB %g\n", volume_db);
         d3.api->command(cmd);
     }
 
@@ -2061,7 +2126,11 @@ void CL_D3_Frame(void)
         d3.api->command(cmd);
     }
 
+    const d3e_scene_t *before = d3.api->scene();
+    const int frame_before = before ? before->frame : -1;
+    CPUPROF_DETAIL_BEGIN(D3_ENGINE);
     int result = d3.api->frame();
+    CPUPROF_DETAIL_END(D3_ENGINE);
     if (result != D3E_RUNNING) {
         d3_died(result);
         return;
@@ -2070,6 +2139,7 @@ void CL_D3_Frame(void)
     /* A new view (d3_view_smooth): its tic was due a tic before the next
        one, which the engine's tic clock says. */
     const d3e_scene_t *scene = d3.api->scene();
+    CPUPROF_COUNT_SET(D3_TIC, scene->frame != frame_before);
     // a way out of its main menu taken (A WAY OUT OF ITS MENU)
     if (scene->menu_exits != d3.menu_exits) {
         d3.menu_exits = scene->menu_exits;
@@ -2078,7 +2148,11 @@ void CL_D3_Frame(void)
     }
     const int64_t now = (int64_t)Sys_Microseconds();
     d3.frame_time = now;
-    d3_update_screen(scene);
+    {
+        CPUPROF_DETAIL_BEGIN(D3_HUD);
+        d3_update_screen(scene);
+        CPUPROF_DETAIL_END(D3_HUD);
+    }
     // a view made in this frame - not the last one a scene kept from a map
     // the engine has left since (has_view stays)
     const bool new_view = scene->has_view && scene->frame != d3.seen_frame;
@@ -2104,8 +2178,18 @@ void CL_D3_Frame(void)
         d3.views[0].due = due;
         d3.views[0].gap = gap;
         d3.numviews = min(d3.numviews + 1, 2);
-        d3_record_entities(scene);
-        d3_update_guis(scene);
+        {
+            CPUPROF_DETAIL_BEGIN(D3_ENTITIES);
+            d3_record_entities(scene);
+            CPUPROF_DETAIL_END(D3_ENTITIES);
+        }
+        {
+            const int given = d3.guis_given;
+            CPUPROF_DETAIL_BEGIN(D3_GUIS);
+            d3_update_guis(scene);
+            CPUPROF_DETAIL_END(D3_GUIS);
+            CPUPROF_COUNT_SET(D3_GUIS_NEW, d3.guis_given - given);
+        }
     }
 
     // the game went to another map itself (a level's exit, a new game or a
@@ -2478,19 +2562,6 @@ bool CL_D3_MenuOpen(const char *game)
     // a view from before is not where its menu goes next (CL_D3_Frame)
     d3.seen_frame = d3.api->scene()->frame;
     return true;
-}
-
-/*
-Escape in Doom 3's game opens Doom 3's menu - our page of it - where Quake
-II's game menu would open (ui/ui.c UI_OpenMenu UIMENU_GAME). Matt,
-2026-12-02: "when playing doom3 if you hit escape to open the menu it should
-take you back to the doom3 menu." Its OPTIONS opens ours (CL_D3_MenuKey).
-*/
-const char *CL_D3_GameMenu(void)
-{
-    if (!CL_D3_Active())
-        return NULL;
-    return strcmp(d3.game, "d3xp") ? "doom3" : "doom3xp";
 }
 
 // the page closes: its pop, or every menu closed
@@ -6259,6 +6330,7 @@ void CL_D3_Init(void)
     d3_show = Cvar_Get("d3_show", "0", 0);
     d3_smooth = Cvar_Get("d3_smooth", "1", 0);
     d3_smooth_joints = Cvar_Get("d3_smooth_joints", "1", 0);
+    d3_volume_dB = Cvar_Get("d3_volume_dB", "9.5", CVAR_ARCHIVE);
     d3_flashlight = Cvar_Get("d3_flashlight", "1", 0);
     d3_flashlight_beam = Cvar_Get("d3_flashlight_beam", "1", 0);
     d3_muzzle_light = Cvar_Get("d3_muzzle_light", "1.5", CVAR_ARCHIVE);

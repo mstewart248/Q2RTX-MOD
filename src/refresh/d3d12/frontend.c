@@ -1077,6 +1077,7 @@ static const vkpt_prep_backend_t d3d12_backend = {
     .wait_idle = d3d12_wait_idle,
     .free_model = d3d12_backend_free_model,
     .set_q3_shaders = d3d12_world_set_q3_shaders,
+    .prepare_q3_shaders = d3d12_world_prepare_q3_shaders,
 };
 
 /* ------------------------------------------------------------------------- */
@@ -1798,6 +1799,7 @@ void d3d12_frontend_register_functions(void)
     // Doom 3's GUI screens: material.c's, shared
     R_D3GuiUpdate = vkpt_d3_gui_update;
     R_D3Material = vkpt_d3_material;
+    R_UpdateRawImage = vkpt_update_raw_image;   // vkpt/textures.c, shared
     // R_FlowEmit: explosions, rockets, the BFG and the railgun into Flow (nothing
     // until flow.c has a grid)
     vkpt_flow_register();

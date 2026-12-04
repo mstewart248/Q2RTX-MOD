@@ -74,6 +74,20 @@ sounds lost their voice while still playing - loops, and one-shots with more tha
 250 ms still to go - or got none. 2: each such steal as well, by name.
 */
 static cvar_t   *s_voice_stats;
+
+/*
+s_loops_yield 1 (live; 0 = before) - A SOUND TAKES A LOOP'S VOICE BEFORE ANOTHER
+SOUND'S (Matt, 2026-12-03: "sounds were being cut off in quake2 again ... almost
+like two sounds couldn't play at once"). Under s_falloff 1 the loops hold up to 24
+of the 32 voices all the time (mguhub has more than that in earshot), which left
+gameplay 8, and with those full a new sound took the voice nearest its end - most
+often another gameplay sound still playing. Now, with no voice free, a sound takes
+the voice of the quietest loop playing (OpenAL), unless some sound is in its last
+250 ms anyway. The loop comes back, fading in, as soon as a voice frees up.
+*/
+static cvar_t   *s_loops_yield;
+#define S_YIELD_LEFT_MSEC   250     // a sound this near its end goes before a loop does
+
 static int      s_vs_steals, s_vs_loops, s_vs_cut, s_vs_drops;
 static unsigned s_vs_time;      // cls.realtime of the last line
 static int      s_vs_min_free = MAX_CHANNELS, s_vs_max_loops;
@@ -198,6 +212,7 @@ void S_Init(void)
     s_show = Cvar_Get("s_show", "0", 0);
 #endif
     s_voice_stats = Cvar_Get("s_voice_stats", "0", 0);
+    s_loops_yield = Cvar_Get("s_loops_yield", "1", 0);
     s_auto_focus = Cvar_Get("s_auto_focus", "0", 0);
     s_swapstereo = Cvar_Get("s_swapstereo", "0", 0);
 
@@ -620,6 +635,8 @@ channel_t *S_PickChannel(int entnum, int entchannel)
     int         life_left;
     channel_t   *ch;
     bool        replace = false;
+    int         quiet_loop = -1;    // s_loops_yield: the quietest loop's voice
+    float       quiet_gain = 0;
 
     if (entchannel < 0)
         Com_Error(ERR_DROP, "S_PickChannel: entchannel < 0");
@@ -645,11 +662,27 @@ channel_t *S_PickChannel(int entnum, int entchannel)
         if (ch->entnum == listener_entnum && entnum != listener_entnum && ch->sfx)
             continue;
 
+#if USE_OPENAL
+        if (s_started == SS_OAL && ch->sfx && ch->autosound && s_loops_yield->integer) {
+            const float gain = AL_LoopVoiceGain(ch);
+            if (quiet_loop < 0 || gain < quiet_gain) {
+                quiet_loop = ch_idx;
+                quiet_gain = gain;
+            }
+        }
+#endif
+
         if (ch->end - paintedtime < life_left) {
             life_left = ch->end - paintedtime;
             first_to_die = ch_idx;
         }
     }
+
+    // no voice free and none of this entity's own to replace: the quietest
+    // loop's, rather than a sound still playing (s_loops_yield)
+    if (!replace && quiet_loop >= 0 && first_to_die >= 0 && channels[first_to_die].sfx &&
+        life_left > S_YIELD_LEFT_MSEC)
+        first_to_die = quiet_loop;
 
     if (first_to_die == -1) {
         s_vs_drops++;

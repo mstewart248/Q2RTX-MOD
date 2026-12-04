@@ -324,7 +324,10 @@ process_selected_light_restir(
 			}
 			else if (light.color.r >= 0)
 			{
-				contrib_polygonal = light.color * (inv_pdfw * spotlight * light.light_style_scale);
+				// the texel under the point, as sample_lights (PER-TEXEL LIGHT); the
+				// target function keeps the colour
+				contrib_polygonal = light_texel_color(light_idx, light, pos_on_light_polygonal)
+					* (inv_pdfw * spotlight * light.light_style_scale);
 			}
 			else
 			{

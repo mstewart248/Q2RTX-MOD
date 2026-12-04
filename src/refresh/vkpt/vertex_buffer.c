@@ -907,6 +907,23 @@ vkpt_iqm_matrix_buffer_upload_staging(VkCommandBuffer cmd_buf)
 static int local_light_counts[MAX_MAP_LEAFS];
 static int cluster_light_counts[MAX_MAP_LEAFS];
 static int light_list_tails[MAX_MAP_LEAFS];
+
+/* Model lights that would not fit the light lists are left out: said once,
+   and again only after the lists have fitted since (it was every frame). */
+static bool light_list_overflow_said;
+
+static void light_list_fit(uint32_t required)
+{
+	if (required <= MAX_LIGHT_LIST_NODES)
+	{
+		light_list_overflow_said = false;
+		return;
+	}
+	if (!light_list_overflow_said)
+		Com_WPrintf("Insufficient light interaction buffer size (%u needed, %d held): the model lights "
+		            "are left out. Increase MAX_LIGHT_LIST_NODES.\n", required, MAX_LIGHT_LIST_NODES);
+	light_list_overflow_said = true;
+}
 static int max_model_lights;
 
 void vkpt_light_buffer_reset_counts()
@@ -977,10 +994,9 @@ inject_model_lights(bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, ligh
 
 	// See if we have enough room in the interaction buffer
 
+	light_list_fit((uint32_t)required_size);
 	if (required_size > MAX_LIGHT_LIST_NODES)
 	{
-		Com_WPrintf("Insufficient light interaction buffer size (%d needed). Increase MAX_LIGHT_LIST_NODES.\n", required_size);
-
 		// Copy the BSP light lists verbatim
 		return copy_bsp_lights(bsp_mesh, lbo);
 	}
@@ -1395,9 +1411,9 @@ lcache_build(const bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, const
 	uint32_t required = static_total;
 	for (int c = 0; c < nc; c++)
 		required += (uint32_t)cluster_light_counts[c];
+	light_list_fit(required);
 	if (required > MAX_LIGHT_LIST_NODES)
 	{
-		Com_WPrintf("Insufficient light interaction buffer size (%u needed). Increase MAX_LIGHT_LIST_NODES.\n", required);
 		// the static lists alone, as inject_model_lights falls back to
 		memset(cluster_light_counts, 0, nc * sizeof(int));
 		memset(lcache_dest_fill, 0, nc * sizeof(int));
@@ -1726,6 +1742,41 @@ copy_light(light_poly_t* light, float* vblight, const float* sky_radiance)
 		vblight[7] *= s;
 		vblight[11] *= s;
 	}
+
+	/* PER-TEXEL LIGHT (pt_light_texel; shader light_lists.h light_texel_color).
+	   The sixth vec4 and the seventh's xy: the texture coordinate at each corner.
+	   The seventh's zw: what turns a texel of the emissive map into this light's
+	   radiance - the colour above over the mean texel it was made from
+	   (light_poly_t texel_mean), per channel, as halves - and in w's top half the
+	   map's texture index; 0 = none, the light shines its one colour. So the
+	   light's power is what it was; only where on the triangle it comes from
+	   changes, and the colour above still decides how often it is picked.
+	   Nothing for a light whose material draws another map now than the one the
+	   mean is of (an entity's swapped skin), the sky, a Quake III program, stained
+	   glass or a Doom 3 screen. */
+	memset(vblight + 20, 0, sizeof(float) * 8);
+	const image_t *texel_image = light->material ? light->material->image_emissive : NULL;
+	if (light->type == DYNLIGHT_POLYGON && texel_image && light->texel_image == texel_image
+	    && light->color[0] >= 0.f && !light->q3_glow && !light->material->q3_program
+	    && !light->material->stained_glass && light->material->d3_gui_slot1 <= 0)
+	{
+		float k[3];
+		for (int c = 0; c < 3; c++)
+		{
+			const float mean = light->texel_mean[c];
+			k[c] = mean > 1e-6f ? vblight[3 + c * 4] / mean : 0.f;
+			k[c] = (k[c] > 0.f) ? min(k[c], 65000.f) : 0.f;   // a half's range; NaN -> 0
+		}
+		const uint32_t index = (uint32_t)(texel_image - r_images);
+		if ((k[0] > 0.f || k[1] > 0.f || k[2] > 0.f) && index > 0 && index < 0x10000)
+		{
+			memcpy(vblight + 20, light->q3_uv, sizeof(float) * 6);
+			const uint32_t z = (uint32_t)floatToHalf(k[0]) | ((uint32_t)floatToHalf(k[1]) << 16);
+			const uint32_t w = (uint32_t)floatToHalf(k[2]) | (index << 16);
+			memcpy(vblight + 26, &z, sizeof(z));
+			memcpy(vblight + 27, &w, sizeof(w));
+		}
+	}
 }
 
 /* THE GLOW PASS (issue #31, 2026-11-24). copy_light worked every moving Quake III
@@ -1816,6 +1867,98 @@ glow_run(void)
 extern char cluster_debug_mask[VIS_MAX_BYTES];
 
 bool vkpt_q3_materials_in_use;
+// ... and stained glass (main.c, the fog's spec_q3: vkpt_spec_q3_fog)
+bool vkpt_q3_stained_in_use;
+// the first material that set vkpt_q3_materials_in_use, -1 none (main.c names it)
+int vkpt_q3_materials_first = -1;
+// a registered material would need the code, drawn or not (main.c readies the
+// pipelines for it ahead - MODEL SKINS COUNT WHEN DRAWN, below)
+bool vkpt_q3_materials_registered;
+// any registered material is a Doom 3 multiply or glow decal (material.c): main.c
+// turns primary_rays' decal walk off without one (pt_d3_decal_multiply in the UBO)
+bool vkpt_d3_decals_in_use;
+
+/* LAYER2D_ONLY: the materials only the 2D layer draws (R_RegisterModel2D, models.c -
+   the Quake III HUD's 3D icons), which must not turn the Quake III code on. A
+   material any other model shares is not one of them. Worked out again when a
+   registration moves (registration_sequence, r_model_layer_changes). */
+static uint8_t layer2d_only[MAX_PBR_MATERIALS];
+static int layer2d_sequence = -1, layer2d_changes = -1;
+
+static void layer2d_mark(const model_t *model, uint8_t value)
+{
+	for (int m = 0; m < model->nummeshes; m++) {
+		const maliasmesh_t *mesh = &model->meshes[m];
+		for (int s = 0; s < mesh->numskins && s < MAX_ALIAS_SKINS; s++) {
+			const pbr_material_t *mat = mesh->materials[s];
+			if (mat >= r_materials && mat < r_materials + MAX_PBR_MATERIALS)
+				layer2d_only[mat - r_materials] = value;
+		}
+	}
+}
+
+/* MODEL SKINS COUNT WHEN DRAWN (12-03). A Quake III player model registers the
+   shader of EVERY skin it has (client q3player.c, Q3P_PatchMD3: "every skin on one
+   model"), so Doom's default skin - plain doom.tga - brought phobos's program (a
+   scrolling fx layer under the skin) into the material table, and every Quake II map
+   ran the path tracer with the Quake III code in, ~1 ms (Matt's base1: 75-80 fps,
+   83 at pt_q3_shaders 0), for a skin nobody wore. A material in an alias model's
+   skin list now counts once an entity has drawn it (vkpt_material_drawn, from
+   compute_mesh_material_flags in main.c) and stays counted until the next map, so a
+   bot walking in and out of view cannot switch the pipelines back and forth. A
+   Quake III or Doom 3 world keeps the old rule (every registered material counts):
+   both bake models into the world, where no entity draws them. */
+static uint8_t model_skin[MAX_PBR_MATERIALS];     // in a current alias model's skin list
+static uint8_t model_drawn[MAX_PBR_MATERIALS];    // ... drawn by an entity this map
+static int model_drawn_sequence = -1;
+
+void vkpt_material_drawn(const pbr_material_t *mat)
+{
+	if (mat >= r_materials && mat < r_materials + MAX_PBR_MATERIALS)
+		model_drawn[mat - r_materials] = 1;
+}
+
+static void model_skin_mark(const model_t *model)
+{
+	for (int m = 0; m < model->nummeshes; m++) {
+		const maliasmesh_t *mesh = &model->meshes[m];
+		for (int s = 0; s < mesh->numskins && s < MAX_ALIAS_SKINS; s++) {
+			const pbr_material_t *mat = mesh->materials[s];
+			if (mat >= r_materials && mat < r_materials + MAX_PBR_MATERIALS)
+				model_skin[mat - r_materials] = 1;
+		}
+	}
+}
+
+static void layer2d_update(void)
+{
+	if (model_drawn_sequence != registration_sequence) {
+		model_drawn_sequence = registration_sequence;
+		memset(model_drawn, 0, sizeof(model_drawn));
+	}
+	if (layer2d_sequence == registration_sequence && layer2d_changes == r_model_layer_changes)
+		return;
+	layer2d_sequence = registration_sequence;
+	layer2d_changes = r_model_layer_changes;
+	memset(layer2d_only, 0, sizeof(layer2d_only));
+	memset(model_skin, 0, sizeof(model_skin));
+
+	// the 2D layer's alone this map, then cleared again by every other model
+	for (int pass = 0; pass < 2; pass++) {
+		for (int i = 0; i < r_numModels; i++) {
+			const model_t *model = &r_models[i];
+			if (model->type != MOD_ALIAS || !model->meshes)
+				continue;
+			const bool only2d = model->registration_2d == registration_sequence
+				&& model->registration_3d != registration_sequence;
+			if (only2d == (pass == 0))
+				layer2d_mark(model, pass == 0 ? 1 : 0);
+			if (pass == 0 && (model->registration_2d == registration_sequence
+				|| model->registration_3d == registration_sequence))
+				model_skin_mark(model);
+		}
+	}
+}
 
 VkResult
 vkpt_light_buffer_upload_to_staging(bool render_world, bsp_mesh_t *bsp_mesh, bsp_t* bsp, int num_model_lights, light_poly_t* transformed_model_lights, const float* sky_radiance)
@@ -2040,10 +2183,17 @@ vkpt_light_buffer_upload_to_staging(bool render_world, bsp_mesh_t *bsp_mesh, bsp
 
 	// whether any row below uses what spec_q3 0 compiles out (main.c, update_q3_shaders)
 	bool q3_materials = false;
+	bool q3_registered = false;
+	bool q3_stained = false;
+	bool d3_decals = false;
+	layer2d_update();
+	// MODEL SKINS COUNT WHEN DRAWN, above - except on the worlds that bake models in
+	const bool skins_when_drawn = !(render_world && (bsp_mesh->q3 || bsp_mesh->d3));
 
 	for (int nmat = 0; nmat < MAX_PBR_MATERIALS; nmat++)
 	{
 		pbr_material_t const* material = r_materials + nmat;
+		bool uses_q3 = false;
 
 		uint32_t* mat_data = material_table + nmat * MATERIAL_UINTS;
 		memset(mat_data, 0, sizeof(uint32_t) * MATERIAL_UINTS);
@@ -2081,6 +2231,8 @@ vkpt_light_buffer_upload_to_staging(bool render_world, bsp_mesh_t *bsp_mesh, bsp
 			mat_data[13] |= MATERIAL_W13_LIVE_PICTURE;
 		if (material->multiply_decal)
 			mat_data[13] |= MATERIAL_W13_MULTIPLY_DECAL;
+		if (material->multiply_decal || material->decal_glow)
+			d3_decals = true;
 		// bit 20: ... with a surface of its own (MAT_DecalHasSurface, pt_d3_decal_surface)
 		if (material->multiply_decal && MAT_DecalHasSurface(material))
 			mat_data[13] |= MATERIAL_W13_DECAL_SURFACE;
@@ -2116,7 +2268,7 @@ vkpt_light_buffer_upload_to_staging(bool render_world, bsp_mesh_t *bsp_mesh, bsp
 		// alpha is under a half (material.h)
 		if (material->alpha_glass) {
 			mat_data[7] |= 1u << 4;
-			q3_materials = true;
+			uses_q3 = true;
 		}
 
 		// caustic strength in bits 5..15 of word 7, in 1/128ths (0 = off, top
@@ -2125,7 +2277,7 @@ vkpt_light_buffer_upload_to_staging(bool render_world, bsp_mesh_t *bsp_mesh, bsp
 		if (material->glass_caustic > 0.f && MAT_IsKind(material->flags, MATERIAL_KIND_GLASS)) {
 			uint32_t q = (uint32_t)(material->glass_caustic * 128.f + 0.5f);
 			mat_data[7] |= (max(1u, min(q, 2047u)) & 0x7ffu) << 5;
-			q3_materials = true;
+			uses_q3 = true;
 		}
 
 		// albedo_strength as a half in the low half of word 9, top half spare.
@@ -2138,14 +2290,14 @@ vkpt_light_buffer_upload_to_staging(bool render_world, bsp_mesh_t *bsp_mesh, bsp
 		// top half of word 9: the Quake III program's first vec4 + 1, 0 for none
 		if (material->q3_program) {
 			mat_data[9] |= (vkpt_q3_program_offset(material) & 0xffff) << 16;
-			q3_materials = true;
+			uses_q3 = true;
 		}
 
 		// caustic_ripple as a half in the low half of word 10, top half spare.
 		// GLASS only, as for caustic above.
 		if (material->caustic_ripple > 0.f && MAT_IsKind(material->flags, MATERIAL_KIND_GLASS)) {
 			mat_data[10] = floatToHalf(material->caustic_ripple);
-			q3_materials = true;
+			uses_q3 = true;
 		}
 
 		// stained glass (material.h): bit 16 of word 10 on, bit 17 a sun, the
@@ -2155,7 +2307,9 @@ vkpt_light_buffer_upload_to_staging(bool render_world, bsp_mesh_t *bsp_mesh, bsp
 		// features above (measured 11-21: it spilled indirect lighting's
 		// registers, 96 -> 160 B local memory).
 		if (material->stained_glass && MAT_IsKind(material->flags, MATERIAL_KIND_REGULAR)) {
-			q3_materials = true;
+			uses_q3 = true;
+			if (!layer2d_only[nmat])
+				q3_stained = true;
 			mat_data[10] |= 1u << 16;
 			if (material->stained_light_sun)
 				mat_data[10] |= 1u << 17;
@@ -2170,9 +2324,25 @@ vkpt_light_buffer_upload_to_staging(bool render_world, bsp_mesh_t *bsp_mesh, bsp
 			if (material->image_stained_mask)
 				mat_data[10] |= (uint32_t)(material->image_stained_mask - r_images) & 0xffffu;
 		}
+
+		// LAYER2D_ONLY: the Quake III HUD's icons keep their rows, but do not turn
+		// the Quake III code on (+40 registers in primary rays, 12-03)
+		if (uses_q3 && !layer2d_only[nmat]) {
+			q3_registered = true;
+			if (!skins_when_drawn || !model_skin[nmat] || model_drawn[nmat]) {
+				if (!q3_materials)
+					vkpt_q3_materials_first = nmat;
+				q3_materials = true;
+			}
+		}
 	}
 
+	if (!q3_materials)
+		vkpt_q3_materials_first = -1;
 	vkpt_q3_materials_in_use = q3_materials;
+	vkpt_q3_materials_registered = q3_registered;
+	vkpt_q3_stained_in_use = q3_stained;
+	vkpt_d3_decals_in_use = d3_decals;
 
 	memcpy(lbo->material_table, material_table, sizeof(lbo->material_table));
 

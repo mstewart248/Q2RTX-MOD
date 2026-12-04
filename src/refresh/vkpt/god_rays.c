@@ -1220,9 +1220,9 @@ static void create_pipeline_layout(void)
 static void create_pipelines(void)
 {
 	// spec_q3 (global_ubo.h): the fog brushes and the map's own sun compiled out
-	// on a map without them (main.c, update_q3_shaders). The integrate and the
-	// sky exposure bake have no Quake III code.
-	const VkSpecializationInfo *spec_q3 = vkpt_spec_q3_info();
+	// on a map without them - the fog's own value, vkpt_spec_q3_fog (main.c,
+	// update_q3_shaders). The integrate and the sky exposure bake have no Quake III code.
+	const VkSpecializationInfo *spec_q3 = vkpt_spec_q3_fog_info();
 
 	const VkPipelineShaderStageCreateInfo shader = {
 		.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,

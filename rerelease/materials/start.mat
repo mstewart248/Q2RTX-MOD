@@ -106,7 +106,7 @@ id1/id1/progs/flame_mdl_00_00#c27401ba:
 #	specular_factor 1
 #	base_factor 1
 #	emissive_factor 1
-	light_factor 4
+	light_factor 8
 	volumetric_scale 0.25
 #	kind REGULAR
 #	is_light 1
@@ -129,7 +129,7 @@ id1/id1/progs/flame_mdl_00_00#611d3389:
 #	specular_factor 1
 #	base_factor 1
 #	emissive_factor 1
-	light_factor 4
+	light_factor 8
 	volumetric_scale 0.25
 #	kind REGULAR
 #	is_light 1
@@ -152,7 +152,7 @@ id1/id1/progs/flame_mdl_00_00#cb6e6439:
 #	specular_factor 1
 #	base_factor 1
 #	emissive_factor 1
-	light_factor 4
+	light_factor 8
 	volumetric_scale 0.25
 #	kind REGULAR
 #	is_light 1
@@ -175,7 +175,7 @@ id1/id1/progs/flame_mdl_00_00#95ecc182:
 #	specular_factor 1
 #	base_factor 1
 #	emissive_factor 1
-	light_factor 4
+	light_factor 8
 	volumetric_scale 0.25
 #	kind REGULAR
 #	is_light 1

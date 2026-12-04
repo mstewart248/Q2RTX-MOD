@@ -1020,6 +1020,7 @@ void R_RegisterFunctionsGL()
 	R_FlowEmit = NULL;
 	R_D3GuiUpdate = NULL;
 	R_D3Material = NULL;
+	R_UpdateRawImage = NULL;
 	IMG_Load = IMG_Load_GL;
 	IMG_Unload = IMG_Unload_GL;
 	IMG_ReadPixels = IMG_ReadPixels_GL;
