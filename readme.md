@@ -97,6 +97,11 @@ existing Quake II RTX install.
   saves; its deathmatch and Threewave CTF maps in bot match; its guns, and its Ranger as a player
   model; and its skies, sun, fog, teleporter gates you can see through, and
   [stained glass](#stained-glass) windows that throw their colours into the room.
+* **[Doom 3](#doom-3-support)** and *Resurrection of Evil* from your own
+  `pk4` files, path traced: Doom 3's own engine and game code run the
+  campaign, with its menus, saves and loading screens, while every glowing
+  panel, screen and sign lights the room, flickering and switching as the game
+  drives its lights.
 * **A stronger [path tracer](#path-tracer)**: ReSTIR direct and global
   illumination, multi-bounce lighting from a radiance cache (SHaRC), full
   materials on bounces, parallax occlusion mapping, and an animated sky with a
@@ -550,6 +555,77 @@ Quake maps use the same tools as Quake II's, from `id1`:
   (`id1/maps/q1/<episode>/<map>.cfg` for an add-on's) for
   [per-map settings](#per-map-settings-mapcvar), and
   `id1/maps/lights/q1/<map>.cfg` for [placed lights](#the-light-placement-system).
+
+## Doom 3 support
+
+![image](https://github.com/mstewart248/Q2RTX-MOD/blob/master/rerelease/screenshots/Doom3.jpg)
+
+Doom 3's single-player campaign and its expansion, *Resurrection of Evil*, run
+inside the Quake II engine, path traced like everything else. Nothing from
+Doom 3 ships with this project. Copy the game folders from your own copy of
+the **original** Doom 3 (Steam's *DOOM 3*, or a CD or GOG copy patched to
+1.3.1) next to the exe:
+
+* `base/pak000.pk4` to `base/pak008.pk4` for Doom 3
+* `d3xp/pak000.pk4` for *Resurrection of Evil*, if you have it
+
+On Steam these are the `base` and `d3xp` folders in `steamapps/common/DOOM 3`;
+copying the two whole folders is fine. The *BFG Edition*'s data is different
+and does not load. Start the rerelease campaign (`+set game rerelease`, or from
+the menu), where Doom 3's materials, map settings and lights live, and
+**Single player** offers **doom 3** and **doom 3: resurrection of evil**.
+Without the paks, neither shows.
+
+### How it runs
+
+Doom 3's own engine and game code run it: [dhewm3](https://github.com/dhewm/dhewm3)
+1.5.5, built into three DLLs in `d3engine/` (`d3engine.dll`, `base.dll` and
+`d3xp.dll`) that ship with the release and are kept apart from the rest of the
+project under the GPL (see `licenses/doom3`). So the monsters, scripts,
+cutscenes, PDAs, doors, lifts and objectives are Doom 3's own, and so are its
+main menu (*New Game*, *Load Game*, *Save Game*), its loading screens, its HUD
+and its sound. Each frame the game hands over its view, entities, effects and
+screens, and the path tracer draws them. Doom 3 keeps its own settings and
+savegames in `d3save/`. From the console, `map d3/<map>` (`map d3/mc_underground`)
+or `map d3xp/<map>` starts a map.
+
+### Rendering
+
+* **The glows are the lights.** Doom 3 lit its rooms with projected lights.
+  Here every glowing surface (a light panel, a screen, a sign, a fire) lights
+  the room the path tracer's way, and follows the game's lights as they are
+  now: lamps flicker, switch off, fade and change colour as Doom 3's scripts
+  drive them.
+* **Screens.** The computer screens and displays are drawn live, with the
+  glass over them reflecting the room.
+* **Glass** reflects through Doom 3's own print and smudge masks
+  (`pt_glass_coat`), and mirrors are true reflections.
+* **Decals.** Stains, dirt, scorch marks and blood darken the surface they lie
+  on, as in Doom 3, rather than floating over it.
+* **Fire and smoke.** Explosions, the fire jets in *mc_underground*, vent steam
+  and other smoke can be [NVIDIA Flow](#simulated-fire-and-smoke-nvidia-flow)
+  simulations in place of Doom 3's particles, and fire lights the room.
+* **Both path tracers** draw it: [Direct3D 12](#direct3d-12-renderer) and
+  Vulkan.
+
+**Effects** → **doom 3 effects** (shown only with the paks installed) has the
+Doom 3 options: Flow or Doom 3's own particles for each effect, how bright the
+muzzle flash and plasma lights are, what dead monsters do (Doom 3's burn-away
+or a melt into blood, and how long they lie first), whether bodies and spent
+casings stay, wounds on bodies, and the screens' brightness and reflection.
+The defaults are Doom 3's own.
+
+### Modding
+
+Doom 3 maps use the same tools as Quake II's, from `rerelease`:
+
+* `rerelease/materials/doom3.mat`, plus a `<map>.mat` per map, and the source
+  images in `rerelease/materialDev/doom3`. The [`mat` command](#the-mat-command)
+  and the [material painter](#painting-material-maps-mat-author) work on
+  Doom 3's surfaces, and `mat decal` on the decal under the crosshair.
+* `rerelease/maps/d3/<map>.cfg` for [per-map settings](#per-map-settings-mapcvar),
+  and `rerelease/maps/lights/d3/<map>.cfg` for
+  [placed lights](#the-light-placement-system).
 
 ## Path tracer
 

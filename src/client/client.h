@@ -1669,6 +1669,7 @@ const char *CL_D3_LightName(int live);      // its entity name, or NULL
 bool CL_D3_StyleSound(int style, float *sound);  // a Doom 3 light style's sound, as the engine hears it            // this map is Doom 3's game: no Quake II HUD
 bool CL_D3_Waiting(void);           // SCR_DrawActive: its game has drawn no view of this map yet, or no 2D over one (black)
 bool CL_D3_ShotCovers(void);        // SCR_DrawActive: a picture's view is drawn this frame, under black
+bool CL_D3_LoadingWarm(void);       // SCR_DrawActive: the world is drawn under the loading screen (LOADING WARM-UP)
 void CL_D3_ShotFrame(void);         // after each frame is drawn: a picture taken from it goes to the game
 bool CL_D3_Command(const char *line);   // CL_ForwardToServer: true = Doom 3's console took it
 bool CL_D3_KeyEvent(unsigned key, bool down);   // true: the game took it

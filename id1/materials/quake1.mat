@@ -2376,6 +2376,7 @@ textures/q1/sfloor4_2:
 # Remix mat_16F1E41A77D5E092: sfloor4_5
 textures/q1/sfloor4_5:
 	texture_base materialDev/textures/q1/sfloor4_5.png
+	specular_factor 0.25
 #	Remix roughness constant 0.71 - off, Q2RTX roughness = the maps: texture_roughness 0
 #	roughness_override 0.71
 #	Remix metallic constant 0.515 - off, Q2RTX shades a metal map only:
@@ -2527,8 +2528,9 @@ textures/q1/tech02_7:
 textures/q1/tech04_1:
 	texture_base materialDev/textures/q1/tech04_1.png
 	texture_metallic materialDev/textures/q1/tech04_1_metal.png
+	texture_normals materialDev/textures/q1/tech04_1_n.png
 #	Remix's default roughness 0.5 - off (this material did not set one):
-#	texture_roughness 0
+	texture_roughness materialDev/textures/q1/tech04_1_rough.png
 #	roughness_override 0.5
 #	Remix metallic constant 0.895 - off, Q2RTX shades a metal map only:
 #	texture_metallic materialDev/remix/solid*M1.wal + metalness_factor 0.895
@@ -2610,6 +2612,9 @@ textures/q1/tech07_2:
 # Remix mat_CEB63796AD08208B: tech08_1
 textures/q1/tech08_1:
 	texture_base materialDev/textures/q1/tech08_1.png
+	texture_normals materialDev/textures/q1/tech08_1_n.png
+	texture_roughness materialDev/textures/q1/tech08_1_rough.png
+	texture_metallic materialDev/textures/q1/tech08_1_metal.png
 #	Remix roughness constant 0.775 - off, Q2RTX roughness = the maps: texture_roughness 0
 #	roughness_override 0.775
 #	Remix metallic constant 0.76 - off, Q2RTX shades a metal map only:
@@ -2628,8 +2633,10 @@ textures/q1/tech09_3:
 # Remix mat_CEC39A65E364575F: tech10_1
 textures/q1/tech10_1:
 	texture_base materialDev/textures/q1/tech10_1.png
+	texture_metallic materialDev/textures/q1/tech10_1_metal.png
 #	Remix's default roughness 0.5 - off (this material did not set one):
-#	texture_roughness 0
+	texture_roughness materialDev/textures/q1/tech10_1_rough.png
+	texture_normals materialDev/textures/q1/tech10_1_n.png
 #	roughness_override 0.5
 #	Remix metallic constant 0.63 - off, Q2RTX shades a metal map only:
 #	texture_metallic materialDev/remix/solid*M1.wal + metalness_factor 0.63
@@ -2637,6 +2644,9 @@ textures/q1/tech10_1:
 # Remix mat_A0CB5C5DF0536DEE: tech10_3
 textures/q1/tech10_3:
 	texture_base materialDev/textures/q1/tech10_3.png
+	texture_normals materialDev/textures/q1/tech10_3_n.png
+	texture_metallic materialDev/textures/q1/tech10_3_metal.png
+	texture_roughness materialDev/textures/q1/tech10_3_rough.png
 #	Remix roughness constant 0.75 - off, Q2RTX roughness = the maps: texture_roughness 0
 #	roughness_override 0.75
 #	Remix metallic constant 0.75 - off, Q2RTX shades a metal map only:
@@ -14045,9 +14055,9 @@ textures/q1/tech08_3:
 
 textures/q1/tech08_4:
 	texture_base materialDev/textures/q1/tech08_4.png
-#	texture_normals materialDev/textures/q1/tech08_4_n.png
-#	texture_roughness materialDev/textures/q1/tech08_4_rough.png
-#	texture_metallic materialDev/textures/q1/tech08_4_metal.png
+	texture_normals materialDev/textures/q1/tech08_4_n.png
+	texture_roughness materialDev/textures/q1/tech08_4_rough.png
+	texture_metallic materialDev/textures/q1/tech08_4_metal.png
 #	texture_height materialDev/textures/q1/tech08_4_height.png
 
 textures/q1/tech09_4:

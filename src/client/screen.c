@@ -4517,8 +4517,10 @@ static void SCR_DrawActive(void)
 
     // Doom 3's loading screen while its game loads a map, and while Quake II
     // loads it after (doom3.c CL_D3_DrawLoading; Matt, 2026-11-29: "can we
-    // show the inbetween level load screens")
-    if (CL_D3_DrawLoading(r_config.width, r_config.height))
+    // show the inbetween level load screens") - and while the world warms up
+    // under it, drawn below with the screen over it (LOADING WARM-UP)
+    const bool d3_warm = CL_D3_LoadingWarm();
+    if (!d3_warm && CL_D3_DrawLoading(r_config.width, r_config.height))
         return;
 
     // draw black background if not active
@@ -4584,6 +4586,11 @@ static void SCR_DrawActive(void)
         R_DrawFill8(0, 0, r_config.width, r_config.height, 0);
         return;
     }
+
+    // Doom 3's loading screen over the world it lets the renderer warm up,
+    // until it goes (doom3.c LOADING WARM-UP)
+    if (d3_warm && CL_D3_DrawLoading(r_config.width, r_config.height))
+        return;
 
     // draw all 2D elements
     SCR_Draw2D();

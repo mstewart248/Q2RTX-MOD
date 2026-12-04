@@ -411,6 +411,14 @@ BEGIN_SHADER_STRUCT( ReadbackBuffer )
 	uint  decal_primitive;
 	uint  decal_instance;
 	uint  decal_distance;
+	/* RAY COUNT (path_tracer_rgen.h count_ray, global_ubo.count_rays): every
+	   ray the path tracer has traced while photo mode's stats panel was up,
+	   mod 2^32 - never cleared; main.c draw_accumulation_stats adds up the
+	   change from one readback to the next. Three pads for the vec4. */
+	uint  ray_count;
+	uint  ray_count_pad0;
+	uint  ray_count_pad1;
+	uint  ray_count_pad2;
 }
 END_SHADER_STRUCT( ReadbackBuffer )
 

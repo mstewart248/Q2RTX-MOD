@@ -810,6 +810,24 @@ material_light_style(const pbr_material_t* material, const mface_t* surf)
 	return min(material->light_styles, MAT_LIGHT_STYLE_MAX);
 }
 
+/* A Doom 3 face seen only in its spectrum's light (bsp_d3.c spectrum_style): the
+   invasion's pentagrams and hell writing. Since pt_d3_spectrum_light 0 (material.c,
+   2026-12-02, the admin octagon) such a material is no light, and collect_surfaces
+   gave a face its style only when its material is a light - so their glow lost the
+   spectrum's style, the one thing that hides it while the spectrum's lights are
+   off, and they glowed at full all over mc_underground before the invasion (Matt,
+   2026-12-04: "the pentagram fire decales is showing up when it's not supposed
+   to"). Their style goes on as before; they still make no light polys. */
+static bool
+d3_spectrum_face(const bsp_t *bsp, const mface_t *surf)
+{
+	if (!bsp->d3 || !bsp->d3styles)
+		return false;
+	const int style = surf->styles[0];
+	const int i = style - BSP_D3_FIRST_STYLE;
+	return i >= 0 && i < bsp->numd3styles && bsp->d3styles[i].style == style && bsp->d3styles[i].spectrum > 0;
+}
+
 static bool
 get_surf_plane_equation(mface_t* surf, float* plane)
 {
@@ -1520,7 +1538,8 @@ collect_surfaces(uint32_t *prim_ctr, bsp_mesh_t *wm, bsp_t *bsp, int model_idx, 
 		if (!filter(material_id, surf_flags))
 			continue;
 
-		if ((material_id & MATERIAL_FLAG_LIGHT) && surf_material && surf_material->light_styles)
+		// a light's style - or a Doom 3 spectrum glow's, which is no light (d3_spectrum_face)
+		if (((material_id & MATERIAL_FLAG_LIGHT) || d3_spectrum_face(bsp, surf)) && surf_material && surf_material->light_styles)
 		{
 			int light_style = material_light_style(surf_material, surf);
 			material_id |= (light_style << MATERIAL_LIGHT_STYLE_SHIFT) & MATERIAL_LIGHT_STYLE_MASK;

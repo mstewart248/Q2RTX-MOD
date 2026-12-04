@@ -756,10 +756,12 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 	/* The two ints after haze_count were pads: PINNED LIGHTS (pt_light_pin,  */ \
 	/* vertex_buffer.c LIGHT PINS) - each cluster's light_pin_slots pinned   */ \
 	/* lights sit at light_list_lights[light_pin_base + cluster * slots].    */ \
+	/* The last was a pad too: RAY COUNT (path_tracer_rgen.h count_ray) - 1  */ \
+	/* while photo mode's stats panel is up (main.c draw_accumulation_stats). */ \
 	GLOBAL_UBO_VAR_LIST_DO(int,             haze_count) \
 	GLOBAL_UBO_VAR_LIST_DO(int,             light_pin_base) \
 	GLOBAL_UBO_VAR_LIST_DO(int,             light_pin_slots) \
-	GLOBAL_UBO_VAR_LIST_DO(int,             haze_pad2) \
+	GLOBAL_UBO_VAR_LIST_DO(int,             count_rays) \
 	GLOBAL_UBO_VAR_LIST_DO(vec4,            haze_quads[MAX_HAZE_QUADS * HAZE_QUAD_VEC4S]) \
 	\
 	UBO_CVAR_LIST // WARNING: Do not put any other members into global_ubo after this: the CVAR list is not vec4-aligned

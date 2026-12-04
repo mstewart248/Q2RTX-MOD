@@ -82,6 +82,7 @@ static cvar_t   *d3_plasma_ball_light;      // a ball's light: 1 = the power of 
 static cvar_t   *d3_plasma_canister_light;  // the canisters' glow's light, on the same scale
 static cvar_t   *d3_mouse_pace;     // 1: the mouse given to each tic as it moved by its start (d3e_mousePace)
 static cvar_t   *d3_burn_delay;     // seconds more before a dead monster burns away (d3e_burnDelay, BURN DELAY)
+static cvar_t   *d3_load_warm;      // frames drawn under the loading screen before it goes (LOADING WARM-UP)
 static cvar_t   *d3_melt;           // 1: a dead monster melts away bloodily instead of burning (THE BLOODY MELT)
 static cvar_t   *d3_melt_drips;     // the blood dripping off a melting body: drops a second, times 60
 static cvar_t   *d3_melt_pool_time; // seconds its pool stays once the body is gone (then fades over 5)
@@ -272,6 +273,10 @@ static struct {
     int                 loading_serial;
     int                 loading_frame;
     unsigned            loading_start;  // Sys_Milliseconds it came up
+    // LOADING WARM-UP (CL_D3_DrawLoading): the world drawn under it, the
+    // game held, and how many frames so far
+    bool                warming;
+    int                 warm_frames;
 
     // the picture of a view being drawn (d3e_shot_t, CL_D3_RenderView), 0 none
     struct {
@@ -342,6 +347,8 @@ static void d3_loading_clear(void)
     Z_Free(d3.loading_rgba);
     d3.loading_rgba = NULL;
     d3.loading = false;
+    d3.warming = false;
+    d3.warm_frames = 0;
 }
 
 /* Its image, from the kept picture: made OUTSIDE a frame - the renderer takes
@@ -387,6 +394,8 @@ static void d3_loading(const unsigned char *rgba, int width, int height)
     if (!d3.loading)
         d3.loading_start = Sys_Milliseconds();
     d3.loading = true;
+    d3.warming = false;
+    d3.warm_frames = 0;
     d3.loading_frame = d3.api->scene()->frame;
     d3_loading_register();
     SCR_UpdateScreen();
@@ -2071,8 +2080,20 @@ static void d3_frame(void)
     // 2026-12-03). A level's exit went the same way.
     const bool between = d3.state == D3_RUNNING && (d3.following || d3.loading);
     OGG_Hold(active || menu || between);
-    if (!active && !menu)
+    /* QUIET UNTIL IT SHOWS (LOADING WARM-UP, CL_D3_DrawLoading): nothing of
+       the game is heard while its loading screen is up - through Quake II's
+       load of the map it went to, when no frames of it run here but what its
+       first tics started plays on in its sound thread - until the frame its
+       first picture shows. Not under our page of its menus, whose sound world
+       may be the one playing (d3e_pause pauses whichever is). */
+    const bool quiet = between && !menu;
+    if (!active && !menu) {
+        if (quiet && !d3.sound_paused) {
+            d3.sound_paused = true;
+            d3.api->pause(1);
+        }
         return;
+    }
 
     if (!d3_has_input() && !menu)
         d3_release_keys();
@@ -2087,11 +2108,15 @@ static void d3_frame(void)
     if (!s_auto_focus)
         s_auto_focus = Cvar_FindVar("s_auto_focus");
     const bool unheard = s_auto_focus && (int)cls.active < s_auto_focus->integer;
-    if ((stopped || unheard) != d3.sound_paused) {
-        d3.sound_paused = stopped || unheard;
+    // ... and held at its first view while the world warms up under the
+    // loading screen (LOADING WARM-UP): its first tic shown is the next one
+    const bool held = d3.loading && d3.warming && !menu;
+    const bool silent = stopped || unheard || quiet || held;
+    if (silent != d3.sound_paused) {
+        d3.sound_paused = silent;
         d3.api->pause(d3.sound_paused);
     }
-    if (stopped)
+    if (stopped || held)
         return;
 
     // the volume is Quake II's, and d3_volume_dB's (d3_sound_volume_db)
@@ -2507,10 +2532,31 @@ bool CL_D3_DrawLoading(int width, int height)
 {
     if (!d3.loading)
         return false;
-    if (d3.state != D3_RUNNING || !d3.loading_rgba ||
-        (d3.api->scene()->frame != d3.loading_frame && !d3.following && CL_D3_Active() &&
-         cls.state == ca_active && !CL_D3_Waiting())) {
-        Com_Printf("Doom 3: loading screen down after %.1f s\n", (Sys_Milliseconds() - d3.loading_start) * 0.001f);
+    const bool stopped = d3.state != D3_RUNNING || !d3.loading_rgba;
+    const bool ready = !stopped && d3.api->scene()->frame != d3.loading_frame && !d3.following &&
+                       CL_D3_Active() && cls.state == ca_active && !CL_D3_Waiting();
+
+    /* LOADING WARM-UP (Matt, 2026-12-04: "you start hearing sound effects
+       before the renderer starts. The first couple rendered frames are
+       rendered before the map is even fully loaded (doors are missing holes
+       in geometry)"). The screen went the moment the game's first view was
+       ready, and the frames after it were the renderer's first of the map:
+       the denoiser made for it, each entity's model registered as it was
+       first seen (d3_model_for) and taken to the GPU, the history empty.
+       Now, ready, it stays up d3_load_warm frames more with the world drawn
+       UNDER it (SCR_DrawActive, CL_D3_LoadingWarm) and the game held at that
+       first view (d3_frame), and the game is heard from the frame it shows
+       (d3_frame: quiet while this is up). The menu page draws no world, so
+       its frames warm nothing - they count all the same. */
+    if (!stopped && ready && !d3.warming && d3_load_warm->integer > 0) {
+        d3.warming = true;
+        d3.warm_frames = 0;
+    }
+    if (d3.warming && !stopped && ready && d3.warm_frames < d3_load_warm->integer)
+        d3.warm_frames++;
+    else if (stopped || ready) {
+        Com_Printf("Doom 3: loading screen down after %.1f s%s\n", (Sys_Milliseconds() - d3.loading_start) * 0.001f,
+                   d3.warming ? va(" (%d frames drawn under it)", d3.warm_frames) : "");
         d3_loading_clear();
         return false;
     }
@@ -2529,6 +2575,13 @@ bool CL_D3_DrawLoading(int width, int height)
 bool CL_D3_Loading(void)
 {
     return d3.loading;
+}
+
+// LOADING WARM-UP: the loading screen up over a world being drawn under it
+// (SCR_DrawActive draws the view, then CL_D3_DrawLoading over it)
+bool CL_D3_LoadingWarm(void)
+{
+    return d3.loading && d3.warming && !CL_D3_Waiting();
 }
 
 // the page opens (its push) on game "doom3" or "d3xp": false = it does not
@@ -6342,6 +6395,9 @@ void CL_D3_Init(void)
     // Default 0 since 2026-12-02 (Matt: "The default should be exactly what
     // doom3 does"); his 1 is archived in his config.
     d3_burn_delay = Cvar_Get("d3_burn_delay", "0", CVAR_ARCHIVE);
+    // LOADING WARM-UP (CL_D3_DrawLoading): 0 = the loading screen goes with
+    // the game's first view, as before
+    d3_load_warm = Cvar_Get("d3_load_warm", "10", 0);
     // THE BLOODY MELT, off by default since 2026-12-02 (Matt, playing it: "the
     // imps are not burning away. they are bleeding away into a blood spot. You
     // had them burning away before correctly. I just wanted it delayed a little

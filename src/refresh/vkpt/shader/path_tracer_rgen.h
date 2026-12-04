@@ -461,9 +461,40 @@ correct_emissive(uint material_id, vec3 emissive)
 	return max(vec3(0), emissive.rgb + vec3(EMISSIVE_TRANSFORM_BIAS));
 }
 
+/* RAY COUNT (Matt, 2026-12-04: photo mode's stats panel should show "rays per
+   sec, samples per sec and total rays and total samples", as cpu_bench does).
+   Every ray into the scene's geometry - the camera's, bounces, shadow rays,
+   the glass and water a shadow ray looks for - counted at its trace below:
+   one atomic a subgroup for its active lanes, into readback.ray_count, only
+   while the panel is up (global_ubo.count_rays; a uniform branch otherwise).
+   Not counted: the particles' TLAS (trace_effects_ray, which rides along
+   with these) and the fog's own marches.
+   One atomic a ray - except under COUNT_RAYS_SUBGROUP (direct_lighting,
+   indirect_lighting: most of the rays; they enable the subgroup arithmetic
+   it needs, which the rest have only in some builds), one a subgroup.
+   Measured 12-04 (spvstats, D3D12 compile, against counting compiled out):
+   the subgroup form took primary_rays from 168 registers and 16 B of local
+   memory to 128 and 320 B, restir_gi likewise to 176 B, reflect_refract from
+   64 B to 80; one a ray leaves all three as they were. direct_lighting 256
+   -> 208 B with the subgroup form, indirect_lighting 160 -> 176 B with either. */
+void count_ray()
+{
+	if (global_ubo.count_rays != 0)
+	{
+#ifdef COUNT_RAYS_SUBGROUP
+		const uint n = subgroupAdd(1u);
+		if (subgroupElect())
+			atomicAdd(readback.ray_count, n);
+#else
+		atomicAdd(readback.ray_count, 1u);
+#endif
+	}
+}
+
 void
 trace_geometry_ray(Ray ray, bool cull_back_faces, int instance_mask)
 {
+	count_ray();
 	uint rayFlags = 0;
 	if (cull_back_faces)
 		rayFlags |= gl_RayFlagsCullBackFacingTrianglesEXT;
@@ -529,6 +560,7 @@ trace_geometry_ray(Ray ray, bool cull_back_faces, int instance_mask)
 void
 trace_geometry_ray_skip_liquid(Ray ray, bool cull_back_faces, int instance_mask)
 {
+	count_ray();
 	uint rayFlags = gl_RayFlagsNoOpaqueEXT | gl_RayFlagsSkipProceduralPrimitives;
 	if (cull_back_faces)
 		rayFlags |= gl_RayFlagsCullBackFacingTrianglesEXT;
@@ -824,6 +856,7 @@ Ray get_shadow_ray(vec3 p1, vec3 p2, float tmin)
 float
 trace_shadow_ray(Ray ray, int cull_mask)
 {
+	count_ray();
 	const uint rayFlags = gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsSkipProceduralPrimitives;
 
 
@@ -1491,6 +1524,7 @@ int caustic_owner(uint light, vec3 p)
 // One ray at the see-through geometry only, its hit (if any) left in ray_payload_geometry.
 void trace_caustic_hit(Ray ray)
 {
+	count_ray();
 	ray_payload_geometry.barycentric = vec2(0);
 	ray_payload_geometry.primitive_id = ~0u;
 	ray_payload_geometry.buffer_and_instance_idx = 0;

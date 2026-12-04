@@ -5718,6 +5718,30 @@ static bool brush_prim_draws_material(uint32_t drawn, uint32_t seen)
 	return false;
 }
 
+/* RAY COUNT (path_tracer_rgen.h count_ray; draw_accumulation_stats): the GPU's
+   count as last read back - mod 2^32, never cleared - and the rays added up
+   from one readback to the next while the stats panel counts them. */
+static uint32_t ray_count_last;
+static bool     ray_count_have_last;
+static uint64_t ray_count_total;
+
+static bool ray_count_wanted(void)
+{
+	return cvar_pt_accumulation_stats && cvar_pt_accumulation_stats->integer && is_accumulation_rendering_active();
+}
+
+static void ray_count_readback(const ReadbackBuffer *readback)
+{
+	if (!ray_count_wanted()) {
+		ray_count_have_last = false;
+		return;
+	}
+	if (ray_count_have_last)
+		ray_count_total += (uint32_t)(readback->ray_count - ray_count_last);
+	ray_count_last = readback->ray_count;
+	ray_count_have_last = true;
+}
+
 static void
 process_render_feedback(ref_feedback_t *feedback, mleaf_t* viewleaf, bool* sun_visible, float* adapted_luminance)
 {
@@ -5732,6 +5756,7 @@ process_render_feedback(ref_feedback_t *feedback, mleaf_t* viewleaf, bool* sun_v
 		char const * view_material_override = unknown;
 		ReadbackBuffer readback;
 		vkpt_readback(&readback);
+		ray_count_readback(&readback);
 		vkpt_flow_stats(&readback);
 		MAT_AuthorReadback(&readback);
 		{
@@ -6348,6 +6373,19 @@ whenever the image restarts (view moved, a setting changed), and the clock
 restarts with it.
 =================
 */
+// 1234567 -> "1.23 M", as cpu_bench writes its rates
+static void format_big_count(double n, char *buf, size_t size)
+{
+	if (n >= 1e9)
+		Q_snprintf(buf, size, "%.2f G", n * 1e-9);
+	else if (n >= 1e6)
+		Q_snprintf(buf, size, "%.2f M", n * 1e-6);
+	else if (n >= 1e3)
+		Q_snprintf(buf, size, "%.1f k", n * 1e-3);
+	else
+		Q_snprintf(buf, size, "%.0f", n);
+}
+
 static void draw_accumulation_stats(int frames, int target)
 {
 	static unsigned start_ms;
@@ -6357,10 +6395,11 @@ static void draw_accumulation_stats(int frames, int target)
 
 	frames = max(0, frames);
 
-	// a restart - or the very first frame - resets the clock
+	// a restart - or the very first frame - resets the clock, and the rays
 	if (frames < last_frames || last_frames < 0 || num_accumulated_frames <= 1) {
 		start_ms = now;
 		target_reached_ms = 0;
+		ray_count_total = 0;
 	}
 	last_frames = frames;
 
@@ -6392,6 +6431,29 @@ static void draw_accumulation_stats(int frames, int target)
 	Q_snprintf(text, sizeof(text), "Rate:    %.1f frames/s", elapsed > 0.f ? frames / elapsed : 0.f);
 	draw_shadowed_string(x, y, UI_LEFT, MAX_QPATH, text);
 	y += 10;
+
+	/* (Matt, 2026-12-04: "rays per sec, samples per sec and total rays and
+	   total samples", as cpu_bench shows.) A sample is one pixel's path - a
+	   frame is one a pixel - so samples are frames x the render size; rays are
+	   the path tracer's own count (RAY COUNT), from the clock's start. */
+	{
+		const double samples = (double)frames * qvk.extent_render.width * qvk.extent_render.height;
+		const double rays = (double)ray_count_total;
+		const double secs = max(elapsed, 1e-3f);
+		char total[32], rate[32];
+
+		format_big_count(samples, total, sizeof(total));
+		format_big_count(samples / secs, rate, sizeof(rate));
+		Q_snprintf(text, sizeof(text), "Samples: %s  (%s/s)", total, rate);
+		draw_shadowed_string(x, y, UI_LEFT, MAX_QPATH, text);
+		y += 10;
+
+		format_big_count(rays, total, sizeof(total));
+		format_big_count(rays / secs, rate, sizeof(rate));
+		Q_snprintf(text, sizeof(text), "Rays:    %s  (%s/s)", total, rate);
+		draw_shadowed_string(x, y, UI_LEFT, MAX_QPATH, text);
+		y += 10;
+	}
 
 	if (target_reached_ms) {
 		const float t = (target_reached_ms - start_ms) * 0.001f;
@@ -8460,6 +8522,8 @@ vkpt_prepare_frame(refdef_t *fd, int waterLevel, vkpt_frame_prep_t *prep)
 	bool god_rays_enabled = vkpt_god_rays_enabled(&sun_light) && render_world;
 	// the filter's Quake III fog brushes, which reflect_refract's later bounces continue
 	ubo->fog_filter_active = god_rays_enabled ? 1 : 0;
+	// the path tracer counts its rays while photo mode's stats panel is up (RAY COUNT)
+	ubo->count_rays = ray_count_wanted() ? 1 : 0;
 
 	// Photo mode fog (fog_accum_march in global_ubo.h): the march runs at
 	// full resolution and the filter reads it per pixel, so the froxel grid

@@ -27,10 +27,13 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 
 #version 460
 #extension GL_GOOGLE_include_directive    : enable
+// photo mode's ray count, one atomic a subgroup (path_tracer_rgen.h count_ray)
+#extension GL_KHR_shader_subgroup_arithmetic : require
 #pragma optionNV(unroll all)
 
 // later bounces run over a path list under pt_bounce_cull - see constants.h
 #define PT_PATH_LAUNCH
+#define COUNT_RAYS_SUBGROUP
 #include "path_tracer_rgen.h"
 #include "path_tracer_transparency.glsl"
 #include "sharc.h"

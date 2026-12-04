@@ -584,6 +584,7 @@ doom3/textures/enpro/enwall6:
 # doom3/textures/common/entitygui@259 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@259:
 	is_light 1
+	emissive_factor 0.1
 
 # doom3/textures/common/entitygui@20 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@20:
@@ -1214,3 +1215,8 @@ doom3/textures/mcity/mcityc7:
 # doom3/textures/common/entitygui@103 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@103:
 	emissive_factor 0.1
+
+# doom3/textures/base_wall/sopanel20 had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/sopanel20:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/sopanel20_d_metal.png

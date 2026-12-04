@@ -35,6 +35,8 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 
 // pt_sparse runs this over a path list of the pixels it lights - see constants.h
 #define PT_PATH_LAUNCH
+// photo mode's ray count, one atomic a subgroup (path_tracer_rgen.h count_ray)
+#define COUNT_RAYS_SUBGROUP
 #define ENABLE_SHADOW_CAUSTICS
 #include "restir.h"
 #include "restir_gi.h"

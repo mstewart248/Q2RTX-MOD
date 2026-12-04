@@ -159,8 +159,10 @@ typedef struct {
 	float p[3];
 	float ng[3];        // geometric normal, facing the incoming ray
 	float n[3];         // shading normal, same side as ng
+	float ns[3];        // the smooth normal, before the normal map: thin glass's way out
 	float v[3];         // toward the viewer
 	float base[3], albedo[3], f0[3];
+	float base_alpha;   // the colour image's alpha: a see-through program's cover
 	float roughness, metallic, specular_factor;
 	float emissive[3];
 	float uv[2];        // the texture coordinate
@@ -257,8 +259,18 @@ static struct {
 	float ripple_h_step;    // glass_ripple's h: one texel of that mip
 
 	float bump_scale;
+	float glass_coat;       // pt_glass_coat: a pane's print and smudges reflect more
+	bool d3_no_shadow;      // pt_d3_no_shadow: light goes on through a "noshadows" material
+	// LIVE LIGHTS: Doom 3's lights as the game had them at the capture
+	// (refdef_t.d3_lights, rgb against each light's _color); 1 past the end
+	float *d3_lights;
+	int num_d3_lights;
 	float adapted_luminance;
 	float exposure_bias, white_point;
+	// the tone mapper's settings, from the capture's UBO (ct_tone_curve)
+	float tm_reinhard, tm_knee_start, tm_low_percentile, tm_high_percentile;
+	float tm_min_luminance, tm_max_luminance, tm_noise_stops, tm_noise_blend;
+	float tm_dyn_range_stops, tm_slope_blur_sigma;
 	float max_indirect;     // luminance cap on a bounce's contribution, 0 = none
 
 	int spp, max_bounces;
@@ -1727,6 +1739,26 @@ static void ct_gather_alias_entity(bsp_t *bsp, const entity_t *e)
 	Z_Free(bones);
 }
 
+// LIVE LIGHTS: Doom 3 light `index`'s rgb now, against its _color (1 past the
+// lights the client sent - LightBuffer.d3_lights' fill)
+static inline const float *ct_d3_light(int index)
+{
+	static const float white[3] = { 1.f, 1.f, 1.f };
+	return (index >= 0 && index < scene.num_d3_lights && scene.d3_lights) ? scene.d3_lights + index * 3 : white;
+}
+
+// d3_light_level (vertex_buffer.h): a Doom 3 light's fixture glows as its light
+// is lit now; an entity's colour only on its "colored" glows
+static void ct_d3_light_level(uint32_t texture_flags, const pbr_material_t *mat, float out[3])
+{
+	VectorSet(out, 1.f, 1.f, 1.f);
+	if (!(texture_flags & TEXTURE_FLAG_D3_LIGHT))
+		return;
+	if ((texture_flags & TEXTURE_FLAG_D3_TINT) && !(mat && mat->d3_colored))
+		return;
+	VectorCopy(ct_d3_light((int)((texture_flags >> TEXTURE_FLAG_D3_LIGHT_SHIFT) & (MAX_D3_LIGHTS - 1))), out);
+}
+
 static void ct_capture_light(const light_poly_t *src, ct_light_t *l)
 {
 	VectorCopy(src->positions + 0, l->p0);
@@ -1746,9 +1778,26 @@ static void ct_capture_light(const light_poly_t *src, ct_light_t *l)
 	float style = 1.f;
 	if (LIGHT_POLY_STYLE(src->style) > 0 && LIGHT_POLY_STYLE(src->style) < MAX_LIGHTSTYLES)
 		style = scene.light_styles[LIGHT_POLY_STYLE(src->style)];
+	// copy_light / d3_light_now: a Doom 3 light's fixture as its light is lit
+	// now - the brightest channel scales it, the rest is its hue - and a Doom 3
+	// screen made a light shines its picture's mean now
+	vec3_t hue = { 1.f, 1.f, 1.f };
+	if (LIGHT_POLY_D3LIGHT(src->style) > 0) {
+		const float *rgb = ct_d3_light(LIGHT_POLY_D3LIGHT(src->style) - 1);
+		const float peak = max(rgb[0], max(rgb[1], rgb[2]));
+		if (peak > 0.f)
+			VectorScale(rgb, 1.f / peak, hue);
+		style *= max(0.f, peak);
+	}
+	if (src->material && src->material->d3_gui_slot1 > 0) {
+		const float *mean = vkpt_d3_gui_light(src->material->d3_gui_slot1 - 1);
+		for (int k = 0; k < 3; k++)
+			hue[k] *= mean[k];
+	}
 	// copy_light: light_factor scales only the light cast, not the look
 	const float mat_scale = src->material ? src->material->emissive_factor * src->material->light_factor : 1.f;
-	VectorScale(src->color, mat_scale * style, l->radiance);
+	for (int k = 0; k < 3; k++)
+		l->radiance[k] = src->color[k] * mat_scale * style * hue[k];
 	l->vol_scale = vkpt_light_volumetric_scale(src);
 
 	// a stained glass window light (DYNLIGHT_WINDOW): its positions are the
@@ -1825,6 +1874,8 @@ static void ct_fetch_surface(const ct_ray_t *ray, const ct_hit_t *hit, ct_surfac
 	ct_normalize(n);
 	if (DotProduct(n, ng) < 0.f)
 		VectorNegate(ng, ng);
+	float ns[3];
+	VectorCopy(n, ns);
 
 	const float tu = p->uv0[0] * w + p->uv1[0] * u + p->uv2[0] * v;
 	const float tv = p->uv0[1] * w + p->uv1[1] * u + p->uv2[1] * v;
@@ -1838,6 +1889,7 @@ static void ct_fetch_surface(const ct_ray_t *ray, const ct_hit_t *hit, ct_surfac
 		ct_sample(mat->image_base, tu, tv, base);
 	for (int k = 0; k < 3; k++)
 		s->base[k] = ct_clampf(base[k] * mat->base_factor, 0.f, 1.f);
+	s->base_alpha = base[3];
 
 	// get_material() in path_tracer_rgen.h, less POM and Toksvig
 	float roughness = 1.f, metallic = 0.f;
@@ -1922,11 +1974,13 @@ static void ct_fetch_surface(const ct_ray_t *ray, const ct_hit_t *hit, ct_surfac
 			emissive_factor *= scene.light_styles[style];
 	}
 	if (prim_emissive > 0.f && mat->image_emissive) {
-		float e[4];
+		float e[4], level[3];
 		ct_sample(mat->image_emissive, tu, tv, e);
+		// ... and a Doom 3 light's fixture as its light is lit now (LIVE LIGHTS)
+		ct_d3_light_level(p->texture_flags, mat, level);
 		const float scale = emissive_factor * prim_emissive;
 		for (int k = 0; k < 3; k++)
-			s->emissive[k] = max(0.f, e[k] - 0.001f) * scale;
+			s->emissive[k] = max(0.f, e[k] - 0.001f) * scale * level[k];
 	}
 
 	/* STAINED GLASS, as get_material ends: what the glass shows is the light
@@ -1976,8 +2030,10 @@ static void ct_fetch_surface(const ct_ray_t *ray, const ct_hit_t *hit, ct_surfac
 	if (s->backface) {
 		VectorNegate(ng, ng);
 		VectorNegate(n, n);
+		VectorNegate(ns, ns);
 	}
 	VectorCopy(ng, s->ng);
+	VectorCopy(ns, s->ns);
 
 	// a bumped normal facing away from the viewer is pulled back to the horizon
 	float nv = DotProduct(n, s->v);
@@ -2578,6 +2634,11 @@ static void ct_shadow_caustic(ct_worker_t *w, const float o[3], const float dir[
 		return;
 	}
 
+	// a Doom 3 decal or glow: "noshadows" - the floor 0.2 under a stain was in
+	// its shadow from every light (trace_caustic_ray, pt_d3_no_shadow)
+	if (scene.d3_no_shadow && ct_material(p->material_id)->no_shadow)
+		return;
+
 	const float alpha = halfToFloat((uint16_t)(p->emissive_and_alpha >> 16));
 	const float k = ct_clampf(1.f - alpha, 0.f, 1.f);
 	VectorSet(out, k, k, k);
@@ -2819,8 +2880,8 @@ static bool ct_bounce(const ct_surface_t *s, ct_rng_t *rng, ct_ray_t *ray, float
 	return true;
 }
 
-// Glass and the like are thin: a Fresnel share is mirrored, the rest goes
-// straight on, tinted by the texture. Water and slime bend the ray.
+// Glass is thin: a Fresnel share is mirrored, the rest goes on, bent by the
+// glass's normals and tinted by the texture. Water and slime bend the ray.
 static void ct_transmit(const ct_surface_t *s, ct_rng_t *rng, ct_ray_t *ray, float T[3], bool *count_emission)
 {
 	const uint32_t kind = s->material_id & MATERIAL_KIND_MASK;
@@ -2859,11 +2920,35 @@ static void ct_transmit(const ct_surface_t *s, ct_rng_t *rng, ct_ray_t *ray, flo
 			}
 		}
 	} else {
-		const float F = 0.04f + 0.96f * ct_pow5(1.f - cos_i);
+		/* THIN GLASS as reflect_refract.rgen has it (pt_thick_glass 0): the
+		   Fresnel share at the bumped normal, 0.05 face on, and toward 1 where
+		   the pane is printed or smudged - pt_glass_coat times the glass
+		   material's metallic map, Doom 3's reflection mask (glass2's
+		   averages 57%); none where the mirrored ray would go
+		   into the pane. The rest goes in on the bumped normal and out on the
+		   smooth one, so the glass's own normals bend what is seen through it,
+		   tinted by its texture. Until 12-04 the pane reflected 4% face on and
+		   passed the ray straight: Doom 3's glass showed next to no reflection
+		   (Matt: "almost no reflection in the real glass"). */
+		float F = 0.05f + 0.95f * ct_pow5(1.f - cos_i);
+		const pbr_material_t *mat = ct_material(s->material_id);
+		if (kind == MATERIAL_KIND_GLASS && mat->image_metallic && scene.glass_coat > 0.f)
+			F += (1.f - F) * ct_clampf(s->metallic * scene.glass_coat, 0.f, 1.f);
+		float mirrored[3];
+		for (int k = 0; k < 3; k++)
+			mirrored[k] = 2.f * cos_i * n[k] - s->v[k];
+		if (DotProduct(mirrored, s->ns) < 0.01f)
+			F = 0.f;
 		if (ct_rand(rng) < F) {
 			reflect = true;
 		} else {
-			VectorCopy(ray->d, dir);
+			float in[3], out[3];
+			if (ct_refract(ray->d, n, 1.f / 1.52f, in) && ct_refract(in, s->ns, 1.52f, out)) {
+				ct_normalize(out);
+				VectorCopy(out, dir);
+			} else {
+				VectorCopy(ray->d, dir);
+			}
 			for (int k = 0; k < 3; k++)
 				T[k] *= s->base[k];
 		}
@@ -2895,6 +2980,72 @@ static inline void ct_add(float L[3], const float T[3], const float c[3], int bo
 	}
 	if (isfinite(v[0]) && isfinite(v[1]) && isfinite(v[2]))
 		VectorAdd(L, v, L);
+}
+
+/*
+SEE-THROUGH SURFACES - kind TRANSPARENT: Doom 3's decals and glows, Quake II's
+TRANS33/66 walls, Quake III's see-through programs. They are not glass: the
+GPU sends one field to the surface and one through it and blends the two by
+the surface's alpha (reflect_refract.rgen, primary_rays.rgen), and mirrors
+nothing. Until 12-04 they went through ct_transmit as thin glass, so a Doom 3
+stain lying 0.1 over a floor mirrored a Fresnel share of the room - nearly
+all of it at the grazing angles a floor is seen at (Matt, mc_underground:
+"the metal floor looks like glass"). Now:
+  - a multiply decal (Doom 3's stains and dirt, material.c multiply_decal):
+    the ray goes on, and the colour of what it reaches is multiplied by the
+    decal's (primary_rays.rgen skip_multiply_decals)
+  - a decal that is only a glow (decal_glow), or a glow and nothing else (a
+    soda machine's advert, q3_additive): its glow is added over what is
+    behind, and the ray goes on
+  - anything else stops the ray as often as it covers - its alpha, times a
+    see-through program's picture alpha - and is shaded as the ordinary
+    surface it is; otherwise the ray goes on.
+True when the ray goes on (moved past the surface).
+*/
+#define CT_MAX_DECALS 12    // primary_rays.rgen D3_DECAL_WALK: past it, a decal is the surface
+
+static bool ct_see_through(const ct_surface_t *s, const VboPrimitive *p, ct_rng_t *rng, ct_ray_t *ray,
+	const float T[3], float tint[3], float L[3], bool count_emission, int bounce)
+{
+	const pbr_material_t *mat = ct_material(s->material_id);
+	bool pass = true;
+
+	if (mat->multiply_decal) {
+		for (int k = 0; k < 3; k++)
+			tint[k] *= s->base[k];
+	} else if (mat->decal_glow || mat->q3_additive) {
+		// under the multiply decals in front of it
+		if (count_emission || !(s->material_id & MATERIAL_FLAG_LIGHT)) {
+			const float c[3] = { s->emissive[0] * tint[0], s->emissive[1] * tint[1], s->emissive[2] * tint[2] };
+			ct_add(L, T, c, bounce);
+		}
+	} else {
+		float cover = halfToFloat((uint16_t)(p->emissive_and_alpha >> 16));
+		if (mat->q3_program)
+			cover *= s->base_alpha;
+		pass = ct_rand(rng) >= ct_clampf(cover, 0.f, 1.f);
+	}
+
+	if (pass) {
+		float o[3];
+		ct_offset(s->p, s->ng, -1.f, o);
+		ct_ray_init(ray, o, ray->d, CT_FAR);
+	}
+	return pass;
+}
+
+// The multiply decals the ray came through, over the surface it reached: its
+// colour (primary_rays.rgen: primary_base_color *= the decals' tint)
+static void ct_tint_surface(ct_surface_t *s, float tint[3])
+{
+	if (tint[0] == 1.f && tint[1] == 1.f && tint[2] == 1.f)
+		return;
+	for (int k = 0; k < 3; k++) {
+		s->base[k] *= tint[k];
+		s->albedo[k] = s->base[k] * (1.f - 0.04f) * (1.f - s->metallic);
+		s->f0[k] = 0.04f + (s->base[k] - 0.04f) * s->metallic;
+	}
+	VectorSet(tint, 1.f, 1.f, 1.f);
 }
 
 /*
@@ -3397,6 +3548,8 @@ static void ct_path(ct_worker_t *w, ct_rng_t *rng, int px, int py, float L[3])
 	bool seen = true;           // still the eye's own: the sky is drawn as SEEN
 	int mode = CT_RAY_CAMERA;
 	int layers = 0;
+	int decals = 0;             // see-through surfaces passed (CT_MAX_DECALS)
+	float decal_tint[3] = { 1.f, 1.f, 1.f };   // the multiply decals' colour, for what comes next
 	int bounce = 0;
 
 	for (;;) {
@@ -3436,16 +3589,27 @@ static void ct_path(ct_worker_t *w, ct_rng_t *rng, int px, int py, float L[3])
 		ct_fetch_surface(&ray, &hit, &s);
 
 		if (flags & CT_TRANSPARENT) {
-			if (++layers > CT_MAX_LAYERS)
-				break;
-			ct_transmit(&s, rng, &ray, T, &count_emission);
-			// into water the GPU marches its own water haze instead
 			const uint32_t kind = s.material_id & MATERIAL_KIND_MASK;
-			if ((kind == MATERIAL_KIND_WATER || kind == MATERIAL_KIND_SLIME) && !s.backface
-				&& DotProduct(ray.d, s.ng) < 0.f)
-				fog = false;
-			continue;
+			if (kind == MATERIAL_KIND_TRANSPARENT || kind == MATERIAL_KIND_TRANSP_MODEL) {
+				// SEE-THROUGH SURFACES: past it, or shaded as an ordinary surface below
+				if (decals < CT_MAX_DECALS
+					&& ct_see_through(&s, p, rng, &ray, T, decal_tint, L, count_emission, bounce)) {
+					decals++;
+					continue;
+				}
+			} else {
+				if (++layers > CT_MAX_LAYERS)
+					break;
+				ct_tint_surface(&s, decal_tint);
+				ct_transmit(&s, rng, &ray, T, &count_emission);
+				// into water the GPU marches its own water haze instead
+				if ((kind == MATERIAL_KIND_WATER || kind == MATERIAL_KIND_SLIME) && !s.backface
+					&& DotProduct(ray.d, s.ng) < 0.f)
+					fog = false;
+				continue;
+			}
 		}
+		ct_tint_surface(&s, decal_tint);
 
 		// a portal, a security camera's picture, a screen's reflection
 		if ((s.material_id & MATERIAL_KIND_MASK) == MATERIAL_KIND_CAMERA) {
@@ -3462,11 +3626,16 @@ static void ct_path(ct_worker_t *w, ct_rng_t *rng, int px, int py, float L[3])
 		if (count_emission || !(s.material_id & MATERIAL_FLAG_LIGHT))
 			ct_add(L, T, s.emissive, bounce);
 
-		if (bounce >= scene.max_bounces)
-			break;
-
 		ct_direct(w, rng, &s, c);
 		ct_add(L, T, c, bounce);
+
+		/* cpu_bench_bounces N: N bounce rays, the lights sampled at each one's
+		   hit - photo mode's pt_num_bounce_rays (indirect_lighting.rgen, one
+		   pass a bounce, get_direct_illumination at its hit). Until 12-04 the
+		   last bounce's hit only glowed: 2 here lit what photo mode's 1 does,
+		   one bounce of light short of its 2 (Matt: "It looks a little darker") */
+		if (bounce >= scene.max_bounces)
+			break;
 
 		if (!ct_bounce(&s, rng, &ray, T, &count_emission))
 			break;
@@ -3632,6 +3801,9 @@ static void ct_free_scene(void)
 	physky_data = NULL;
 	Z_Free(scene.ripple_map);
 	scene.ripple_map = NULL;
+	Z_Free(scene.d3_lights);
+	scene.d3_lights = NULL;
+	scene.num_d3_lights = 0;
 	scene.prims = NULL;
 	scene.tris = NULL;
 	scene.nodes = NULL;
@@ -3656,8 +3828,47 @@ static void ct_join_workers(void)
 	}
 }
 
-void vkpt_cpu_trace_stop(void)
+/*
+THE GAME WAITS (Matt, 2026-12-04: "pause the game play when the cpu_bench is
+running. I noticed the sound keeps playing and there must be cpu cycles
+running the gameplay"). From the frame the scene is taken until the bench's
+picture goes (cpu_bench 0, a new map), cl_paused 2 - what the pause key and
+'mat author' set: Quake II's server and Doom 3's game stop their clocks, and
+their sounds with them (client/doom3.c pauses its own). 2 and not the
+console's 1, which CL_CheckForPause lifts as the console closes. Lifted only
+if the bench set it, and only if it is still 2 - the pause key pressed
+meanwhile is the player's. The renderer draws no world while the bench's
+picture is up (R_RenderFrame_RTX), so photo mode never starts under it. And
+the main loop sleeps while the workers run (vkpt_cpu_trace_draw).
+*/
+void CL_CheckForPause(void);
+static bool ct_paused_by_us;
+
+static void ct_pause_game(bool pause)
 {
+	cvar_t *paused = Cvar_FindVar("cl_paused");
+	if (!paused)
+		return;
+	if (pause) {
+		if (paused->integer != 2) {
+			Cvar_Set("cl_paused", "2");
+			CL_CheckForPause();
+			ct_paused_by_us = true;
+		}
+	} else {
+		if (ct_paused_by_us && paused->integer == 2) {
+			Cvar_Set("cl_paused", "0");
+			CL_CheckForPause();
+		}
+		ct_paused_by_us = false;
+	}
+}
+
+// keep_pause: a restart (cpu_bench 1 with one up), whose capture pauses again
+static void ct_stop(bool keep_pause)
+{
+	if (!keep_pause)
+		ct_pause_game(false);
 	if (run.state == CT_IDLE)
 		return;
 
@@ -3673,6 +3884,11 @@ void vkpt_cpu_trace_stop(void)
 
 	ct_free_scene();
 	run.state = CT_IDLE;
+}
+
+void vkpt_cpu_trace_stop(void)
+{
+	ct_stop(false);
 }
 
 /*
@@ -3753,7 +3969,173 @@ static void ct_finish(void)
 }
 
 // exposure = exp2(tm_exposure_bias - 2) / adapted luminance
-static uint32_t ct_tonemap(const float *a, float exposure)
+/*
+THE GPU'S TONE MAPPING, on the CPU's own picture (Matt, 2026-12-04: "The CPU
+path tracer color still doesn't match the gpu photo mode accumulation. It looks
+a little darker"). Until 12-04 this was only the Reinhard half of
+tone_mapping_apply.comp, at the exposure of the live frame the scene was taken
+from. The GPU's picture is that half mixed (tm_reinhard, 0.5) with an adaptive
+curve made from the picture's luminance histogram, which lifts a dark room's
+midtones - and its exposure comes from that histogram too. Both are made here
+as tone_mapping_histogram.comp and tone_mapping_curve.comp make them, from what
+has been rendered so far, settled at once (photo mode's curve settles on a
+still image to the same):
+  - the histogram: 128 bins of log2 luminance from -24 to 8 stops, a tent
+    between two bins, each pixel weighted down away from the middle; one more
+    in every bin, against the GPU's pixel count (the screen's)
+  - the exposure: the mean log luminance between tm_low_percentile and
+    tm_high_percentile, clamped to tm_min/max_luminance
+  - the curve: each bin's slope limited so the whole spans tm_dyn_range_stops
+    (16 rounds of the threshold), blurred (tm_slope_blur_sigma), summed;
+    below tm_noise_stops eased into a plain exposure (tm_noise_blend)
+  - applied: the curve, the knee from tm_knee_start to tm_white_point, then
+    mixed with the Reinhard half by tm_reinhard. SDR (D3D12 has no HDR out).
+*/
+#define CT_TM_BINS      128     // HISTOGRAM_BINS
+#define CT_TM_MIN_LOG   -24.f   // tone_mapping_utils.glsl
+#define CT_TM_MAX_LOG   8.f
+
+typedef struct {
+	float curve[CT_TM_BINS];
+	float adapted;
+	float knee_w, knee_a, knee_b;
+} ct_tone_t;
+
+static float ct_tm_bin(float lum, float top)
+{
+	const float scale = 1.f / (CT_TM_MAX_LOG - CT_TM_MIN_LOG), bias = -CT_TM_MIN_LOG * scale;
+	return ct_clampf((log2f(lum) * scale + bias) * CT_TM_BINS, 0.f, top);
+}
+
+static void ct_tone_curve(ct_tone_t *t)
+{
+	const int W = scene.width, H = scene.height;
+	double hist[CT_TM_BINS] = { 0 };
+
+	// tone_mapping_histogram.comp
+	for (int y = 0; y < H; y++) {
+		for (int x = 0; x < W; x++) {
+			const float *a = run.accum + ((size_t)y * W + x) * 4;
+			if (a[3] <= 0.f)
+				continue;
+			const float c[3] = { a[0] / a[3], a[1] / a[3], a[2] / a[3] };
+			float lum = ct_lum(c);
+			if (!(lum > 0.f))
+				continue;
+			lum = max(lum, exp2f(CT_TM_MIN_LOG));
+			const float bin = ct_tm_bin(lum, CT_TM_BINS - 1.f);
+			const int left = (int)bin;
+			const float dx = (float)x / W - 0.5f, dy = (float)y / H - 0.5f;
+			const float weight = ct_clampf(1.f - sqrtf(dx * dx + dy * dy) * 1.5f, 0.01f, 1.f);
+			const float right_w = (bin - (float)left) * weight;
+			hist[left] += weight - right_w;
+			if (left + 1 < CT_TM_BINS)
+				hist[left + 1] += right_w;
+		}
+	}
+
+	// tone_mapping_curve.comp. The GPU adds 1 to every bin of a histogram of
+	// the whole screen; this one has fewer pixels (cpu_bench_scale), so they
+	// count for as many as the GPU's would
+	const double per_pixel = (double)r_config.width * r_config.height / max(1, W * H);
+	double h[CT_TM_BINS], sum = 0.0;
+	for (int i = 0; i < CT_TM_BINS; i++) {
+		h[i] = 1.0 + hist[i] * per_pixel;
+		sum += h[i];
+	}
+	float bin_log[CT_TM_BINS];
+	for (int i = 0; i < CT_TM_BINS; i++) {
+		h[i] /= sum;
+		bin_log[i] = ((float)i / CT_TM_BINS) * (CT_TM_MAX_LOG - CT_TM_MIN_LOG) + CT_TM_MIN_LOG;
+	}
+
+	// the exposure: the mean between the percentiles
+	const double lower = scene.tm_low_percentile * 0.01, upper = scene.tm_high_percentile * 0.01;
+	double cdf = 0.0, weight_sum = 0.0, bin_sum = 0.0;
+	for (int i = 0; i < CT_TM_BINS; i++) {
+		const double prev = cdf;
+		cdf += h[i];
+		if (lower <= cdf && prev <= upper) {
+			weight_sum += bin_log[i] * h[i];
+			bin_sum += h[i];
+		}
+	}
+	float log_target = (float)(weight_sum / max(0.0001, bin_sum));
+	log_target = ct_clampf(log_target, log2f(scene.tm_min_luminance), log2f(scene.tm_max_luminance));
+	t->adapted = exp2f(log_target);
+
+	// the slopes, limited to the dynamic range
+	for (int i = 0; i < CT_TM_BINS; i++)
+		if (bin_log[i] < scene.tm_noise_stops)
+			h[i] = 0.0;
+	const double r = scene.tm_dyn_range_stops;
+	const double delta = (CT_TM_MAX_LOG - CT_TM_MIN_LOG) / CT_TM_BINS;
+	const double r_over_delta = r / delta;
+	double thresh = 1e-16, len_omega = 0.0, sum_recip = 0.0;
+	for (int round = 0; round <= 16; round++) {
+		len_omega = sum_recip = 0.0;
+		for (int i = 0; i < CT_TM_BINS; i++) {
+			if (h[i] >= thresh) {
+				len_omega += 1.0;
+				sum_recip += h[i] > 0.0 ? 1.0 / h[i] : 0.0;
+			}
+		}
+		if (round < 16)
+			thresh = sum_recip > 0.0 ? (len_omega - r_over_delta) / sum_recip : 1e30;
+	}
+	double slope[CT_TM_BINS];
+	for (int i = 0; i < CT_TM_BINS; i++) {
+		const double rcp = h[i] > 0.0 ? 1.0 / h[i] : 0.0;
+		slope[i] = (h[i] >= thresh && sum_recip > 0.0) ? 1.0 + rcp * (r_over_delta - len_omega) / sum_recip : 0.0;
+	}
+
+	// blurred (tone_mapping.c's kernel: 14 taps a side, normalised)
+	double kernel[14], ksum = 0.0;
+	for (int i = 0; i < 14; i++) {
+		kernel[i] = exp(-(double)(i * i) / (2.0 * scene.tm_slope_blur_sigma * scene.tm_slope_blur_sigma));
+		ksum += kernel[i] * (i == 0 ? 1 : 2);
+	}
+	double blurred[CT_TM_BINS];
+	for (int i = 0; i < CT_TM_BINS; i++) {
+		double s = slope[i] * kernel[0] / ksum;
+		for (int dx = -13; dx <= 13; dx++)
+			if (dx)
+				s += kernel[abs(dx)] / ksum * slope[max(0, min(CT_TM_BINS - 1, i + dx))];
+		blurred[i] = s;
+	}
+
+	// summed into the curve
+	double inclusive[CT_TM_BINS], run_sum = 0.0;
+	for (int i = 0; i < CT_TM_BINS; i++) {
+		run_sum += blurred[i];
+		inclusive[i] = run_sum;
+		t->curve[i] = (float)((inclusive[i] - blurred[i]) * delta - r);
+	}
+
+	// below the noise floor, eased into a plain exposure
+	const float scale = 1.f / (CT_TM_MAX_LOG - CT_TM_MIN_LOG), bias = -CT_TM_MIN_LOG * scale;
+	const float noise_bin = ct_clampf((scene.tm_noise_stops * scale + bias) * CT_TM_BINS, 0.f, CT_TM_BINS - 1.f);
+	if (noise_bin >= 1.f && log_target != 0.f) {
+		const float at_ns = (float)(inclusive[(int)noise_bin - 1] * delta - r);
+		const float log_at_ns = ((noise_bin - 1.f) / CT_TM_BINS) * (CT_TM_MAX_LOG - CT_TM_MIN_LOG) + CT_TM_MIN_LOG;
+		const float fudge = -(at_ns - log_at_ns) / log_target;
+		for (int i = 0; i < CT_TM_BINS && (float)i < noise_bin; i++) {
+			const float ae = bin_log[i] - log_target * fudge;
+			const float s = ct_smoothstep(0.5f * noise_bin, noise_bin, (float)i);
+			const float k = s + (1.f - s) * scene.tm_noise_blend;
+			t->curve[i] = ae + (t->curve[i] - ae) * k;
+		}
+	}
+
+	// the knee (tone_mapping.c)
+	const float ks = scene.tm_knee_start, kwp = max(1.001f, scene.white_point);
+	t->knee_w = (ks * (ks - 2.f) + kwp) / (kwp - 1.f);
+	t->knee_a = -ks * ks;
+	t->knee_b = t->knee_w - 2.f * ks;
+}
+
+// tone_mapping_apply.comp, SDR
+static uint32_t ct_tonemap(const float *a, const ct_tone_t *t)
 {
 	if (a[3] <= 0.f)
 		return MakeColor(10, 10, 12, 255);
@@ -3764,36 +4146,29 @@ static uint32_t ct_tonemap(const float *a, float exposure)
 	if (!(lum > 0.f))
 		return MakeColor(0, 0, 0, 255);
 
-	// the Reinhard half of tone_mapping_apply.comp
-	const float scaled = exposure * lum;
+	// the curve
+	const float bin = ct_tm_bin(lum, (float)CT_TM_BINS);
+	const int left = min((int)bin, CT_TM_BINS - 1);
+	const int right = min(left + 1, CT_TM_BINS - 1);
+	const float f = bin - floorf(bin);
+	const float out_log = (1.f - f) * t->curve[left] + f * t->curve[right];
+	const float k_curve = exp2f(out_log + scene.exposure_bias) / lum;
+
+	// the Reinhard half
+	const float scaled = exp2f(scene.exposure_bias - 2.f) * lum / t->adapted;
 	const float wp2 = scene.white_point * scene.white_point;
-	const float mapped = scaled * (1.f + scaled / wp2) / (1.f + scaled);
-	const float k = mapped / lum;
+	const float k_ae = scaled * (1.f + scaled / wp2) / (1.f + scaled) / lum;
 
 	byte out[3];
 	for (int i = 0; i < 3; i++) {
-		float v = c[i] * k;
+		float m = c[i] * k_curve;
+		if (m >= scene.tm_knee_start)
+			m = (t->knee_w * m + t->knee_a) / max(1e-6f, m + t->knee_b);
+		float v = m + (c[i] * k_ae - m) * scene.tm_reinhard;
 		v = (v > 0.f) ? min(v, 1.f) : 0.f;   // NaN lands on 0
 		out[i] = linear_to_srgb[(int)(v * 4095.f + 0.5f)];
 	}
 	return MakeColor(out[0], out[1], out[2], 255);
-}
-
-static float ct_measure_adapted(void)
-{
-	// the log-average over what has been rendered so far, if the GPU gave none
-	double sum = 0.0;
-	int n = 0;
-	const int count = scene.width * scene.height;
-	for (int i = 0; i < count; i += 7) {
-		const float *a = run.accum + (size_t)i * 4;
-		if (a[3] <= 0.f)
-			continue;
-		float c[3] = { a[0] / a[3], a[1] / a[3], a[2] / a[3] };
-		sum += log(max(1e-6f, ct_lum(c)));
-		n++;
-	}
-	return n ? (float)exp(sum / n) : 1.f;
 }
 
 static void ct_bracket(uint32_t *rgba, int tile, uint32_t color)
@@ -3825,13 +4200,11 @@ static void ct_update_picture(void)
 	const int W = scene.width, H = scene.height;
 	uint32_t *rgba = Z_Malloc((size_t)W * H * 4);
 
-	float adapted = scene.adapted_luminance;
-	if (!(adapted > 0.f))
-		adapted = ct_measure_adapted();
-
-	const float exposure = exp2f(scene.exposure_bias - 2.f) / adapted;
+	// the GPU's tone mapping, made from what is rendered so far
+	ct_tone_t tone;
+	ct_tone_curve(&tone);
 	for (int i = 0; i < W * H; i++)
-		rgba[i] = ct_tonemap(run.accum + (size_t)i * 4, exposure);
+		rgba[i] = ct_tonemap(run.accum + (size_t)i * 4, &tone);
 
 	if (run.state == CT_RUNNING) {
 		for (int i = 0; i < run.num_threads; i++) {
@@ -3862,6 +4235,12 @@ bool vkpt_cpu_trace_capture_pending(void)
 
 void vkpt_cpu_trace_draw(void)
 {
+	// THE GAME WAITS: the main thread draws the picture ~30 times a second
+	// while the workers run, and leaves the rest of its core to them - the
+	// picture changes 4 times a second, and the game is paused under it
+	if (run.state == CT_RUNNING)
+		Sys_Sleep(30);
+
 	if (run.state == CT_RUNNING && SDL_AtomicGet(&run.threads_done) >= run.num_threads) {
 		ct_finish();
 		run.last_update_ticks = 0;
@@ -4269,6 +4648,7 @@ void vkpt_cpu_trace_capture(const refdef_t *fd, bsp_t *bsp, const sun_light_t *s
 	if (!vkpt_refdef.bsp_mesh_world_loaded || !wm->primitives) {
 		Com_Printf("cpu_bench: no map loaded\n");
 		run.state = CT_IDLE;
+		ct_pause_game(false);
 		return;
 	}
 
@@ -4276,6 +4656,16 @@ void vkpt_cpu_trace_capture(const refdef_t *fd, bsp_t *bsp, const sun_light_t *s
 
 	for (int i = 0; i < MAX_LIGHTSTYLES; i++)
 		scene.light_styles[i] = fd->lightstyles ? ct_clampf(fd->lightstyles[i].white, 0.f, 2.f) : 1.f;
+
+	// LIVE LIGHTS: kept, as the refdef's go on changing (ct_capture_lights,
+	// ct_fetch_surface read them)
+	scene.num_d3_lights = (fd->d3_lights && fd->num_d3_lights > 0) ? min(fd->num_d3_lights, MAX_D3_LIGHTS) : 0;
+	if (scene.num_d3_lights) {
+		scene.d3_lights = Z_Malloc(sizeof(float) * 3 * scene.num_d3_lights);
+		memcpy(scene.d3_lights, fd->d3_lights, sizeof(float) * 3 * scene.num_d3_lights);
+	}
+	scene.glass_coat = max(0.f, ubo->pt_glass_coat);
+	scene.d3_no_shadow = ubo->pt_d3_no_shadow != 0;
 
 	// geometry
 	gather_count = 0;
@@ -4296,6 +4686,7 @@ void vkpt_cpu_trace_capture(const refdef_t *fd, bsp_t *bsp, const sun_light_t *s
 		Com_Printf("cpu_bench: nothing to render\n");
 		ct_free_scene();
 		run.state = CT_IDLE;
+		ct_pause_game(false);
 		return;
 	}
 
@@ -4373,6 +4764,16 @@ void vkpt_cpu_trace_capture(const refdef_t *fd, bsp_t *bsp, const sun_light_t *s
 	scene.adapted_luminance = adapted_luminance;
 	scene.exposure_bias = Cvar_VariableValue("tm_exposure_bias");
 	scene.white_point = max(0.1f, Cvar_VariableValue("tm_white_point"));
+	scene.tm_reinhard = ct_clampf(ubo->tm_reinhard, 0.f, 1.f);
+	scene.tm_knee_start = ubo->tm_knee_start;
+	scene.tm_low_percentile = ubo->tm_low_percentile;
+	scene.tm_high_percentile = ubo->tm_high_percentile;
+	scene.tm_min_luminance = max(1e-12f, ubo->tm_min_luminance);
+	scene.tm_max_luminance = max(scene.tm_min_luminance, ubo->tm_max_luminance);
+	scene.tm_noise_stops = ubo->tm_noise_stops;
+	scene.tm_noise_blend = ubo->tm_noise_blend;
+	scene.tm_dyn_range_stops = ubo->tm_dyn_range_stops;
+	scene.tm_slope_blur_sigma = max(0.01f, ubo->tm_slope_blur_sigma);
 	scene.max_indirect = (adapted_luminance > 0.f && cvar_cpu_bench_clamp->value > 0.f)
 		? cvar_cpu_bench_clamp->value * adapted_luminance : 0.f;
 
@@ -4461,6 +4862,9 @@ void vkpt_cpu_trace_capture(const refdef_t *fd, bsp_t *bsp, const sun_light_t *s
 		vkpt_cpu_trace_stop();
 		return;
 	}
+
+	// the game stands still from this frame on (THE GAME WAITS)
+	ct_pause_game(true);
 }
 
 // `cpu_bench` toggles, `cpu_bench 1` starts (again, if one is up), `cpu_bench 0`
@@ -4470,7 +4874,8 @@ static void ct_command(void)
 	const bool busy = vkpt_cpu_trace_active() || run.state == CT_PENDING;
 	const bool start = (Cmd_Argc() > 1) ? atoi(Cmd_Argv(1)) != 0 : !busy;
 
-	vkpt_cpu_trace_stop();
+	// a restart keeps the game paused for the scene it takes again (THE GAME WAITS)
+	ct_stop(start);
 	if (!start)
 		return;
 
