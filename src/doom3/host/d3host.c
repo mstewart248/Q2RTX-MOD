@@ -36,6 +36,20 @@ the game or any window:
 -joints <file>  with -renderer: at the end, every skinned model in the scene
         (not the view weapon): model, flags, origin, axis rows, then each joint's
         3x4 matrix - to pose its .md5mesh offline (where its feet are drawn)
+-look <file> <dx/s> <dy/s> <from> <to>  with -renderer: from <from> to <to>
+        seconds the mouse moves steadily, <dx/s> <dy/s> counts a second, and
+        every frame the player's view angles, look and look_ahead's turn
+        (version 27, LOOK AHEAD) and the counts sent so far are written:
+        "t frame look look_ahead pitch yaw turn_yaw turn_pitch sent_x sent_y"
+-thread  the engine's frames on its own thread (API 28, THE GAME'S OWN THREAD):
+        the scene read only between sync and unsync; -ticstats then times the
+        engine's frames on that thread (late_ms), and the host's own time in
+        frame() is printed at the end
+-loading take the engine's loading screens (import.loading): counted, and
+        any that came on another thread than the host's
+-ticstats <skip>  with -renderer: how long the frames that ran a tic took,
+        from <skip> seconds after init (mean, median, 95th, max) - the engine's
+        cost per tic, to measure a change to it
 -place <file> <names>  every 0.1 s, where the game has each named entity now
         (d3e_export_t.entity_place, version 19): comma-separated names, origin
         and axis rows; "none" when it has none
@@ -257,6 +271,91 @@ static void add_key(const char *name, double from, double to)
         a->down = !i;
         a->key = key;
     }
+}
+
+// -look: a steady mouse, and what the view does with it (LOOK AHEAD)
+static FILE *look_file;
+static double look_rate[2], look_from, look_to, look_last, look_carry[2], look_sent[2];
+
+static void look_send(const d3e_export_t *d3, double t)
+{
+    if (!look_file || t < look_from || t > look_to) {
+        look_last = t;
+        return;
+    }
+    const double dt = t - look_last;
+    look_last = t;
+    int n[2];
+    for (int k = 0; k < 2; k++) {
+        double c = look_rate[k] * dt + look_carry[k];
+        n[k] = (int)c;
+        look_carry[k] = c - n[k];
+        look_sent[k] += n[k];
+    }
+    if (n[0] || n[1]) {
+        d3e_input_t in;
+        memset(&in, 0, sizeof(in));
+        in.type = D3E_INPUT_MOUSE;
+        in.dx = n[0];
+        in.dy = n[1];
+        d3->input(&in);
+    }
+}
+
+static void look_write(const d3e_export_t *d3, double t)
+{
+    if (!look_file || t < look_from - 0.5 || t > look_to + 0.5)
+        return;
+    const d3e_scene_t *sc = d3->scene();
+    float turn[2];
+    int bits = d3->look_ahead(turn);
+    fprintf(look_file, "%.4f %d %d %d %.4f %.4f %.4f %.4f %.0f %.0f\n", t, sc ? sc->frame : -1, sc ? sc->look : -1, bits,
+            sc ? sc->view_angles[0] : 0.f, sc ? sc->view_angles[1] : 0.f, turn[0], turn[1], look_sent[0], look_sent[1]);
+}
+
+// -thread: the engine's frames on its own thread (API 28)
+static int thread_mode;
+
+// -loading: take the engine's loading screens (import.loading), counting them
+// and the ones that came on another thread than this one (must be none)
+static int loading_on;
+static DWORD main_thread_id;
+static int loading_calls, loading_wrong_thread;
+
+static void host_loading(const unsigned char *rgba, int width, int height)
+{
+    loading_calls++;
+    if (GetCurrentThreadId() != main_thread_id)
+        loading_wrong_thread++;
+    (void)rgba;
+    (void)width;
+    (void)height;
+}
+
+// -ticstats: the frames that made a new scene, and how long each took
+static double ticstats_skip = -1;
+static float *tic_ms;
+static int num_tic_ms, alloc_tic_ms;
+
+static int cmp_float(const void *a, const void *b)
+{
+    float x = *(const float *)a, y = *(const float *)b;
+    return x < y ? -1 : x > y;
+}
+
+static void ticstats_print(void)
+{
+    if (ticstats_skip < 0 || !num_tic_ms) {
+        if (ticstats_skip >= 0)
+            fprintf(stdout, "d3host: tic stats: no tics\n");
+        return;
+    }
+    double sum = 0;
+    for (int i = 0; i < num_tic_ms; i++)
+        sum += tic_ms[i];
+    qsort(tic_ms, num_tic_ms, sizeof(float), cmp_float);
+    fprintf(stdout, "d3host: tic stats: %d tics, mean %.3f ms, median %.3f, 95th %.3f, max %.3f\n", num_tic_ms,
+            sum / num_tic_ms, tic_ms[num_tic_ms / 2], tic_ms[(int)(num_tic_ms * 0.95)], tic_ms[num_tic_ms - 1]);
 }
 
 static void add_turn(int dx, double at)
@@ -743,6 +842,19 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-hold") && i + 3 < argc) {
             add_key(argv[i + 1], atof(argv[i + 2]), atof(argv[i + 3]));
             i += 3;
+        } else if (!strcmp(argv[i], "-thread")) {
+            thread_mode = 1;
+        } else if (!strcmp(argv[i], "-loading")) {
+            loading_on = 1;
+        } else if (!strcmp(argv[i], "-ticstats") && i + 1 < argc) {
+            ticstats_skip = atof(argv[++i]);
+        } else if (!strcmp(argv[i], "-look") && i + 5 < argc) {
+            look_file = fopen(argv[i + 1], "w");
+            look_rate[0] = atof(argv[i + 2]);
+            look_rate[1] = atof(argv[i + 3]);
+            look_from = atof(argv[i + 4]);
+            look_to = atof(argv[i + 5]);
+            i += 5;
         } else if (!strcmp(argv[i], "-turn") && i + 2 < argc) {
             add_turn(atoi(argv[i + 1]), atof(argv[i + 2]));
             i += 2;
@@ -783,6 +895,9 @@ int main(int argc, char **argv)
     import.base_path = base;
     import.save_path = save;
     import.print = host_print;
+    main_thread_id = GetCurrentThreadId();
+    if (loading_on)
+        import.loading = host_loading;
     const d3e_export_t *d3 = get_api ? get_api(&import) : NULL;
     if (!d3) {
         fprintf(stdout, "d3host: %s has no %s for API version %d\n", dll_path, D3E_GET_API_NAME, D3E_API_VERSION);
@@ -800,11 +915,23 @@ int main(int argc, char **argv)
     fprintf(stdout, "d3host: init %s in %.1f s\n", state == D3E_RUNNING ? "done" : "FAILED", init_done);
     fflush(stdout);
 
+    // -thread: the engine's frames on its own thread (version 28); the scene
+    // read only between sync and unsync
+    if (thread_mode && state == D3E_RUNNING) {
+        d3->threaded(1);
+        fprintf(stdout, "d3host: the engine's frames on its own thread\n");
+    }
+
     long frames = 0;
-    double next_probe = init_done + every, slowest = 0, next_lights = init_done;
+    double next_probe = init_done + every, slowest = 0, next_lights = init_done, host_ms = 0;
+    int seen_frame = 0;     // the last scene read (-thread: when the engine was held)
     while (state == D3E_RUNNING && now_seconds() - init_done < seconds) {
         double t = now_seconds();
-        if (every > 0 && t >= next_probe) {
+        // -thread: as the game does - the engine held only between its
+        // thread's frames, never waited for (a map's load is waited for in
+        // frame(), its loading screens shown on this thread)
+        int held = !thread_mode || d3->sync(0);
+        if (held && every > 0 && t >= next_probe) {
             fprintf(stdout, "d3host: %.1f s, %ld frames: ", t, frames);
             fflush(stdout);
             d3->command("getviewpos\n");
@@ -818,7 +945,7 @@ int main(int argc, char **argv)
                 print_light_sounds(d3->scene());
             }
         }
-        if ((lights_file || track_file || place_file) && t >= next_lights &&
+        if (held && (lights_file || track_file || place_file) && t >= next_lights &&
             (renderer || (place_file && !lights_file && !track_file))) {
             if (renderer && lights_file)
                 write_lights(lights_file, d3->scene(), t - init_done, lights_at, lights_radius);
@@ -828,8 +955,40 @@ int main(int argc, char **argv)
                 write_place(place_file, d3, t - init_done, place_names);
             next_lights = t + 0.1;
         }
+        // -thread: a new scene seen here is one its thread made since
+        if (held && thread_mode && ticstats_skip >= 0 && renderer && t - init_done >= ticstats_skip &&
+            d3->scene() && d3->scene()->has_view && d3->scene()->frame != seen_frame) {
+            if (num_tic_ms == alloc_tic_ms) {
+                alloc_tic_ms = alloc_tic_ms ? alloc_tic_ms * 2 : 4096;
+                tic_ms = (float *)realloc(tic_ms, alloc_tic_ms * sizeof(float));
+            }
+            tic_ms[num_tic_ms++] = d3->scene()->late_ms;
+        }
+        if (held && renderer && d3->scene())
+            seen_frame = d3->scene()->frame;
+        if (thread_mode && held)
+            d3->unsync();
         run_actions(d3, t - init_done);
+        look_send(d3, t - init_done);
+        const double frame_start = now_seconds();
         state = d3->frame();
+        host_ms += (now_seconds() - frame_start) * 1000.0;
+        held = state == D3E_RUNNING && (!thread_mode || d3->sync(0));
+        if (held && ticstats_skip >= 0 && renderer && t - init_done >= ticstats_skip &&
+            d3->scene() && d3->scene()->has_view && d3->scene()->frame != seen_frame) {
+            if (num_tic_ms == alloc_tic_ms) {
+                alloc_tic_ms = alloc_tic_ms ? alloc_tic_ms * 2 : 4096;
+                tic_ms = (float *)realloc(tic_ms, alloc_tic_ms * sizeof(float));
+            }
+            // threaded: the engine's own frame, from its tic to its scene
+            tic_ms[num_tic_ms++] = thread_mode ? d3->scene()->late_ms : (float)((now_seconds() - t) * 1000.0);
+        }
+        if (held && renderer)
+            look_write(d3, t - init_done);
+        if (held && renderer && d3->scene())
+            seen_frame = d3->scene()->frame;
+        if (thread_mode && held)
+            d3->unsync();
         frames++;
         double took = now_seconds() - t;
         if (took > slowest)
@@ -839,6 +998,15 @@ int main(int argc, char **argv)
     }
 
     double ran = now_seconds() - init_done;
+    fprintf(stdout, "d3host: the host's thread spent %.1f ms in frame() over %ld frames (%.3f ms a frame)\n", host_ms,
+            frames, frames ? host_ms / frames : 0.0);
+    if (loading_on)
+        fprintf(stdout, "d3host: %d loading screens, %d of them on another thread\n", loading_calls,
+                loading_wrong_thread);
+    if (thread_mode && state == D3E_RUNNING) {
+        d3->threaded(0);    // the rest on this thread
+        fprintf(stdout, "d3host: the engine's frames back on this thread\n");
+    }
     if (state == D3E_RUNNING) {
         fputs("d3host: last position: ", stdout);
         fflush(stdout);
@@ -883,6 +1051,9 @@ int main(int argc, char **argv)
         fclose(track_file);
     if (place_file)
         fclose(place_file);
+    if (look_file)
+        fclose(look_file);
+    ticstats_print();
     fprintf(stdout, "d3host: %ld frames in %.1f s (slowest %.0f ms), exit %d\n", frames, ran, slowest * 1000, code);
     fflush(stdout);
     return code;

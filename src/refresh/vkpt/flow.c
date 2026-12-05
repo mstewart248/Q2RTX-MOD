@@ -323,8 +323,13 @@ typedef struct {
 	// how much steam it gives; and how fast it blows, units/s. A fire jet
 	// (R_FLOW_JET, flow_jet_spheres): the same frame, `half` its length,
 	// nozzle and tip (r_flow_emit_t), `heat` how much it burns, its speed.
+	// A pipe's steam blast (R_FLOW_STEAM with `blast`, flow_steam_blast_spheres):
+	// a fire jet's frame and sizes, `heat` how much steam.
 	vec3_t          axis[3];
 	float           speed;
+	bool            blast;
+	// R_FLOW_JET, R_FLOW_STEAM: its own settings, as given (FLOW EDIT, flow_tuned)
+	r_flow_tune_t   tune;
 } flow_emitter_t;
 
 // A light that a fire or plasma burst casts, see flow_lights_collect.
@@ -356,6 +361,7 @@ static cvar_t *cvar_pt_flow_cell_size;
 static cvar_t *cvar_pt_flow_max_blocks;
 static cvar_t *cvar_pt_flow_prewarm;
 static cvar_t *cvar_pt_flow_substeps;
+static cvar_t *cvar_pt_flow_step_max;
 static cvar_t *cvar_pt_flow_radius;
 static cvar_t *cvar_pt_flow_burst;
 static cvar_t *cvar_pt_flow_expansion;
@@ -385,6 +391,7 @@ static cvar_t *cvar_pt_flow_collision_layers;
 static cvar_t *cvar_pt_flow_pool_stats;
 static cvar_t *cvar_pt_flow_skip_unseen;
 static cvar_t *cvar_pt_flow_glow_floor;
+static cvar_t *cvar_pt_flow_hidden_step;
 static cvar_t *cvar_pt_flow_rate;
 static cvar_t *cvar_pt_flow_reflect_step;
 static cvar_t *cvar_pt_flow_fuel_fade;
@@ -563,6 +570,16 @@ static cvar_t *cvar_pt_flow_d3_steam_smoke;
 static cvar_t *cvar_pt_flow_d3_steam_density;
 static cvar_t *cvar_pt_flow_d3_steam_brightness;
 static cvar_t *cvar_pt_flow_d3_steam_scatter;
+// A STEAM BLAST (flow_steam_blast_spheres)
+static cvar_t *cvar_pt_flow_d3_steam_blast_puffs;
+static cvar_t *cvar_pt_flow_d3_steam_blast_hold;
+static cvar_t *cvar_pt_flow_d3_steam_blast_speed;
+static cvar_t *cvar_pt_flow_d3_steam_blast_slow;
+static cvar_t *cvar_pt_flow_d3_steam_blast_expansion;
+static cvar_t *cvar_pt_flow_d3_steam_blast_smoke;
+static cvar_t *cvar_pt_flow_d3_steam_blast_couple;
+static cvar_t *cvar_pt_flow_d3_steam_blast_sway;
+static cvar_t *cvar_pt_flow_d3_steam_blast_flicker;
 static cvar_t *cvar_pt_flow_d3_budget;
 static cvar_t *cvar_pt_flow_d3_brightness;
 static cvar_t *cvar_pt_flow_d3_scatter;
@@ -630,6 +647,9 @@ static cvar_t *cvar_pt_flow_env_keep;
 static cvar_t *cvar_pt_flow_env_keep_samples;
 static cvar_t *cvar_pt_flow_env_samples;
 static cvar_t *cvar_pt_flow_env_candidates;
+static cvar_t *cvar_pt_flow_env_fogless;
+static cvar_t *cvar_pt_flow_env_masked;
+static cvar_t *cvar_pt_flow_light_near;
 static cvar_t *cvar_pt_flow_env_debug;
 static cvar_t *cvar_pt_flow_pause;
 static cvar_t *cvar_pt_flow_collision_margin;
@@ -1719,7 +1739,8 @@ static int flow_steam_grilles(flow_grille_t *g, uint32_t *sig)
 	FLOW_GRILLE_MIX((int)(pad * 16.f));
 	for (int i = 0; i < flow.num_emitters && n < FLOW_MAX_GRILLES; i++) {
 		const flow_emitter_t *e = &flow.emitters[i];
-		if (e->kind != R_FLOW_STEAM)
+		// a pipe's blast has no grille (A STEAM BLAST)
+		if (e->kind != R_FLOW_STEAM || e->blast)
 			continue;
 		flow_grille_t *gr = &g[n++];
 		VectorCopy(e->origin, gr->origin);
@@ -2511,6 +2532,30 @@ static void flow_emit_no_velocity(int first_box, int num_boxes, int first_sphere
 	}
 }
 
+/* How many equal steps Flow's variable stepper makes of a frame below
+   pt_flow_rate: pt_flow_substeps, or more when the frame is longer than
+   pt_flow_step_max, up to 4 (past that the frame time is the 50 ms cap's, and
+   the gas slows down).
+   LONG STEPS SHRED THE GAS (Matt, 2026-12-05, mars_city2: "I turned on dlss5
+   and it looks bad again" ... "when I turn it off the fire doesn't go back to
+   normal" ... "framerate also is super low while this is happening"). DLSS 5
+   at 4K full screen took the base frame rate down, and every frame was one
+   step of its whole time: the fire jet's 1-unit cells and vorticity 3.5 went
+   to noise, the noise filled the pool (about 1,000 blocks to all 3,584 within
+   a minute, both times, console.log) and Flow took 23 ms a frame - which kept
+   the frames long after DLSS 5 was off, so the gas never came back. Windowed
+   (DLSS 5 at 3253x1703) it held at 860. The cause is NOT proven: this is the
+   frame-length theory's fix, live, for its one A/B (0: one step a frame, as
+   before). */
+static int flow_substeps(void)
+{
+	int n = Cvar_ClampInteger(cvar_pt_flow_substeps, 1, 4);
+	const float step_max = cvar_pt_flow_step_max->value;
+	if (step_max > 0.f && flow.frame_dt > step_max)
+		n = max(n, (int)ceilf(flow.frame_dt / step_max));
+	return min(n, 4);
+}
+
 // How one layer's gas behaves, starting from Flow's defaults.
 static void flow_layer_simulate(NvFlowGridSimulateLayerParams *simulate, int layer, bool collide)
 {
@@ -2537,7 +2582,7 @@ static void flow_layer_simulate(NvFlowGridSimulateLayerParams *simulate, int lay
 	}
 	else {
 		simulate->enableVariableTimeStep = NV_FLOW_TRUE;
-		simulate->maxStepsPerSimulate = (NvFlowUint)Cvar_ClampInteger(cvar_pt_flow_substeps, 1, 4);
+		simulate->maxStepsPerSimulate = (NvFlowUint)flow_substeps();
 	}
 	// The warm-up (flow_warm_emitters): exactly one step, whatever the frame
 	// rate and Flow's own stepper say - a frame with none would make nothing.
@@ -3804,7 +3849,7 @@ static float flow_one_step_time(void)
 	const float rate = cvar_pt_flow_rate->value;
 	if (rate > 0.f && flow.frame_dt > 0.f && flow.frame_dt < 1.f / rate)
 		return flow.step_time;
-	return flow.step_time / (float)Cvar_ClampInteger(cvar_pt_flow_substeps, 1, 4);
+	return flow.step_time / (float)flow_substeps();
 }
 
 static void flow_heatbeam(const flow_emitter_t *e, int *num_boxes, int *num_spheres, float couple_rate)
@@ -4321,15 +4366,41 @@ static float flow_steam_noise(uint32_t seed, float t)
 	return a + (b - a) * u * u * (3.f - 2.f * u);
 }
 
+/* FLOW EDIT (refresh.h r_flow_tune_t; client/flowedit.c): emitter e's own
+   setting `i` where it was given one, the shared cvar's everywhere else - so
+   one fire jet, vent or blast can be turned up or down and no other with it.
+   The clamped and whole-number forms are the cvar ones' (Cvar_ClampValue,
+   Cvar_ClampInteger), which also wrote a stray cvar back in range; these do
+   not touch it. */
+static float flow_tuned(const flow_emitter_t *e, int i, const cvar_t *shared)
+{
+	if (i >= 0 && i < R_FLOW_TUNES && (e->tune.set & (1u << i)))
+		return e->tune.value[i];
+	return shared->value;
+}
+
+static float flow_tuned_clamp(const flow_emitter_t *e, int i, const cvar_t *shared, float lo, float hi)
+{
+	const float v = flow_tuned(e, i, shared);
+	return v < lo ? lo : v > hi ? hi : v;
+}
+
+static int flow_tuned_int(const flow_emitter_t *e, int i, const cvar_t *shared, int lo, int hi)
+{
+	const int v = i >= 0 && i < R_FLOW_TUNES && (e->tune.set & (1u << i))
+		? (int)floorf(e->tune.value[i] + 0.5f) : shared->integer;
+	return v < lo ? lo : v > hi ? hi : v;
+}
+
 static int flow_steam_boxes(const flow_emitter_t *e, int num_boxes)
 {
 	const float cell = flow_layer_cell_size(e->layer);
-	const int strips = Cvar_ClampInteger(cvar_pt_flow_d3_steam_strips, 1, 16);
-	const float gap = Cvar_ClampValue(cvar_pt_flow_d3_steam_gap, 0.f, 0.9f);
-	const float gust = Cvar_ClampValue(cvar_pt_flow_d3_steam_gust, 0.f, 1.f);
-	const float couple = max(cvar_pt_flow_d3_steam_couple->value, 0.f);
-	const float smoke = e->heat * max(cvar_pt_flow_d3_steam_smoke->value, 0.f);
-	const float t = e->age * max(cvar_pt_flow_d3_steam_flutter->value, 0.f);
+	const int strips = flow_tuned_int(e, R_FLOW_TUNE_VENT_STRIPS, cvar_pt_flow_d3_steam_strips, 1, 16);
+	const float gap = flow_tuned_clamp(e, R_FLOW_TUNE_VENT_GAP, cvar_pt_flow_d3_steam_gap, 0.f, 0.9f);
+	const float gust = flow_tuned_clamp(e, R_FLOW_TUNE_VENT_GUST, cvar_pt_flow_d3_steam_gust, 0.f, 1.f);
+	const float couple = max(flow_tuned(e, R_FLOW_TUNE_VENT_COUPLE, cvar_pt_flow_d3_steam_couple), 0.f);
+	const float smoke = e->heat * max(flow_tuned(e, R_FLOW_TUNE_VENT_SMOKE, cvar_pt_flow_d3_steam_smoke), 0.f);
+	const float t = e->age * max(flow_tuned(e, R_FLOW_TUNE_VENT_FLUTTER, cvar_pt_flow_d3_steam_flutter), 0.f);
 	// the slots are stacked along the mouth's longer side, each the whole
 	// width of the shorter, as louvres are
 	const int stack = e->half[1] >= e->half[2] ? 1 : 2, across = 3 - stack;
@@ -4344,7 +4415,7 @@ static int flow_steam_boxes(const flow_emitter_t *e, int num_boxes)
 	   (twice the cell), as a burning body's (flow_burn_spheres). */
 	const float face = 4.f * e->half[1] * e->half[2];
 	const float volume = (float)strips * (2.f * depth) * (2.f * slot) * (2.f * e->half[across]);
-	const float divergence = max(cvar_pt_flow_d3_steam_expand->value, 0.f) * e->speed * face
+	const float divergence = max(flow_tuned(e, R_FLOW_TUNE_VENT_EXPAND, cvar_pt_flow_d3_steam_expand), 0.f) * e->speed * face
 		/ max(volume, 1.f) * (2.f * cell);
 
 	for (int s = 0; s < strips && num_boxes < (int)LENGTH(flow.boxes); s++) {
@@ -4390,7 +4461,7 @@ static int flow_steam_boxes(const flow_emitter_t *e, int num_boxes)
 		box->burn = 0.f;
 		// steady, give or take pt_flow_d3_steam_puff: the full 1 +- gust (0.4
 		// to 1.6) read as steam "popping in and out" (Matt, 12-01)
-		box->smoke = smoke * (1.f + 2.f * Cvar_ClampValue(cvar_pt_flow_d3_steam_puff, 0.f, 1.f) * (puff - 0.5f));
+		box->smoke = smoke * (1.f + 2.f * flow_tuned_clamp(e, R_FLOW_TUNE_VENT_PUFF, cvar_pt_flow_d3_steam_puff, 0.f, 1.f) * (puff - 0.5f));
 		box->coupleRateVelocity = couple;
 		box->coupleRateDivergence = divergence > 0.f ? couple : 0.f;
 		box->coupleRateTemperature = couple;
@@ -4401,10 +4472,10 @@ static int flow_steam_boxes(const flow_emitter_t *e, int num_boxes)
 	}
 
 	// THE WIND OUT OF A VENT (pt_flow_d3_steam_wind): air only.
-	const float wind = max(cvar_pt_flow_d3_steam_wind->value, 0.f);
-	const float reach = max(cvar_pt_flow_d3_steam_wind_reach->value, 0.f);
+	const float wind = max(flow_tuned(e, R_FLOW_TUNE_VENT_WIND, cvar_pt_flow_d3_steam_wind), 0.f);
+	const float reach = max(flow_tuned(e, R_FLOW_TUNE_VENT_WIND_REACH, cvar_pt_flow_d3_steam_wind_reach), 0.f);
 	if (wind > 0.f && reach > 0.f && num_boxes < (int)LENGTH(flow.boxes)) {
-		const float from = cvar_pt_flow_d3_steam_wind_from->value;
+		const float from = flow_tuned(e, R_FLOW_TUNE_VENT_WIND_FROM, cvar_pt_flow_d3_steam_wind_from);
 		const float pad = max(cvar_pt_flow_d3_steam_grille_pad->value, 0.f);
 		vec3_t centre;
 		VectorMA(e->origin, from + 0.5f * reach, e->axis[0], centre);
@@ -4437,7 +4508,7 @@ static int flow_steam_boxes(const flow_emitter_t *e, int num_boxes)
 		box->smoke = 0.f;
 		// it moves the air, and makes no blocks of its own
 		box->allocationScale = 0.f;
-		box->coupleRateVelocity = max(cvar_pt_flow_d3_steam_wind_couple->value, 0.f);
+		box->coupleRateVelocity = max(flow_tuned(e, R_FLOW_TUNE_VENT_WIND_COUPLE, cvar_pt_flow_d3_steam_wind_couple), 0.f);
 		box->coupleRateDivergence = 0.f;
 		box->coupleRateTemperature = 0.f;
 		box->coupleRateFuel = 0.f;
@@ -4446,6 +4517,102 @@ static int flow_steam_boxes(const flow_emitter_t *e, int num_boxes)
 		flow.box_ptrs[num_boxes++] = box;
 	}
 	return num_boxes;
+}
+
+/*
+A STEAM BLAST (R_FLOW_STEAM with `blast`; client/doom3.c STEAM BLASTS). Matt,
+2026-12-04, mars_city2's burst pipe (mc2_elevsteamblast, which the map's script
+blows 2 s in every 9): "The steam coming out of the pipe should be like high
+pressure steam blowing out of the pipe", "the steam from the pipe needs to be
+high pressure steam coming out in blasts". As a vent it was a 5-unit mouth at
+the particles' average speed - "not enough steam is coming from the pipe".
+
+What goes on at a burst pipe: steam under pressure leaves the mouth fast, its
+pressure drops and it swells as it goes, dragging the air round it into the
+jet; further out it is a slower, thrashing cone, and when the blast stops what
+it made is a hot cloud that rises and thins. So a chain of
+pt_flow_d3_steam_blast_puffs balls out of the mouth along axis[0], over
+pt_flow_d3_steam_blast_hold of its length (half[0]), widening from the
+nozzle (half[1]) to the tip (half[2]), as a fire jet's (flow_jet_spheres) but
+of steam: each brings the gas to the blast's speed out along it
+(pt_flow_d3_steam_blast_speed of it, pt_flow_d3_steam_blast_slow less at the
+end), swells it (pt_flow_d3_steam_blast_expansion units/s at its edge), warms
+it (it rises once loose) and fills it with steam; each strays off the line and
+in size with smooth noise (pt_flow_d3_steam_blast_sway, _flicker), more the
+further out. The first ball's back half is in the pipe. The rest is the steam
+layer's, as a vent's (flow_layer_simulate).
+*/
+static int flow_steam_blast_spheres(const flow_emitter_t *e, int num_spheres)
+{
+	const int layer = e->layer;
+	const float cell = flow_layer_cell_size(layer);
+	const int puffs = min(flow_tuned_int(e, R_FLOW_TUNE_BLAST_PUFFS, cvar_pt_flow_d3_steam_blast_puffs, 1, 16),
+		(int)LENGTH(flow.spheres) - num_spheres);
+	if (puffs < 1)
+		return num_spheres;
+
+	const float length = max(e->half[0], 1.f);
+	const float hold = length * flow_tuned_clamp(e, R_FLOW_TUNE_BLAST_HOLD, cvar_pt_flow_d3_steam_blast_hold, 0.05f, 1.f);
+	const float speed = e->speed * max(flow_tuned(e, R_FLOW_TUNE_BLAST_SPEED, cvar_pt_flow_d3_steam_blast_speed), 0.f);
+	const float slow = flow_tuned_clamp(e, R_FLOW_TUNE_BLAST_SLOW, cvar_pt_flow_d3_steam_blast_slow, 0.f, 0.95f);
+	const float expansion = max(flow_tuned(e, R_FLOW_TUNE_BLAST_EXPANSION, cvar_pt_flow_d3_steam_blast_expansion), 0.f);
+	const float smoke = e->heat * max(flow_tuned(e, R_FLOW_TUNE_BLAST_SMOKE, cvar_pt_flow_d3_steam_blast_smoke), 0.f);
+	const float couple = max(flow_tuned(e, R_FLOW_TUNE_BLAST_COUPLE, cvar_pt_flow_d3_steam_blast_couple), 0.f);
+	const float sway = flow_tuned_clamp(e, R_FLOW_TUNE_BLAST_SWAY, cvar_pt_flow_d3_steam_blast_sway, 0.f, 2.f);
+	const float t = e->age * max(flow_tuned(e, R_FLOW_TUNE_BLAST_FLICKER, cvar_pt_flow_d3_steam_blast_flicker), 0.f);
+	const uint32_t blast_seed = flow_wind_hash((uint32_t)e->luid * 2654435761u ^ 0x5d3b1a57u);
+
+	for (int i = 0; i < puffs; i++) {
+		const uint32_t seed = flow_wind_hash(blast_seed + (uint32_t)i * 0x632be5abu);
+		// its own, -1 to 1, smooth in time
+		const float n_side = 2.f * flow_steam_noise(seed ^ 0xa3b1c5u, t + 0.71f) - 1.f;
+		const float n_up = 2.f * flow_steam_noise(seed ^ 0x7f4a7cu, t + 0.13f) - 1.f;
+		const float n_size = 2.f * flow_steam_noise(seed ^ 0x51ed27u, 1.3f * t + 0.37f) - 1.f;
+
+		// its place along the blast, 0 at the mouth, 1 at the end of the chain
+		const float f = puffs > 1 ? (float)i / (float)(puffs - 1) : 0.f;
+		const float along = hold * f;
+		const float width = e->half[1] + (e->half[2] - e->half[1]) * (along / length);
+		const float r = max(width * max(1.f + 0.5f * sway * f * n_size, 0.3f), cell);
+		// off the line: none at the mouth, the more the further out
+		const float off = sway * width * f;
+		vec3_t centre, velocity;
+		VectorMA(e->origin, along, e->axis[0], centre);
+		VectorMA(centre, off * n_side, e->axis[1], centre);
+		VectorMA(centre, off * n_up, e->axis[2], centre);
+		// fast out of the pipe, slower on; pushed the way it strays
+		VectorScale(e->axis[0], speed * (1.f - slow * f), velocity);
+		VectorMA(velocity, 0.3f * sway * speed * f * n_side, e->axis[1], velocity);
+		VectorMA(velocity, 0.3f * sway * speed * f * n_up, e->axis[2], velocity);
+
+		NvFlowGridEmitterSphereParams *sphere = &flow.spheres[num_spheres];
+		*sphere = NvFlowEmitterSphereParams_default;
+		sphere->luid = (0x5D3Bull << 48) | ((uint64_t)e->luid << 5) | (uint64_t)i;
+		sphere->layer = layer;
+		sphere->position.x = centre[0];
+		sphere->position.y = centre[1];
+		sphere->position.z = centre[2];
+		sphere->radius = r;
+		sphere->multisample = NV_FLOW_TRUE;
+		sphere->velocity.x = velocity[0];
+		sphere->velocity.y = velocity[1];
+		sphere->velocity.z = velocity[2];
+		// a ball swelling at `expansion` at its edge: 3 v / r, per velocity
+		// cell (twice the cell), as a fireball's (flow_emitter_gas's users)
+		sphere->divergence = 3.f * expansion * (2.f * cell) / r;
+		sphere->temperature = 1.f;
+		sphere->fuel = 0.f;
+		sphere->burn = 0.f;
+		sphere->smoke = smoke;
+		sphere->coupleRateVelocity = couple;
+		sphere->coupleRateDivergence = expansion > 0.f ? couple : 0.f;
+		sphere->coupleRateTemperature = couple;
+		sphere->coupleRateFuel = 0.f;
+		sphere->coupleRateBurn = 0.f;
+		sphere->coupleRateSmoke = couple;
+		flow.sphere_ptrs[num_spheres++] = sphere;
+	}
+	return num_spheres;
 }
 
 /*
@@ -4476,23 +4643,23 @@ static int flow_jet_spheres_calm(const flow_emitter_t *e, int num_spheres)
 {
 	const int layer = FLOW_LAYER_FIRE_TRAIL;
 	const float cell = flow_layer_cell_size(layer);
-	const int puffs = min(Cvar_ClampInteger(cvar_pt_flow_d3_jet_puffs, 1, 16),
+	const int puffs = min(flow_tuned_int(e, R_FLOW_TUNE_JET_PUFFS, cvar_pt_flow_d3_jet_puffs, 1, 16),
 		((int)LENGTH(flow.spheres) - num_spheres) / 2);
 	if (puffs < 1)
 		return num_spheres;
 
 	const float length = max(e->half[0], 1.f);
-	const float hold = length * Cvar_ClampValue(cvar_pt_flow_d3_jet_hold, 0.05f, 1.f);
-	const float lumps = Cvar_ClampValue(cvar_pt_flow_d3_jet_lumps, 0.f, 2.f);
-	const float couple = max(cvar_pt_flow_d3_jet_couple->value, 0.f);
+	const float hold = length * flow_tuned_clamp(e, R_FLOW_TUNE_JET_HOLD, cvar_pt_flow_d3_jet_hold, 0.05f, 1.f);
+	const float lumps = flow_tuned_clamp(e, R_FLOW_TUNE_JET_LUMPS, cvar_pt_flow_d3_jet_lumps, 0.f, 2.f);
+	const float couple = max(flow_tuned(e, R_FLOW_TUNE_JET_COUPLE, cvar_pt_flow_d3_jet_couple), 0.f);
 	const float heat_rate = 0.75f / max(flow.step_time, 1e-3f);
 	const float much = max(e->heat, 0.f);
-	const float temperature = max(cvar_pt_flow_d3_jet_temperature->value, 0.f) * much;
-	const float fuel = max(cvar_pt_flow_d3_jet_fuel->value, 0.f) * much;
-	const float smoke = max(cvar_pt_flow_d3_jet_smoke->value, 0.f) * much;
-	const float flame = Cvar_ClampValue(cvar_pt_flow_d3_jet_flame, 0.f, 1.f);
+	const float temperature = max(flow_tuned(e, R_FLOW_TUNE_JET_TEMPERATURE, cvar_pt_flow_d3_jet_temperature), 0.f) * much;
+	const float fuel = max(flow_tuned(e, R_FLOW_TUNE_JET_FUEL, cvar_pt_flow_d3_jet_fuel), 0.f) * much;
+	const float smoke = max(flow_tuned(e, R_FLOW_TUNE_JET_SMOKE, cvar_pt_flow_d3_jet_smoke), 0.f) * much;
+	const float flame = flow_tuned_clamp(e, R_FLOW_TUNE_JET_FLAME, cvar_pt_flow_d3_jet_flame, 0.f, 1.f);
 	vec3_t velocity;
-	VectorScale(e->axis[0], e->speed * max(cvar_pt_flow_d3_jet_speed->value, 0.f), velocity);
+	VectorScale(e->axis[0], e->speed * max(flow_tuned(e, R_FLOW_TUNE_JET_SPEED, cvar_pt_flow_d3_jet_speed), 0.f), velocity);
 
 	for (int i = 0; i < puffs; i++) {
 		// its place along the jet, 0 at the nozzle, 1 at the end of the chain
@@ -4585,27 +4752,27 @@ static int flow_jet_spheres(const flow_emitter_t *e, int num_spheres)
 	const int layer = flow_jet_layer();
 	const float cell = flow_layer_cell_size(layer);
 	// a ball for each tongue and its flame, and one for the root
-	const int tongues = min(Cvar_ClampInteger(cvar_pt_flow_d3_jet_tongues, 1, 16),
+	const int tongues = min(flow_tuned_int(e, R_FLOW_TUNE_JET_TONGUES, cvar_pt_flow_d3_jet_tongues, 1, 16),
 		((int)LENGTH(flow.spheres) - num_spheres - 1) / 2);
 	if (tongues < 1)
 		return num_spheres;
 
 	const float length = max(e->half[0], 1.f);
-	const float hold = length * Cvar_ClampValue(cvar_pt_flow_d3_jet_hold, 0.05f, 1.f);
-	const float lumps = Cvar_ClampValue(cvar_pt_flow_d3_jet_lumps, 0.f, 2.f);
-	const float couple = max(cvar_pt_flow_d3_jet_couple->value, 0.f);
+	const float hold = length * flow_tuned_clamp(e, R_FLOW_TUNE_JET_HOLD, cvar_pt_flow_d3_jet_hold, 0.05f, 1.f);
+	const float lumps = flow_tuned_clamp(e, R_FLOW_TUNE_JET_LUMPS, cvar_pt_flow_d3_jet_lumps, 0.f, 2.f);
+	const float couple = max(flow_tuned(e, R_FLOW_TUNE_JET_COUPLE, cvar_pt_flow_d3_jet_couple), 0.f);
 	const float heat_rate = 0.75f / max(flow.step_time, 1e-3f);
-	const float flame = Cvar_ClampValue(cvar_pt_flow_d3_jet_flame, 0.f, 1.f);
-	const float slow = Cvar_ClampValue(cvar_pt_flow_d3_jet_slow, 0.f, 0.9f);
-	const float sway = Cvar_ClampValue(cvar_pt_flow_d3_jet_sway, 0.f, 2.f);
-	const float t = e->age * max(cvar_pt_flow_d3_jet_flicker->value, 0.f);
+	const float flame = flow_tuned_clamp(e, R_FLOW_TUNE_JET_FLAME, cvar_pt_flow_d3_jet_flame, 0.f, 1.f);
+	const float slow = flow_tuned_clamp(e, R_FLOW_TUNE_JET_SLOW, cvar_pt_flow_d3_jet_slow, 0.f, 0.9f);
+	const float sway = flow_tuned_clamp(e, R_FLOW_TUNE_JET_SWAY, cvar_pt_flow_d3_jet_sway, 0.f, 2.f);
+	const float t = e->age * max(flow_tuned(e, R_FLOW_TUNE_JET_FLICKER, cvar_pt_flow_d3_jet_flicker), 0.f);
 	const uint32_t jet_seed = flow_wind_hash((uint32_t)e->luid * 2654435761u ^ 0x5d37f1e5u);
-	const float surge = 1.f + Cvar_ClampValue(cvar_pt_flow_d3_jet_surge, 0.f, 0.9f)
+	const float surge = 1.f + flow_tuned_clamp(e, R_FLOW_TUNE_JET_SURGE, cvar_pt_flow_d3_jet_surge, 0.f, 0.9f)
 		* (2.f * flow_steam_noise(jet_seed, 0.45f * t) - 1.f);
 	const float much = max(e->heat, 0.f);
-	const float temperature = max(cvar_pt_flow_d3_jet_temperature->value, 0.f) * much;
-	const float fuel = max(cvar_pt_flow_d3_jet_fuel->value, 0.f) * much * surge;
-	const float speed = e->speed * max(cvar_pt_flow_d3_jet_exit->value, 0.f) * surge;
+	const float temperature = max(flow_tuned(e, R_FLOW_TUNE_JET_TEMPERATURE, cvar_pt_flow_d3_jet_temperature), 0.f) * much;
+	const float fuel = max(flow_tuned(e, R_FLOW_TUNE_JET_FUEL, cvar_pt_flow_d3_jet_fuel), 0.f) * much * surge;
+	const float speed = e->speed * max(flow_tuned(e, R_FLOW_TUNE_JET_EXIT, cvar_pt_flow_d3_jet_exit), 0.f) * surge;
 
 	/* THE ROOT (pt_flow_d3_jet_root, live). Matt, 2026-12-02: "How do I make
 	   the jet flame look like more it's coming out of the pipe ... the flame
@@ -4619,7 +4786,7 @@ static int flow_jet_spheres(const flow_emitter_t *e, int num_spheres)
 	   the pipe, pinned (no sway, no wander), hot (pt_flow_d3_jet_root times a
 	   tongue's flame) and fuelled, pushing at the full exit speed: the gas is
 	   alight as it leaves the pipe. */
-	const float root = max(cvar_pt_flow_d3_jet_root->value, 0.f);
+	const float root = max(flow_tuned(e, R_FLOW_TUNE_JET_ROOT, cvar_pt_flow_d3_jet_root), 0.f);
 	if (root > 0.f && temperature > 0.f) {
 		const float r = max(e->half[1], cell);
 		vec3_t centre;
@@ -4785,7 +4952,10 @@ static void flow_build_params(float dt)
 			continue;
 		}
 		if (e->kind == R_FLOW_STEAM) {
-			num_boxes = flow_steam_boxes(e, num_boxes);
+			if (e->blast)
+				num_spheres = flow_steam_blast_spheres(e, num_spheres);
+			else
+				num_boxes = flow_steam_boxes(e, num_boxes);
 			continue;
 		}
 		if (e->kind == R_FLOW_JET) {
@@ -5314,7 +5484,7 @@ client's lamp by the jet (doom3.c FIRE JETS' LAMPS) is off by default now
 static void flow_jet_light(flow_emitter_t *e)
 {
 	flow_light_t *l = flow_trail_light(e);
-	const float strength = cvar_pt_flow_d3_jet_light->value;
+	const float strength = flow_tuned(e, R_FLOW_TUNE_JET_LIGHT, cvar_pt_flow_d3_jet_light);
 
 	if (!cvar_pt_flow_lighting->integer || !(strength > 0.f)) {
 		if (l)
@@ -6208,6 +6378,8 @@ static int flow_steam_emit(const r_flow_emit_t *emit)
 	}
 	e->speed = emit->speed;
 	e->heat = emit->thickness;
+	e->blast = emit->blast;
+	e->tune = emit->tune;
 	e->seen = true;
 
 	// the layer's hue: its vents', by how much steam each gives
@@ -6248,6 +6420,7 @@ static int flow_jet_emit(const r_flow_emit_t *emit)
 	}
 	e->speed = emit->speed;
 	e->heat = emit->thickness;
+	e->tune = emit->tune;
 	e->seen = true;
 	flow_jet_light(e);      // the flame's own light (A FIRE JET'S LIGHT)
 	flow.idle = false;
@@ -7042,6 +7215,21 @@ static void flow_env_params(FlowParams *params)
 		| (Cvar_ClampInteger(cvar_pt_flow_env_keep_samples, 1, 8) << 4)
 		| (Cvar_ClampInteger(cvar_pt_flow_env_candidates, 1, 64) << 8)
 		| (Cvar_ClampInteger(cvar_pt_flow_env_samples, 1, 8) << 16);
+	// A LIGHT IN THE PIT: the class defaults a light with fog scale 0 lights
+	// the smoke by (the light buffer has it resolved, not its class), and
+	// whether the rays go through alpha-tested surfaces
+	params->env_more[0] = params->env_more[1] = 0.f;
+	if (cvar_pt_flow_env_fogless->integer) {
+		const cvar_t *dynamic = Cvar_FindVar("pt_fog_scale_dynamic");
+		const cvar_t *emissive = Cvar_FindVar("pt_fog_scale_emissive");
+		params->env_more[0] = fabsf(dynamic ? dynamic->value : 1.f);
+		params->env_more[1] = fabsf(emissive ? emissive->value : 1.f);
+	}
+	params->env_more[2] = cvar_pt_flow_env_masked->integer ? 1.f : 0.f;
+	// FLOW'S LIGHTS STOP AT WALLS (flow_common.glsl flow_light_near): past
+	// this, a fire's own light reaches the smoke through the probes, which
+	// trace a shadow ray to it; 0 (and the probes off): straight, everywhere
+	params->env_more[3] = max(cvar_pt_flow_light_near->value, 0.f);
 	flow_env_debug(params, "on", bsp, cluster, level);
 }
 #endif
@@ -7086,6 +7274,9 @@ VkResult vkpt_flow_initialize(void)
 	// (flow_warm_emitters). 0 = made at the first explosion, as before.
 	cvar_pt_flow_prewarm = Cvar_Get("pt_flow_prewarm", "1", 0);
 	cvar_pt_flow_substeps = Cvar_Get("pt_flow_substeps", "1", 0);
+	// A frame longer than this (seconds) is split into that many equal steps,
+	// up to 4 (flow_substeps, LONG STEPS SHRED THE GAS); 0: one step a frame.
+	cvar_pt_flow_step_max = Cvar_Get("pt_flow_step_max", "0.033", 0);
 
 	// An explosion: its size at scale 1 (a rocket), how long it emits, how
 	// fast it pushes out, and what it fills itself with.
@@ -7170,6 +7361,10 @@ VkResult vkpt_flow_initialize(void)
 	// from where it was fired, hid the middle of the explosion at its end
 	// (11-03). Only where the smoke is thicker than that; 0 = the old march.
 	cvar_pt_flow_glow_floor = Cvar_Get("pt_flow_glow_floor", "0.2", 0);
+	// Past where next to nothing shows through, the march takes one sample
+	// for this many steps of the floor's glow (flow.glsl PAST WHAT SHOWS);
+	// 1: every step, as before. Live.
+	cvar_pt_flow_hidden_step = Cvar_Get("pt_flow_hidden_step", "4", 0);
 
 	// What it costs (see the top of this file): Flow's steps a second at
 	// most, 0 for one every frame; how much coarser a reflection marches;
@@ -7491,6 +7686,22 @@ VkResult vkpt_flow_initialize(void)
 	cvar_pt_flow_d3_steam_density = Cvar_Get("pt_flow_d3_steam_density", "0.2", 0);
 	cvar_pt_flow_d3_steam_brightness = Cvar_Get("pt_flow_d3_steam_brightness", "3", 0);
 	cvar_pt_flow_d3_steam_scatter = Cvar_Get("pt_flow_d3_steam_scatter", "0.9", 0);
+	// A STEAM BLAST (R_FLOW_STEAM with `blast`, flow_steam_blast_spheres), all
+	// live: how many balls along it, over what share of its length; how fast
+	// the steam leaves the pipe, as a share of the speed Doom 3 throws it at,
+	// and how much slower at the chain's end; how fast each ball swells the
+	// gas, units/s at its edge (the steam's pressure let go); the steam it
+	// holds; how fast it brings the gas to all that, per second; and how far
+	// and how often the balls thrash off the line and in size.
+	cvar_pt_flow_d3_steam_blast_puffs = Cvar_Get("pt_flow_d3_steam_blast_puffs", "6", 0);
+	cvar_pt_flow_d3_steam_blast_hold = Cvar_Get("pt_flow_d3_steam_blast_hold", "0.8", 0);
+	cvar_pt_flow_d3_steam_blast_speed = Cvar_Get("pt_flow_d3_steam_blast_speed", "1", 0);
+	cvar_pt_flow_d3_steam_blast_slow = Cvar_Get("pt_flow_d3_steam_blast_slow", "0.6", 0);
+	cvar_pt_flow_d3_steam_blast_expansion = Cvar_Get("pt_flow_d3_steam_blast_expansion", "30", 0);
+	cvar_pt_flow_d3_steam_blast_smoke = Cvar_Get("pt_flow_d3_steam_blast_smoke", "0.075", 0);
+	cvar_pt_flow_d3_steam_blast_couple = Cvar_Get("pt_flow_d3_steam_blast_couple", "60", 0);
+	cvar_pt_flow_d3_steam_blast_sway = Cvar_Get("pt_flow_d3_steam_blast_sway", "0.4", 0);
+	cvar_pt_flow_d3_steam_blast_flicker = Cvar_Get("pt_flow_d3_steam_blast_flicker", "6", 0);
 	// A FIRE JET (R_FLOW_JET, flow_jet_spheres), all live: how many balls of
 	// flame along it, over what share of its length, how far each strays and
 	// swells (0: a steady tube); how fast they bring the gas to their fuel,
@@ -7792,6 +8003,32 @@ VkResult vkpt_flow_initialize(void)
 	cvar_pt_flow_env_keep_samples = Cvar_Get("pt_flow_env_keep_samples", "1", 0);
 	cvar_pt_flow_env_samples = Cvar_Get("pt_flow_env_samples", "2", 0);
 	cvar_pt_flow_env_candidates = Cvar_Get("pt_flow_env_candidates", "8", 0);
+	/* A LIGHT IN THE PIT (Matt, 2026-12-04, mars_city2: "I plaed a light and
+	   it looks like the steam color from the back isn't being effected by the
+	   light"). His light under the floor grate, `light place` with volscale
+	   0 (rerelease/maps/lights/d3/mars_city2.cfg), lit the floor and not the
+	   steam rising past it, for two reasons, both live here:
+	   - pt_flow_env_fogless 1: a light whose fog scale (volumetric_scale) is
+	     0 still lights the smoke, at its class's default (pt_fog_scale_dynamic
+	     for a sphere or spot light, pt_fog_scale_emissive for a polygon) -
+	     the probes left out every light that makes no fog, and keeping a
+	     light out of the haze is not keeping it off the steam. 0: as before.
+	   - pt_flow_env_masked 1: the probes' rays go through alpha-tested
+	     surfaces (grates, fences: the masked geometry, non-opaque in the
+	     TLAS). They were forced opaque, so the grate (sflgratetrans1,
+	     alphaTest 0.5) was a lid: no light under it reached the steam above,
+	     and a probe in the pit saw the grate's back and was taken to be in a
+	     wall. 0: as before. */
+	cvar_pt_flow_env_fogless = Cvar_Get("pt_flow_env_fogless", "1", 0);
+	cvar_pt_flow_env_masked = Cvar_Get("pt_flow_env_masked", "1", 0);
+	/* FLOW'S LIGHTS STOP AT WALLS (Matt, 2026-12-05, mars_city2: the steam
+	   blast by the elevator orange from a fire jet round the corner, the walls
+	   beside it grey - "I can tell it's lit incorrectly"). A Flow light (a fire
+	   jet's, an explosion's) lights the smoke straight only within this many
+	   units, fading out by twice that; further off the probes carry it, with a
+	   shadow ray each, so a wall stops it. 0: straight everywhere, through
+	   walls, as before. Live. */
+	cvar_pt_flow_light_near = Cvar_Get("pt_flow_light_near", "64", 0);
 	// N: print what the probes did on each of the next N frames (FLOWENV).
 	cvar_pt_flow_env_debug = Cvar_Get("pt_flow_env_debug", "0", 0);
 	// 1: the gas holds still, as under a pause, and is drawn and lit as it is
@@ -8705,6 +8942,9 @@ void vkpt_flow_update(const refdef_t *fd, bool render_world)
 			}
 			params->world_min[3] = max(cvar_pt_flow_reflect_step->value, 1.f);
 			params->world_max[3] = Cvar_ClampValue(cvar_pt_flow_glow_floor, 0.f, 1.f);
+			// flow.glsl PAST WHAT SHOWS: past next to nothing showing through, one
+			// sample a step this many long (1: every step, as before)
+			params->camera_up[3] = Cvar_ClampValue(cvar_pt_flow_hidden_step, 1.f, 16.f);
 			for (int layer = 0; layer < FLOW_LAYERS; layer++)
 				flow_layer_look(&params->layers[layer], layer, cell_size);
 			flow_lights_params(set, params);

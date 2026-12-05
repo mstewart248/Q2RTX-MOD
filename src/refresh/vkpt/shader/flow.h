@@ -170,7 +170,8 @@ BEGIN_SHADER_STRUCT(FlowParams)
 	vec4  camera_pos;           // xyz: where this frame's primary rays start (refdef vieworg); w: 1 when the march may pass a ray by its screen tile (pt_flow_march 16)
 	vec4  camera_forward;       // xyz: the view's forward axis; w: tan of the tiles' half width - they span -w..w to the right
 	vec4  camera_right;         // xyz: its right; w: tan of the tiles' half height
-	vec4  camera_up;            // xyz: its up
+	vec4  camera_up;            // xyz: its up; w: pt_flow_hidden_step, the steps one sample stands for past where next to nothing shows (flow.glsl PAST WHAT SHOWS)
+	vec4  env_more;             // flow_ambient.comp: x, y the fog scale a sphere or spot light, and a polygon light, lights the smoke by when its own is 0 (pt_flow_env_fogless; 0: it does not); z: 1 when the probes' rays go through alpha-tested surfaces (pt_flow_env_masked); w: pt_flow_light_near, how far a Flow light lights the smoke straight - past it (to twice that) the probes carry it, shadowed (flow_common.glsl flow_light_near); 0 straight everywhere
 }
 END_SHADER_STRUCT(FlowParams)
 

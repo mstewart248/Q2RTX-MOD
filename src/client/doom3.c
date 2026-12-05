@@ -81,6 +81,9 @@ static cvar_t   *d3_plasma_light;           // 1: the plasma gun's light is its 
 static cvar_t   *d3_plasma_ball_light;      // a ball's light: 1 = the power of the gun's flash at its peak, 0 none
 static cvar_t   *d3_plasma_canister_light;  // the canisters' glow's light, on the same scale
 static cvar_t   *d3_mouse_pace;     // 1: the mouse given to each tic as it moved by its start (d3e_mousePace)
+static cvar_t   *d3_look_ahead;     // 1: the view turns with the mouse at once, as Quake II's (LOOK AHEAD)
+static cvar_t   *d3_look_from;      // 1: that turn from the scene drawn (API 29); 0 from the engine's newest
+static cvar_t   *d3_gl_front_end;   // 1: the engine still does what only its GL drawing needs (GL FRONT END)
 static cvar_t   *d3_burn_delay;     // seconds more before a dead monster burns away (d3e_burnDelay, BURN DELAY)
 static cvar_t   *d3_load_warm;      // frames drawn under the loading screen before it goes (LOADING WARM-UP)
 static cvar_t   *d3_melt;           // 1: a dead monster melts away bloodily instead of burning (THE BLOODY MELT)
@@ -98,6 +101,26 @@ typedef enum {
 
 #define D3_MODEL_HASH   1024
 #define D3_TIC_US       16667       // the game's tic, 60 a second
+
+/*
+GL FRONT END (d3_gl_front_end 0). Matt, 2026-12-04: "I was wondering it was
+possible to make the Doom3 more threaded so it doesn't hit the CPU as hard as
+it does?" - then "lets get rid of the waste" first. Every tic the engine's
+renderer front end still did the work only its OpenGL drawing would use,
+which never draws here: for each light the view's portals reach, its
+interactions with every entity it touches (renderer/Interaction.cpp
+R_CreateLightTris: each lit surface's triangles culled to the light), the
+shadow-only entities those bring into the view, and whole extra views for
+mirrors and remote cameras (tr_subview.cpp). The scene the engine exports
+reads none of it: its entities, world lights, weapon lights and light sounds
+come from the render world's full lists, its particles, decals and deforms
+from the view's own surfaces, and a subview is never taken for the scene.
+The path tracer lights and mirrors everything itself. Doom 3's own switches
+skip it: r_singleLight, its one-light debug tool, set to a light no map has
+keeps every light off the view's list (RenderWorld_portals.cpp
+AddAreaLightRefs), and r_skipSubviews 1 makes no subviews. 1 = as before.
+*/
+#define D3_NO_LIGHT     "999999"    // r_singleLight: no light has this index
 
 // where a render entity was in a scene (d3_smooth)
 typedef struct {
@@ -184,6 +207,7 @@ static struct {
     // synced to the engine when they change
     float               sensitivity, m_pitch;
     int                 mouse_pace;     // d3_mouse_pace as given (-1 not yet)
+    int                 gl_front_end;   // d3_gl_front_end as given (-1 not yet)
     float               burn_delay;     // d3_burn_delay as given
     float               volume_db;      // the s_volume_dB last given the game (d3_sound_volume_db)
     bool                sound_paused;   // api->pause(1) given: no frames are being run
@@ -205,6 +229,8 @@ static struct {
         int         gametime;           // the game's clock, ms (16 a tic)
         int64_t     due;                // when its tic was due, Sys_Microseconds
         int64_t     gap;                // since the view before, us
+        float       view_angles[3];     // the player's own (d3e_scene_t.view_angles, LOOK AHEAD)
+        int         look;               // d3e_scene_t.look
     } views[2];                         // [0] the newest
     int                 numviews;
     int64_t             frame_time;     // the last frame(), Sys_Microseconds
@@ -292,7 +318,226 @@ static struct {
     qhandle_t           beam_pic;
     char                beam_name[MAX_QPATH];   // the light's material it was made from
     int                 beam_serial;
+
+    // THE GAME'S OWN THREAD (d3_thread): the engine's frames on its thread
+    bool                threaded;
+    bool                in_sync;        // between sync() and unsync(): the engine's scene is ours to read
+    struct {
+        d3e_scene_t     s;              // its pointers into mem
+        byte            *mem;
+        size_t          size;
+    }                   kept[2];        // the scene as last read between its frames (d3_scene_keep)
+    int                 kept_cur;
+    int                 kept_shots;     // the shots' ids summed, when kept: they change without a new scene
+    int64_t             late_us;        // how long after its tic a scene is done, at most lately (d3_view_smooth)
+    bool                sync_missed;    // the last sync found a frame running: the next waits for it
 } d3;
+
+/*
+THE GAME'S OWN THREAD (d3_thread 1; the engine's d3e_main.cpp, API 28). Matt,
+2026-12-04: "Let's work on threading the code and see if we can get the CPU
+performance better." The engine's tics ran on this thread, inside our frame,
+whenever one was due - 4.65 ms of the frame on average, 7.24 in the frame he
+showed, up to 31.5 ms with Reflex off, two tics in one frame when one came
+late - and Reflex, which times the frame by the last ones, had the GPU wait
+for it. With the switch on the engine runs its frames on its own thread, each
+when its tic is due. Here, once a frame, the engine is held between its frames
+(sync): its new scene's pictures are taken (d3_update_screen, d3_update_guis),
+its views and entities recorded, the lights that ride things placed - and the
+scene copied (d3_scene_keep), which everything after reads (d3_scene) while
+the engine goes on to its next tic. A frame running when we look is not
+waited for: the last copy stands, and the next look waits. The view is drawn
+as of now less how long the engine took to make its scene (late_ms):
+smoothed, a scene not taken yet is never needed (d3_view_smooth). Read at
+the engine's start and on a change; 0 = the tics on this thread, as before.
+*/
+static cvar_t   *d3_thread;
+
+// the scene to read: the engine's (threaded: only between sync and unsync), or our copy
+static const d3e_scene_t *d3_scene(void)
+{
+    if (!d3.threaded || d3.in_sync)
+        return d3.api->scene();
+    return &d3.kept[d3.kept_cur].s;
+}
+
+#define D3_KEEP_ALIGN(n)    (((size_t)(n) + 15) & ~(size_t)15)
+
+static size_t d3_keep_str_size(const char *s)
+{
+    return s ? D3_KEEP_ALIGN(strlen(s) + 1) : 0;
+}
+
+static const char *d3_keep_str(byte **p, const char *s)
+{
+    if (!s)
+        return NULL;
+    const size_t len = strlen(s) + 1;
+    char *out = (char *)*p;
+    memcpy(out, s, len);
+    *p += D3_KEEP_ALIGN(len);
+    return out;
+}
+
+static void *d3_keep_array(byte **p, const void *src, size_t size)
+{
+    if (!src || !size)
+        return NULL;
+    void *out = *p;
+    memcpy(out, src, size);
+    *p += D3_KEEP_ALIGN(size);
+    return out;
+}
+
+// the scene's shots, as a number that changes when they do
+static int d3_shots_key(const d3e_scene_t *s)
+{
+    int key = s->num_shots;
+    for (int i = 0; i < s->num_shots; i++)
+        key = key * 31 + s->shots[i].id;
+    return key;
+}
+
+/* The engine's scene, kept for the frames until the next is read: everything
+   it points at copied - but the pictures, taken already (screen_rgba and the
+   screens' rgba are NULL here). Between sync and unsync. A scene with the same
+   frame and shots only brings its few values that change without one (its
+   menu, its 2D, the look). */
+static void d3_scene_keep(void)
+{
+    const d3e_scene_t *src = d3.api->scene();
+    const int shots = d3_shots_key(src);
+    d3e_scene_t *cur = &d3.kept[d3.kept_cur].s;
+    if (cur->frame == src->frame && cur->has_view == src->has_view && shots == d3.kept_shots &&
+        (cur->map != NULL) == (src->map != NULL)) {
+        cur->menu = src->menu;
+        cur->in_game = src->in_game;
+        cur->menu_exits = src->menu_exits;
+        cur->screen_width = src->screen_width;
+        cur->screen_height = src->screen_height;
+        cur->screen_serial = src->screen_serial;
+        cur->screen_frame = src->screen_frame;
+        cur->screen_covered = src->screen_covered;
+        VectorCopy(src->view_angles, cur->view_angles);
+        cur->look = src->look;
+        cur->late_ms = src->late_ms;
+        cur->look_taken[0] = src->look_taken[0];
+        cur->look_taken[1] = src->look_taken[1];
+        return;
+    }
+
+    size_t size = d3_keep_str_size(src->map);
+    size += D3_KEEP_ALIGN(sizeof(d3e_entity_t) * src->num_entities);
+    for (int i = 0; i < src->num_entities; i++) {
+        const d3e_entity_t *e = &src->entities[i];
+        size += d3_keep_str_size(e->model) + d3_keep_str_size(e->skin) + d3_keep_str_size(e->shader);
+        if (e->joints && e->num_joints > 0)
+            size += D3_KEEP_ALIGN(sizeof(float) * 12 * e->num_joints);
+    }
+    size += D3_KEEP_ALIGN(sizeof(d3e_gui_t) * src->num_guis);
+    for (int i = 0; i < src->num_guis; i++)
+        size += d3_keep_str_size(src->guis[i].model) + d3_keep_str_size(src->guis[i].material);
+    size += D3_KEEP_ALIGN(sizeof(d3e_light_t) * src->num_lights);
+    for (int i = 0; i < src->num_lights; i++)
+        size += d3_keep_str_size(src->lights[i].shader);
+    size += D3_KEEP_ALIGN(sizeof(d3e_shot_t) * src->num_shots);
+    for (int i = 0; i < src->num_shots; i++)
+        size += d3_keep_str_size(src->shots[i].path);
+    size += D3_KEEP_ALIGN(sizeof(d3e_quad_t) * src->num_quads);
+    for (int i = 0; i < src->num_quads; i++)
+        size += d3_keep_str_size(src->quads[i].image) + d3_keep_str_size(src->quads[i].system) +
+                d3_keep_str_size(src->quads[i].mask);
+    size += D3_KEEP_ALIGN(sizeof(d3e_wound_t) * src->num_wounds);
+    for (int i = 0; i < src->num_wounds; i++)
+        size += d3_keep_str_size(src->wounds[i].image);
+    size += D3_KEEP_ALIGN(sizeof(d3e_light_sound_t) * src->num_light_sounds);
+    size += D3_KEEP_ALIGN(sizeof(d3e_spectrum_light_t) * src->num_spectrum_lights);
+    size += D3_KEEP_ALIGN(sizeof(d3e_world_light_t) * src->num_world_lights);
+
+    // the other copy: this one's pointers may be in the renderer's hands this frame
+    const int next = d3.kept_cur ^ 1;
+    if (size > d3.kept[next].size || !d3.kept[next].mem) {
+        Z_Free(d3.kept[next].mem);
+        d3.kept[next].size = max(size + size / 4, (size_t)65536);
+        d3.kept[next].mem = Z_Malloc(d3.kept[next].size);
+    }
+    byte *p = d3.kept[next].mem;
+    d3e_scene_t *dst = &d3.kept[next].s;
+    *dst = *src;
+    dst->map = d3_keep_str(&p, src->map);
+    dst->screen_rgba = NULL;
+
+    d3e_entity_t *ents = d3_keep_array(&p, src->entities, sizeof(d3e_entity_t) * src->num_entities);
+    for (int i = 0; ents && i < src->num_entities; i++) {
+        const d3e_entity_t *e = &src->entities[i];
+        ents[i].model = d3_keep_str(&p, e->model);
+        ents[i].skin = d3_keep_str(&p, e->skin);
+        ents[i].shader = d3_keep_str(&p, e->shader);
+        ents[i].joints = e->num_joints > 0 ? d3_keep_array(&p, e->joints, sizeof(float) * 12 * e->num_joints) : NULL;
+    }
+    dst->entities = ents;
+
+    d3e_gui_t *guis = d3_keep_array(&p, src->guis, sizeof(d3e_gui_t) * src->num_guis);
+    for (int i = 0; guis && i < src->num_guis; i++) {
+        guis[i].model = d3_keep_str(&p, src->guis[i].model);
+        guis[i].material = d3_keep_str(&p, src->guis[i].material);
+        guis[i].rgba = NULL;
+    }
+    dst->guis = guis;
+
+    d3e_light_t *lights = d3_keep_array(&p, src->lights, sizeof(d3e_light_t) * src->num_lights);
+    for (int i = 0; lights && i < src->num_lights; i++)
+        lights[i].shader = d3_keep_str(&p, src->lights[i].shader);
+    dst->lights = lights;
+
+    d3e_shot_t *shot = d3_keep_array(&p, src->shots, sizeof(d3e_shot_t) * src->num_shots);
+    for (int i = 0; shot && i < src->num_shots; i++)
+        shot[i].path = d3_keep_str(&p, src->shots[i].path);
+    dst->shots = shot;
+
+    d3e_quad_t *quads = d3_keep_array(&p, src->quads, sizeof(d3e_quad_t) * src->num_quads);
+    for (int i = 0; quads && i < src->num_quads; i++) {
+        quads[i].image = d3_keep_str(&p, src->quads[i].image);
+        quads[i].system = d3_keep_str(&p, src->quads[i].system);
+        quads[i].mask = d3_keep_str(&p, src->quads[i].mask);
+    }
+    dst->quads = quads;
+
+    d3e_wound_t *wounds = d3_keep_array(&p, src->wounds, sizeof(d3e_wound_t) * src->num_wounds);
+    for (int i = 0; wounds && i < src->num_wounds; i++)
+        wounds[i].image = d3_keep_str(&p, src->wounds[i].image);
+    dst->wounds = wounds;
+
+    dst->light_sounds = d3_keep_array(&p, src->light_sounds, sizeof(d3e_light_sound_t) * src->num_light_sounds);
+    dst->spectrum_lights = d3_keep_array(&p, src->spectrum_lights,
+                                         sizeof(d3e_spectrum_light_t) * src->num_spectrum_lights);
+    dst->world_lights = d3_keep_array(&p, src->world_lights, sizeof(d3e_world_light_t) * src->num_world_lights);
+
+    d3.kept_cur = next;
+    d3.kept_shots = shots;
+}
+
+// the copies and the engine's thread, forgotten (a new engine, a dead one)
+static void d3_thread_reset(void)
+{
+    for (int i = 0; i < 2; i++) {
+        Z_Free(d3.kept[i].mem);
+        memset(&d3.kept[i], 0, sizeof(d3.kept[i]));
+    }
+    d3.kept_cur = 0;
+    d3.kept_shots = 0;
+    d3.threaded = false;
+    d3.in_sync = false;
+    d3.sync_missed = false;
+    d3.late_us = D3_TIC_US / 4;
+}
+
+// the game stops after the frame its thread is in (we stopped running it)
+static void d3_hold(void)
+{
+    if (d3.threaded)
+        d3.api->hold();
+}
 
 // the frame's entities' material swaps (entity_t.material_remap)
 static int  d3_remap[D3_MAX_REMAP][2];
@@ -396,7 +641,7 @@ static void d3_loading(const unsigned char *rgba, int width, int height)
     d3.loading = true;
     d3.warming = false;
     d3.warm_frames = 0;
-    d3.loading_frame = d3.api->scene()->frame;
+    d3.loading_frame = d3_scene()->frame;
     d3_loading_register();
     SCR_UpdateScreen();
 
@@ -502,6 +747,8 @@ static bool d3_start(const char *game, const char *map)
     Q_snprintf(vol, sizeof(vol), "%g", d3.volume_db);
     d3.sound_paused = false;
     d3.mouse_pace = -1;
+    // GL FRONT END: on the command line too, so the first map loads without it
+    d3.gl_front_end = d3_gl_front_end->integer ? 1 : 0;
     // BURN DELAY (d3engine d3e_main.cpp): on the command line, so the defs
     // are patched with it before the first map spawns its monsters
     d3.burn_delay = max(d3_burn_delay->value, 0.0f);
@@ -524,6 +771,8 @@ static bool d3_start(const char *game, const char *map)
     ARG3("+set", "sensitivity", sens);
     ARG3("+set", "m_pitch", pitch);
     ARG3("+set", "d3e_burnDelay", burn);
+    ARG3("+set", "r_singleLight", d3.gl_front_end ? "-1" : D3_NO_LIGHT);
+    ARG3("+set", "r_skipSubviews", d3.gl_front_end ? "0" : "1");
     // its menus fill its 640 x 480 screen, which our page shows at 4:3
     // (CL_D3_MenuDraw): not squeezed again for a wide video mode of its own
     ARG3("+set", "r_scaleMenusTo43", "0");
@@ -544,6 +793,7 @@ static bool d3_start(const char *game, const char *map)
     }
 
     Com_Printf("Doom 3: starting the engine (%s), %s %s\n", game, map ? "map" : "its", map ? map : "menu");
+    d3_thread_reset();  // THE GAME'S OWN THREAD: switched on by the first frame
     int result = d3.api->init(argc, argv);
     if (result != D3E_RUNNING) {
         Com_EPrintf("Doom 3: the engine did not start: %s\n", d3.api->error());
@@ -581,6 +831,10 @@ static void d3_died(int result)
     d3.state = D3_DEAD;
     d3.active = false;
     d3_loading_clear();
+    // its thread ends (idle now: the engine is gone)
+    if (d3.threaded)
+        d3.api->threaded(0);
+    d3_thread_reset();
 }
 
 /*
@@ -833,7 +1087,7 @@ float CL_D3_SpectrumLevel(int n)
     }
     if (n <= 0 || n >= D3_SPECTRA || !CL_D3_Active())
         return 0;
-    const d3e_scene_t *scene = d3.api->scene();
+    const d3e_scene_t *scene = d3_scene();
     if (!scene || !scene->has_view)
         return 0;
 
@@ -1518,7 +1772,7 @@ float CL_D3_ScriptedLevel(int style)
 {
     if (!CL_D3_Active() || !d3_scripted_lights || !d3_scripted_lights->integer)
         return 1.0f;
-    const d3e_scene_t *scene = d3.api->scene();
+    const d3e_scene_t *scene = d3_scene();
     if (scene && scene->has_view)
         d3sl_update(scene);
     if (!d3sl.bsp || style < 0 || style >= MAX_LIGHTSTYLES || d3sl.style[style] < 0)
@@ -1588,7 +1842,7 @@ bool CL_D3_StyleSound(int style, float *sound)
         return false;
     if (!CL_D3_Active() || !cl.bsp || !cl.bsp->numd3soundlights)
         return false;
-    const d3e_scene_t *scene = d3.api->scene();
+    const d3e_scene_t *scene = d3_scene();
     if (!scene || !scene->has_view)
         return false;
 
@@ -1628,7 +1882,7 @@ bool CL_D3_Waiting(void)
 {
     if (!CL_D3_Active())
         return false;
-    const d3e_scene_t *scene = d3.api->scene();
+    const d3e_scene_t *scene = d3_scene();
     if (!scene->has_view)
         return true;
     // (another map only as CL_D3_Frame would follow it: one of game/)
@@ -1751,6 +2005,7 @@ void CL_D3_Shutdown(void)
     d3.menu = false;
     d3_clear_models();
     d3_loading_clear();
+    d3_thread_reset();
 }
 
 // the game takes the input: in the game, no menu or console over it, not
@@ -2061,10 +2316,27 @@ void CL_D3_Frame(void)
     CPUPROF_END(D3_GAME);
 }
 
+static void d3_frame_scene(bool active, int frame_before);
+
 static void d3_frame(void)
 {
     // the loading screen's image, if a registration let it go (before the frame)
     d3_loading_register();
+
+    // THE GAME'S OWN THREAD on or off, as d3_thread says - and a first copy
+    // of the scene to read until the next
+    if (d3.state == D3_RUNNING && (d3_thread->integer != 0) != d3.threaded) {
+        d3.api->threaded(d3_thread->integer != 0);
+        d3.threaded = d3_thread->integer != 0;
+        if (d3.threaded) {
+            d3.api->sync(1);
+            d3.in_sync = true;
+            d3_scene_keep();
+            d3.in_sync = false;
+            d3.api->unsync();
+        }
+        Com_Printf("Doom 3: its game runs on %s\n", d3.threaded ? "a thread of its own" : "this thread");
+    }
 
     // the engine's map is ours, or our page shows its menus (Quake II on
     // another map, or none)
@@ -2088,6 +2360,7 @@ static void d3_frame(void)
        may be the one playing (d3e_pause pauses whichever is). */
     const bool quiet = between && !menu;
     if (!active && !menu) {
+        d3_hold();
         if (quiet && !d3.sound_paused) {
             d3.sound_paused = true;
             d3.api->pause(1);
@@ -2112,6 +2385,8 @@ static void d3_frame(void)
     // loading screen (LOADING WARM-UP): its first tic shown is the next one
     const bool held = d3.loading && d3.warming && !menu;
     const bool silent = stopped || unheard || quiet || held;
+    if (stopped || held)
+        d3_hold();      // before the pause: that waits for the frame its thread is in
     if (silent != d3.sound_paused) {
         d3.sound_paused = silent;
         d3.api->pause(d3.sound_paused);
@@ -2142,6 +2417,12 @@ static void d3_frame(void)
         d3.mouse_pace = d3_mouse_pace->integer;
         d3.api->command(d3.mouse_pace ? "set d3e_mousePace 1\n" : "set d3e_mousePace 0\n");
     }
+    // what only Doom 3's GL drawing needs, done or not (GL FRONT END)
+    if ((d3_gl_front_end->integer ? 1 : 0) != d3.gl_front_end) {
+        d3.gl_front_end = d3_gl_front_end->integer ? 1 : 0;
+        d3.api->command(d3.gl_front_end ? "set r_singleLight -1; set r_skipSubviews 0\n"
+                                        : "set r_singleLight " D3_NO_LIGHT "; set r_skipSubviews 1\n");
+    }
     // a dead monster's burn, this much later than Doom 3's (BURN DELAY): on
     // the defs at once, on monsters spawned from then on
     if (max(d3_burn_delay->value, 0.0f) != d3.burn_delay) {
@@ -2151,16 +2432,50 @@ static void d3_frame(void)
         d3.api->command(cmd);
     }
 
-    const d3e_scene_t *before = d3.api->scene();
+    const d3e_scene_t *before = d3_scene();
     const int frame_before = before ? before->frame : -1;
     CPUPROF_DETAIL_BEGIN(D3_ENGINE);
     int result = d3.api->frame();
+    // THE GAME'S OWN THREAD: its scene read between its frames - not waiting
+    // for one that is running, unless the view has got to the newest scene
+    // we have (it would stand still, d3_view_smooth) or the last look missed
+    bool synced = true;
+    if (result == D3E_RUNNING && d3.threaded) {
+        bool wait = d3.sync_missed;
+        if (d3.numviews && (int64_t)Sys_Microseconds() - d3.late_us >= d3.views[0].due + D3_TIC_US)
+            wait = true;
+        synced = d3.api->sync(wait) != 0;
+        d3.sync_missed = !synced;
+    }
     CPUPROF_DETAIL_END(D3_ENGINE);
     if (result != D3E_RUNNING) {
         d3_died(result);
         return;
     }
+    if (!synced) {
+        CPUPROF_COUNT_SET(D3_TIC, 0);
+        return;     // the last copy stands
+    }
+    if (!d3.threaded) {
+        d3_frame_scene(active, frame_before);
+        return;
+    }
+    d3.in_sync = true;
+    d3_frame_scene(active, frame_before);
+    {
+        CPUPROF_DETAIL_BEGIN(D3_ENTITIES);
+        if (d3.threaded)
+            d3_scene_keep();
+        CPUPROF_DETAIL_END(D3_ENTITIES);
+    }
+    d3.in_sync = false;
+    if (d3.state == D3_RUNNING)
+        d3.api->unsync();
+}
 
+// after the engine's frame: its scene read (threaded: between sync and unsync)
+static void d3_frame_scene(bool active, int frame_before)
+{
     /* A new view (d3_view_smooth): its tic was due a tic before the next
        one, which the engine's tic clock says. */
     const d3e_scene_t *scene = d3.api->scene();
@@ -2202,7 +2517,23 @@ static void d3_frame(void)
         d3.views[0].gametime = scene->view.time;
         d3.views[0].due = due;
         d3.views[0].gap = gap;
+        VectorCopy(scene->view_angles, d3.views[0].view_angles);
+        d3.views[0].look = scene->look;
         d3.numviews = min(d3.numviews + 1, 2);
+        if (d3.threaded) {
+            /* how long its thread took past the tic to make it: the view is
+               drawn at least that far behind (d3_view_smooth) - at once when
+               longer, slowly back when shorter, a millisecond to spare */
+            const int64_t late = (int64_t)(scene->late_ms * 1000.f) + 1000;
+            if (late > d3.late_us)
+                d3.late_us = late;
+            else
+                d3.late_us += (late - d3.late_us) / 64;
+            d3.late_us = min(max(d3.late_us, 0), (int64_t)D3_TIC_US);
+            // the lights that ride things, placed while the engine is held
+            // (entity_place would wait for its frame otherwise)
+            d3sl_update(scene);
+        }
         {
             CPUPROF_DETAIL_BEGIN(D3_ENTITIES);
             d3_record_entities(scene);
@@ -2533,7 +2864,7 @@ bool CL_D3_DrawLoading(int width, int height)
     if (!d3.loading)
         return false;
     const bool stopped = d3.state != D3_RUNNING || !d3.loading_rgba;
-    const bool ready = !stopped && d3.api->scene()->frame != d3.loading_frame && !d3.following &&
+    const bool ready = !stopped && d3_scene()->frame != d3.loading_frame && !d3.following &&
                        CL_D3_Active() && cls.state == ca_active && !CL_D3_Waiting();
 
     /* LOADING WARM-UP (Matt, 2026-12-04: "you start hearing sound effects
@@ -2599,7 +2930,7 @@ bool CL_D3_MenuOpen(const char *game)
         // one game per engine: its file system is set up at start
         Com_WPrintf("Doom 3: the engine runs %s; restart Q2RTX to play %s\n", d3.game, game);
         return false;
-    } else if (d3.api->scene()->menu == D3E_MENU_NONE) {
+    } else if (d3_scene()->menu == D3E_MENU_NONE) {
         // (a menu of its own up already - death's - is the one shown)
         d3.api->menu(1);
     }
@@ -2613,7 +2944,7 @@ bool CL_D3_MenuOpen(const char *game)
     d3.menu_cursor[0] = d3.menu_cursor[1] = -1;
     d3.menu_drawn = -1;
     // a view from before is not where its menu goes next (CL_D3_Frame)
-    d3.seen_frame = d3.api->scene()->frame;
+    d3.seen_frame = d3_scene()->frame;
     return true;
 }
 
@@ -2626,7 +2957,7 @@ void CL_D3_MenuClosed(void)
     if (d3.state != D3_RUNNING)
         return;
     d3_release_keys();
-    const d3e_scene_t *scene = d3.api->scene();
+    const d3e_scene_t *scene = d3_scene();
     // its main menu over the game on this map, our menus closed over it (the
     // console): back to the game, which has the keys again
     if (CL_D3_Active() && scene->menu == D3E_MENU_MAIN && scene->in_game)
@@ -2648,7 +2979,7 @@ bool CL_D3_MenuKey(unsigned key, bool down)
     if (key >= K_LALT && key <= K_RSHIFT)
         return true;
     if (key == K_ESCAPE) {
-        const d3e_scene_t *scene = d3.api->scene();
+        const d3e_scene_t *scene = d3_scene();
         if (scene->menu == D3E_MENU_MAIN && !scene->in_game) {
             // Quake II still on the map that stood in for a game that has
             // ended (its console's "disconnect", say): that goes too, so our
@@ -2702,7 +3033,7 @@ bool CL_D3_MenuDraw(float width, float height, float mx, float my, bool our_poin
     // a map loading: its loading screen, the page up until the game has it
     if (CL_D3_DrawLoading(Q_rint(width), Q_rint(height)))
         return true;
-    const d3e_scene_t *scene = d3.api->scene();
+    const d3e_scene_t *scene = d3_scene();
     R_DrawFill8(0, 0, Q_rint(width), Q_rint(height), 0);
     if (scene->menu == D3E_MENU_NONE) {
         // its game on Quake II's map: back to it; one Quake II has not
@@ -2786,9 +3117,13 @@ static float d3_view_smooth(const d3e_scene_t *scene, d3_frame_t *out)
     /* A tic behind: the newest view is reached a tic after its tic was due.
        Timed at the last frame(), not now: the screen is drawn a few ms after
        it, by when the next tic can be due and not yet run - the view would
-       reach the newest and hold there a frame. */
+       reach the newest and hold there a frame. THE GAME'S OWN THREAD runs
+       the tics apart from our frames: timed now, less how long its thread
+       takes to make a scene after its tic (late_us), so the next one is in
+       hand before the view gets to it. */
     const int64_t gap = d3.views[0].gap;
-    float frac = (float)(d3.frame_time - d3.views[0].due + gap - D3_TIC_US) / (float)gap;
+    const int64_t at = d3.threaded ? (int64_t)Sys_Microseconds() - d3.late_us : d3.frame_time;
+    float frac = (float)(at - d3.views[0].due + gap - D3_TIC_US) / (float)gap;
     clamp(frac, 0.f, 1.f);
 
     vec3_t a0, a1, angles;
@@ -2798,6 +3133,59 @@ static float d3_view_smooth(const d3e_scene_t *scene, d3_frame_t *out)
     LerpVector(d3.views[1].origin, d3.views[0].origin, frac, out->origin);
     d3_axis_from_angles(angles, out->axis);
     return frac;
+}
+
+// a - b, -180 .. 180
+static float d3_angle_delta(float a, float b)
+{
+    float d = a - b;
+    return d - 360.f * floorf((d + 180.f) / 360.f);
+}
+
+/*
+LOOK AHEAD (d3_look_ahead 1; the engine's d3e_main.cpp LOOK AHEAD). Matt,
+2026-12-04: "The Doom3 camera has never felt great ... when using the mouse it
+feels slow. Is there anything we can do to make [it] be more like the quake
+cameras?" Smoothed, the view turned a tic (16.7 ms) after the mouse: the game
+turns it once a tic, and it is drawn between the last two tics' views. Quake
+II turns its view from the mouse every frame. So the view's turn is drawn as
+of now: the newest tic's own view angles (not the smoothed ones) plus how far
+the motion the game has not taken yet will turn it (look_ahead). The rest of
+the view - where it is, the bob, the kicks - stays smoothed, and the gun, its
+lights and effects ride the drawn view as before (d3_reframe). Only the axes
+the engine sees the game turning as it is told (a cinematic, death, the PDA
+turn otherwise); 0 = the view a tic behind, as before.
+*/
+static void d3_view_look_ahead(const d3e_scene_t *scene, float frac, d3_frame_t *view)
+{
+    if (!d3_look_ahead->integer || !d3_has_input())
+        return;
+    /* the turn from the scene drawn, not the engine's newest (API 29): on
+       THE GAME'S OWN THREAD a tic can run between sync and here, and its
+       motion was in neither this view nor the turn - "juttery" panning
+       (Matt, 2026-12-04; gone with d3_thread 0). d3_look_from 0: the old
+       turn, from the newest. */
+    float turn[2];
+    const int look = d3_look_from->integer
+        ? d3.api->look_ahead_from(scene->look_taken, scene->view_angles[PITCH], turn)
+        : d3.api->look_ahead(turn);
+    if (!look)
+        return;
+
+    // the smoothed view's own turn back to the newest tic's (frac < 0: it is the newest)
+    float yaw = turn[0], pitch = turn[1];
+    if (frac >= 0 && d3.views[1].look) {
+        const float *va0 = d3.views[0].view_angles, *va1 = d3.views[1].view_angles;
+        yaw += (1.f - frac) * d3_angle_delta(va0[YAW], va1[YAW]);
+        pitch += (1.f - frac) * (va0[PITCH] - va1[PITCH]);
+    }
+    vec3_t angles;
+    d3_axis_to_angles(view->axis, angles);
+    if (look & D3E_LOOK_YAW)
+        angles[YAW] += yaw;
+    if (look & D3E_LOOK_PITCH)
+        angles[PITCH] += pitch;
+    d3_axis_from_angles(angles, view->axis);
 }
 
 /* An entity as far between the last two scenes as the view is: a lift the
@@ -3289,7 +3677,7 @@ bool CL_D3_ShotCovers(void)
 {
     if (!CL_D3_Active() || !d3_shots->integer || !R_GrabView || !IMG_ReadGrabbedView)
         return false;
-    const d3e_scene_t *scene = d3.api->scene();
+    const d3e_scene_t *scene = d3_scene();
     const d3e_shot_t *shot = d3_shot_current(scene);
     return shot && d3_shot_elsewhere(scene, shot);
 }
@@ -3361,7 +3749,7 @@ void CL_D3_ShotFrame(void)
     byte *pixels = IMG_ReadGrabbedView(&w, &h, &stride);
     if (!pixels)
         return;             // no 3D reached the screen this frame: asked again next one
-    const d3e_scene_t *scene = d3.api->scene();
+    const d3e_scene_t *scene = d3_scene();
     const d3e_shot_t *shot = NULL;
     for (int i = 0; i < scene->num_shots; i++)
         if (scene->shots[i].id == d3.shot.id)
@@ -3984,7 +4372,41 @@ what is beyond gets going while it opens. 0: the straight line alone, as it
 was. Flow
 makes the steam (vkpt flow.c VENT STEAM), d3_steam_thick how much. The
 vent's own particles are not drawn while Flow takes it, and are when it will
-not (no Flow, its pool full).
+not (no Flow, its pool full). Its steam is white, for the lights round it to
+colour (Matt, 2026-12-04: "Just make the steam a nutral (whitish) color. I
+will use lights to color it"); d3_steam_hue 1 (live) gives it its stage's
+colour. How much steam a system's vents give: d3_steam_amounts, live
+("<system> <amount> ...", 1 unnamed) - mc1_understeam 0.35 ("the steam at the
+back of the room looks like it's behaving perfrectly. There just needs to be
+less of it"): the density alone, so it moves as before.
+
+STEAM BLASTS (d3_steam_blasts, live). A system named there is a pipe's
+high-pressure blast, not a vent (Matt, 2026-12-04, mc2_elevsteamblast: "the
+steam from the pipe needs to be high pressure steam coming out in blasts"):
+out of the pipe at the speed Doom 3 throws its particles at first (600 units/s,
+not their 178 average), as far as they get, from a nozzle as wide as they
+start to a tip d3_steam_blast_width of their end size each way (vkpt flow.c
+A STEAM BLAST). It blows while the map has it on - the blasts are the script's.
+
+mars_city2 (Matt, 2026-12-04): "this mars_city2 map has red steam coming up
+from below the floor in the back of the room and this pipe that shoots out a
+huge blast of steam every couple of seconds ... primary rays go from around
+1ms to 3ms ... Is there a chance we could make these effects flow effects".
+Both are smokepuff, which Doom 3 adds (blend add): glow, unlit by anything,
+and a ray goes through every one of them. mc1_understeam rises out of 32-unit
+pits under the see-through grate (sflgratetrans1, z 16; pit floor z -8),
+24 units/s - as mc_underground's vents blow. mc2_elevsteamblast is
+script-pulsed (map_marscity2::loop_steamblast1: on 2 s, off 7 s), 600 units/s
+down and out of a pipe.
+  - A VENT THAT STOPS: Doom 3 lets the particles of a stopped emitter live out
+    their lives (the blast's second stage, 2.75 s). A vent Flow had stays in
+    the list as `tail` for its decl's longest stage life after Flow last had
+    it: not given to Flow, its last particles still hidden.
+  - TWO ON ONE SPOT: the map has each understeam emitter twice
+    (mc_understeam1 + mc2_understeam2, mc_understeam2 + mc2_understeam - the
+    same system, origin and axes), as it has its exhaust and top vents and
+    hot grates. A vent of a system already taken where another stands is one
+    vent; its particles are hidden by the first.
 
 FIRE JETS (d3_fire 1, live). Matt, 2026-12-01, mc_underground's fire jets:
 "could we do a flow flame for these fire jets. I think the primary ray slowdown
@@ -4021,6 +4443,7 @@ typedef struct {
     float   speed[2];       // units/s along the cone's axis (model z), at birth and at death
     float   size[2];        // a particle's size, at birth and at death
     float   life;           // seconds
+    float   longest;        // the longest life of any of its stages, seconds (A VENT THAT STOPS)
     float   gravity;        // units/s^2 down its model's z, or the world's
     bool    world_gravity;
     vec3_t  color;
@@ -4031,16 +4454,30 @@ typedef struct {
     const d3_steam_decl_t   *decl;
     float                   reach;  // how far from its mouth its particles get
     bool                    drawn;  // Flow took it on the last frame
+    int                     entity; // a vent's render entity slot (A VENT THAT STOPS)
+    vec3_t                  at;     // where that entity stands (TWO ON ONE SPOT)
     // a fire jet's smoke cloud (FIRE JETS, d3_fire_smoke): not given to Flow;
     // `drawn` while a jet near it is Flow's, which hides its particles
     bool                    follows;
+    // a vent stopped a moment ago that Flow had (A VENT THAT STOPS): not
+    // given to Flow; `drawn`, so its last particles stay hidden
+    bool                    tail;
 } d3_steam_vent_t;
+
+#define D3_STEAM_HAD    32
 
 static struct {
     d3_steam_decl_t decl[D3_STEAM_DECLS];
     int             num_decls;
     d3_steam_vent_t vent[D3_STEAM_VENTS];      // this scene's
     int             num_vents;
+    int             time;                       // this scene's game time, ms
+    // the vents Flow had: render entity slot, and the scene time it last did
+    struct {
+        int         index;
+        int         time;
+    }               had[D3_STEAM_HAD];
+    int             num_had;
     // the scene's particles of the vents' systems, drawn unless a vent of
     // theirs that Flow took is near
     r_quad_t        quads[D3_STEAM_QUADS];
@@ -4058,7 +4495,11 @@ static cvar_t   *d3_steam_speed;    // its blow: its particles' average speed ti
 static cvar_t   *d3_steam_thick;    // how much steam, 1 as tuned
 static cvar_t   *d3_steam_out;      // its mouth this far out from where its particles start
 static cvar_t   *d3_steam_depth;    // the mouth's half depth along its blow, units
-static cvar_t   *d3_fire;           // 1: fire jets are Flow's fire (FIRE JETS); 0 their particles
+static cvar_t   *d3_steam_hue;      // 1: the steam its decl's colour; 0 white, for the lights to colour
+static cvar_t   *d3_steam_amounts;  // "<system> <amount> ...": how much steam a system's vents give, 1 unnamed
+static cvar_t   *d3_steam_blasts;   // systems that are pipes' high-pressure blasts (STEAM BLASTS), not vents
+static cvar_t   *d3_steam_blast_width;  // a blast's tip's half width: its particles' end size times this
+static cvar_t   *d3_fire;         // 1: fire jets are Flow's fire (FIRE JETS); 0 their particles
 static cvar_t   *d3_fire_systems;   // which: system names
 static cvar_t   *d3_fire_smoke;     // the systems of their smoke clouds, hidden with them
 static cvar_t   *d3_fire_smoke_range;   // units from a jet Flow has that such a cloud is its
@@ -4074,6 +4515,7 @@ static void d3_steam_clear(void)
     d3steam.num_decls = 0;
     d3steam.num_vents = 0;
     d3steam.num_quads = 0;
+    d3steam.num_had = 0;
 }
 
 // a system made into a vent's steam (d3_steam_systems)
@@ -4181,7 +4623,8 @@ static void d3_steam_stage(d3_steam_decl_t *d, const char **p, char *material, s
 
 // decl `d->name` in one .prt file's text: "particle <name> { [keys] { stage } ... }".
 // A vent's first stage; a fire jet's (d->jet) the one of its fire - not a
-// smoke picture - that gets furthest over its life.
+// smoke picture - that gets furthest over its life. And the longest life of
+// all its stages.
 static void d3_steam_parse(d3_steam_decl_t *d, const char *text)
 {
     const char *p = text;
@@ -4193,7 +4636,7 @@ static void d3_steam_parse(d3_steam_decl_t *d, const char *text)
             continue;
         if (Q_stricmp(COM_Parse(&p), d->name) || strcmp(COM_Parse(&p), "{"))
             continue;
-        float best = -1.0f;
+        float best = -1.0f, longest = 0.0f;
         for (int depth = 1; p && depth > 0; ) {
             tok = COM_Parse(&p);
             if (!*tok)
@@ -4204,10 +4647,13 @@ static void d3_steam_parse(d3_steam_decl_t *d, const char *text)
                 d3_steam_decl_t stage = *d;
                 char material[MAX_QPATH];
                 d3_steam_stage(&stage, &p, material, sizeof(material));
+                longest = max(longest, stage.life);
                 if (!d->jet) {
-                    *d = stage;
-                    d->found = true;
-                    return;
+                    if (!d->found) {
+                        *d = stage;
+                        d->found = true;
+                    }
+                    continue;
                 }
                 const float reach = 0.5f * (stage.speed[0] + stage.speed[1]) * max(stage.life, 0.0f);
                 if (!Q_stristr(material, "smoke") && reach > best) {
@@ -4217,6 +4663,7 @@ static void d3_steam_parse(d3_steam_decl_t *d, const char *text)
                 }
             }
         }
+        d->longest = longest;
         return;
     }
 }
@@ -4262,8 +4709,28 @@ static const d3_steam_decl_t *d3_steam_decl(const char *name, bool jet)
     return d->found ? d : NULL;
 }
 
-// a vent of system `d` where render entity `ent` stands, as Flow's steam
-static void d3_steam_vent(const d3e_entity_t *ent, const d3_steam_decl_t *d, d3_steam_vent_t *v)
+// how much steam system `name` gives (d3_steam_amounts: "<system> <amount>
+// ..."), 1 when it is not named
+static float d3_steam_amount(const char *name)
+{
+    const char *p = d3_steam_amounts->string;
+    while (p) {
+        const char *tok = COM_Parse(&p);
+        if (!*tok)
+            break;
+        const bool match = !Q_stricmp(tok, name);
+        const char *value = COM_Parse(&p);
+        if (!*value)
+            break;
+        if (match)
+            return max((float)atof(value), 0.0f);
+    }
+    return 1.0f;
+}
+
+// a vent of system `d` where render entity `ent` stands, as Flow's steam -
+// or, `blast`, a pipe's high-pressure blast (STEAM BLASTS)
+static void d3_steam_vent(const d3e_entity_t *ent, const d3_steam_decl_t *d, d3_steam_vent_t *v, bool blast)
 {
     const float life = max(d->life, 0.1f);
     vec3_t local, drift, blow, mouth;
@@ -4327,16 +4794,32 @@ static void d3_steam_vent(const d3e_entity_t *ent, const d3_steam_decl_t *d, d3_
     e->key = D3_STEAM_KEY + ent->index;
     VectorCopy(mouth, e->origin);
     e->speed = distance / life * max(d3_steam_speed->value, 0.0f);
-    e->thickness = max(d3_steam_thick->value, 0.0f);
+    e->thickness = max(d3_steam_thick->value, 0.0f) * d3_steam_amount(d->name);
+    /* a pipe's blast (STEAM BLASTS): out of the pipe as fast as Doom 3 throws
+       its particles at first, not their average; as far as they get, from a
+       nozzle as wide as they start to a tip d3_steam_blast_width of their
+       end size each way (vkpt flow.c A STEAM BLAST) */
+    if (blast) {
+        const float spread = max(d->dist[0], d->dist[1]);
+        e->blast = true;
+        e->half[0] = max(distance, 8.0f);
+        e->half[1] = max(spread + 0.5f * max(d->size[0], 0.0f), 1.0f);
+        e->half[2] = max(spread + max(d3_steam_blast_width->value, 0.0f) * max(d->size[0], d->size[1]), e->half[1]);
+        e->speed = max(fabsf(d->speed[0]), fabsf(d->speed[1])) * max(d3_steam_speed->value, 0.0f);
+    }
+    // its colour, brightest channel 1 - or toward white (d3_steam_hue)
     const float peak = max(d->color[0], max(d->color[1], d->color[2]));
+    const float hue = Cvar_ClampValue(d3_steam_hue, 0.0f, 1.0f);
+    VectorSet(e->tint, 1, 1, 1);
     if (peak > 1e-4f)
-        VectorScale(d->color, 1.0f / peak, e->tint);
-    else
-        VectorSet(e->tint, 1, 1, 1);
+        for (int k = 0; k < 3; k++)
+            e->tint[k] = 1.0f + (d->color[k] / peak - 1.0f) * hue;
 
     v->decl = d;
     v->reach = distance + 0.5f * max(d->size[0], d->size[1]) + max(half[0], max(half[1], half[2])) + 32.0f;
     v->drawn = false;
+    v->follows = false;
+    v->tail = false;
 }
 
 // a fire jet of system `d` where render entity `ent` stands, as Flow's fire
@@ -4379,6 +4862,7 @@ static void d3_fire_jet(const d3e_entity_t *ent, const d3_steam_decl_t *d, d3_st
     v->reach = e->half[0] + 0.5f * end_size + 32.0f;
     v->drawn = false;
     v->follows = false;
+    v->tail = false;
 }
 
 // a fire jet's smoke cloud of system `d` where render entity `ent` stands
@@ -4394,22 +4878,74 @@ static void d3_fire_smoke_cloud(const d3e_entity_t *ent, const d3_steam_decl_t *
         + max(d->dist[0], max(d->dist[1], d->dist[2])) + 32.0f;
     v->drawn = false;
     v->follows = true;
+    v->tail = false;
 }
 
-// this scene's vents: on, near enough, of a system in d3_steam_systems; and
+// the scene time Flow last had the vent of render entity slot `index` into
+// *time; false when it has not
+static bool d3_steam_had(int index, int *time)
+{
+    for (int i = 0; i < d3steam.num_had; i++) {
+        if (d3steam.had[i].index == index) {
+            *time = d3steam.had[i].time;
+            return true;
+        }
+    }
+    return false;
+}
+
+static void d3_steam_note_had(int index, int time)
+{
+    int i;
+    for (i = 0; i < d3steam.num_had; i++)
+        if (d3steam.had[i].index == index)
+            break;
+    if (i == d3steam.num_had) {
+        if (d3steam.num_had < D3_STEAM_HAD) {
+            d3steam.num_had++;
+        } else {
+            // the one Flow had longest ago makes room
+            i = 0;
+            for (int j = 1; j < D3_STEAM_HAD; j++)
+                if (d3steam.had[j].time < d3steam.had[i].time)
+                    i = j;
+        }
+        d3steam.had[i].index = index;
+    }
+    d3steam.had[i].time = time;
+}
+
+// a vent of system `decl` already taken this scene stands where `ent` does
+// (TWO ON ONE SPOT)
+static bool d3_steam_stacked(const d3e_entity_t *ent, const d3_steam_decl_t *decl)
+{
+    for (int i = 0; i < d3steam.num_vents; i++) {
+        const d3_steam_vent_t *v = &d3steam.vent[i];
+        if (v->decl == decl && !v->follows && v->emit.kind == R_FLOW_STEAM &&
+            DistanceSquared(v->at, ent->origin) < 1.0f)
+            return true;
+    }
+    return false;
+}
+
+// this scene's vents: on, near enough, of a system in d3_steam_systems - and
+// those stopped while Flow had them, until their last particles are gone; and
 // its fire jets and their smoke clouds, of d3_fire_systems and d3_fire_smoke
 static void d3_steam_take(const d3e_scene_t *scene)
 {
     d3steam.num_vents = 0;
     d3steam.num_quads = 0;
+    d3steam.time = scene->view.time;
     const bool steam = d3_steam->integer > 0, fire = d3_fire->integer > 0;
     if ((!steam && !fire) || !R_FlowEmit)
         return;
     const float range = max(d3_steam_range->value, 0.0f);
     for (int i = 0; i < scene->num_entities && d3steam.num_vents < D3_STEAM_VENTS; i++) {
         const d3e_entity_t *ent = &scene->entities[i];
-        if (ent->kind != D3E_MODEL_PARTICLE || !ent->model || ent->shader_parms[8] != 0.0f)
-            continue;       // not a particle system, or stopped (SHADERPARM_PARTICLE_STOPTIME)
+        if (ent->kind != D3E_MODEL_PARTICLE || !ent->model)
+            continue;       // not a particle system
+        // stopped (SHADERPARM_PARTICLE_STOPTIME): its particles live out their lives
+        const bool stopped = ent->shader_parms[8] != 0.0f;
         if (DistanceSquared(ent->origin, scene->view.origin) > range * range)
             continue;
         // no way to it, or a longer one: a shut door between (VENT STEAM)
@@ -4417,18 +4953,40 @@ static void d3_steam_take(const d3e_scene_t *scene)
             continue;
         char name[64];
         COM_StripExtension(name, COM_SkipPath(ent->model), sizeof(name));
-        if (steam && d3_steam_system(name)) {
+        const bool blast = steam && d3_fire_listed(d3_steam_blasts, name);
+        if (steam && (blast || d3_steam_system(name))) {
             const d3_steam_decl_t *decl = d3_steam_decl(name, false);
-            if (decl)
-                d3_steam_vent(ent, decl, &d3steam.vent[d3steam.num_vents++]);
+            if (!decl || d3_steam_stacked(ent, decl))
+                continue;
+            int had;
+            if (stopped && !(d3_steam_had(ent->index, &had) && d3steam.time >= had &&
+                             d3steam.time - had <= (int)(decl->longest * 1000.0f) + 100))
+                continue;
+            d3_steam_vent_t *v = &d3steam.vent[d3steam.num_vents++];
+            d3_steam_vent(ent, decl, v, blast);
+            v->entity = ent->index;
+            VectorCopy(ent->origin, v->at);
+            if (stopped)
+                v->tail = v->drawn = true;
+        } else if (stopped) {
+            continue;
         } else if (fire && d3_fire_listed(d3_fire_systems, name)) {
             const d3_steam_decl_t *decl = d3_steam_decl(name, true);
-            if (decl)
-                d3_fire_jet(ent, decl, &d3steam.vent[d3steam.num_vents++]);
+            if (decl) {
+                d3_steam_vent_t *v = &d3steam.vent[d3steam.num_vents++];
+                d3_fire_jet(ent, decl, v);
+                // where it stands: what finds its own settings (FLOW EDIT)
+                v->entity = ent->index;
+                VectorCopy(ent->origin, v->at);
+            }
         } else if (fire && d3_fire_listed(d3_fire_smoke, name)) {
             const d3_steam_decl_t *decl = d3_steam_decl(name, false);
-            if (decl)
-                d3_fire_smoke_cloud(ent, decl, &d3steam.vent[d3steam.num_vents++]);
+            if (decl) {
+                d3_steam_vent_t *v = &d3steam.vent[d3steam.num_vents++];
+                d3_fire_smoke_cloud(ent, decl, v);
+                v->entity = ent->index;
+                VectorCopy(ent->origin, v->at);
+            }
         }
     }
 }
@@ -4439,10 +4997,16 @@ static void d3_steam_emit(void)
     d3steam.as_gas = d3steam.hidden = 0;
     for (int v = 0; v < d3steam.num_vents; v++) {
         d3_steam_vent_t *vent = &d3steam.vent[v];
-        if (vent->follows)
+        if (vent->follows || vent->tail)
             continue;
-        vent->drawn = R_FlowEmit && (R_FlowEmit(&vent->emit) & R_FLOW_DRAWN);
+        // its own settings, if it has any (FLOW EDIT): on a copy, as this
+        // scene's emit is given again every frame until the next
+        r_flow_emit_t emit = vent->emit;
+        CL_FlowEditApply(vent->decl->name, vent->at, &emit);
+        vent->drawn = R_FlowEmit && (R_FlowEmit(&emit) & R_FLOW_DRAWN);
         d3steam.as_gas += vent->drawn;
+        if (vent->drawn && vent->emit.kind == R_FLOW_STEAM)
+            d3_steam_note_had(vent->entity, d3steam.time);
     }
     const float near = max(d3_fire_smoke_range->value, 0.0f);
     for (int v = 0; v < d3steam.num_vents; v++) {
@@ -4456,6 +5020,27 @@ static void d3_steam_emit(void)
                 DistanceSquared(jet->emit.origin, cloud->emit.origin) < near * near;
         }
     }
+}
+
+/*
+FLOW EDIT (flowedit.c): this scene's vents, fire jets and steam blasts - not a
+jet's smoke cloud or a stopped vent's tail, which are not given to Flow - as
+their emits stand before their own settings, for the editor to pick from.
+*/
+int CL_D3_FlowTargets(cl_flow_target_t *out, int max)
+{
+    int n = 0;
+    for (int i = 0; i < d3steam.num_vents && n < max; i++) {
+        const d3_steam_vent_t *v = &d3steam.vent[i];
+        if (v->follows || v->tail || !v->decl)
+            continue;
+        cl_flow_target_t *t = &out[n++];
+        Q_strlcpy(t->system, v->decl->name, sizeof(t->system));
+        VectorCopy(v->at, t->at);
+        t->emit = v->emit;
+        t->drawn = v->drawn;
+    }
+    return n;
 }
 
 /*
@@ -5754,7 +6339,7 @@ void CL_D3_RenderView(void)
     if (!CL_D3_Active())
         return;
 
-    const d3e_scene_t *scene = d3.api->scene();
+    const d3e_scene_t *scene = d3_scene();
     if (!scene->has_view)
         return;
 
@@ -5762,6 +6347,7 @@ void CL_D3_RenderView(void)
     VectorCopy(scene->view.origin, game_view.origin);
     memcpy(game_view.axis, scene->view.axis, sizeof(game_view.axis));
     const float frac = d3_view_smooth(scene, &view);
+    d3_view_look_ahead(scene, frac, &view);
 
     VectorCopy(view.origin, cl.refdef.vieworg);
     d3_axis_to_angles(view.axis, cl.refdef.viewangles);
@@ -6134,7 +6720,8 @@ void CL_D3_RenderView(void)
                 VectorScale(mean, 1.0f / n, mean);
             Com_Printf("  %s %s: mouth (%.0f %.0f %.0f) blows (%.2f %.2f %.2f) at %.0f units/s, "
                        "%.0f x %.0f, %s; %d of its particles, round (%.0f %.0f %.0f)\n",
-                       vent->follows ? "jet smoke" : e->kind == R_FLOW_JET ? "fire jet" : "steam vent",
+                       vent->follows ? "jet smoke" : e->kind == R_FLOW_JET ? "fire jet" :
+                       vent->tail ? "stopped vent" : e->blast ? "steam blast" : "steam vent",
                        vent->decl->name, e->origin[0], e->origin[1], e->origin[2],
                        e->axis[0][0], e->axis[0][1], e->axis[0][2], e->speed,
                        2.0f * e->half[1], 2.0f * e->half[2], vent->drawn ? "Flow" : "particles",
@@ -6238,7 +6825,7 @@ int CL_D3_JointPoses(const char *model, const char *joint, vec3_t *origins, vec3
 {
     if (!CL_D3_Active() || !model || !model[0])
         return 0;
-    const d3e_scene_t *scene = d3.api->scene();
+    const d3e_scene_t *scene = d3_scene();
     if (!scene->has_view)
         return 0;
     char key[MAX_QPATH * 2], name[MAX_QPATH * 2];
@@ -6264,7 +6851,7 @@ bool CL_D3_NearestJoint(const vec3_t point, const char *joint, char *model, size
 {
     if (!CL_D3_Active())
         return false;
-    const d3e_scene_t *scene = d3.api->scene();
+    const d3e_scene_t *scene = d3_scene();
     float best = -1;
     for (int i = 0; i < scene->num_entities; i++) {
         const d3e_entity_t *ent = &scene->entities[i];
@@ -6388,6 +6975,10 @@ void CL_D3_Init(void)
     d3_flashlight_beam = Cvar_Get("d3_flashlight_beam", "1", 0);
     d3_muzzle_light = Cvar_Get("d3_muzzle_light", "1.5", CVAR_ARCHIVE);
     d3_mouse_pace = Cvar_Get("d3_mouse_pace", "1", 0);
+    d3_look_ahead = Cvar_Get("d3_look_ahead", "1", 0);
+    d3_look_from = Cvar_Get("d3_look_from", "1", 0);
+    d3_gl_front_end = Cvar_Get("d3_gl_front_end", "0", 0);
+    d3_thread = Cvar_Get("d3_thread", "1", 0);
     // BURN DELAY (Matt, 2026-12-02: "before the imp bodies burn up I think
     // there needs to be a slight delay so it doesn't happen right as soon as
     // they hit the floor"): seconds on top of each def's "burnaway" (the
@@ -6439,13 +7030,17 @@ void CL_D3_Init(void)
     // (Matt, 12-01: "it should start inside the vent and float out"), so
     // d3_steam_out 0.
     d3_steam = Cvar_Get("d3_steam", "1", CVAR_ARCHIVE);
-    d3_steam_systems = Cvar_Get("d3_steam_systems", "mcu_whistletit", 0);
+    d3_steam_systems = Cvar_Get("d3_steam_systems", "mcu_whistletit mc1_understeam", 0);
+    d3_steam_blasts = Cvar_Get("d3_steam_blasts", "mc2_elevsteamblast", 0);
+    d3_steam_blast_width = Cvar_Get("d3_steam_blast_width", "0.15", 0);
+    d3_steam_amounts = Cvar_Get("d3_steam_amounts", "mc1_understeam 0.35", 0);
     d3_steam_range = Cvar_Get("d3_steam_range", "1536", 0);
     d3_steam_route = Cvar_Get("d3_steam_route", "1", 0);
     d3_steam_speed = Cvar_Get("d3_steam_speed", "1", 0);
     d3_steam_thick = Cvar_Get("d3_steam_thick", "1", 0);
     d3_steam_out = Cvar_Get("d3_steam_out", "0", 0);
     d3_steam_depth = Cvar_Get("d3_steam_depth", "8", 0);
+    d3_steam_hue = Cvar_Get("d3_steam_hue", "0", 0);
     // FIRE JETS, all live (Matt, 2026-12-01: "could we do a flow flame for
     // these fire jets"): mc_underground's firejet, its smoke cloud above it
     // (func_emitter_2 at 908 1040 262, 86 units from firejet1's nozzle) hidden

@@ -118,7 +118,9 @@ vec3 flow_lit(vec3 position, uint shadow_light, float shadow)
 	{
 		const vec3 d = flow_params.lights[i].xyz - position;
 		const float radius = flow_params.lights[i].w;
-		vec3 l = flow_params.light_colors[i].rgb / (dot(d, d) + radius * radius);
+		const float d2 = dot(d, d);
+		// near the fire only; further off the probes have it (flow_light_near)
+		vec3 l = flow_params.light_colors[i].rgb * (flow_light_near(sqrt(d2)) / (d2 + radius * radius));
 		if (i + 1u == shadow_light)
 			l *= shadow;
 		light += l;
@@ -225,7 +227,11 @@ void flow_layer_add(int l, vec4 value, vec3 position, bool shared_ambient, bool 
 // front lets more through than that - all of a fireball's own smoke at the
 // defaults - nothing changes, and nothing else behind the smoke shows. 0 is
 // the old march, which stopped once next to nothing showed through.
-bool flow_step_add(float extinction, vec3 source, vec3 glow, float step, float t,
+//
+// `repeat` > 1 (PAST WHAT SHOWS, flow_march): this step stands for that many of
+// length `step` with the same sample - what each would have added, that many
+// times over.
+bool flow_step_add(float extinction, vec3 source, vec3 glow, float step, float t, float repeat,
 	inout vec3 radiance, inout float transmittance, inout float depth_sum, inout float depth_weight)
 {
 #if FLOW_STATS
@@ -260,11 +266,11 @@ bool flow_step_add(float extinction, vec3 source, vec3 glow, float step, float t
 	}
 #endif
 
-	radiance += contribution;
-	const float weight = flow_luminance(contribution) + transmittance * alpha;
+	radiance += contribution * repeat;
+	const float weight = (flow_luminance(contribution) + transmittance * alpha) * repeat;
 	depth_sum += weight * t;
 	depth_weight += weight;
-	transmittance *= 1.0 - alpha;
+	transmittance *= repeat > 1.0 ? exp(-extinction * step * repeat) : 1.0 - alpha;
 
 	// With a floor, glow further on can still show.
 	return transmittance < 0.003 && glow_floor <= 0.0;
@@ -599,6 +605,19 @@ vec4 flow_march(vec3 origin, vec3 direction, float t_min, float t_max, float ste
 		if (2u * samples > flow_params.limits.x)
 			step = max(step, (t_max - t) / float(flow_params.limits.x - samples + 1u));
 
+		/* PAST WHAT SHOWS (pt_flow_hidden_step, camera_up.w; Matt, 2026-12-05:
+		   "this fire looks awesome but it's almost costing 10ms when you are up
+		   close ... There has to be some over draw/trace/march going on there?").
+		   With a glow floor the march never stops: once next to nothing shows
+		   through (flow_step_add's `hidden`), it goes on through the rest of the
+		   flame and the smoke behind it for the floor's share of their glow -
+		   close to a fire jet, every pixel's ray, at a step a cell. Past there
+		   one sample stands for this many steps (flow_step_add's `repeat`): the
+		   same glow on average, from fewer reads. 1: every step, as before. */
+		float repeat = 1.0;
+		if (transmittance < 0.003 && flow_params.world_max.w > 0.0 && flow_params.camera_up.w > 1.0)
+			repeat = flow_params.camera_up.w;
+
 		// The step after this one as well, when the loop would sample it next
 		// with nothing in between - grid 0 alone in use, the same block, a
 		// marked brick of it, short of t_max, of the budget, of where the steps
@@ -608,7 +627,7 @@ vec4 flow_march(vec3 origin, vec3 direction, float t_min, float t_max, float ste
 		// waiting on the last, and this halves the waits.
 		bool pair = false;
 		vec3 position_next = position;
-		if (pairs && (marked & 1u) != 0u)
+		if (pairs && (marked & 1u) != 0u && repeat == 1.0)
 		{
 			position_next = origin + direction * (t + step);
 			const ivec3 cell = ivec3(floor(position_next * flow_params.grids[0].xyz));
@@ -677,9 +696,9 @@ vec4 flow_march(vec3 origin, vec3 direction, float t_min, float t_max, float ste
 				flow_layer_add(FLOW_LAYER_HEATBEAM, value, position, shared_ambient, lit, ambient, have_ambient, extinction, source, glow);
 		}
 
-		if (flow_step_add(extinction, source, glow, step, t, radiance, transmittance, depth_sum, depth_weight))
+		if (flow_step_add(extinction, source, glow, step, t, repeat, radiance, transmittance, depth_sum, depth_weight))
 			break;
-		t += step;
+		t += step * repeat;
 
 		if (pair)
 		{
@@ -689,7 +708,7 @@ vec4 flow_march(vec3 origin, vec3 direction, float t_min, float t_max, float ste
 #if FLOW_STATS
 			flow_stat_iterations++;
 #endif
-			if (flow_step_add(extinction_next, source_next, glow_next, step, t, radiance, transmittance, depth_sum, depth_weight))
+			if (flow_step_add(extinction_next, source_next, glow_next, step, t, 1.0, radiance, transmittance, depth_sum, depth_weight))
 				break;
 			t += step;
 		}

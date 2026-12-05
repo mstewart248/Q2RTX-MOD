@@ -2995,6 +2995,7 @@ static void CL_InitLocal(void)
     CL_InitDemos();
     LOC_Init();
     LE_Init();
+    CL_FlowEditInit();
     CL_InitLevelshots();
     CL_InitDynamicLights();
     CL_InitMapFog();

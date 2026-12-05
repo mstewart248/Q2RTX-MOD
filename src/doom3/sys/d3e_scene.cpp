@@ -111,6 +111,23 @@ int D3E_SceneFrame( void ) {
 	return scene.frame;
 }
 
+// the player's view angles and the axes that follow the mouse, after a tic
+// (API version 27; d3e_main.cpp LOOK AHEAD)
+// how long after its tic was due the frame that made the scene was done (API 28)
+void D3E_SetSceneLate( float ms ) {
+	scene.late_ms = ms;
+}
+
+void D3E_SetLook( int look, const float angles[3], const double taken[2] ) {
+	scene.look = look;
+	for ( int i = 0; i < 3; i++ ) {
+		scene.view_angles[i] = angles[i];
+	}
+	// the motion the tics had taken by now (API 29)
+	scene.look_taken[0] = taken[0];
+	scene.look_taken[1] = taken[1];
+}
+
 static void CopyAxis( float out[3][3], const idMat3 &axis ) {
 	for ( int i = 0; i < 3; i++ ) {
 		for ( int j = 0; j < 3; j++ ) {

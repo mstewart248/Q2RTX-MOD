@@ -92,6 +92,8 @@ void D3E_MenuTrim( void );              // d3e_menu.cpp: the main menu's extra b
 void D3E_MenuOpen( bool open );
 void D3E_MenuCursorDrawn( bool drawn );
 const d3e_scene_t *D3E_GetScene( void );
+void D3E_SetLook( int look, const float angles[3], const double taken[2] );	// d3e_scene.cpp (LOOK AHEAD)
+void D3E_SetSceneLate( float ms );						// d3e_scene.cpp (THE GAME'S OWN THREAD)
 
 idCVar Win32Vars_t::win_outputDebugString( "win_outputDebugString", "0", CVAR_SYSTEM | CVAR_BOOL, "" );
 idCVar Win32Vars_t::win_outputEditString( "win_outputEditString", "1", CVAR_SYSTEM | CVAR_BOOL, "" );
@@ -109,14 +111,102 @@ THE HOST
 
 static const d3e_import_t *host;
 
+/* THE GAME'S OWN THREAD (API version 28; the host's d3_thread - see below,
+   before d3e_init). onWorker marks that thread: it runs the engine's frames,
+   while the engine's main thread (Sys_IsMainThread: the host's, which called
+   init) only calls into it between them, holding engineCrit. */
+static thread_local bool	onWorker;
+static bool					threaded;		// the host's switch (host thread)
+static CRITICAL_SECTION		engineCrit;		// held while the engine runs: a frame on the worker, a host call into it
+static CRITICAL_SECTION		mouseCrit;		// the mouse held for the tics (MOUSE PACING), LOOK AHEAD's state
+static CRITICAL_SECTION		queueCrit;		// commands for the engine; loading screens for the host
+static bool					locksReady;
+
+// the engine, from a host call: waits while the worker runs a frame
+struct EngineLock {
+	bool held;
+	EngineLock() : held( threaded && !onWorker ) {
+		if ( held ) {
+			EnterCriticalSection( &engineCrit );
+		}
+	}
+	~EngineLock() {
+		if ( held ) {
+			LeaveCriticalSection( &engineCrit );
+		}
+	}
+};
+
+struct MouseLock {
+	MouseLock() { EnterCriticalSection( &mouseCrit ); }
+	~MouseLock() { LeaveCriticalSection( &mouseCrit ); }
+};
+
+/* A loading screen drawn while the worker loads a map: kept for the host's
+   thread, which waits in frame() showing it, as a load in frame() held it
+   (ThreadedFrame). */
+static unsigned char	*loadPixels;	// queueCrit
+static int				loadWidth, loadHeight;
+static bool				loadNew;
+static volatile bool	workerLoading;	// the worker is in a frame that loads a map
+static HANDLE			loadEvent;		// set when it posts a picture or its frame ends
+
 // Doom 3's loading screen to the host (d3e_gui.cpp, API 16)
 bool D3E_HostWantsLoading( void ) {
 	return host && host->loading;
 }
 
 void D3E_HostLoading( const unsigned char *rgba, int width, int height ) {
-	if ( host && host->loading ) {
-		host->loading( rgba, width, height );
+	if ( !host || !host->loading ) {
+		return;
+	}
+	if ( onWorker ) {
+		if ( !rgba || width <= 0 || height <= 0 ) {
+			return;
+		}
+		const size_t size = (size_t)width * height * 4;
+		EnterCriticalSection( &queueCrit );
+		if ( !loadPixels || loadWidth != width || loadHeight != height ) {
+			free( loadPixels );
+			loadPixels = (unsigned char *)malloc( size );
+		}
+		if ( loadPixels ) {
+			memcpy( loadPixels, rgba, size );
+			loadWidth = width;
+			loadHeight = height;
+			loadNew = true;
+		}
+		workerLoading = true;
+		LeaveCriticalSection( &queueCrit );
+		SetEvent( loadEvent );
+		return;
+	}
+	host->loading( rgba, width, height );
+}
+
+// the worker's newest loading screen, to the host (its thread)
+static void DeliverLoading( void ) {
+	static unsigned char *pixels;
+	static size_t pixelsSize;
+	int w = 0, h = 0;
+	EnterCriticalSection( &queueCrit );
+	if ( loadNew && loadPixels ) {
+		const size_t size = (size_t)loadWidth * loadHeight * 4;
+		if ( size > pixelsSize ) {
+			free( pixels );
+			pixels = (unsigned char *)malloc( size );
+			pixelsSize = pixels ? size : 0;
+		}
+		if ( pixels ) {
+			memcpy( pixels, loadPixels, size );
+			w = loadWidth;
+			h = loadHeight;
+		}
+		loadNew = false;
+	}
+	LeaveCriticalSection( &queueCrit );
+	if ( w && host && host->loading ) {
+		host->loading( pixels, w, h );
 	}
 }
 
@@ -155,7 +245,8 @@ static void HostPrint( const char *text ) {
 }
 
 static void FlushHeldText( void ) {
-	if ( !printCritReady ) {
+	// the host's print is its thread's: the worker's text waits for it
+	if ( !printCritReady || onWorker ) {
 		return;
 	}
 	EnterCriticalSection( &printCrit );
@@ -212,7 +303,9 @@ void Sys_Error( const char *error, ... ) {
 	va_end( argptr );
 	text[sizeof( text ) - 1] = 0;
 
-	if ( !Sys_IsMainThread() ) {
+	// the worker (THE GAME'S OWN THREAD) runs the engine's frames: it unwinds
+	// to its own frame as the main thread does to the host's call
+	if ( !Sys_IsMainThread() && !onWorker ) {
 		// to avoid deadlocks this mustn't unwind another thread: the main
 		// thread reports it after its frame (d3e_frame)
 		if ( printCritReady ) {
@@ -812,11 +905,14 @@ static int			numMouseSpans;
 static double		mouseFrameMS;	// the last d3e_frame's start: when the host last read the mouse
 static double		mouseLastMS;	// the newest span's end
 static float		mouseCarryX, mouseCarryY;	// parts of a count, for the next tic
+static float		lookGivenX, lookGivenY;		// counts on the game's queue since its last tic (LOOK AHEAD)
 
 static void PushMouseMotion( int dx, int dy ) {
 	if ( !dx && !dy ) {
 		return;
 	}
+	lookGivenX += dx;
+	lookGivenY += dy;
 	SDL_Event ev;
 	memset( &ev, 0, sizeof( ev ) );
 	ev.type = SDL_MOUSEMOTION;
@@ -869,6 +965,129 @@ static void HoldMouseMotion( int dx, int dy ) {
 	s.to = now;
 	s.dx = (float)dx;
 	s.dy = (float)dy;
+}
+
+/*
+LOOK AHEAD (API version 27; the host's d3_look_ahead). Matt, 2026-12-04: "The
+Doom3 camera has never felt great. I think it's okay if you are just moving
+with a steady camera but when using the mouse it feels slow." The game turns
+its view from the mouse once a tic, and the host draws its views a tic behind
+(client/doom3.c SMOOTHING): a turn showed 16.7 ms later than Quake II's,
+which turns its view from the mouse every frame. So the host is told how far
+the motion the game has not taken yet will turn the view - what is held for
+its next tic (MOUSE PACING) and what is on its queue, in degrees as
+idUsercmdGenLocal::MouseMove makes them (sensitivity, m_yaw, m_pitch,
+m_invertLook), the pitch kept within pm_minviewpitch .. pm_maxviewpitch as
+idPlayer::UpdateViewAngles keeps it - and draws the newest view turned by it.
+
+Only while the game is seen to turn as it is told: after each tic the
+player's view angles (idGameEdit::PlayerGetViewAngles) are checked against
+the motion that tic took, an axis at a time. A cinematic, the PDA, death, an
+influence's slow turn, centerview, the strafe button, in_freeLook 0 or a view
+set by a script turn otherwise, and that axis stops until a tic with motion
+turns as told again; m_smooth above 1 (an average of past motion) stops both.
+And the view must be the player's eye, not a camera somewhere else.
+*/
+static idAngles		lookAngles;		// the player's view angles after the last tic
+static bool			lookValid;		// lookAngles are the player's
+static int			lookFollows;	// D3E_LOOK_*: the axes the tics with motion turned as told
+static int			lookBits;		// lookFollows while the view is the player's eye
+// the cvars it reads, as of the last tic: look_ahead runs on the host's thread
+// beside the worker's frames (THE GAME'S OWN THREAD), where the cvars are not its
+static bool			lookScalesOk;
+static float		lookYawScale, lookPitchScale, lookPitchLo = -89.0f, lookPitchHi = 89.0f;
+// the counts the tics have taken, all told (API 29, look_ahead_from): a scene
+// carries them as of its tic, so the host's turn can count what tics after it took
+static double		lookTaken[2];
+
+#define LOOK_MIN_TURN	0.02f		// degrees: less is no test (an angle's short is 0.0055)
+
+// the degrees one count turns the view, as idUsercmdGenLocal::MouseMove turns it
+static bool LookScales( float &yawScale, float &pitchScale ) {
+	if ( cvarSystem->GetCVarInteger( "m_smooth" ) > 1 ) {
+		return false;
+	}
+	const float sens = cvarSystem->GetCVarFloat( "sensitivity" );
+	const int invert = cvarSystem->GetCVarInteger( "m_invertLook" );
+	yawScale = -cvarSystem->GetCVarFloat( "m_yaw" ) * sens * ( ( invert & 2 ) ? -1.0f : 1.0f );
+	pitchScale = cvarSystem->GetCVarFloat( "m_pitch" ) * sens * ( ( invert & 1 ) ? -1.0f : 1.0f );
+	return true;
+}
+
+// idPlayer::UpdateViewAngles' pitch limits (game cvars; +-89 without a game)
+static void LookPitchLimits( float &lo, float &hi ) {
+	lo = cvarSystem->GetCVarFloat( "pm_minviewpitch" );
+	hi = cvarSystem->GetCVarFloat( "pm_maxviewpitch" );
+	if ( !( lo < hi ) ) {
+		lo = -89.0f;
+		hi = 89.0f;
+	}
+}
+
+// after a frame that ran the game's tics: did they turn the view as the
+// motion they took said?
+static void LookAfterTic( void ) {
+	MouseLock lock;		// look_ahead reads it on the host's thread
+	const float givenX = lookGivenX, givenY = lookGivenY;
+	lookGivenX = lookGivenY = 0.0f;
+	lookTaken[0] += givenX;
+	lookTaken[1] += givenY;
+	lookBits = 0;
+	idAngles now( 0.0f, 0.0f, 0.0f );
+	if ( !gameEdit || !gameEdit->PlayerIsValid() ) {
+		lookValid = false;
+		lookFollows = 0;
+		D3E_SetLook( 0, now.ToFloatPtr(), lookTaken );
+		return;
+	}
+	gameEdit->PlayerGetViewAngles( now );
+
+	float yawScale, pitchScale;
+	lookScalesOk = LookScales( yawScale, pitchScale );
+	lookYawScale = yawScale;
+	lookPitchScale = pitchScale;
+	LookPitchLimits( lookPitchLo, lookPitchHi );
+	if ( !lookScalesOk ) {
+		lookFollows = 0;
+	} else if ( lookValid ) {
+		const float wantYaw = givenX * yawScale;
+		if ( idMath::Fabs( wantYaw ) > LOOK_MIN_TURN ) {
+			const float err = idMath::AngleDelta( now.yaw, lookAngles.yaw ) - wantYaw;
+			if ( idMath::Fabs( err ) <= LOOK_MIN_TURN + 0.02f * idMath::Fabs( wantYaw ) ) {
+				lookFollows |= D3E_LOOK_YAW;
+			} else {
+				lookFollows &= ~D3E_LOOK_YAW;
+			}
+		}
+		const float wantPitch = givenY * pitchScale;
+		if ( idMath::Fabs( wantPitch ) > LOOK_MIN_TURN ) {
+			float lo, hi;
+			LookPitchLimits( lo, hi );
+			const float pitch = idMath::ClampFloat( lo, hi, lookAngles.pitch + wantPitch );
+			const float err = now.pitch - pitch;
+			if ( idMath::Fabs( err ) <= LOOK_MIN_TURN + 0.02f * idMath::Fabs( wantPitch ) ) {
+				lookFollows |= D3E_LOOK_PITCH;
+			} else {
+				lookFollows &= ~D3E_LOOK_PITCH;
+			}
+		}
+	}
+	lookAngles = now;
+	lookValid = true;
+
+	// the view is the player's eye: near it, looking about where he looks (the
+	// bob, the kicks and a step's smoothing move it a little)
+	const d3e_scene_t *s = D3E_GetScene();
+	if ( lookFollows && s && s->has_view ) {
+		idVec3 eye;
+		gameEdit->PlayerGetEyePosition( eye );
+		const idVec3 org( s->view.origin[0], s->view.origin[1], s->view.origin[2] );
+		const idVec3 fwd( s->view.axis[0][0], s->view.axis[0][1], s->view.axis[0][2] );
+		if ( ( org - eye ).LengthSqr() < 48.0f * 48.0f && fwd * now.ToForward() > 0.866f ) {
+			lookBits = lookFollows;
+		}
+	}
+	D3E_SetLook( lookBits, now.ToFloatPtr(), lookTaken );
 }
 
 /*
@@ -1028,34 +1247,92 @@ static int d3e_init( int argc, const char **argv ) {
 
 void Com_UpdateTicNumber();     // framework/Common.cpp: the 60 Hz tic clock
 
-static int d3e_frame( void ) {
-	if ( engineState == ENGINE_QUIT ) {
-		return D3E_QUIT;
-	}
-	if ( engineState != ENGINE_RUNNING ) {
-		return D3E_FATAL;
-	}
+static int EngineResult( void ) {
+	return engineState == ENGINE_RUNNING ? D3E_RUNNING : engineState == ENGINE_QUIT ? D3E_QUIT : D3E_FATAL;
+}
 
+/*
+THE GAME'S OWN THREAD (API version 28; the host's d3_thread). Matt,
+2026-12-04: "Let's work on threading the code and see if we can get the CPU
+performance better." His profiler (Reflex on): the GPU idle waiting for the
+CPU, the game's frame 4.65 ms on average and 7.24 in the frame shown; Reflex
+off, frames past 16.7 ms whenever a tic landed in them - the engine's tic
+2.86 ms on average and up to 31.5 - and 321 of 528 frames running every one
+of 8.5 s's ~510 tics, many of them two at once. Each tic ran inside the
+host's frame, on its thread, in whichever frame came after it was due.
+
+With it on, the engine's frames run on a thread of their own, each as soon as
+its tic is due by the engine's own 60 Hz clock (EngineNextTic), holding
+engineCrit while it runs. The host's thread never runs a tic: frame() renews
+a lease the game runs under (RUN_LEASE_MS; hold() ends it at once, when the
+host stops the game) and hands over what the worker printed. Between the
+worker's frames the host holds the engine (sync) to read the scene and copy
+what it keeps of it; every call into the engine from the host's thread takes
+engineCrit too (EngineLock), waiting while a frame runs. The mouse has its
+own lock (the motion held for the tics), commands a queue the worker drains.
+A map the worker loads holds the host in frame() showing its loading screen,
+as a load in frame() did (DeliverLoading). Off: frame() runs the engine's
+frame on the host's thread, as before.
+*/
+#define RUN_LEASE_MS	100.0	// the game runs this long after the host's last frame()
+
+static HANDLE			workerThread;
+static HANDLE			workerWake;		// a lease, a hold or the end: the worker looks again
+static volatile LONG	workerStop;
+static volatile double	runUntilMS;		// Sys_MillisecondsPrecise: the lease's end
+#define QUEUED_COMMANDS	16384
+static char				queuedCommands[QUEUED_COMMANDS];	// queueCrit: host commands for the worker's next frame
+static int				queuedLength;
+
+// the host's commands to the engine (engine thread, engineCrit held)
+static void DrainCommands( void ) {
+	static char text[QUEUED_COMMANDS];
+	EnterCriticalSection( &queueCrit );
+	memcpy( text, queuedCommands, queuedLength + 1 );
+	queuedLength = 0;
+	queuedCommands[0] = 0;
+	LeaveCriticalSection( &queueCrit );
+	if ( text[0] && engineState == ENGINE_RUNNING ) {
+		cmdSystem->BufferCommandText( CMD_EXEC_APPEND, text );
+	}
+}
+
+// one pass of the engine's main loop: a tic, when one has come (the last
+// scene stands otherwise: Sys_SleepUntilPrecise)
+static void RunEngineFrame( void ) {
 	try {
 		FlushHeldText();
 		ReportThreadError();
-		// no tic yet: the last scene stands (Sys_SleepUntilPrecise)
-		mouseFrameMS = Sys_MillisecondsPrecise();
-		if ( !d3e_mousePace.GetBool() && ( numMouseSpans || mouseCarryX != 0.0f || mouseCarryY != 0.0f ) ) {
-			GiveMouseMotion( 0.0 );
+		{
+			MouseLock lock;
+			if ( !onWorker ) {
+				mouseFrameMS = Sys_MillisecondsPrecise();	// the host read the mouse before this
+			}
+			if ( !d3e_mousePace.GetBool() && ( numMouseSpans || mouseCarryX != 0.0f || mouseCarryY != 0.0f ) ) {
+				GiveMouseMotion( 0.0 );
+			}
 		}
+		DrainCommands();
 		D3E_MenuTrim();
 		PatchBurnDelays();		// before a map this frame may load spawns its monsters
 		int tic = com_ticNumber;
 		Com_UpdateTicNumber();
 		if ( com_ticNumber != tic || tic == 0 ) {
-			// the mouse as it had moved by the newest tic's start (MOUSE PACING)
-			GiveMouseMotion( tic == 0 || nextTicMS == 0.0 ? 0.0 : EngineNextTic() - TicLengthMS() );
+			{
+				// the mouse as it had moved by the newest tic's start (MOUSE PACING)
+				MouseLock lock;
+				GiveMouseMotion( tic == 0 || nextTicMS == 0.0 ? 0.0 : EngineNextTic() - TicLengthMS() );
+			}
 			D3E_BeginScene();
 			D3E_AnchorHud();
+			const double ticStart = nextTicMS == 0.0 ? Sys_MillisecondsPrecise() : EngineNextTic() - TicLengthMS();
 			noTicWait = true;
 			common->Frame();
 			noTicWait = false;
+			LookAfterTic();
+			// how late after its tic the scene is done: the host draws that much
+			// behind (THE GAME'S OWN THREAD)
+			D3E_SetSceneLate( (float)( Sys_MillisecondsPrecise() - ticStart ) );
 		}
 		FlushHeldText();
 		ReportThreadError();
@@ -1065,13 +1342,176 @@ static int d3e_frame( void ) {
 		Fatal( e.error );
 	}
 	noTicWait = false;
+}
 
+static DWORD WINAPI WorkerMain( LPVOID ) {
+	onWorker = true;
+	while ( !workerStop ) {
+		const double now = Sys_MillisecondsPrecise();
+		if ( engineState != ENGINE_RUNNING || now >= runUntilMS ) {
+			WaitForSingleObject( workerWake, 5 );
+			continue;
+		}
+		// to the tic: on the event (a hold or the end wakes it), the last
+		// part of a millisecond yielding
+		const double wait = ( nextTicMS == 0.0 ? now : EngineNextTic() ) - now;
+		if ( wait >= 1.0 ) {
+			WaitForSingleObject( workerWake, (DWORD)wait );
+			continue;
+		}
+		if ( wait > 0.05 ) {
+			SwitchToThread();
+			continue;
+		}
+		const int ticBefore = com_ticNumber;
+		bool ran = false;
+		EnterCriticalSection( &engineCrit );
+		if ( !workerStop && engineState == ENGINE_RUNNING && Sys_MillisecondsPrecise() < runUntilMS ) {
+			RunEngineFrame();
+			ran = true;
+		}
+		LeaveCriticalSection( &engineCrit );
+		// no tic after all (its clock a little behind ours, a dropped frame):
+		// a millisecond before it looks again, not a spin
+		if ( ran && com_ticNumber == ticBefore ) {
+			WaitForSingleObject( workerWake, 1 );
+		}
+		// a map its frame loaded is up: the host stops waiting
+		if ( workerLoading ) {
+			workerLoading = false;
+			SetEvent( loadEvent );
+		}
+	}
+	return 0;
+}
+
+// the worker ends after the frame it is in (a map's load: when that is done)
+static int syncDepth;		// host thread: d3e_sync's holds
+static void StopWorker( void ) {
+	// the host's own hold let go first: the worker may be waiting for it
+	while ( syncDepth > 0 ) {
+		syncDepth--;
+		LeaveCriticalSection( &engineCrit );
+	}
+	if ( workerThread ) {
+		workerStop = 1;
+		SetEvent( workerWake );
+		WaitForSingleObject( workerThread, INFINITE );
+		CloseHandle( workerThread );
+		workerThread = NULL;
+	}
+	threaded = false;
+	workerLoading = false;
+	runUntilMS = 0.0;
+	if ( engineState == ENGINE_RUNNING ) {
+		DrainCommands();
+	}
 	FlushHeldText();
-	return engineState == ENGINE_RUNNING ? D3E_RUNNING : engineState == ENGINE_QUIT ? D3E_QUIT : D3E_FATAL;
+}
+
+// the host's frame with the worker on: the game runs a while longer
+static int ThreadedFrame( void ) {
+	if ( engineState == ENGINE_RUNNING ) {
+		{
+			MouseLock lock;
+			mouseFrameMS = Sys_MillisecondsPrecise();	// the host read the mouse before this
+		}
+		runUntilMS = Sys_MillisecondsPrecise() + RUN_LEASE_MS;
+		SetEvent( workerWake );
+		// a map the worker loads: shown from here until it is up
+		while ( workerLoading && engineState == ENGINE_RUNNING ) {
+			DeliverLoading();
+			FlushHeldText();
+			runUntilMS = Sys_MillisecondsPrecise() + RUN_LEASE_MS;
+			WaitForSingleObject( loadEvent, 30 );
+		}
+		DeliverLoading();
+	}
+	// (another thread's error is the worker's to report: a fatal one shuts the
+	// engine down, which must not happen beside its frame)
+	FlushHeldText();
+	return EngineResult();
+}
+
+static int d3e_frame( void ) {
+	if ( threaded ) {
+		return ThreadedFrame();
+	}
+	if ( engineState == ENGINE_QUIT ) {
+		return D3E_QUIT;
+	}
+	if ( engineState != ENGINE_RUNNING ) {
+		return D3E_FATAL;
+	}
+	RunEngineFrame();
+	FlushHeldText();
+	return EngineResult();
+}
+
+// API 28: the engine's frames on the worker (1) or in frame() (0)
+static void d3e_threaded( int on ) {
+	if ( ( on != 0 ) == threaded || !locksReady ) {
+		return;
+	}
+	if ( !on ) {
+		StopWorker();
+		return;
+	}
+	if ( engineState != ENGINE_RUNNING ) {
+		return;
+	}
+	workerStop = 0;
+	runUntilMS = 0.0;
+	workerLoading = false;
+	threaded = true;	// before it runs: the host's calls lock from now on
+	workerThread = CreateThread( NULL, 0, WorkerMain, NULL, 0, NULL );
+	if ( !workerThread ) {
+		threaded = false;
+	}
+}
+
+// API 28: the host holds the engine between the worker's frames (1), or not
+// while one runs (0, wait 0); off, the engine is the host's anyway
+static int d3e_sync( int wait ) {
+	if ( !threaded ) {
+		return 1;
+	}
+	if ( wait ) {
+		EnterCriticalSection( &engineCrit );
+	} else if ( !TryEnterCriticalSection( &engineCrit ) ) {
+		return 0;
+	}
+	syncDepth++;
+	DrainCommands();
+	FlushHeldText();
+	return 1;
+}
+
+static void d3e_unsync( void ) {
+	if ( syncDepth > 0 ) {
+		syncDepth--;
+		LeaveCriticalSection( &engineCrit );
+	}
+}
+
+// API 28: the game stops after the frame the worker is in (the host stopped it)
+static void d3e_hold( void ) {
+	runUntilMS = 0.0;
 }
 
 static void d3e_command( const char *text ) {
 	if ( engineState != ENGINE_RUNNING || !text ) {
+		return;
+	}
+	if ( threaded ) {
+		// the worker's next frame takes it, or the host's next sync
+		const int len = (int)strlen( text );
+		EnterCriticalSection( &queueCrit );
+		if ( queuedLength + len < QUEUED_COMMANDS ) {
+			memcpy( queuedCommands + queuedLength, text, len + 1 );
+			queuedLength += len;
+		}
+		LeaveCriticalSection( &queueCrit );
 		return;
 	}
 	cmdSystem->BufferCommandText( CMD_EXEC_APPEND, text );
@@ -1082,6 +1522,8 @@ static const char *d3e_error( void ) {
 }
 
 static void d3e_shutdown( void ) {
+	// the worker first: the frame it is in done (THE GAME'S OWN THREAD)
+	StopWorker();
 	// the GUI screens' workers first: they read the engine's images
 	D3E_GuiShutdown();
 	if ( engineState == ENGINE_RUNNING ) {
@@ -1101,6 +1543,7 @@ static void d3e_shutdown( void ) {
 }
 
 static const d3e_scene_t *d3e_scene( void ) {
+	EngineLock lock;	// threaded: read it only inside sync
 	return D3E_GetScene();
 }
 
@@ -1169,7 +1612,9 @@ static void d3e_input( const d3e_input_t *in ) {
 	memset( &ev, 0, sizeof( ev ) );
 
 	switch ( in->type ) {
-	case D3E_INPUT_MOUSE:
+	case D3E_INPUT_MOUSE: {
+		// the worker gives the held motion to its tics (THE GAME'S OWN THREAD)
+		MouseLock lock;
 		if ( d3e_mousePace.GetBool() ) {
 			HoldMouseMotion( in->dx, in->dy );
 			return;
@@ -1177,7 +1622,11 @@ static void d3e_input( const d3e_input_t *in ) {
 		ev.type = SDL_MOUSEMOTION;
 		ev.motion.xrel = in->dx;
 		ev.motion.yrel = in->dy;
-		break;
+		lookGivenX += in->dx;	// on the queue for the next tic (LOOK AHEAD)
+		lookGivenY += in->dy;
+		SDL_PushEvent( &ev );
+		return;
+	}
 
 	case D3E_INPUT_CHAR:
 		if ( in->ch <= 0 || in->ch > 255 ) {
@@ -1228,6 +1677,7 @@ static void d3e_input( const d3e_input_t *in ) {
 }
 
 static float d3e_next_tic( void ) {
+	EngineLock lock;	// the worker's tic clock
 	if ( nextTicMS == 0.0 ) {
 		return 0.0f;
 	}
@@ -1238,6 +1688,7 @@ static int d3e_escape( void ) {
 	if ( engineState != ENGINE_RUNNING || !game ) {
 		return 0;
 	}
+	EngineLock lock;
 	int handled = 0;
 	try {
 		idUserInterface *gui = NULL;
@@ -1261,6 +1712,7 @@ static void d3e_pause( int paused ) {
 	if ( engineState != ENGINE_RUNNING || !soundSystem ) {
 		return;
 	}
+	EngineLock lock;
 	idSoundWorld *sw = soundSystem->GetPlayingSoundWorld();
 	if ( paused ) {
 		if ( sw && !sw->IsPaused() ) {
@@ -1282,6 +1734,7 @@ static void d3e_shot_done( int id, const unsigned char *rgba, int width, int hei
 	if ( engineState != ENGINE_RUNNING ) {
 		return;
 	}
+	EngineLock lock;
 	D3E_ShotDone( id, rgba, width, height );
 }
 
@@ -1293,6 +1746,7 @@ static void d3e_menu( int open ) {
 	if ( engineState != ENGINE_RUNNING ) {
 		return;
 	}
+	EngineLock lock;
 	try {
 		D3E_MenuOpen( open != 0 );
 	} catch ( d3eFatal & ) {
@@ -1326,6 +1780,7 @@ static int d3e_entity_place( const char *name, float origin[3], float axis[3][3]
 	if ( engineState != ENGINE_RUNNING || !gameEdit || !name || !name[0] || !origin || !axis ) {
 		return 0;
 	}
+	EngineLock lock;
 	idEntity *ent = gameEdit->FindEntity( name );
 	if ( !ent ) {
 		return 0;
@@ -1350,6 +1805,7 @@ static int d3e_menu_button( float x, float y ) {
 	if ( engineState != ENGINE_RUNNING ) {
 		return D3E_MENU_BUTTON_NONE;
 	}
+	EngineLock lock;
 	int button = D3E_MENU_BUTTON_NONE;
 	try {
 		button = D3E_MenuButtonAt( x, y );
@@ -1367,6 +1823,7 @@ static int d3e_floor_below( const float point[3], float depth, float hit[3], flo
 	if ( engineState != ENGINE_RUNNING || !collisionModelManager || !point || !hit || !normal || !( depth > 0.0f ) ) {
 		return 0;
 	}
+	EngineLock lock;
 	int found = 0;
 	try {
 		trace_t tr;
@@ -1390,6 +1847,54 @@ static int d3e_floor_below( const float point[3], float depth, float hit[3], flo
 	return found;
 }
 
+// how far the motion the game has not taken will turn the view (API 27,
+// LOOK AHEAD): held for the next tic, parts of a count, and on its queue -
+// and, for the scene the host draws (API 29, `taken` its look_taken, `pitch`
+// its view pitch), what the tics after that scene took: the engine's thread
+// can run one between the host's sync() and its drawing, and that tic's
+// motion is then in neither the drawn view nor what is still to take (the
+// view fell short by it and caught up a scene later - "juttery" panning)
+static int d3e_look_ahead_from( const double taken[2], float pitch, float turn[2] ) {
+	if ( !turn ) {
+		return 0;
+	}
+	turn[0] = turn[1] = 0.0f;
+	MouseLock lock;		// the worker's tics take the motion and set the look
+	if ( engineState != ENGINE_RUNNING || !lookBits || !lookScalesOk ) {
+		return 0;
+	}
+	const float yawScale = lookYawScale, pitchScale = lookPitchScale;
+	float x = mouseCarryX + lookGivenX, y = mouseCarryY + lookGivenY;
+	for ( int i = 0; i < numMouseSpans; i++ ) {
+		x += mouseSpans[i].dx;
+		y += mouseSpans[i].dy;
+	}
+	if ( taken ) {
+		// what the tics since that scene took; nothing for a scene from
+		// before a restart or a long way back (a second's hard turn is some
+		// thousands of counts)
+		const double sx = lookTaken[0] - taken[0], sy = lookTaken[1] - taken[1];
+		if ( idMath::Fabs( (float)sx ) < 100000.0f && idMath::Fabs( (float)sy ) < 100000.0f ) {
+			x += (float)sx;
+			y += (float)sy;
+		}
+	} else {
+		pitch = lookAngles.pitch;
+	}
+	if ( lookBits & D3E_LOOK_YAW ) {
+		turn[0] = x * yawScale;
+	}
+	if ( lookBits & D3E_LOOK_PITCH ) {
+		turn[1] = idMath::ClampFloat( lookPitchLo, lookPitchHi, pitch + y * pitchScale ) - pitch;
+	}
+	return lookBits;
+}
+
+// the turn from the newest scene (API 27)
+static int d3e_look_ahead( float turn[2] ) {
+	return d3e_look_ahead_from( NULL, 0.0f, turn );
+}
+
 static const d3e_export_t d3eExport = {
 	D3E_API_VERSION,
 	d3e_init,
@@ -1407,7 +1912,13 @@ static const d3e_export_t d3eExport = {
 	d3e_cursor,
 	d3e_entity_place,
 	d3e_menu_button,
-	d3e_floor_below
+	d3e_floor_below,
+	d3e_look_ahead,
+	d3e_threaded,
+	d3e_sync,
+	d3e_unsync,
+	d3e_hold,
+	d3e_look_ahead_from
 };
 
 extern "C" __declspec(dllexport) const d3e_export_t *D3E_GetAPI( const d3e_import_t *import ) {
@@ -1415,5 +1926,14 @@ extern "C" __declspec(dllexport) const d3e_export_t *D3E_GetAPI( const d3e_impor
 		return NULL;
 	}
 	host = import;
+	if ( !locksReady ) {
+		// THE GAME'S OWN THREAD's locks, before any entry point can take one
+		InitializeCriticalSection( &engineCrit );
+		InitializeCriticalSection( &mouseCrit );
+		InitializeCriticalSection( &queueCrit );
+		workerWake = CreateEvent( NULL, FALSE, FALSE, NULL );
+		loadEvent = CreateEvent( NULL, FALSE, FALSE, NULL );
+		locksReady = workerWake && loadEvent;
+	}
 	return &d3eExport;
 }

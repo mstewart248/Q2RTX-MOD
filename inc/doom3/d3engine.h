@@ -10,7 +10,9 @@ the Doom 3 DLLs (license rule, 2026-11-27).
 The engine runs on the host's thread: init, frame, command and shutdown are
 called from one thread only, which becomes Doom 3's main thread. Text the
 engine prints from its own threads is held and handed to print() on that
-thread during the next frame.
+thread during the next frame. Since version 28 its frames can run on a
+thread of their own (threaded(), THE GAME'S OWN THREAD below); the host still
+makes every call from its one thread.
 */
 
 #ifndef D3ENGINE_H
@@ -20,7 +22,7 @@ thread during the next frame.
 extern "C" {
 #endif
 
-#define D3E_API_VERSION     26
+#define D3E_API_VERSION     29
 
 /*
 THE SCENE (version 2, M3): what the engine's renderer front end saw in the
@@ -361,7 +363,25 @@ typedef struct d3e_scene_s {
     // version 26: 1 when any pixel of screen_rgba covers the view; 0 = there
     // is nothing to lay over it (the host need not look at the pixels)
     int                 screen_covered;
+    // version 27 (LOOK AHEAD, look_ahead()): the player's own view angles
+    // after the tic - pitch, yaw, roll in degrees, Doom 3's (pitch down +,
+    // yaw left +), without the bob and kicks the view adds - and D3E_LOOK_*:
+    // the axes the game turned as the mouse told it, while the view is the
+    // player's eye (0: a cinematic's camera, the PDA, death, no player)
+    float               view_angles[3];
+    int                 look;
+    // version 28 (THE GAME'S OWN THREAD): how long after its tic was due the
+    // frame that made this scene was done - the host draws that much later
+    float               late_ms;
+    // version 29 (LOOK AHEAD on THE GAME'S OWN THREAD): the mouse counts (x,
+    // y) the game's tics had taken, all told, by this scene's tic -
+    // look_ahead_from() adds what the tics after it took to the turn
+    double              look_taken[2];
 } d3e_scene_t;
+
+// d3e_scene_t.look, look_ahead()
+#define D3E_LOOK_YAW        1
+#define D3E_LOOK_PITCH      2
 
 /*
 INPUT (version 2): what the player does while the engine has the input, as
@@ -516,6 +536,51 @@ typedef struct d3e_export_s {
     // (nothing solid that far, no map). Host thread, between frame() calls.
     // A melting body's blood pool lies on it (client/doom3.c THE BLOODY MELT).
     int         (*floor_below)(const float point[3], float depth, float hit[3], float normal[3]);
+
+    // version 27 (LOOK AHEAD): how far the mouse motion the game has not taken
+    // yet - held for its next tic, or given and not yet read - will turn the
+    // player's view: yaw, pitch in degrees (Doom 3's, as view_angles), from
+    // the scene's view_angles, the pitch kept within the game's limits. Returns
+    // the scene's look (D3E_LOOK_*); an axis not in it gets 0. Host thread,
+    // between frame() calls: the host draws the newest view turned by it, as
+    // Quake II draws its own view from the mouse every frame.
+    int         (*look_ahead)(float turn[2]);
+
+    /* version 28 (THE GAME'S OWN THREAD, src/doom3/sys/d3e_main.cpp): the
+       engine's frames on a thread of its own, each when its 60 Hz tic is due,
+       not inside frame() on the host's. With it on:
+       - frame() runs nothing: the game runs for a while after each call
+         (hold() stops it at once), and the call hands over what the engine
+         printed. A map the engine loads holds frame() as before, the loading
+         screen given to loading() on the host's thread.
+       - the scene changes under the host: it reads scene() (and whatever the
+         scene points at) only between sync() and unsync(), and keeps a copy.
+       - every other call waits while the engine's thread runs a frame, but
+         input(), command() (queued for its next frame), cursor(),
+         look_ahead() and error(). Host thread; not threaded(), shutdown()
+         or another sync() inside a sync.
+       Off (the start): everything as before. */
+    void        (*threaded)(int on);
+    // hold the engine between its thread's frames: 1 held; 0 (wait 0) a
+    // frame is running - try again later. Always 1 with threaded off
+    int         (*sync)(int wait);
+    void        (*unsync)(void);
+    // the game stops after the frame its thread is in, until the next frame()
+    void        (*hold)(void);
+
+    /* version 29 (LOOK AHEAD on THE GAME'S OWN THREAD): look_ahead() for the
+       scene the host draws, which is not always the newest - the engine's
+       thread can run a tic between sync() and the drawing, taking motion
+       into a view the host has not read. Matt, 2026-12-04: "The camera
+       movement in panning feels juttery even thoug my framerate isn't
+       dropping below 60", gone with d3_thread 0: such a tic's motion was in
+       neither the drawn view nor the turn, so the view fell short by it and
+       caught up at the next scene. The turn here is look_ahead()'s plus
+       what the tics after that scene took (its look_taken, from `taken`),
+       the pitch kept within the game's limits from that scene's (`pitch`,
+       its view_angles[0]). NULL `taken`: look_ahead() as it is. Host thread,
+       as look_ahead(). */
+    int         (*look_ahead_from)(const double taken[2], float pitch, float turn[2]);
 } d3e_export_t;
 
 // d3engine.dll's one export; NULL if the api_version is not this one. The

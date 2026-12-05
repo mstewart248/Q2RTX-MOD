@@ -961,6 +961,87 @@ typedef enum {
                         // `style` and `scale` as R_FLOW_PUFF's
 } r_flow_kind_t;
 
+/*
+FLOW EDIT (client/flowedit.c). Matt, 2026-12-04, of one of mars_city2's fire
+jets: "I would like to make this flame a little smaller without effecting the
+other flow fire that is everywhere else ... if I point my cross hair at a flow
+effect and type "flow edit" in the console it will take me to UI similar to
+mat author where I can adjust the invidual values of the simulation for that
+instance". One emitter's own settings, in place of the shared cvars it would
+read: value[i] wherever bit i of `set` is on. The first R_FLOW_TUNE_KIND0 are
+every kind's and are the client's to apply to the emit it gives (its size,
+amount, speed); the rest are the kind's own and are vkpt flow.c's, which reads
+them where it read the cvar named beside each. All 0 (no bit set): the cvars,
+as before.
+*/
+#define R_FLOW_TUNES    32
+typedef struct {
+    unsigned        set;
+    float           value[R_FLOW_TUNES];
+} r_flow_tune_t;
+
+enum {
+    R_FLOW_TUNE_SIZE,           // half[] x this (the client)
+    R_FLOW_TUNE_LENGTH,         // half[0] x this
+    R_FLOW_TUNE_WIDTH,          // half[1], half[2] x this
+    R_FLOW_TUNE_AMOUNT,         // thickness x this
+    R_FLOW_TUNE_SPEED,          // speed x this
+    R_FLOW_TUNE_KIND0
+};
+
+// R_FLOW_JET's own
+enum {
+    R_FLOW_TUNE_JET_TONGUES = R_FLOW_TUNE_KIND0,    // pt_flow_d3_jet_tongues
+    R_FLOW_TUNE_JET_HOLD,           // pt_flow_d3_jet_hold
+    R_FLOW_TUNE_JET_LUMPS,          // pt_flow_d3_jet_lumps
+    R_FLOW_TUNE_JET_COUPLE,         // pt_flow_d3_jet_couple
+    R_FLOW_TUNE_JET_FLAME,          // pt_flow_d3_jet_flame
+    R_FLOW_TUNE_JET_SLOW,           // pt_flow_d3_jet_slow
+    R_FLOW_TUNE_JET_SWAY,           // pt_flow_d3_jet_sway
+    R_FLOW_TUNE_JET_FLICKER,        // pt_flow_d3_jet_flicker
+    R_FLOW_TUNE_JET_SURGE,          // pt_flow_d3_jet_surge
+    R_FLOW_TUNE_JET_TEMPERATURE,    // pt_flow_d3_jet_temperature
+    R_FLOW_TUNE_JET_FUEL,           // pt_flow_d3_jet_fuel
+    R_FLOW_TUNE_JET_EXIT,           // pt_flow_d3_jet_exit
+    R_FLOW_TUNE_JET_ROOT,           // pt_flow_d3_jet_root
+    R_FLOW_TUNE_JET_LIGHT,          // pt_flow_d3_jet_light
+    R_FLOW_TUNE_JET_PUFFS,          // pt_flow_d3_jet_puffs (pt_flow_d3_jet_roar 0)
+    R_FLOW_TUNE_JET_SPEED,          // pt_flow_d3_jet_speed (pt_flow_d3_jet_roar 0)
+    R_FLOW_TUNE_JET_SMOKE,          // pt_flow_d3_jet_smoke (pt_flow_d3_jet_roar 0)
+    R_FLOW_TUNE_JET_END
+};
+
+// R_FLOW_STEAM's own, a vent's
+enum {
+    R_FLOW_TUNE_VENT_STRIPS = R_FLOW_TUNE_KIND0,    // pt_flow_d3_steam_strips
+    R_FLOW_TUNE_VENT_GAP,           // pt_flow_d3_steam_gap
+    R_FLOW_TUNE_VENT_GUST,          // pt_flow_d3_steam_gust
+    R_FLOW_TUNE_VENT_COUPLE,        // pt_flow_d3_steam_couple
+    R_FLOW_TUNE_VENT_SMOKE,         // pt_flow_d3_steam_smoke
+    R_FLOW_TUNE_VENT_FLUTTER,       // pt_flow_d3_steam_flutter
+    R_FLOW_TUNE_VENT_EXPAND,        // pt_flow_d3_steam_expand
+    R_FLOW_TUNE_VENT_PUFF,          // pt_flow_d3_steam_puff
+    R_FLOW_TUNE_VENT_WIND,          // pt_flow_d3_steam_wind
+    R_FLOW_TUNE_VENT_WIND_FROM,     // pt_flow_d3_steam_wind_from
+    R_FLOW_TUNE_VENT_WIND_REACH,    // pt_flow_d3_steam_wind_reach
+    R_FLOW_TUNE_VENT_WIND_COUPLE,   // pt_flow_d3_steam_wind_couple
+    R_FLOW_TUNE_VENT_END
+};
+
+// R_FLOW_STEAM's own, a pipe's blast (`blast`)
+enum {
+    R_FLOW_TUNE_BLAST_PUFFS = R_FLOW_TUNE_KIND0,    // pt_flow_d3_steam_blast_puffs
+    R_FLOW_TUNE_BLAST_HOLD,         // pt_flow_d3_steam_blast_hold
+    R_FLOW_TUNE_BLAST_SPEED,        // pt_flow_d3_steam_blast_speed
+    R_FLOW_TUNE_BLAST_SLOW,         // pt_flow_d3_steam_blast_slow
+    R_FLOW_TUNE_BLAST_EXPANSION,    // pt_flow_d3_steam_blast_expansion
+    R_FLOW_TUNE_BLAST_SMOKE,        // pt_flow_d3_steam_blast_smoke
+    R_FLOW_TUNE_BLAST_COUPLE,       // pt_flow_d3_steam_blast_couple
+    R_FLOW_TUNE_BLAST_SWAY,         // pt_flow_d3_steam_blast_sway
+    R_FLOW_TUNE_BLAST_FLICKER,      // pt_flow_d3_steam_blast_flicker
+    R_FLOW_TUNE_BLAST_END
+};
+
 typedef struct {
     r_flow_kind_t   kind;
     r_flow_style_t  style;
@@ -1022,12 +1103,18 @@ typedef struct {
     vec3_t          axis[3];
     vec3_t          half;
     float           speed;
+    // R_FLOW_STEAM: a pipe's high-pressure blast, not a vent (vkpt flow.c A
+    // STEAM BLAST): `half` its length, nozzle and tip as R_FLOW_JET's, `speed`
+    // how fast it leaves the pipe
+    bool            blast;
     // R_FLOW_BURST of fire with a `radius` (above): its own ball of gas that
     // many units across, thrown out at `expansion` units/s at its edge for
     // `life` seconds, in place of pt_flow_radius, _expansion and _burst - a
     // Doom 3 rocket's (client/doom3.c d3_fx_flow_rocket_*). 0 radius: theirs.
     float           expansion;
     float           life;
+    // R_FLOW_JET, R_FLOW_STEAM: this one's own settings (FLOW EDIT, above)
+    r_flow_tune_t   tune;
 } r_flow_emit_t;
 
 // R_FlowEmit's result: drawn at all, and lighting the world itself (the

@@ -677,6 +677,12 @@ void Key_Event(unsigned key, bool down, unsigned time)
         return;
     }
 
+    // 'flow edit' (flowedit.c): its panel's buttons, wheel, typed numbers and
+    // Escape, before anything of the game's - Doom 3's own keys included
+    if (cls.key_dest == KEY_GAME && CL_FlowEditKey(key, down)) {
+        return;
+    }
+
     // menu key is hardcoded, so the user can never unbind it
     if (key == K_ESCAPE) {
         if (!down) {

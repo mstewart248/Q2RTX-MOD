@@ -477,6 +477,12 @@ static void CL_MouseMove(void)
         return;
     }
 
+    // 'flow edit' (flowedit.c): the mouse moves its panel's cursor, and looks
+    // round only while the right button is held
+    if (CL_FlowEditMouse(dx, dy)) {
+        return;
+    }
+
     // Doom 3's game (doom3.c) turns with its own mouse code
     if (CL_D3_MouseMove(dx, dy)) {
         return;

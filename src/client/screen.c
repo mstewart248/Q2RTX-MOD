@@ -4505,6 +4505,9 @@ d3_game:
     SCR_DrawDebugPmove();
 #endif
 
+    // 'flow edit's panel and cursor (flowedit.c), over everything
+    CL_FlowEditDraw();
+
     R_SetScale(1.0f);
 	R_SetAlphaScale(1.0f);
 }

@@ -123,6 +123,7 @@ doom3/textures/base_trim/stemettrim:
 # doom3/models/mapobjects/filecabinet1 had no entry: written by 'mat save' / mat author
 doom3/models/mapobjects/filecabinet1:
 	texture_metallic materialDev/doom3/models/mapobjects/lab/filecabinet1/filecabinet1_d_metal.png
+	metalness_factor 1
 
 # doom3/textures/decals/ceilvent1 had no entry: written by 'mat save' / mat author
 doom3/textures/decals/ceilvent1:
@@ -552,6 +553,7 @@ doom3/textures/enpro/enwall10:
 # doom3/textures/common/entitygui@34 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@34:
 	is_light 1
+	emissive_factor 0.1
 
 # doom3/models/mapobjects/mcity/mc_underarm/underarmhand had no entry: written by 'mat save' / mat author
 doom3/models/mapobjects/mcity/mc_underarm/underarmhand:
@@ -901,6 +903,7 @@ doom3/textures/enpro/enwall8a3:
 # doom3/textures/common/entitygui@31 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@31:
 	is_light 1
+	emissive_factor 0.1
 
 # doom3/textures/base_door/doorlight%1 had no entry: written by 'mat save' / mat author
 doom3/textures/base_door/doorlight%1:
@@ -1220,3 +1223,53 @@ doom3/textures/common/entitygui@103:
 doom3/textures/base_wall/sopanel20:
 	metalness_factor 1
 	texture_metallic materialDev/doom3/textures/base_wall/sopanel20_d_metal.png
+
+# doom3/particles/mc2_elevsteamblast/smokepuff had no entry: written by 'mat save' / mat author
+doom3/particles/mc2_elevsteamblast/smokepuff:
+	default_radiance 0.5
+
+# doom3/textures/common/entitygui@32 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@32:
+	emissive_factor 0.1
+	is_light 1
+
+# doom3/textures/common/entitygui@33 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@33:
+	emissive_factor 0.1
+	is_light 1
+
+# doom3/textures/common/entitygui@75 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@75:
+	is_light 1
+	emissive_factor 0.25
+	light_factor 2
+
+# doom3/models/mapobjects/elevators/elevator had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/elevators/elevator:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/models/mapobjects/elevators/elevator_metal.png
+
+# doom3/textures/common/entitygui@1 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@1:
+	emissive_factor 0.15
+	is_light 1
+
+# doom3/textures/object/elec_box1 had no entry: written by 'mat save' / mat author
+doom3/textures/object/elec_box1:
+	emissive_factor 2
+	texture_emissive materialDev/doom3/textures/base_trim/elec_box1_d_emit.png
+
+# doom3/textures/object/elec_box3 had no entry: written by 'mat save' / mat author
+doom3/textures/object/elec_box3:
+	emissive_factor 1
+	texture_emissive materialDev/doom3/textures/base_trim/elec_box3_d_emit.png
+
+# doom3/textures/base_wall/skpanel3#ffe19f had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/skpanel3#ffe19f:
+	emissive_factor 2
+	texture_emissive materialDev/doom3/textures/base_wall/skpanel3_d_emit.png
+
+# doom3/textures/object/tecpipe1blk had no entry: written by 'mat save' / mat author
+doom3/textures/object/tecpipe1blk:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/object/tecpipe1blk_d_metal.png

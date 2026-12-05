@@ -1690,6 +1690,28 @@ int CL_D3_JointPoses(const char *model, const char *joint, vec3_t *origins, vec3
 // the model of the scene's nearest .md5mesh with joint (joint) to (point); no
 // joint: the nearest one's, its joints printed
 bool CL_D3_NearestJoint(const vec3_t point, const char *joint, char *model, size_t size);
+// FLOW EDIT (flowedit.c): a vent, fire jet or steam blast of this scene's that
+// Flow can have - its particle system, where its emitter stands, its emit as
+// it is before its own settings, and whether Flow had it on the last frame
+typedef struct {
+    char            system[64];
+    vec3_t          at;
+    r_flow_emit_t   emit;
+    bool            drawn;
+} cl_flow_target_t;
+int CL_D3_FlowTargets(cl_flow_target_t *out, int max);
+
+//
+// flowedit.c - one Flow effect's own settings ("flow edit")
+//
+void CL_FlowEditInit(void);
+// a Doom 3 vent's, fire jet's or blast's emit (doom3.c d3_steam_emit), just
+// before it goes to Flow: its own settings put in, if it has any
+void CL_FlowEditApply(const char *system, const vec3_t at, r_flow_emit_t *emit);
+bool CL_FlowEditMouse(int dx, int dy);          // input.c: true = the panel's cursor took it
+bool CL_FlowEditKey(unsigned key, bool down);   // keys.c: true = the panel took it
+void CL_FlowEditDraw(void);                     // SCR_Draw2D
+bool CL_FlowEditOpen(void);
 
 //
 // lightedit.c

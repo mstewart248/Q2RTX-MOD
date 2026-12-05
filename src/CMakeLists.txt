@@ -181,6 +181,7 @@ SET(SRC_CLIENT
 	client/dynamiclights.c
 	client/q3lamps.c
 	client/lightedit.c
+	client/flowedit.c
 	client/levelshot.c
 	client/mapfog.c
 	client/effects.c

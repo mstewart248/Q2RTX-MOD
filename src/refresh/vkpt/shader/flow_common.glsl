@@ -275,4 +275,21 @@ float flow_luminance(vec3 c)
 	return dot(c, vec3(0.2126, 0.7152, 0.0722));
 }
 
+/* FLOW'S LIGHTS STOP AT WALLS (pt_flow_light_near, FlowParams.env_more.w;
+   Matt, 2026-12-05, mars_city2 by the elevator: "The fog light looks wrong
+   on all of them ... I can tell it's lit incorrectly"). A fire's own light
+   (a fire jet's, pt_flow_d3_jet_light; an explosion's) lit every smoke near
+   it straight, through any wall: a jet round the corner turned the steam
+   blast and the vents orange while the walls beside them, which the path
+   tracer lights with a shadow, stayed grey. How much of a Flow light at
+   distance d the smoke takes straight (flow.glsl flow_lit): all of it within
+   env_more.w, none past twice that; the rest the probes carry
+   (flow_ambient.comp), each with a shadow ray to the light. 0 (the probes
+   off): all of it straight, everywhere, as before. */
+float flow_light_near(float d)
+{
+	const float r = flow_params.env_more.w;
+	return r > 0.0 ? 1.0 - smoothstep(r, 2.0 * r, d) : 1.0;
+}
+
 #endif // FLOW_COMMON_GLSL_

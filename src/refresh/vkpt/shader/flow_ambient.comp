@@ -130,12 +130,20 @@ float flow_env_rand()
 	return float(w >> 8u) * (1.0 / 16777216.0);
 }
 
+// A LIGHT IN THE PIT (flow.c, pt_flow_env_masked): the rays' flags - through
+// the alpha-tested surfaces, which are the TLAS's non-opaque ones and which
+// no ray here confirms, or forced opaque as before, which makes them solid.
+uint flow_env_ray_flags()
+{
+	return flow_params.env_more.z > 0.0 ? 0u : gl_RayFlagsOpaqueEXT;
+}
+
 // The nearest of `mask`'s faces along a ray, -1 for none, and whether the ray
 // met its front.
 float flow_env_trace(vec3 origin, vec3 direction, float t_max, uint mask, out bool front)
 {
 	rayQueryEXT rq;
-	rayQueryInitializeEXT(rq, flow_tlas, gl_RayFlagsOpaqueEXT, mask, origin, 0.0, direction, t_max);
+	rayQueryInitializeEXT(rq, flow_tlas, flow_env_ray_flags(), mask, origin, 0.0, direction, t_max);
 	while (rayQueryProceedEXT(rq)) {}
 
 	front = true;
@@ -149,10 +157,23 @@ float flow_env_trace(vec3 origin, vec3 direction, float t_max, uint mask, out bo
 bool flow_env_blocked(vec3 origin, vec3 direction, float distance)
 {
 	rayQueryEXT rq;
-	rayQueryInitializeEXT(rq, flow_tlas, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT,
+	rayQueryInitializeEXT(rq, flow_tlas, gl_RayFlagsTerminateOnFirstHitEXT | flow_env_ray_flags(),
 		AS_FLAG_OPAQUE, origin, 0.0, direction, distance);
-	rayQueryProceedEXT(rq);
+	// an alpha-tested surface is a candidate, passed over (pt_flow_env_masked)
+	while (rayQueryProceedEXT(rq)) {}
 	return rayQueryGetIntersectionTypeEXT(rq, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+}
+
+// How strongly a light lights the smoke: its fog scale - abs(): a Quake III
+// map light at its class default carries it negated (resolve_volumetric_scale),
+// the fog's rule, not the smoke's - or, when that is 0, its class's default
+// (A LIGHT IN THE PIT, pt_flow_env_fogless; 0 there leaves it out, as before)
+float flow_env_light_scale(const LightPolygon light)
+{
+	const float s = abs(light.volumetric_scale);
+	if (s > 0.0)
+		return s;
+	return uint(light.type) == DYNLIGHT_POLYGON ? flow_params.env_more.y : flow_params.env_more.x;
 }
 
 // The sky's radiance that way, as the path tracer's env_map has it, less the
@@ -178,8 +199,8 @@ vec3 flow_env_sky(vec3 direction)
 
 // About how bright a light is at p, without its shadow: what picks the lights
 // a probe traces. Only its proportions matter. 0 for a light the probes leave
-// out - the sky's polygons (the sky rays have the sky), a light that makes no
-// fog, and Flow's own.
+// out - the sky's polygons (the sky rays have the sky), a light that lights no
+// smoke (flow_env_light_scale), and Flow's own.
 float flow_env_light_weight(uint light_idx, vec3 p)
 {
 	const uint first_flow = uint(flow_params.env_lights.x);
@@ -187,9 +208,8 @@ float flow_env_light_weight(uint light_idx, vec3 p)
 		return 0.0;
 
 	const LightPolygon light = get_light_polygon(light_idx);
-	// abs(): a Quake III map light at its class default carries it negated
-	// (resolve_volumetric_scale) - the fog's rule, not the smoke's
-	if (light.color.r < 0.0 || !(abs(light.volumetric_scale) > 0.0))
+	const float scale = flow_env_light_scale(light);
+	if (light.color.r < 0.0 || !(scale > 0.0))
 		return 0.0;
 
 	float solid_angle;
@@ -217,7 +237,7 @@ float flow_env_light_weight(uint light_idx, vec3 p)
 		return 0.0;
 	}
 
-	return luminance(light.color) * light.light_style_scale * abs(light.volumetric_scale) * min(solid_angle, 2.0 * M_PI);
+	return luminance(light.color) * light.light_style_scale * scale * min(solid_angle, 2.0 * M_PI);
 }
 
 // The mean radiance light `light_idx` brings to p, through its shadow, for a
@@ -262,7 +282,7 @@ vec3 flow_env_light(uint light_idx, vec3 p, float W)
 		return vec3(0);
 
 	// an even phase function: a 4 pi'th of it goes each way
-	return light.color * (spotlight * light.light_style_scale * abs(light.volumetric_scale) * W / (pdfw * 4.0 * M_PI));
+	return light.color * (spotlight * light.light_style_scale * flow_env_light_scale(light) * W / (pdfw * 4.0 * M_PI));
 }
 
 // One unlucky sample right by a small light, shared by all the smoke round
@@ -511,6 +531,28 @@ void main()
 					const vec3 l = flow_env_light(light_idx, p, 1.0);
 					flow_env_offer(next, score, keep, light_idx, w * (luminance(l) > 0.0 ? 1.0 : FLOW_ENV_SHADOWED));
 				}
+			}
+		}
+
+		/* FLOW'S LIGHTS STOP AT WALLS (flow_common.glsl flow_light_near): the
+		   share of each Flow light that flow.glsl's flow_lit no longer gives
+		   the smoke straight, here, with a shadow ray to the light - exactly
+		   flow_lit's light, so the two meet without a seam: flow_ambient
+		   gives back radiance x env_params.z, which this takes off again. */
+		if (flow_params.env_more.w > 0.0 && flow_params.env_params.z > 0.0)
+		{
+			for (uint i = 0u; i < flow_params.counts.y; i++)
+			{
+				const vec3 to = flow_params.lights[i].xyz - p;
+				const float d2 = dot(to, to);
+				const float d = sqrt(d2);
+				const float far = 1.0 - flow_light_near(d);
+				if (!(far > 0.0) || !(d > 1.0))
+					continue;
+				if (flow_env_blocked(p, to / d, d - 1.0))
+					continue;
+				const float radius = flow_params.lights[i].w;
+				radiance += flow_params.light_colors[i].rgb * (far / ((d2 + radius * radius) * flow_params.env_params.z));
 			}
 		}
 	}
