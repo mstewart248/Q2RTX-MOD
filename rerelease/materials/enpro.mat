@@ -1144,3 +1144,183 @@ doom3/textures/enpro/encyl2#5ac5ff#74bf53c5:
 #	light_styles 1
 #	bsp_radiance 0
 #	default_radiance 1
+
+# instance of doom3/textures/sfx/enprotubeglass
+# enpro, created at (1013 -9 84)
+# Inherits everything from doom3/textures/sfx/enprotubeglass; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/sfx/enprotubeglass#0709b357:
+#	texture_base doom3/textures/sfx/enprotubeglass*W.wal
+#	texture_roughness d3prog/1470f13f.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind GLASS
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	caustic 1
+
+# instance of doom3/textures/sfx/enprotubeglass
+# enpro, created at (1293 -15 32)
+# Inherits everything from doom3/textures/sfx/enprotubeglass; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/sfx/enprotubeglass#bbe02e53:
+#	texture_base doom3/textures/sfx/enprotubeglass*W.wal
+#	texture_roughness d3prog/1470f13f.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind GLASS
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	caustic 1
+
+# instance of doom3/textures/sfx/enprotubeglass
+# enpro, created at (1266 10 -37)
+# Inherits everything from doom3/textures/sfx/enprotubeglass; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/sfx/enprotubeglass#bff112b3:
+#	texture_base doom3/textures/sfx/enprotubeglass*W.wal
+#	texture_roughness d3prog/1470f13f.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind GLASS
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	caustic 1
+
+# instance of doom3/textures/sfx/enprotubeglass
+# enpro, created at (1266 10 -37)
+# Inherits everything from doom3/textures/sfx/enprotubeglass; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/sfx/enprotubeglass#b694b04d:
+#	texture_base doom3/textures/sfx/enprotubeglass*W.wal
+#	texture_roughness d3prog/1470f13f.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind GLASS
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	caustic 1
+
+# instance of doom3/textures/base_light/whiteblock
+# enpro, created at (1806 -239 -105)
+# Inherits everything from doom3/textures/base_light/whiteblock; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/whiteblock#a74235c3:
+#	texture_base doom3/textures/base_light/whiteblock.tga
+#	texture_emissive doom3/textures/base_light/whiteblock.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/models/mapobjects/enpro/enproplasmatubeglass
+# enpro, created at (2194 -118 -91)
+# Inherits everything from doom3/models/mapobjects/enpro/enproplasmatubeglass; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/enpro/enproplasmatubeglass#a84f2851:
+#	texture_base doom3/models/mapobjects/enpro/enproplasmatubeglass*W.wal
+#	texture_roughness d3prog/de5857f9.tga
+#	texture_metallic doom3/models/mapobjects/enpro/enproplasmatubeglass*C1.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0.35
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind GLASS
+#	is_light 0
+#	double_sided 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	caustic 1
+
+# instance of doom3/textures/sfx/enprotubeglass
+# enpro, created at (1442 -201 -77)
+# Inherits everything from doom3/textures/sfx/enprotubeglass; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/sfx/enprotubeglass#9e89870b:
+#	texture_base doom3/textures/sfx/enprotubeglass*W.wal
+#	texture_roughness d3prog/1470f13f.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind GLASS
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	caustic 1
+
+# instance of doom3/models/mapobjects/enpro/enproplasmatubeglass
+# enpro, created at (2881 288 66)
+# Inherits everything from doom3/models/mapobjects/enpro/enproplasmatubeglass; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/enpro/enproplasmatubeglass#ca2a2ec6:
+#	texture_base doom3/models/mapobjects/enpro/enproplasmatubeglass*W.wal
+#	texture_roughness d3prog/de5857f9.tga
+#	texture_metallic doom3/models/mapobjects/enpro/enproplasmatubeglass*C1.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0.35
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind GLASS
+#	is_light 0
+#	double_sided 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	caustic 1
