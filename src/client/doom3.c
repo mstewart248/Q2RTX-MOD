@@ -7907,6 +7907,12 @@ void CL_D3_Init(void)
     d3_shards = Cvar_Get("d3_shards", "1", 0);
     d3_keep_shards = Cvar_Get("d3_keep_shards", "1", CVAR_ARCHIVE);
     d3_keep_shards_max = Cvar_Get("d3_keep_shards_max", "4096", CVAR_ARCHIVE);
+    // HEAD + SHOULDER TESSELLATION (refresh/model_md5.c MD5_TessellateHumans,
+    // read when a model loads). Matt, 12-06: on the Doom 3 Effects menu,
+    // default off. Registered here so the menu and the config find them
+    // before the first Doom 3 model loads.
+    Cvar_Get("d3_tess_heads", "0", CVAR_ARCHIVE);
+    Cvar_Get("d3_tess_shoulders", "0", CVAR_ARCHIVE);
     // Mars's blowing dust flies at 150-800 units/s (mc_blowdust,
     // comm1_blowdust, monorail_blowdust_1, commo2_grounddust)
     d3_fx_flow_wind_max = Cvar_Get("d3_fx_flow_wind_max", "1000", 0);

@@ -1168,7 +1168,9 @@ static void MD5_TessellateHumans(model_t *model, iqm_model_t *iqm, const char *m
     const bool body = !head && (Q_stristr(mod_name, "/characters/") || Q_stristr(mod_name, "/zombies/"));
     if (!head && !body)
         return;
-    const float amount = Cvar_ClampValue(Cvar_Get(head ? "d3_tess_heads" : "d3_tess_shoulders", "1", 0), 0.0f, 2.0f);
+    // default off (Matt, 12-06), on the Doom 3 Effects menu; client/doom3.c
+    // registers both with the same default
+    const float amount = Cvar_ClampValue(Cvar_Get(head ? "d3_tess_heads" : "d3_tess_shoulders", "0", CVAR_ARCHIVE), 0.0f, 2.0f);
     const int levels = Cvar_ClampInteger(Cvar_Get("d3_tess_heads_levels", "2", 0), 0, MD5_TESS_MAX_LEVELS);
     if (!(amount > 0.0f) || levels <= 0)
         return;

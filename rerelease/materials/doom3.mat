@@ -1674,10 +1674,11 @@ doom3/particles/enpro_fire/ember_mid:
 
 # doom3/textures/enpro/encyl1 had no entry: written by 'mat save' / mat author
 doom3/textures/enpro/encyl1:
-	light_factor 0.001
+	light_factor 0.0001
 	metalness_factor 1
 	emissive_factor 0.25
 	texture_emissive materialDev/doom3/textures/enpro/encyl1_emit.png
+	texture_metallic materialDev/doom3/textures/enpro/encyl1_metal.png
 
 # doom3/models/mapobjects/enpro/enproplasmatubeburner#00bbff had no entry: written by 'mat save' / mat author
 doom3/models/mapobjects/enpro/enproplasmatubeburner#00bbff:
@@ -1686,6 +1687,7 @@ doom3/models/mapobjects/enpro/enproplasmatubeburner#00bbff:
 # doom3/textures/enpro/encyl4 had no entry: written by 'mat save' / mat author
 doom3/textures/enpro/encyl4:
 	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/enpro/encyl4_metal.png
 
 # doom3/textures/enpro/enwall15 had no entry: written by 'mat save' / mat author
 doom3/textures/enpro/enwall15:
@@ -1789,3 +1791,9 @@ doom3/textures/enpro/encyl2:
 doom3/textures/enpro/encyl2#5ac5ff:
 	emissive_factor 0.1
 	light_factor 0.01
+
+# doom3/particles/enpro_plasma_cyl2/boomboom2 had no entry: written by 'mat save' / mat author
+doom3/particles/enpro_plasma_cyl2/boomboom2:
+	emissive_factor 2
+	is_light 1
+	light_factor 4

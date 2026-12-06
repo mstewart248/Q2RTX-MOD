@@ -941,6 +941,12 @@ begin doom3_effects
     toggle --status "the bullet and blood wounds a shot leaves on a body (d3_wounds)" \
         "wounds on bodies" d3_wounds
     blank
+    // refresh/model_md5.c MD5_TessellateHumans: read when a model loads
+    toggle --status "rounds off the people's and zombies' heads, which Doom 3 built from few, flat triangles. Off is Doom 3's. Applies when the models load again: vid_restart, or restart the game (d3_tess_heads)" \
+        "smooth heads" d3_tess_heads
+    toggle --status "rounds off the people's and zombies' shoulders and upper arms the same way. Off is Doom 3's. Applies when the models load again: vid_restart, or restart the game (d3_tess_shoulders)" \
+        "smooth shoulders" d3_tess_shoulders
+    blank
     // client/doom3.c, a gun's light
     range --status "how much light a gun's muzzle flash throws round the room, 0 for none (d3_muzzle_light)" \
         -f "%.2f" "muzzle flash light" d3_muzzle_light 0 3 0.25
