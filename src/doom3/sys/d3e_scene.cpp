@@ -1272,6 +1272,8 @@ static idCVar d3e_fractureGlass( "d3e_fractureGlass", "1", CVAR_RENDERER | CVAR_
 	"breakable glass (func_fracture) drawn: whole as its pane's model, broken as shards (1)" );
 static idCVar d3e_shardShine( "d3e_shardShine", "0.3", CVAR_RENDERER | CVAR_FLOAT,
 	"how bright a broken pane's shards shine: their glass's image added at this times their fade" );
+static idCVar d3e_shardTris( "d3e_shardTris", "1", CVAR_RENDERER | CVAR_BOOL,
+	"a broken pane's shards go to the host as triangles, drawn as glass and kept (1); 0 = as quads (before)" );
 
 static const char *const fractureSnapshotName = "_BrittleFracture_Snapshot_";
 
@@ -1425,8 +1427,8 @@ static const fracturePane_t *FractureDrawnWhole( const idRenderWorldLocal *world
 
 // a broken pane's shards, as quads (BREAKABLE GLASS)
 static void CaptureShards( const viewDef_t *viewDef ) {
-	if ( !d3e_fractureGlass.GetBool() ) {
-		return;
+	if ( !d3e_fractureGlass.GetBool() || d3e_shardTris.GetBool() ) {
+		return;		// (as triangles: GLASS SHARDS, below)
 	}
 	const float shine = Max( 0.0f, d3e_shardShine.GetFloat() );
 	for ( int i = 0; i < viewDef->numDrawSurfs; i++ ) {
@@ -1493,6 +1495,108 @@ static void CaptureShards( const viewDef_t *viewDef ) {
 			}
 		}
 	}
+}
+
+/*
+GLASS SHARDS (version 30, d3engine.h d3e_shard_t). Matt, 2026-12-05: "I am not
+sure I saw the broken glass effect when the glass was broken ... the glass
+disapeared but there should be shards of glass, in the original game they
+disapear but can we keep them in this port so the glass stays on the floor?"
+The quads above drew a broken pane's shards as its heat haze and a faint added
+shine - next to nothing - and Doom 3 fades a fallen shard from 2 s and takes it
+away at 5 s. Now every triangle of every broken pane's shards goes to the host
+as it is (client/doom3.c GLASS SHARDS draws them as the pane's glass and keeps
+the fallen ones where they came to rest). Every broken pane's, in view or not:
+the front end makes a pane's snapshot only for a view that has it, so for one
+out of view it is made here, as the front end would (its callback, which makes
+nothing twice in a tic) - a shard that comes to rest behind you is seen to.
+Before the entities, so a pane that broke out of view is not also drawn whole
+in the same scene.
+
+d3e_shardTris 0: the quads, as before.
+*/
+#define D3E_MAX_SHARDS	16384		// triangles a scene
+
+static idList<d3e_shard_t>	sceneShards;
+static idList<char>			shardText;			// the materials' names
+static idList<int>			shardTextOffsets;	// per shard, into shardText
+
+static void CaptureShardTris( const viewDef_t *viewDef ) {
+	sceneShards.SetNum( 0, false );
+	shardText.SetNum( 0, false );
+	shardTextOffsets.SetNum( 0, false );
+	scene.num_shards = 0;
+	scene.shards = NULL;
+	if ( !d3e_fractureGlass.GetBool() || !d3e_shardTris.GetBool() ) {
+		return;
+	}
+	const idRenderWorldLocal *world = viewDef->renderWorld;
+	const renderView_t &rv = viewDef->renderView;
+	for ( int i = 0; i < world->entityDefs.Num() && sceneShards.Num() < D3E_MAX_SHARDS; i++ ) {
+		idRenderEntityLocal *def = world->entityDefs[i];
+		if ( !def || !def->parms.hModel || idStr::Cmp( def->parms.hModel->Name(), fractureSnapshotName ) ) {
+			continue;
+		}
+		const bool inView = def->index >= 0 && def->index < inViewByIndex.Num() && inViewByIndex[def->index];
+		if ( !inView && def->parms.callback ) {
+			def->parms.callback( &def->parms, &rv );
+		}
+		if ( FractureDrawnWhole( world, def ) ) {
+			continue;		// the host draws the pane
+		}
+		const idRenderModel *model = def->parms.hModel;
+		if ( model->NumSurfaces() < 1 ) {
+			continue;
+		}
+		const modelSurface_t *surf = model->Surface( 0 );
+		const srfTriangles_t *tri = surf->geometry;
+		if ( !tri || !tri->verts || tri->numVerts < 3 || !surf->shader ) {
+			continue;
+		}
+		const int text = shardText.Num();
+		const char *name = surf->shader->GetName();
+		const int len = (int)strlen( name ) + 1;
+		shardText.SetNum( text + len, false );
+		memcpy( shardText.Ptr() + text, name, len );
+		const renderEntity_t &parms = def->parms;
+		// three corners of its own a triangle (idBrittleFracture::
+		// UpdateRenderEntity), its back the same three
+		for ( int v = 0; v + 2 < tri->numVerts && sceneShards.Num() < D3E_MAX_SHARDS; v += 3 ) {
+			idVec3 p[3];
+			for ( int k = 0; k < 3; k++ ) {
+				p[k] = parms.origin + tri->verts[v + k].xyz * parms.axis;
+			}
+			idVec3 n = tri->verts[v].normal * parms.axis;
+			const idVec3 cross = ( p[1] - p[0] ).Cross( p[2] - p[0] );
+			if ( n.Normalize() < 0.5f || cross.LengthSqr() < 1e-8f ) {
+				continue;
+			}
+			const int order[3] = { 0, cross * n >= 0.0f ? 1 : 2, cross * n >= 0.0f ? 2 : 1 };
+			d3e_shard_t s;
+			memset( &s, 0, sizeof( s ) );
+			for ( int k = 0; k < 3; k++ ) {
+				const idDrawVert &dv = tri->verts[v + order[k]];
+				for ( int c = 0; c < 3; c++ ) {
+					s.corner[k][c] = p[order[k]][c];
+				}
+				s.st[k][0] = dv.st[0];
+				s.st[k][1] = dv.st[1];
+			}
+			for ( int c = 0; c < 3; c++ ) {
+				s.normal[c] = n[c];
+			}
+			s.fade = tri->verts[v].color[3] * ( 1.0f / 255.0f );
+			s.pane = def->index;
+			sceneShards.Append( s );
+			shardTextOffsets.Append( text );
+		}
+	}
+	// the list is done growing: now the names can be pointed at
+	for ( int i = 0; i < sceneShards.Num(); i++ ) {
+		sceneShards[i].material = shardText.Ptr() + shardTextOffsets[i];
+	}
+	scene.num_shards = sceneShards.Num();
+	scene.shards = sceneShards.Num() ? sceneShards.Ptr() : NULL;
 }
 
 static void CaptureEffects( const viewDef_t *viewDef ) {
@@ -1847,6 +1951,9 @@ void D3E_CaptureView( const viewDef_t *viewDef ) {
 		}
 	}
 
+	// the broken panes' glass, before their entities (GLASS SHARDS)
+	CaptureShardTris( viewDef );
+
 	sceneEntities.SetNum( 0, false );
 	sceneJoints.SetNum( 0, false );
 	sceneText.SetNum( 0, false );
@@ -1910,6 +2017,26 @@ void D3E_CaptureView( const viewDef_t *viewDef ) {
 		sceneTextOffsets.Append( AddText( wholePane ? wholePane->name.c_str() : model->Name() ) );
 		sceneTextOffsets.Append( parms.customSkin ? AddText( parms.customSkin->GetName() ) : -1 );
 		sceneTextOffsets.Append( parms.customShader ? AddText( parms.customShader->GetName() ) : -1 );
+
+		/* YOUR OWN MODELS ARE POSED EVERY FRAME (Matt, 2026-12-05, mars_city2's
+		   washroom mirror: "the player weapon is still showing up wrong in
+		   mirrors" - the reflection's hands empty, the gun lying on the floor
+		   beside him). renderEntity.joints is the animator's own array, and
+		   Doom 3 poses it (idAnimator::CreateFrame) only from the render
+		   callback, when a view draws the model (R_EntityDefDynamicModel).
+		   What is hidden from your view - your body, head and the gun in your
+		   hands (suppressSurfaceInViewID) - only a mirror's or a camera's view
+		   ever drew, and r_skipSubviews 1 (d3_gl_front_end 0, 2026-12-04) draws
+		   none. The body was posed anyway (the game reads its hand to carry
+		   the gun), but the world gun's own joints stayed as they were: d3host
+		   at that mirror, with subviews, the gun's mesh in the hands (z 123 to
+		   138); with r_skipSubviews 1 at the same origin, 40 to 50 units off,
+		   flat at z 97 to 102. So for those the callback is issued here, as
+		   the front end would; CreateFrame does nothing twice in one frame. */
+		if ( e.kind == D3E_MODEL_MD5 && ( e.flags & D3E_ENT_NOT_IN_VIEW ) && parms.callback ) {
+			idRenderEntityLocal *pose = const_cast<idRenderEntityLocal *>( def );
+			pose->parms.callback( &pose->parms, &rv );
+		}
 
 		if ( e.kind == D3E_MODEL_MD5 && parms.joints && parms.numJoints > 0 ) {
 			sceneJointOffsets.Append( sceneJoints.Num() );

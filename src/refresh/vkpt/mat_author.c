@@ -148,7 +148,9 @@ sliders for the rgb channels on the albedo map")
   0%), so what glowed still glows as bright, in the texture's colours. The tint
   is read back from a painted map's colours, and changing it makes them again.
   Fill floods by the texture's colour on this map by default (a 0% map is all
-  alike by value): click the bulb.
+  alike by value): click the bulb. (2026-12-05: no longer converted - the
+  first stroke keeps the old glow colour for colour, and only what is painted
+  takes the texture's colours: THE GLOW THAT WAS STAYS, at emit_baked_texel.)
 
 CHANGED 2026-11-21 (Matt: "undo redo on the selected texture and not go back to
 previous selected textures", "instead of the square and rectangle brushes can I
@@ -1388,14 +1390,19 @@ static float luminance(const float c[3])
    so 200% of a white texel still fits a byte, and the material's emissive_factor
    doubled once to make up for it (create_emit_map): 100% glows as bright as the
    texture, times the factor it had. */
-static void emit_colour(const byte albedo[3], byte alpha, bool srgb, byte out[3])
+static void emit_colour_tint(const byte albedo[3], byte alpha, bool srgb, const float tint[3], byte out[3])
 {
 	const float b = (float)alpha / 255.f;
 	for (int c = 0; c < 3; c++)
 	{
-		const float lin = srgb_to_linear((float)albedo[c] / 255.f) * Q_clipf(au.emit_tint[c], 0.f, 1.f) * b;
+		const float lin = srgb_to_linear((float)albedo[c] / 255.f) * Q_clipf(tint[c], 0.f, 1.f) * b;
 		out[c] = to_byte(srgb ? linear_to_srgb(lin) : lin);
 	}
+}
+
+static void emit_colour(const byte albedo[3], byte alpha, bool srgb, byte out[3])
+{
+	emit_colour_tint(albedo, alpha, srgb, au.emit_tint, out);
 }
 
 static void emit_bake(const image_t *img, int x, int y, byte alpha, byte out[3])
@@ -1403,6 +1410,44 @@ static void emit_bake(const image_t *img, int x, int y, byte alpha, byte out[3])
 	byte albedo[3] = { 255, 255, 255 };     // no albedo in memory: white
 	base_rgb(x, y, img->upload_width, img->upload_height, albedo);
 	emit_colour(albedo, alpha, img->is_srgb, out);
+}
+
+/* THE GLOW THAT WAS STAYS AS IT WAS (Matt, 2026-12-05, Doom 3's alphaarm: "as
+   soon as I make my first mark the whole color of the light changes ... it
+   usually becomes less bright"). The first stroke made every texel of the new
+   map again from the albedo - its colours times one tint for the whole map,
+   its brightness the old glow's luminance over the albedo's, up to 200% - and a
+   lamp's glow is far brighter than the dark paint under it: 507 of alphaarm's
+   984 glowing texels were cut at 200%, and every one took the texture's hue for
+   its own. Now the map starts as the old glow, colour for colour (at half, as
+   the doubled emissive_factor wants), its alpha the brightness that glow reads
+   as; and a texel is made from the albedo only where this tool made it so
+   (emit_baked_texel): a stroke changes the brightness of a kept texel by
+   scaling its own colour - a soft edge fades it, 0% blacks it out - and only a
+   texel that was dark, or one painted before, takes the texture's colours. */
+
+// (px) is what emit_bake makes at its own alpha with (tint): a texel this tool
+// painted, not one kept from the material's old glow
+static bool emit_baked_texel(const image_t *img, int x, int y, const byte px[4], const float tint[3])
+{
+	byte albedo[3] = { 255, 255, 255 }, want[3];
+	base_rgb(x, y, img->upload_width, img->upload_height, albedo);
+	emit_colour_tint(albedo, px[3], img->is_srgb, tint, want);
+	for (int c = 0; c < 3; c++)
+		if (abs((int)px[c] - (int)want[c]) > 2)
+			return false;
+	return true;
+}
+
+// (px)'s colour, each channel times (k[c]) in light
+static void emit_scale(const image_t *img, const byte px[3], const float k[3], byte out[3])
+{
+	for (int c = 0; c < 3; c++)
+	{
+		const float v = (float)px[c] / 255.f;
+		const float lin = (img->is_srgb ? srgb_to_linear(v) : v) * k[c];
+		out[c] = to_byte(img->is_srgb ? linear_to_srgb(lin) : lin);
+	}
 }
 
 // texel (at) of (pix) - pixels in (img)'s format - painted as (slot), in paint terms
@@ -1483,9 +1528,25 @@ static bool texel_put(image_t *img, int x, int y, int slot, const float v[3])
 			rgb[2] = to_byte(v[2]);
 			break;
 		case SLOT_EMISSIVE:
+		{
+			// its colour made again only as its brightness changes, and from
+			// the albedo only where this tool made it (THE GLOW THAT WAS STAYS)
+			// (a kept texel next to dark - under 3% - is not scaled up: its
+			// colour is its rounding; it takes the texture's, as a dark one does)
+			const byte was = px[3];
 			alpha = to_byte(v[0]);
-			emit_bake(img, x, y, alpha, rgb);
+			if (alpha == was)
+				memcpy(rgb, px, 3);
+			else if ((was < 8 && alpha > was) || emit_baked_texel(img, x, y, px, au.emit_tint))
+				emit_bake(img, x, y, alpha, rgb);
+			else
+			{
+				const float k = (float)alpha / (float)was;
+				const float kk[3] = { k, k, k };
+				emit_scale(img, px, kk, rgb);
+			}
 			break;
+		}
 		default:
 			for (int c = 0; c < 3; c++)
 				rgb[c] = to_byte(v[c]);
@@ -2506,6 +2567,39 @@ static bool write_new_map(const byte *rgba, int W, int H, const char *from, cons
 	return ok;
 }
 
+/* The material's old glow at texel (x, y) of a W x H map, linear: its own texel
+   when the sizes agree, else filtered as the renderer filtered it (wrapping, as
+   a texture tiles) - nearest when it was drawn in crisp texels (emissive_scale
+   2-4) */
+static void old_glow(const image_t *old, bool crisp, int x, int y, int W, int H, float e[3])
+{
+	const int ow = old->upload_width, oh = old->upload_height;
+	if ((ow == W && oh == H) || crisp)
+	{
+		const int ox = (int)((int64_t)x * ow / W), oy = (int)((int64_t)y * oh / H);
+		const byte *q = old->pix_data + ((size_t)oy * ow + ox) * 4;
+		for (int c = 0; c < 3; c++)
+			e[c] = old->is_srgb ? srgb_to_linear((float)q[c] / 255.f) : (float)q[c] / 255.f;
+		return;
+	}
+	const float fx = ((float)x + 0.5f) * (float)ow / (float)W - 0.5f;
+	const float fy = ((float)y + 0.5f) * (float)oh / (float)H - 0.5f;
+	const int x0 = (int)floorf(fx), y0 = (int)floorf(fy);
+	const float tx = fx - (float)x0, ty = fy - (float)y0;
+	e[0] = e[1] = e[2] = 0.f;
+	for (int j = 0; j < 2; j++)
+	{
+		for (int i = 0; i < 2; i++)
+		{
+			const int sx = ((x0 + i) % ow + ow) % ow, sy = ((y0 + j) % oh + oh) % oh;
+			const float w = (i ? tx : 1.f - tx) * (j ? ty : 1.f - ty);
+			const byte *q = old->pix_data + ((size_t)sy * ow + sx) * 4;
+			for (int c = 0; c < 3; c++)
+				e[c] += w * (old->is_srgb ? srgb_to_linear((float)q[c] / 255.f) : (float)q[c] / 255.f);
+		}
+	}
+}
+
 /* The emissive slot's first stroke: the material's own painted map (emit_painted),
    the base texture's size. Its brightness starts from the glow the material had -
    none: 0%, the texture shown dark; a _light, a glow made from the base's bright
@@ -2540,6 +2634,7 @@ static image_t *create_emit_map(void)
 	   changed white"). None: the tint as it was. */
 	byte *rgba = Z_Malloc((size_t)W * H * 4);
 	float *bright = from_old ? Z_Malloc(sizeof(float) * W * H) : NULL;
+	const bool crisp = mat->emissive_scale > 1;
 	double sum_glow[3] = { 0 }, sum_lit[3] = { 0 };
 	for (int y = 0; from_old && y < H; y++)
 	{
@@ -2547,14 +2642,10 @@ static image_t *create_emit_map(void)
 		{
 			byte albedo[3] = { 255, 255, 255 };
 			base_rgb(x, y, W, H, albedo);
-			const int ox = (int)((int64_t)x * old->upload_width / W), oy = (int)((int64_t)y * old->upload_height / H);
-			const byte *q = old->pix_data + ((size_t)oy * old->upload_width + ox) * 4;
 			float e[3], a[3];
+			old_glow(old, crisp, x, y, W, H, e);
 			for (int c = 0; c < 3; c++)
-			{
-				e[c] = old->is_srgb ? srgb_to_linear((float)q[c] / 255.f) : (float)q[c] / 255.f;
 				a[c] = srgb_to_linear((float)albedo[c] / 255.f);
-			}
 			const float la = luminance(a);
 			const float b = la > 1e-4f ? luminance(e) / la : 0.f;
 			bright[(size_t)y * W + x] = b;
@@ -2592,7 +2683,19 @@ static image_t *create_emit_map(void)
 			base_rgb(x, y, W, H, albedo);
 			const float b = bright ? bright[(size_t)y * W + x] * boost : 0.f;
 			p[3] = to_byte(Q_clipf(b * 0.5f, 0.f, 1.f));
-			emit_colour(albedo, p[3], true, p);     // loaded as sRGB, as every emissive map is
+			if (from_old)
+			{
+				// the old glow's own colour, at half (THE GLOW THAT WAS STAYS);
+				// its alpha the brightness it reads as, at least 1 if it glows
+				float e[3];
+				old_glow(old, crisp, x, y, W, H, e);
+				for (int c = 0; c < 3; c++)
+					p[c] = to_byte(linear_to_srgb(e[c] * 0.5f));     // loaded as sRGB, as every emissive map is
+				if (!p[3] && (p[0] || p[1] || p[2]))
+					p[3] = 1;
+			}
+			else
+				emit_colour(albedo, p[3], true, p);
 			lit += p[3] != 0;
 		}
 	}
@@ -7948,12 +8051,25 @@ static void emit_retint(void)
 {
 	if (au.slot != SLOT_EMISSIVE || au.stage >= 0 || !memcmp(au.emit_tint, au.emit_baked, sizeof(au.emit_tint)))
 		return;
+	float was[3];
+	memcpy(was, au.emit_baked, sizeof(was));
 	memcpy(au.emit_baked, au.emit_tint, sizeof(au.emit_baked));
 	image_t *img = author_image();
 	const char *why;
 	if (!img || !image_paintable(img, &why))
 		return;     // no painted map yet: the first stroke's takes the tint as it is
 
+	/* a texel this tool painted is made again from the albedo with the new tint;
+	   one kept from the old glow (THE GLOW THAT WAS STAYS) has each channel scaled
+	   by the new tint over the old - unless the old had a channel at 0, which no
+	   scale brings back */
+	float k[3];
+	bool scales = true;
+	for (int c = 0; c < 3; c++)
+	{
+		scales &= was[c] >= 0.005f;
+		k[c] = was[c] >= 0.005f ? Q_clipf(au.emit_tint[c], 0.f, 1.f) / was[c] : 0.f;
+	}
 	stroke_touch(img);
 	const int W = img->upload_width, H = img->upload_height;
 	bool changed = false;
@@ -7961,9 +8077,22 @@ static void emit_retint(void)
 	{
 		for (int x = 0; x < W; x++)
 		{
-			float v[3];
-			texel_get(img, img->pix_data, (size_t)y * W + x, SLOT_EMISSIVE, v);
-			changed |= texel_put(img, x, y, SLOT_EMISSIVE, v);
+			byte *px = img->pix_data + ((size_t)y * W + x) * 4;
+			if (!px[3])
+				continue;   // dark: nothing to recolour
+			byte rgb[3];
+			if (!scales || emit_baked_texel(img, x, y, px, was))
+				emit_bake(img, x, y, px[3], rgb);
+			else
+				emit_scale(img, px, k, rgb);
+			if (!memcmp(rgb, px, 3))
+				continue;
+			memcpy(px, rgb, 3);
+			au.bb_x0 = min(au.bb_x0, x);
+			au.bb_y0 = min(au.bb_y0, y);
+			au.bb_x1 = max(au.bb_x1, x);
+			au.bb_y1 = max(au.bb_y1, y);
+			changed = true;
 		}
 	}
 	if (changed)

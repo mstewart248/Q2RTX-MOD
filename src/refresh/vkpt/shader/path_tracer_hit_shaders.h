@@ -29,24 +29,8 @@ uniform utextureBuffer sprite_texure_buffer;
 layout(set = 0, binding = 4)
 uniform utextureBuffer beam_info_buffer;
 
-void get_model_index_and_prim_offset(int instanceID, int geometryIndex, out int model_index, out uint prim_offset)
-{
-	model_index = instance_buffer.tlas_instance_model_indices[instanceID];
-	if (model_index >= 0)
-	{
-		model_index += geometryIndex;
-		prim_offset = instance_buffer.model_instances[model_index].render_prim_offset;
-	}
-	else
-	{
-		// a per-frame dynamic BLAS. Built from clusters (pt_clusters, vkpt/clusters.h),
-		// each cluster is a geometry of PT_CLUSTER_TRIANGLES triangles of the run and
-		// the primitive index counts within it; built whole, it is one geometry (0) -
-		// as every other BLAS without a model index is
-		prim_offset = instance_buffer.tlas_instance_prim_offsets[instanceID]
-		            + uint(geometryIndex) * PT_CLUSTER_TRIANGLES;
-	}
-}
+// get_model_index_and_prim_offset, q3_mask_coords, pt_logic_masked
+#include "masked_test.h"
 
 void pt_logic_rchit(inout RayPayloadGeometry ray_payload, int primitiveID, int instanceID, int geometryIndex, uint instanceCustomIndex, float hitT, vec2 bary)
 {
@@ -59,107 +43,6 @@ void pt_logic_rchit(inout RayPayloadGeometry ray_payload, int primitiveID, int i
 	ray_payload.buffer_and_instance_idx = (int(instanceCustomIndex) & 0xffff)
 	                                    | (model_index << 16);
 	ray_payload.hit_distance = hitT;
-}
-
-/* A Quake III shader's cut-out moves with its stage. The mask is the colour
-   stage's alpha (material.c, apply_q3_shader), but that stage draws its image
-   through tcMods: q3dm11's fan (textures/sfx/fan: clampmap, tcMod rotate 256,
-   alphaFunc GE128) turned its blades while the holes stayed put, so the slime
-   showed through the spinning blades and the gaps came out black (Matt,
-   2026-11-18: "the mask needs to spin too"). So: the mask is read where the
-   program's first alpha-tested stage reads its image - its matrices
-   (re-written each frame), its turb, its clamp - as q3_stage_coords does. */
-void q3_mask_coords(uint material_id, vec3 position, inout vec2 tex_coord)
-{
-	if (!Q3_SHADERS)
-		return;
-	uint prog = light_buffer.material_table[(material_id & MATERIAL_INDEX_MASK) * MATERIAL_UINTS + 9] >> 16;
-	if (prog == 0u)
-		return;
-
-	uint base = prog - 1u;
-	uint num_stages = min(floatBitsToUint(light_buffer.q3_stages[base].x) & 0xffu, uint(Q3P_MAX_STAGES));
-	for (uint i = 0u; i < num_stages; i++)
-	{
-		uint o = base + 1u + i * uint(Q3P_STAGE_VEC4S);
-		uvec4 info = floatBitsToUint(light_buffer.q3_stages[o]);
-		uint flags = info.x >> 16;
-		if (((info.y >> 8) & 3u) == 0u ||
-			(flags & (Q3P_STAGE_LIGHTMAP | Q3P_STAGE_WHITE | Q3P_STAGE_ENV | Q3P_STAGE_NO_IMAGE)) != 0u)
-			continue;
-
-		vec4 m1 = light_buffer.q3_stages[o + 1u];     // a1 b1 c1 d1
-		vec4 m12 = light_buffer.q3_stages[o + 2u];    // e1 f1 a2 b2
-		vec4 m2 = light_buffer.q3_stages[o + 3u];     // c2 d2 e2 f2
-		vec2 st = vec2(m1.x * tex_coord.x + m1.y * tex_coord.y + m12.x, m1.z * tex_coord.x + m1.w * tex_coord.y + m12.y);
-		if ((flags & Q3P_STAGE_TURB) != 0u)
-		{
-			float amp = uintBitsToFloat(info.z);
-			float now = uintBitsToFloat(info.w);
-			st.x += sin(2.0 * M_PI * ((position.x + position.z) * (1.0 / 1024.0) + now)) * amp;
-			st.y += sin(2.0 * M_PI * (position.y * (1.0 / 1024.0) + now)) * amp;
-		}
-		st = vec2(m12.z * st.x + m12.w * st.y + m2.z, m2.x * st.x + m2.y * st.y + m2.w);
-		if ((flags & Q3P_STAGE_CLAMP) != 0u)
-			st = clamp(st, vec2(0), vec2(1));
-		tex_coord = st;
-		return;
-	}
-}
-
-bool pt_logic_masked(int primitiveID, int instanceID, int geometryIndex, uint instanceCustomIndex, vec2 bary)
-{
-	int model_index;
-	uint prim_offset;
-	get_model_index_and_prim_offset(instanceID, geometryIndex, model_index, prim_offset);
-
-	uint prim = primitiveID + prim_offset;
-	uint buffer_idx = instanceCustomIndex;
-
-	Triangle triangle = load_and_transform_triangle(model_index, buffer_idx, prim);
-
-	/* THE BURN AWAY (vkpt main.c d3_burn_instance): a dead Doom 3 monster's
-	   skin is gone where its burn picture's alpha is under the edge level; at
-	   or over it, its skin or the fire at the hole's edge (get_material). The
-	   picture is laid as the skin is, read at its finest, as Doom 3's
-	   alphaTest read it. */
-	if (triangle.instance_index != ~0u)
-	{
-		const uint burn = instance_buffer.model_instances[triangle.instance_index].instance_pad0;
-		if (burn != 0u)
-		{
-			const vec3 bw = vec3(1.0 - bary.x - bary.y, bary.x, bary.y);
-			const vec2 burn_st = triangle.tex_coords * bw;
-			const float edge = uintBitsToFloat(instance_buffer.model_instances[triangle.instance_index].instance_pad2);
-			float level = global_textureLod(burn & 0xffffu, burn_st, 0).a;
-			/* THE BLOODY MELT (bit 30; client doom3.c d3_melt): mixed toward
-			   1 - the height over the floor it lies on, so it goes from the top
-			   down (pt_d3_melt_height; get_material wets the edge) */
-			if ((burn & 0x40000000u) != 0u)
-			{
-				const float z0 = instance_buffer.model_instances[triangle.instance_index].melt_z0;
-				const float height = max(instance_buffer.model_instances[triangle.instance_index].melt_height, 1.0);
-				const float z = (triangle.positions * bw).z;
-				level = mix(level, 1.0 - clamp((z - z0) / height, 0.0, 1.0), clamp(global_ubo.pt_d3_melt_height, 0.0, 1.0));
-			}
-			if (level < edge)
-				return false;
-		}
-	}
-
-	MaterialInfo minfo = get_material_info(triangle.material_id);
-
-	if (minfo.mask_texture == 0)
-		return true;
-
-	vec2 tex_coord = triangle.tex_coords * vec3(1.0 - bary.x - bary.y, bary.x, bary.y);
-
-	perturb_tex_coord(triangle.material_id, triangle.texture_flags, global_ubo.time, tex_coord);
-	q3_mask_coords(triangle.material_id, triangle.positions * vec3(1.0 - bary.x - bary.y, bary.x, bary.y), tex_coord);
-
-	vec4 mask_value = global_textureLod(minfo.mask_texture, tex_coord, /* mip_level = */ 0);
-
-	return mask_value.x >= 0.5;
 }
 
 /* pt_dlss_particle_layer 2: how far particle `particle_index` moved in the world since the

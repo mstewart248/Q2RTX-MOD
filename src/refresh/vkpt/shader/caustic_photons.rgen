@@ -235,6 +235,55 @@ main()
 
 		if (is_glass(material_id) && (minfo.glass_caustic > 0.0 || minfo.caustic_ripple > 0.0))
 		{
+			// a thin pane (glass_thin in path_tracer_rgen.h): straight through or back
+			const bool thin = glass_is_thin(material_id) && minfo.glass_caustic > 0.0;
+
+			// the glass's colour - as trace_caustic_ray's one glass hit
+			vec2 tex_coord = triangle.tex_coords * bary;
+			vec3 base_color = vec3(minfo.base_factor);
+			if (minfo.alpha_glass)
+				base_color = alpha_glass_solid(minfo, tex_coord, vec2(0), vec2(0), 2) ? vec3(0) : base_color;
+			else if (minfo.base_texture > 0)
+				base_color *= global_textureLod(minfo.base_texture, tex_coord, 2).rgb;
+			base_color = clamp(base_color, vec3(0), vec3(1));
+
+			if (thin)
+			{
+				vec3 n = triangle.normals * bary;
+				if (dot(n, n) < 1e-8)
+					n = cross(triangle.positions[1] - triangle.positions[0], triangle.positions[2] - triangle.positions[0]);
+				vec3 normal = normalize(n);
+				if (dot(normal, direction) > 0.0)
+					normal = -normal; // against the photon
+				float back = glass_thin_reflect(-dot(direction, normal), 1.0 + 0.52 * minfo.glass_caustic);
+
+				if (!through_glass)
+				{
+					/* plain light until here: what goes on through is the shadow
+					   rays' (trace_caustic_ray gives it, straight), so this photon
+					   carries only the share the pane throws back - every photon
+					   that reaches it, none spent on the light NEE has */
+					if (caustic_owner(info.x, hit_position) != int(emitter))
+						return; // another emitter of this light has this glass
+					through_glass = true;
+					flux *= back;
+					if (!(luminance(flux) > 0.0))
+						return;
+					direction = reflect(direction, normal);
+				}
+				else if (photon_rand() < back)
+					direction = reflect(direction, normal);
+				else
+				{
+					// caustic light already: on through it, its colour
+					flux *= base_color;
+					if (!(luminance(flux) > 0.0))
+						return;
+				}
+				position = hit_position;
+				continue;
+			}
+
 			if (!through_glass)
 			{
 				if (caustic_owner(info.x, hit_position) != int(emitter))
@@ -242,14 +291,8 @@ main()
 
 				through_glass = true;
 
-				// the glass's colour, once - as trace_caustic_ray's one glass hit
-				vec2 tex_coord = triangle.tex_coords * bary;
-				vec3 base_color = vec3(minfo.base_factor);
-				if (minfo.alpha_glass)
-					base_color = alpha_glass_solid(minfo, tex_coord, vec2(0), vec2(0), 2) ? vec3(0) : base_color;
-				else if (minfo.base_texture > 0)
-					base_color *= global_textureLod(minfo.base_texture, tex_coord, 2).rgb;
-				flux *= clamp(base_color, vec3(0), vec3(1));
+				// the glass's colour, once
+				flux *= base_color;
 
 				if (!(luminance(flux) > 0.0))
 					return;

@@ -4496,6 +4496,26 @@ static void apply_d3_material(pbr_material_t* mat, const d3material_t* d3, image
 		apply_d3_eye(mat, d3, type, flags);
 		return;
 	}
+	/* A KIND TAKEN BACK, as apply_q3_shader's. The solid stand-ins below - a
+	   glow-only surface's black base (*K), glass's white, a mirror's and a
+	   visor's roughness and metal - are this function's own doing, but a slot
+	   is only ever filled while EMPTY, and 'mat reload' (and 'mat
+	   create_instance', which reloads) keeps the slots a tuning-only entry
+	   leaves unsaid. So the second time through, admin's pentagram
+	   (pentastic1_spectrum, doom3.mat's emissive_factor-only entry) still had
+	   its black pentastic1*K.wal: no longer glow_only, it came out kind
+	   REGULAR - a solid black square with the glow on it, the blood under it
+	   cut off - where a cold load makes it a see-through glow the camera ray
+	   passes (decal_glow). Matt, 2026-12-05: "These pentagram still has a
+	   black square around it", "it should be like glowing emissive decal on
+	   the floor"; his 'mat print' after two create_instance reloads read
+	   texture_base pentastic1*K.wal, kind REGULAR. Every glow-only Doom 3
+	   surface did the same after a reload (adverts, lock lights, lettering).
+	   It starts without them; what it decides now puts them back. Not a slot
+	   the entry names. */
+	q3_drop_solid_slot(mat, MAT_TEXTURE_BASE, &mat->image_base, mat->filename_base);
+	q3_drop_solid_slot(mat, MAT_TEXTURE_ROUGHNESS, &mat->image_roughness, mat->filename_roughness);
+	q3_drop_solid_slot(mat, MAT_TEXTURE_METALLIC, &mat->image_metallic, mat->filename_metallic);
 	// metal: its roughness and metallic before the rest would fill them
 	if (d3->metal)
 		apply_d3_frame(mat, d3, type, flags);
@@ -7041,13 +7061,25 @@ static void material_create_instance(const pbr_material_t* mat)
 		return;
 	}
 
+	/* A SECTION UNDER AN OLD NAME (bsp_mesh.c ONE FIXTURE, ONE NAME): the surface
+	   wears an instance keyed on the name its group had before - one half of a
+	   Doom 3 fixture, shared with every copy of it. The fixture gets a section of
+	   its own, of the same base, starting from that one's values. */
+	const pbr_material_t* carried = NULL;
 	if (instance_separator(mat->name))
 	{
-		Com_Printf("'%s' is already an instance", mat->name);
-		if (mat->source_matfile[0])
-			Com_Printf(", defined in %s line %d", mat->source_matfile, mat->source_line);
-		Com_Printf(".\n");
-		return;
+		const uint32_t worn = (uint32_t)strtoul(instance_separator(mat->name) + 1, NULL, 16);
+		pbr_material_t* base = find_instance_base(mat->name);
+		if (worn == instance_hash || !base)
+		{
+			Com_Printf("'%s' is already an instance", mat->name);
+			if (mat->source_matfile[0])
+				Com_Printf(", defined in %s line %d", mat->source_matfile, mat->source_line);
+			Com_Printf(".\n");
+			return;
+		}
+		carried = mat;
+		mat = base;
 	}
 
 	char instance_name[MAT_NAME_MAX];
@@ -7125,9 +7157,29 @@ static void material_create_instance(const pbr_material_t* mat)
 	FS_FPrintf(file, "%s:\n", instance_name);
 	write_instance_stub_values(file, mat);
 
+	// what the old section said, and what was typed on it and not saved
+	int num_carried = 0;
+	if (carried)
+	{
+		FS_FPrintf(file, "# carried over from %s (its own lines; this fixture only now)\n", carried->name);
+		for (int i = 0; i < c_NumAttributes; i++)
+		{
+			const uint64_t bit = 1ull << c_Attributes[i].index;
+			char value[MAX_QPATH * 2];
+			if (!((carried->specified_fields | carried->console_fields) & bit)
+				|| !format_attribute_value(carried, c_Attributes[i].index, value, sizeof(value)))
+				continue;
+			FS_FPrintf(file, "\t%s %s\n", c_Attributes[i].name, value);
+			num_carried++;
+		}
+	}
+
 	FS_CloseFile(file);
 
 	Com_Printf("Created %s\n", instance_name);
+	if (carried)
+		Com_Printf("  this fixture wore %s, shared with its copies; its %d line%s carried over\n",
+		           carried->name, num_carried, num_carried == 1 ? "" : "s");
 	Com_Printf("  stub written to %s\n", file_name);
 	Com_Printf("  the surface looks as before; uncomment and edit a line under that "
 	           "section to change it, then 'mat reload'.\n");
@@ -8178,6 +8230,82 @@ static void material_command_decal(void)
 	}
 }
 
+/* 'mat named <material> <command>' (Matt, 2026-12-05, a Z-Sec's machine-gun
+   flash: "I want to override this muzzle flash texture so it's emissive. I can't
+   select it in the material editor. Is there anyway I can do this?"). Any 'mat'
+   command on a loaded material by its name, as 'mat decal' runs one on the decal:
+   what the crosshair can't hold - a flash drawn for an eighth of a second (Doom 3
+   draws machinegun_mflash "if ( time + parm4 ) * 8 < 1.0", an effect quad named
+   after its picture, doom3/textures/particles/pistol_mflash_strip), a see-through
+   glow the pick passes through while it is dark. A name that is no material lists
+   the loaded ones it is part of. The crosshair's own commands (author,
+   create_instance, split_face_emissive) stay the crosshair's. */
+static void material_command_named(void)
+{
+	if (mat_command_target)
+	{
+		Com_Printf("'mat named' can't be used inside 'mat decal' or 'mat view_weapon'\n");
+		return;
+	}
+	if (Cmd_Argc() < 3)
+	{
+		Com_Printf("usage: mat named <material> <command> - any 'mat' command on a loaded material by its\n"
+		           "name ('mat named doom3/textures/particles/pistol_mflash_strip is_light 1', then 'mat save').\n"
+		           "Part of a name lists the loaded materials it is in ('mat named mflash').\n");
+		return;
+	}
+
+	char name[MAT_NAME_MAX];
+	truncate_extension(Cmd_Argv(2), name, sizeof(name));
+	Q_strlwr(name);
+	pbr_material_t* mat = find_material(name, Com_HashString(name, RMATERIALS_HASH), r_materials, MAX_PBR_MATERIALS);
+	if (!mat)
+	{
+		int found = 0;
+		for (uint32_t i = 0; i < MAX_PBR_MATERIALS; i++)
+		{
+			const pbr_material_t* m = r_materials + i;
+			if (!m->registration_sequence || !m->name[0] || !strstr(m->name, name))
+				continue;
+			if (found++ < 40)
+				Com_Printf("    %s\n", m->name);
+		}
+		if (found > 40)
+			Com_Printf("    ... and %d more\n", found - 40);
+		if (found)
+			Com_Printf("%d loaded material%s with '%s' in the name: 'mat named <one of them> <command>'\n",
+			           found, found == 1 ? "" : "s", name);
+		else
+			Com_Printf("No loaded material has '%s' in its name (is the thing on screen yet?)\n", name);
+		return;
+	}
+
+	if (Cmd_Argc() < 4)
+	{
+		MAT_Print(mat);
+		Com_Printf("'mat named %s <command>' runs any 'mat' command on it: 'print', 'is_light 1', "
+		           "'emissive_factor 2', then 'mat save'\n", mat->name);
+		return;
+	}
+	const char* sub = Cmd_Argv(3);
+	if (!strcmp(sub, "named") || !strcmp(sub, "decal") || !strcmp(sub, "view_weapon"))
+		return;
+	if (!strcmp(sub, "author") || !strcmp(sub, "create_instance") || !strcmp(sub, "split_face_emissive"))
+	{
+		Com_Printf("'mat %s' works on what is at the crosshair, not a named material\n", sub);
+		return;
+	}
+
+	// the rest of the line, as a 'mat' command of its own
+	char line[MAX_STRING_CHARS];
+	Q_concat(line, sizeof(line), "mat ", Cmd_RawArgsFrom(3));
+	Cmd_TokenizeString(line, false);
+
+	mat_command_target = mat;
+	material_command();
+	mat_command_target = NULL;
+}
+
 static void material_command_help(void)
 {
 	Com_Printf("mat command - interface to the material system\n");
@@ -8210,6 +8338,9 @@ static void material_command_help(void)
 	Com_Printf("    decal <command>: any of these for the Doom 3 decal (blood, a stain) over the surface\n");
 	Com_Printf("        at the crosshair ('mat decal print', 'mat decal author'); a roughness, shine or\n");
 	Com_Printf("        map set on it shows on the floor where it covers it (pt_d3_decal_surface)\n");
+	Com_Printf("    named <material> <command>: any of these for a loaded material by its name - what the\n");
+	Com_Printf("        crosshair can't hold, a muzzle flash ('mat named doom3/textures/particles/\n");
+	Com_Printf("        pistol_mflash_strip is_light 1'); part of a name lists them ('mat named mflash')\n");
 	Com_Printf("    create_instance: give the surface (a door's too) or placed model (a torch) at the crosshair its\n");
 	Com_Printf("        own material, so it can be tuned without affecting other uses of the same texture.\n");
 	Com_Printf("        Writes an empty section to materials/<map>.mat and reloads.\n");
@@ -8282,6 +8413,12 @@ static void material_command(void)
 	if (strcmp(key, "decal") == 0)
 	{
 		material_command_decal();
+		return;
+	}
+
+	if (strcmp(key, "named") == 0)
+	{
+		material_command_named();
 		return;
 	}
 
@@ -8444,7 +8581,16 @@ static void material_command(void)
 
 			const ref_feedback_t* fb = &vkpt_refdef.fd->feedback;
 			const char* what = fb->view_on_model ? "model" : "surface";
-			if (instance_separator(mat->name))
+			if (instance_separator(mat->name)
+				&& (uint32_t)strtoul(instance_separator(mat->name) + 1, NULL, 16) != instance_hash
+				&& find_instance_base(mat->name))
+			{
+				// keyed on the old name (bsp_mesh.c ONE FIXTURE, ONE NAME): shared
+				MAT_InstanceName(find_instance_base(mat->name)->name, instance_hash, instance_name, sizeof(instance_name));
+				Com_Printf("    %s: wears an instance under its OLD name, shared with its copies - "
+				           "'mat create_instance' gives it its own, %s, starting from these values\n", what, instance_name);
+			}
+			else if (instance_separator(mat->name))
 				Com_Printf("    %s: this IS an instance\n", what);
 			else
 				Com_Printf("    %s: %s ('mat %screate_instance' to split it off)\n", what, instance_name,
@@ -8612,6 +8758,7 @@ static void material_command(void)
 			   again and the world has none of it. */
 			if (attr->index == MAT_IS_LIGHT && mat->d3_remap && !vkpt_world_uses_material(mat))
 				reload_flags &= ~RELOAD_MAP;
+
 		}
 
 		// a map typed in: the surface is no longer "basic diffuse"

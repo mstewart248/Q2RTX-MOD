@@ -22,7 +22,7 @@ makes every call from its one thread.
 extern "C" {
 #endif
 
-#define D3E_API_VERSION     29
+#define D3E_API_VERSION     30
 
 /*
 THE SCENE (version 2, M3): what the engine's renderer front end saw in the
@@ -255,6 +255,27 @@ typedef struct d3e_wound_s {
 } d3e_wound_t;
 
 /*
+GLASS SHARDS (version 30): the pieces of every breakable pane that is broken
+(func_fracture, game/BrittleFracture.cpp), each triangle of each shard where
+it is now in the world: those still in the pane, those falling, and those
+lying where they fell - in view or not. A pane still whole is not here (its
+entity is its own .proc model then). Corners go counter-clockwise seen from
+the front: (corner[1] - corner[0]) x (corner[2] - corner[0]) points along
+`normal`. Doom 3 fades a shard that fell from 2 s after it fell to nothing at
+5 s, and then takes it away (SHARD_FADE_START, SHARD_ALIVE_TIME): `fade` is
+that, 1 until then. The host draws them as glass and keeps the fallen ones
+(client/doom3.c GLASS SHARDS).
+*/
+typedef struct d3e_shard_s {
+    float       corner[3][3];
+    float       st[3][2];           // the material's (s, t) at each corner
+    float       normal[3];
+    float       fade;               // 1 whole .. 0 about to be taken away
+    int         pane;               // its pane's render slot (d3e_entity_t.index)
+    const char  *material;          // its glass's material ("textures/glass/glass1")
+} d3e_shard_t;
+
+/*
 A LIGHT'S SOUND (version 13): how loud the sound a world light plays is now -
 its renderLight_t referenceSound's CurrentAmplitude, 0..1 - which a light's
 material reads as "sound" (lights/squarelight1_snd_mod: red ( 0.75 + ( 0.25 *
@@ -377,6 +398,9 @@ typedef struct d3e_scene_s {
     // y) the game's tics had taken, all told, by this scene's tic -
     // look_ahead_from() adds what the tics after it took to the turn
     double              look_taken[2];
+    // version 30: the broken panes' glass, a triangle each (d3e_shard_t)
+    int                 num_shards;
+    const d3e_shard_t   *shards;
 } d3e_scene_t;
 
 // d3e_scene_t.look, look_ahead()

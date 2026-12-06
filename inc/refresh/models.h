@@ -124,6 +124,9 @@ typedef struct iqm_mesh_s
 	uint32_t first_vertex, num_vertexes;
 	uint32_t first_triangle, num_triangles;
 	uint32_t first_influence, num_influences;
+	// how far MD5_TessellateHeads moved this section off its flat triangles at
+	// most (model units; 0 untouched): Doom 3's wounds go that much further out
+	float bulge;
 } iqm_mesh_t;
 
 /* light_poly_t.style: a light style (0-255) in the low 16 bits, and above

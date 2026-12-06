@@ -116,6 +116,7 @@ static void write_beam_geometry(const entity_t* entities, int entity_num);
 static void write_sprite_geometry(const float* view_matrix, const entity_t* entities, int entity_num);
 static uint32_t count_quads(void);
 static bool quad_drawable(const r_quad_t* q);
+static void effect_pick_remember(void);
 static pbr_material_t* quad_effect_material(const r_quad_t* q);
 static void effect_image_stats(const image_t* image, vec3_t mean, float* cover);
 static void upload_geometry(VkCommandBuffer command_buffer);
@@ -341,6 +342,8 @@ bool vkpt_transparency_prepare(const float* view_matrix,
 	// the refdef's own quads (r_quad_t: Doom 3's particles and decals), as
 	// write_quad_geometry takes them
 	sprite_num += count_quads();
+	// the effect under the crosshair, for 'mat' (A FLASH UNDER THE CROSSHAIR)
+	effect_pick_remember();
 	beam_num = min(beam_num, TR_BEAM_MAX_NUM);
 	sprite_num = min(sprite_num, TR_SPRITE_MAX_NUM);
 
@@ -1047,7 +1050,9 @@ static void build_effect_lights(light_poly_t* light_list, int* num_lights, int m
 		   d^2. A sphere's colour x its solid angle / pi x sqrt(cos) over the
 		   disc it shows (sample_projected_sphere): 0.8 x half^2 / d^2. */
 		const float share = display_luminance(p->shown) / display_luminance(sum);
-		const float k = lum / lum_shown * share * p->cover * 2.f * FX_LIGHT_SCALE * fx->light_factor * cvar_pt_spark_lights->value;
+		// light_factor and default_radiance: the light it casts only (EFFECT MATERIALS)
+		const float k = lum / lum_shown * share * p->cover * 2.f * FX_LIGHT_SCALE * fx->light_factor
+			* max(fx->default_radiance, 0.f) * cvar_pt_spark_lights->value;
 
 		if (*num_lights >= max_lights)
 			return;
@@ -1168,7 +1173,14 @@ when the effect is in front of the surface there (MAT_PickEffectQuad) and
                    fire as drawn (build_effect_lights)
   light_factor     the light it casts only: 1 = about Doom 3's own light for it
                    (FX_LIGHT_SCALE), 0.25 = as bright as it is drawn
+  default_radiance the light it casts only, times this too (1 as it was) -
+                   Matt, 2026-12-05, a gun's flash: "I need to be able to mark
+                   it is_light and tweak the emissive_factor, light_factor and
+                   default_radiance"
 All read every frame. pt_spark_lights scales every effect's light (0 none).
+A world gun's added flash (a deform quad) is such an effect too (client
+doom3.c A GUN'S FLASH IS AN EFFECT TOO), and 'mat' keeps one it saw under the
+crosshair a moment ago (A FLASH UNDER THE CROSSHAIR).
 
 Since 12-01 a particle system's picture has an entry of its own (r_quad_t
 system, MAT_ForEffectQuad): the imp's fireball is smokepuff added in orange,
@@ -1253,7 +1265,7 @@ static float effect_image_cover(const image_t* image, float s, float t)
 /* 'mat' on an effect: the nearest Doom 3 effect quad the crosshair's ray goes
    through where its picture shows, in front of the surface the crosshair is
    on (ref_feedback_t.view_distance) - the pipe's fire, not the wall behind */
-pbr_material_t* MAT_PickEffectQuad(void)
+static pbr_material_t* pick_effect_quad_now(void)
 {
 	const refdef_t* fd = vkpt_refdef.fd;
 	if (!fd || !fd->quads || fd->num_quads <= 0)
@@ -1316,6 +1328,61 @@ pbr_material_t* MAT_PickEffectQuad(void)
 		}
 	}
 	return picked;
+}
+
+/* A FLASH UNDER THE CROSSHAIR (Matt, 2026-12-05, a Z-Sec's machine-gun flash:
+   "Can we just make it selectable the normal way with mat and the cross hair?").
+   A muzzle flash is drawn for an eighth of a second ("if ( time + parm4 ) * 8 <
+   1.0"), and 'mat' asked only the frame it was typed in - the flash long gone.
+   Each frame the effect under the crosshair is kept, with where the view stood
+   and looked (effect_pick_remember, from vkpt_transparency_prepare). Asked with
+   none there now, 'mat' takes the kept one while the view still looks where it
+   did - within EFFECT_PICK_KEEP_DEG and EFFECT_PICK_KEEP_MOVE units - and it
+   was there within EFFECT_PICK_KEEP_MS: aim at the gun while it fires, open the
+   console, 'mat print'. Turn away, and the crosshair's surface is picked again. */
+#define EFFECT_PICK_KEEP_MS     15000
+#define EFFECT_PICK_KEEP_DEG    2.f
+#define EFFECT_PICK_KEEP_MOVE   16.f
+
+static struct {
+	pbr_material_t* material;
+	unsigned        time;       // Sys_Milliseconds when it was last under the crosshair
+	vec3_t          org, dir;   // where the view stood and looked then
+} effect_pick_kept;
+
+static void effect_pick_remember(void)
+{
+	const refdef_t* fd = vkpt_refdef.fd;
+	if (!fd || !fd->quads || fd->num_quads <= 0)
+		return;
+	pbr_material_t* mat = pick_effect_quad_now();
+	if (!mat)
+		return;
+	effect_pick_kept.material = mat;
+	effect_pick_kept.time = Sys_Milliseconds();
+	VectorCopy(fd->vieworg, effect_pick_kept.org);
+	AngleVectors(fd->viewangles, effect_pick_kept.dir, NULL, NULL);
+}
+
+pbr_material_t* MAT_PickEffectQuad(void)
+{
+	pbr_material_t* now = pick_effect_quad_now();
+	if (now)
+		return now;
+
+	// none there this frame: the one kept, while the view looks where it did
+	const refdef_t* fd = vkpt_refdef.fd;
+	pbr_material_t* kept = effect_pick_kept.material;
+	if (!fd || !kept || !kept->registration_sequence)
+		return NULL;
+	if (Sys_Milliseconds() - effect_pick_kept.time > EFFECT_PICK_KEEP_MS)
+		return NULL;
+	vec3_t dir;
+	AngleVectors(fd->viewangles, dir, NULL, NULL);
+	if (DotProduct(dir, effect_pick_kept.dir) < cosf(DEG2RAD(EFFECT_PICK_KEEP_DEG)) ||
+		Distance(fd->vieworg, effect_pick_kept.org) > EFFECT_PICK_KEEP_MOVE)
+		return NULL;
+	return kept;
 }
 
 /* THE REFDEF'S QUADS (refresh.h r_quad_t): Doom 3's particles and decals

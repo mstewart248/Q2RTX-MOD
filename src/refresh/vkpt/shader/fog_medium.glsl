@@ -51,6 +51,64 @@ one.
 // of spotlight_falloff that had been made here for want of it.
 #include "light_sampling.h"
 
+// pt_logic_masked, the path tracer's own cut-out test, for fog_light_blocked
+// below. Declares nothing; needs what the list above already brings in.
+#include "masked_test.h"
+
+/*
+=================
+fog_light_blocked   (pt_fog_masked, 2026-12-05)
+
+Is anything opaque between a point in the fog and the point it drew on a light?
+
+Every light ray in the fog used to be forced opaque (gl_RayFlagsOpaqueEXT), which
+turns an alpha-tested surface into a solid sheet. Matt, Doom 3 admin: a light
+under a floor grate (textures/base_floor/sflgratetrans1, alphaTest 0.5) lit the
+panels above through the holes - the surface shadow rays test the cut-out - but
+no fog came up through them, because the fog's ray hit the grate's quad and
+stopped.
+
+With pt_fog_masked 1 the masked instances (built FORCE_NO_OPAQUE, SBTO_MASKED)
+come back as candidates and get the same test trace_shadow_ray gives them: a
+hole lets the ray on, a bar stops it. Any other candidate an instance flag turns
+up is confirmed - it blocked before, it blocks now. AABB candidates are passed
+over, as the opaque ray passed them over (it never generated them). Geometry
+built opaque never reaches the loop, so a ray that crosses no cut-out costs what
+it did.
+=================
+*/
+bool fog_light_blocked(vec3 origin, float t_min, vec3 dir, float t_max)
+{
+	const bool masked = global_ubo.pt_fog_masked != 0;
+
+	rayQueryEXT rq;
+	rayQueryInitializeEXT(rq, FOG_TLAS,
+		gl_RayFlagsTerminateOnFirstHitEXT | (masked ? 0u : gl_RayFlagsOpaqueEXT),
+		AS_FLAG_OPAQUE, origin, t_min, dir, t_max);
+
+	if (!masked)
+		rayQueryProceedEXT(rq);   // the old ray, exactly
+	else
+	{
+		while (rayQueryProceedEXT(rq))
+		{
+			if (rayQueryGetIntersectionTypeEXT(rq, false) != gl_RayQueryCandidateIntersectionTriangleEXT)
+				continue;
+
+			uint sbt_offset = rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(rq, false);
+			if (sbt_offset != SBTO_MASKED
+			    || pt_logic_masked(rayQueryGetIntersectionPrimitiveIndexEXT(rq, false),
+			                       rayQueryGetIntersectionInstanceIdEXT(rq, false),
+			                       rayQueryGetIntersectionGeometryIndexEXT(rq, false),
+			                       rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false),
+			                       rayQueryGetIntersectionBarycentricsEXT(rq, false)))
+				rayQueryConfirmIntersectionEXT(rq);
+		}
+	}
+
+	return rayQueryGetIntersectionTypeEXT(rq, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+}
+
 // How thick the rerelease's authored densities render, relative to the flat
 // medium this pass used before. Their heightfog_density runs 0.0001..0.0024 and
 // their fog_density 0.01..0.05, so both are normalised into roughly 0..1 here
@@ -842,16 +900,8 @@ vec3 getClusterLightInscatter(uint cluster_idx, vec3 p, vec3 sky_p, float rand01
 			float sdist = sqrt(dist2);
 			if (sdist > 2.0)
 			{
-				rayQueryEXT shadow_rq;
-				rayQueryInitializeEXT(shadow_rq, FOG_TLAS,
-					gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT,
-					AS_FLAG_OPAQUE,
-					p, 1.0, d / sdist, max(sdist - 4.0, 1.0));
-
-				rayQueryProceedEXT(shadow_rq);
-
-				if (rayQueryGetIntersectionTypeEXT(shadow_rq, true)
-				    != gl_RayQueryCommittedIntersectionNoneEXT)
+				// through a cut-out's holes with pt_fog_masked 1
+				if (fog_light_blocked(p, 1.0, d / sdist, max(sdist - 4.0, 1.0)))
 					continue;
 			}
 		}
@@ -1680,20 +1730,10 @@ vec3 fog_shade_chosen(vec3 p, vec3 view_dir, float g, vec3 rnd, uint chosen_idx,
 	// Occlusion. One ray, on the light RIS decided was worth it. See the header
 	// note: not gated on pt_fog_light_shadow. t_max stops short of the sampled
 	// point so the ray cannot hit the emissive surface it is aiming at.
+	// Through a cut-out's holes with pt_fog_masked 1 (fog_light_blocked).
 
-	{
-		rayQueryEXT shadow_rq;
-		rayQueryInitializeEXT(shadow_rq, FOG_TLAS,
-			gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT,
-			AS_FLAG_OPAQUE,
-			p, 0.05, L, max(dist - 1.0, 0.01));
-
-		rayQueryProceedEXT(shadow_rq);
-
-		if (rayQueryGetIntersectionTypeEXT(shadow_rq, true)
-		    != gl_RayQueryCommittedIntersectionNoneEXT)
-			return vec3(0);
-	}
+	if (fog_light_blocked(p, 0.05, L, max(dist - 1.0, 0.01)))
+		return vec3(0);
 
 	// The phase function is applied PER LIGHT, about that light's own direction,
 	// which is the whole reason a volumetric looks different when you face a

@@ -2528,6 +2528,64 @@ static int lit_by(const d3load_t *L, const int *lights, const vec3_t *points, in
     return best;
 }
 
+/*
+A LAMP'S OWN LIGHT. A light standing right at a surface Doom 3 drew no glow
+on is that lamp's own light: Doom 3 put it there to make the lamp look lit, and
+nothing else - mars_city2's emergency lights (func_static_4457/4460, emerlight.ase)
+have a 12x12x16 light inside each head (light_4781/4782, 4784/4785), off until
+the blackout's relay_24 turns them on. Matt gave the heads' glass a glow of its
+own (stained glass with a lamp behind it, emerlight_light in mars_city2.mat) and
+took away the lights placed there (Matt, 2026-12-05: "When these are supposed to
+come on can we just switch the emissive on on the lights instead of spawning the
+sphere lights?"). LIT, NOT GLOWING (lit_by) passes over lights that start off,
+so the glass followed a room light or none: lit before the blackout, and one of
+them went out with the room. Now a light that starts off (or hidden) and lights
+little more than the lamp - every radius at most D3_LAMP_LIGHT_SIZE - standing
+within d3_lamp_light_reach units of the triangle (16; the heads' glass is 1-9
+units from its light, the floods 4783/4786 are bigger and further) is its light,
+the nearest of them; lit_by when there is none. On mars_city2 that is the glass
+of all 7 emergency lights, every one of them off until its script turns it on,
+and nothing else Matt's .mats light; on mc_underground nothing (offline loader,
+2026-12-05: with any light at all, not only small ones that start off, door
+frames there took round_sin lock lights and start_off alarm lights). Lights that
+ride things are still passed over: the triangle stays where the map put it.
+d3_lamp_light_reach 0 (read at map load): lit_by only, as before.
+*/
+#define D3_LAMP_LIGHT_SIZE  32.0f
+
+static int lamp_light(const d3load_t *L, const int *lights, const vec3_t *points, int numlights,
+                      const d3tri_t *tri, float reach)
+{
+    if (reach <= 0)
+        return -1;
+    vec3_t mid;
+    float rad2 = 0;
+    VectorAdd(tri->v[0].xyz, tri->v[1].xyz, mid);
+    VectorAdd(mid, tri->v[2].xyz, mid);
+    VectorScale(mid, 1.0f / 3, mid);
+    for (int k = 0; k < 3; k++)
+        rad2 = max(rad2, DistanceSquared(mid, tri->v[k].xyz));
+    const float rad = sqrtf(rad2);
+
+    int best = -1;
+    float best2 = reach * reach;
+    for (int l = 0; l < numlights; l++) {
+        const d3ent_t *e = &ARRAY_AT(L->ents, d3ent_t, lights[l]);
+        if (!e->live || e->bound || e->script_carried || !(e->start_off || e->hide))
+            continue;
+        if (max(e->light_radius[0], max(e->light_radius[1], e->light_radius[2])) > D3_LAMP_LIGHT_SIZE)
+            continue;
+        if (Distance(points[l], mid) - rad > reach)
+            continue;
+        const float d2 = point_tri_dist2(points[l], tri->v[0].xyz, tri->v[1].xyz, tri->v[2].xyz);
+        if (d2 <= best2) {
+            best2 = d2;
+            best = l;
+        }
+    }
+    return best;
+}
+
 // a decal, lifted off its wall: those the script says are, and the cut-outs
 // under decals/ that it does not (pipe caps, signs, vents)
 static bool is_lifted_decal(const d3load_t *L, const d3material_t *m, int material)
@@ -2804,7 +2862,8 @@ static void light_pass(d3load_t *L, const char *game)
     int *tribest = Z_Malloc(sizeof(int) * max(numtris, 1));
     int *lightgroup = Z_Malloc(sizeof(int) * max(numlights, 1));
     d3scripted_t *groups = Z_Mallocz(sizeof(*groups) * D3_SCRIPTED_GROUPS);
-    int numgroups = 0, scripted_lights = 0, scripted_tris = 0, linked_tris = 0, lit_tris = 0;
+    int numgroups = 0, scripted_lights = 0, scripted_tris = 0, linked_tris = 0, lit_tris = 0, lamp_tris = 0;
+    const float lamp_reach = Cvar_Get("d3_lamp_light_reach", "16", 0)->value;
     for (int l = 0; l < numlights; l++) {
         d3ent_t *e = &ARRAY_AT(L->ents, d3ent_t, lights[l]);
         lightgroup[l] = scripted_group(L, game, groups, &numgroups, lights[l]);
@@ -2947,7 +3006,13 @@ static void light_pass(d3load_t *L, const char *game)
         if (!m->glow[0]) {
             if (m->sky || m->no_draw)
                 continue;
-            const int lit = lit_by(L, lights, (const vec3_t *)points, numlights, tri);
+            // the light standing right at it (A LAMP'S OWN LIGHT), else the
+            // one that lit it most
+            int lit = lamp_light(L, lights, (const vec3_t *)points, numlights, tri, lamp_reach);
+            if (lit >= 0)
+                lamp_tris++;
+            else
+                lit = lit_by(L, lights, (const vec3_t *)points, numlights, tri);
             if (lit >= 0) {
                 const d3ent_t *e = &ARRAY_AT(L->ents, d3ent_t, lights[lit]);
                 L->trilight[t] = (uint16_t)(share[lit] ? share[lit] : e->live);
@@ -3117,8 +3182,9 @@ static void light_pass(d3load_t *L, const char *game)
     for (int i = 0; i < L->numstyles; i++)
         scripted_styles += L->styles[i].scripted;
     Com_Printf("Doom 3 map: %d scripted lights in %d groups; %d styles for them, %d triangles "
-               "(%d styles in all); %d fixture triangles follow their lights, %d more the light that lit them\n",
-               scripted_lights, numgroups, scripted_styles, scripted_tris, L->numstyles, linked_tris, lit_tris);
+               "(%d styles in all); %d fixture triangles follow their lights, %d more the light that lit them "
+               "(%d a lamp's own light)\n",
+               scripted_lights, numgroups, scripted_styles, scripted_tris, L->numstyles, linked_tris, lit_tris, lamp_tris);
 
     Z_Free(tribest);
     Z_Free(share);

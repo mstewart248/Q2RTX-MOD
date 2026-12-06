@@ -1143,12 +1143,118 @@ keys copied into each, so a def patched later would miss them. Defs parsed
 later (reloadDecls) are patched within PATCH_BURN_FRAMES. A new delay is on
 the defs at once and on the monsters spawned from then on; one already spawned
 keeps its own (its spawnArgs, saved with it).
+
+THE TEXT TOO (2026-12-05). Matt, admin: "the imps are burning away instantly
+even though I set the time to 2 seconds". The patched dicts lasted one map. A
+def a map uses is referenced during its load, which clears the def's
+parsedOutsideLevelLoad (DeclManager.cpp FindType); the next map's
+BeginLevelLoad (Session.cpp ExecuteMapChange) purges every def without it, and
+the map's spawns parse them again FROM THEIR TEXT - the imp's own "burnaway"
+".5" - before this pass runs again. So the first map after a start had the
+delay and every later one had Doom 3's. Now the def's text is patched as well:
+its own "burnaway" value is replaced by the given one, followed by the
+"q2rtx_burnaway" pair, so a parse after a purge makes the very dict the patch
+makes (the marker inherited by its children too, so none is raised twice).
+Purge keeps the text (MakeDefault leaves textSource), SetText changes it in
+memory only, and the decl checksum it also changes is read by multiplayer
+alone (AsyncClient/AsyncServer). A def's text is read again only on the first
+pass, a new delay, or when its length is not the one last seen (reloadDecls
+put the file's back).
 ===============================================================================
 */
 static idCVar d3e_burnDelay( "d3e_burnDelay", "1", CVAR_SYSTEM | CVAR_FLOAT,
 	"seconds added to every def's \"burnaway\": how much later than Doom 3 a dead monster burns away (0 = as Doom 3)" );
 #define PATCH_BURN_FRAMES	120
 static int burnFrames = -1;		// frames since the last pass, -1 before the first
+static idList<int> burnTextLength;	// by def index: its text's length when last read, -1 never
+
+// the def's own "burnaway" in its text, raised to own + delay (THE TEXT TOO)
+static void PatchBurnText( idDecl *decl, float delay ) {
+	const int length = decl->GetTextLength();
+	if ( length <= 0 ) {
+		return;
+	}
+	idList<char> buffer;
+	buffer.SetNum( length + 1 );
+	char *text = buffer.Ptr();
+	decl->GetText( text );
+	text[length] = '\0';
+
+	idLexer src;
+	src.LoadMemory( text, length, decl->GetName() );
+	src.SetFlags( DECL_LEXER_FLAGS | LEXFL_NOERRORS | LEXFL_NOWARNINGS );
+	if ( !src.SkipUntilString( "{" ) ) {
+		return;
+	}
+
+	int burnStart = -1, burnEnd = -1;	// its own last "burnaway"'s value
+	int markStart = -1, markEnd = -1;	// a "q2rtx_burnaway" pair: from the token before it to its value's end
+	idStr burnValue, markValue;
+	idToken key, value;
+	while ( 1 ) {
+		const int before = src.GetFileOffset();
+		if ( !src.ReadToken( &key ) || !key.Icmp( "}" ) ) {
+			break;
+		}
+		if ( key.type != TT_STRING ) {
+			return;		// not a def as idDeclEntityDef reads one
+		}
+		const int afterKey = src.GetFileOffset();
+		if ( !src.ReadToken( &value ) ) {
+			return;
+		}
+		if ( !key.Icmp( "burnaway" ) ) {
+			int start = afterKey;
+			while ( start < length && ( text[start] == ' ' || text[start] == '\t' || text[start] == '\r' || text[start] == '\n' ) ) {
+				start++;
+			}
+			burnStart = start;
+			burnEnd = src.GetFileOffset();
+			burnValue = value;
+		} else if ( !key.Icmp( "q2rtx_burnaway" ) ) {
+			markStart = before;
+			markEnd = src.GetFileOffset();
+			markValue = value;
+		}
+	}
+	if ( burnStart < 0 || burnEnd <= burnStart || burnEnd > length ) {
+		return;		// no burnaway of its own: it inherits one, raised in its parent's text
+	}
+	// the value as written, nothing else: a quoted string or a bare number
+	const int written = burnEnd - burnStart;
+	if ( !( ( text[burnStart] == '"' && text[burnEnd - 1] == '"' && written == burnValue.Length() + 2 ) ||
+	        ( text[burnStart] != '"' && written == burnValue.Length() ) ) ) {
+		return;
+	}
+
+	const float now = atof( burnValue.c_str() );
+	float own = now, given = -1.0f;
+	if ( markStart >= 0 && sscanf( markValue.c_str(), "%f %f", &own, &given ) == 2 && idMath::Fabs( now - given ) > 0.001f ) {
+		own = now;		// the file's own value again (reloadDecls), under an old marker
+	} else if ( markStart < 0 ) {
+		own = now;
+	}
+	if ( own <= 0.0f ) {
+		return;
+	}
+	const float want = own + delay;
+	if ( markStart >= 0 && idMath::Fabs( now - want ) <= 0.001f && idMath::Fabs( given - want ) <= 0.001f ) {
+		return;
+	}
+
+	// the edits from the end back, so the earlier offsets hold: the old
+	// marker goes, the value becomes the given one and the marker after it
+	idStr patched( text );
+	const idStr raised = va( "\"%g\" \"q2rtx_burnaway\" \"%g %g\"", want, own, want );
+	if ( markStart >= burnEnd ) {	// after it - the one this writes starts right at its value's end
+		patched = patched.Left( markStart ) + patched.Mid( markEnd, patched.Length() - markEnd );
+	}
+	patched = patched.Left( burnStart ) + raised + patched.Mid( burnEnd, patched.Length() - burnEnd );
+	if ( markStart >= 0 && markEnd <= burnStart ) {
+		patched = patched.Left( markStart ) + patched.Mid( markEnd, patched.Length() - markEnd );
+	}
+	decl->SetText( patched.c_str() );
+}
 
 static void PatchBurnDelays( void ) {
 	const bool first = burnFrames < 0;
@@ -1159,10 +1265,28 @@ static void PatchBurnDelays( void ) {
 	d3e_burnDelay.ClearModified();
 	const float delay = Max( d3e_burnDelay.GetFloat(), 0.0f );
 	const int num = declManager->GetNumDecls( DECL_ENTITYDEF );
+	// THE TEXT TOO: every def's text on the first pass and on a new delay,
+	// otherwise only one whose text is not the length last seen
+	static float textDelay = -1.0f;
+	if ( first ) {
+		burnTextLength.Clear();
+	}
+	const bool rereadText = first || idMath::Fabs( delay - textDelay ) > 0.0001f;
+	textDelay = delay;
+	for ( int i = burnTextLength.Num(); i < num; i++ ) {
+		burnTextLength.Append( -1 );
+	}
 	int patched = 0;
 	for ( int i = 0; i < num; i++ ) {
 		const idDecl *decl = declManager->DeclByIndex( DECL_ENTITYDEF, i, first );
-		if ( !decl || decl->GetState() != DS_PARSED ) {
+		if ( !decl ) {
+			continue;
+		}
+		if ( rereadText || decl->GetTextLength() != burnTextLength[i] ) {
+			PatchBurnText( const_cast<idDecl *>( decl ), delay );
+			burnTextLength[i] = decl->GetTextLength();
+		}
+		if ( decl->GetState() != DS_PARSED ) {
 			continue;
 		}
 		idDict &dict = const_cast<idDeclEntityDef *>( static_cast<const idDeclEntityDef *>( decl ) )->dict;

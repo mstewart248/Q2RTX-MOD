@@ -1111,23 +1111,38 @@ face_model_owner(bsp_t *bsp, const mface_t *surf)
 	return -1;
 }
 
-/* One hash per BSP face, shared by every face in its connected group.
-   Caller frees. Returns NULL if the map has no faces. */
-static uint32_t *
-build_face_instance_hashes(bsp_t *bsp)
+/* ONE FIXTURE, ONE NAME (Matt, 2026-12-05, admin: "these two lights are sharing
+   an instance when I tried to split it off and create an instance. But I really
+   need to edit them seperately", and "half of it is one instance and half of it
+   is the other"). A Doom 3 map's brush models - a light's own fixture, a door,
+   a GUI panel - keep their faces in the entity's own space, and the loader
+   welds corners by position (bsp_d3.c weld_geometry), so every copy of one
+   fixture shares the same vertices and edges. Two things went wrong:
+
+   - EDGES. Only the first face on an edge was recorded, and a face of another
+     model was never joined to it - so the first copy's two triangles made one
+     group, and every later copy's triangles stayed one group each. Per entity
+     now: an edge whose recorded face is another model's is this model's from
+     here on (a model's faces are one run, so the earlier model never comes back
+     to it). Doom 3 maps only: a Quake II or III brush model stands in the
+     world's space and shares no edges with another.
+   - NAMES. The hash is of positions, so every copy came out alike and one .mat
+     section dressed them all. Where one hash falls on groups of more than one
+     model, the lowest-numbered model keeps it and every other mixes in its
+     entity's name (bsp->d3modelnames; else its number), which no other copy
+     has. Stable as before: it depends only on the map.
+
+   Sections written under the old names (s_face_legacy_hash) still dress their
+   faces while no section has a face's new name - each half of a fixture as it
+   did - and 'mat create_instance' there starts the fixture's own section from
+   the old one's values (material.c). Measured offline (loader host replay,
+   2026-12-05): admin 2212 faces renamed, mc_underground 5533; 29 of Matt's
+   sections were on such halves (admin 5, mars_city2 6, mc_underground 18). */
+static void
+group_face_hashes(bsp_t *bsp, const int *owner, bool per_entity_edges, int *parent, uint32_t *face_hash)
 {
-	if (bsp->numfaces <= 0)
-		return NULL;
-
-	uint32_t *face_hash = Z_Mallocz(sizeof(uint32_t) * bsp->numfaces);
-	int *parent = Z_Malloc(sizeof(int) * bsp->numfaces);
-	int *owner = Z_Malloc(sizeof(int) * bsp->numfaces);
-
 	for (int i = 0; i < bsp->numfaces; i++)
-	{
 		parent[i] = i;
-		owner[i] = face_model_owner(bsp, bsp->faces + i);
-	}
 
 	/* Join faces that share an edge and draw with the same material.
 
@@ -1166,7 +1181,12 @@ build_face_instance_hashes(bsp_t *bsp)
 				continue;
 
 			if (owner[i] != owner[other])
+			{
+				// another copy's edge: this model's from here on (ONE FIXTURE, ONE NAME)
+				if (per_entity_edges)
+					edge_first_face[edge_index] = i;
 				continue;
+			}
 
 			if (surf->texinfo->material != other_surf->texinfo->material)
 				continue;
@@ -1195,6 +1215,7 @@ build_face_instance_hashes(bsp_t *bsp)
 	{
 		const mface_t *surf = bsp->faces + i;
 
+		face_hash[i] = 0;
 		if (!surf->texinfo)
 			continue;
 
@@ -1208,6 +1229,129 @@ build_face_instance_hashes(bsp_t *bsp)
 	}
 
 	Z_Free(group_accum);
+}
+
+typedef struct {
+	uint32_t	hash;
+	int			owner, root;
+} group_key_t;
+
+static int
+group_key_cmp(const void *a, const void *b)
+{
+	const group_key_t *x = a, *y = b;
+	if (x->hash != y->hash)
+		return x->hash < y->hash ? -1 : 1;
+	if (x->owner != y->owner)
+		return x->owner < y->owner ? -1 : 1;
+	return (x->root > y->root) - (x->root < y->root);
+}
+
+// a group's own name where its hash falls on more than one model (ONE FIXTURE, ONE NAME)
+static void
+name_groups_apart(bsp_t *bsp, const int *owner, int *parent, uint32_t *face_hash)
+{
+	group_key_t *keys = Z_Malloc(sizeof(group_key_t) * bsp->numfaces);
+	uint32_t *renamed = Z_Mallocz(sizeof(uint32_t) * bsp->numfaces);
+	int num_keys = 0, num_renamed = 0;
+
+	for (int i = 0; i < bsp->numfaces; i++)
+	{
+		if (bsp->faces[i].texinfo && uf_find(parent, i) == i)
+		{
+			keys[num_keys].hash = face_hash[i];
+			keys[num_keys].owner = owner[i];
+			keys[num_keys].root = i;
+			num_keys++;
+		}
+	}
+	qsort(keys, num_keys, sizeof(*keys), group_key_cmp);
+
+	for (int a = 0; a < num_keys; )
+	{
+		int b = a + 1;
+		while (b < num_keys && keys[b].hash == keys[a].hash)
+			b++;
+		// sorted by model: the lowest keeps the name
+		for (int k = a + 1; k < b; k++)
+		{
+			if (keys[k].owner == keys[a].owner)
+				continue;
+			uint32_t h = instance_hash_mix(keys[k].hash, '#');
+			const char *name = bsp->d3modelnames && keys[k].owner > 0 && keys[k].owner < bsp->nummodels
+				? bsp->d3modelnames[keys[k].owner] : NULL;
+			if (name && name[0])
+			{
+				for (const char *c = name; *c; c++)
+					h = instance_hash_mix(h, (uint32_t)(unsigned char)Q_tolower(*c));
+			}
+			else
+			{
+				h = instance_hash_mix(h, (uint32_t)keys[k].owner);
+			}
+			renamed[keys[k].root] = h ? h : 1u;
+			num_renamed++;
+		}
+		a = b;
+	}
+
+	for (int i = 0; i < bsp->numfaces; i++)
+	{
+		if (!bsp->faces[i].texinfo)
+			continue;
+		const uint32_t h = renamed[uf_find(parent, i)];
+		if (h)
+			face_hash[i] = h;
+	}
+	if (num_renamed)
+		Com_DPrintf("material instances: %d groups named apart from a copy elsewhere\n", num_renamed);
+
+	Z_Free(keys);
+	Z_Free(renamed);
+}
+
+/* Per face, the name its group had before ONE FIXTURE, ONE NAME where that
+   differs from its name now, else 0; NULL when none differs. Lives as
+   s_face_instance_hash does. */
+static uint32_t *s_face_legacy_hash = NULL;
+
+/* One hash per BSP face, shared by every face in its connected group.
+   Caller frees. Returns NULL if the map has no faces. (*legacy): the old names
+   where they differ (s_face_legacy_hash), NULL if none; caller frees. */
+static uint32_t *
+build_face_instance_hashes(bsp_t *bsp, uint32_t **legacy)
+{
+	*legacy = NULL;
+	if (bsp->numfaces <= 0)
+		return NULL;
+
+	uint32_t *face_hash = Z_Mallocz(sizeof(uint32_t) * bsp->numfaces);
+	int *parent = Z_Malloc(sizeof(int) * bsp->numfaces);
+	int *owner = Z_Malloc(sizeof(int) * bsp->numfaces);
+
+	for (int i = 0; i < bsp->numfaces; i++)
+		owner[i] = face_model_owner(bsp, bsp->faces + i);
+
+	// the names as they were: what sections written before 2026-12-05 are keyed on
+	uint32_t *old_hash = Z_Mallocz(sizeof(uint32_t) * bsp->numfaces);
+	group_face_hashes(bsp, owner, false, parent, old_hash);
+
+	group_face_hashes(bsp, owner, bsp->d3, parent, face_hash);
+	name_groups_apart(bsp, owner, parent, face_hash);
+
+	int num_legacy = 0;
+	for (int i = 0; i < bsp->numfaces; i++)
+	{
+		if (old_hash[i] == face_hash[i])
+			old_hash[i] = 0;
+		else
+			num_legacy++;
+	}
+	if (num_legacy)
+		*legacy = old_hash;
+	else
+		Z_Free(old_hash);
+
 	Z_Free(parent);
 	Z_Free(owner);
 
@@ -1367,6 +1511,10 @@ face_effective_material(bsp_t *bsp, const mface_t *surf)
 		return base;
 
 	pbr_material_t *instance = MAT_FindInstance(base, instance_hash);
+
+	// a section under the face's old name (ONE FIXTURE, ONE NAME)
+	if (!instance && s_face_legacy_hash && s_face_legacy_hash[face_index])
+		instance = MAT_FindInstance(base, s_face_legacy_hash[face_index]);
 
 	return instance ? instance : base;
 }
@@ -2680,11 +2828,12 @@ collect_stained_face(bsp_t *bsp, mface_t *surf, mtexinfo_t *texinfo, pbr_materia
 	w.area = (hi[0] - lo[0]) * (hi[1] - lo[1]);
 	VectorCopy(mid, w.centre);
 
-	// a window already begun: the same glass, plane and tile
+	// a window already begun: the same glass, plane and tile - and light
+	// style (a Doom 3 light's, LIVE LIGHTS: two lamps' glass stays two lights)
 	for (int k = 0; k < *num_windows; k++)
 	{
 		stained_window_t *o = *windows + k;
-		if (o->material != w.material || DotProduct(o->n, w.n) < 0.9999f || fabsf(o->d - w.d) > 0.25f)
+		if (o->material != w.material || o->style != w.style || DotProduct(o->n, w.n) < 0.9999f || fabsf(o->d - w.d) > 0.25f)
 			continue;
 		vec3_t ds, dt;
 		VectorSubtract(o->S, w.S, ds);
@@ -2863,7 +3012,12 @@ collect_light_polys(bsp_mesh_t *wm, bsp_t *bsp, int model_idx, int* num_lights, 
 			const float emissive = compute_emissive(texinfo, material);
 			if (emissive != 0.f)
 			{
-				const int style = material_light_style(material, surf);
+				int style = material_light_style(material, surf);
+				// a Doom 3 light's fixture (or a lamp's own light, bsp_d3.c): its
+				// fill and window light shine as that light is lit now (LIVE LIGHTS),
+				// as the glass glows (path_tracer_rgen.h STAINED GLASS)
+				if (bsp->d3 && surf->d3light > 0 && surf->d3light <= MAX_D3_LIGHTS)
+					style = LIGHT_POLY_MAKE_STYLE(style, surf->d3light);
 				collect_stained_face(bsp, surf, texinfo, material, model_idx, style, emissive, &stained_infos,
 				                     &windows, &num_windows, &allocated_windows, num_lights, allocated_lights, lights);
 			}
@@ -3755,7 +3909,7 @@ bsp_mesh_create_from_bsp(bsp_mesh_t *wm, bsp_t *bsp, const char* map_name)
 	   grouping decides which material each face draws with, so it has to exist
 	   by the time collect_surfaces reads it. */
 	wm->prim_instance_hash = Z_Mallocz(wm->num_primitives_allocated * sizeof(uint32_t));
-	s_face_instance_hash = build_face_instance_hashes(bsp);
+	s_face_instance_hash = build_face_instance_hashes(bsp, &s_face_legacy_hash);
 
 	// a model file's faces baked here: which file triangle each primitive is,
 	// and the split materials they wear (SPLIT FACES ON WHAT IS BAKED)
@@ -3913,6 +4067,8 @@ bsp_mesh_create_from_bsp(bsp_mesh_t *wm, bsp_t *bsp, const char* map_name)
 		Z_Free(s_face_instance_hash);
 		s_face_instance_hash = NULL;
 	}
+	Z_Free(s_face_legacy_hash);
+	s_face_legacy_hash = NULL;
 	Z_Free(s_face_split);
 	s_face_split = NULL;
 	Z_Free(s_deform_faces);

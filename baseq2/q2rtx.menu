@@ -927,7 +927,7 @@ begin doom3_effects
         endif
         blank
     endif
-    // client/doom3.c THE BLOODY MELT, BURN DELAY, KEPT BODIES, KEPT CASINGS, WOUNDS
+    // client/doom3.c THE BLOODY MELT, BURN DELAY, KEPT BODIES, KEPT CASINGS, KEPT GIBS, WOUNDS
     pairs --status "what a dead monster's body does. 'burn away' is Doom 3's: it burns up into embers. 'melt into blood' melts it from the top down into a pool of blood that stays a while (d3_melt)" \
         "dead monsters" d3_melt "burn away" 0 "melt into blood" 1
     range --status "how much longer a dead monster lies before it starts to go, on top of Doom 3's own wait (half a second for an imp); 0 is Doom 3's. For the monsters that appear after a change (d3_burn_delay)" \
@@ -936,6 +936,8 @@ begin doom3_effects
         "keep bodies" d3_keep_bodies
     toggle --status "the guns' spent casings stay where they land instead of going away as Doom 3's do. Off is Doom 3's (d3_keep_brass)" \
         "keep spent casings" d3_keep_brass
+    toggle --status "a gibbed zombie's pieces stay where they land instead of burning away and going as Doom 3's do; the bloody skeleton it leaves still fades out. Off is Doom 3's (d3_keep_gibs)" \
+        "keep gibs" d3_keep_gibs
     toggle --status "the bullet and blood wounds a shot leaves on a body (d3_wounds)" \
         "wounds on bodies" d3_wounds
     blank

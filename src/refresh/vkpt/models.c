@@ -1828,6 +1828,19 @@ int MOD_LoadMD5_RTX(model_t *model, const void *rawdata, size_t length, const ch
 			if (d3 && d3->eyeball)
 				d3_eyeball_texcoords(mesh, d3->eye_scale, model->iqmData->blend_indices != NULL, mod_name);
 		}
+		else if (!Q_strncasecmp(iqm_mesh->material, "doom3/", 6) || !Q_strncasecmp(iqm_mesh->material, "d3xp/", 5))
+		{
+			/* ONE OF OURS FOR DOOM 3: a .md5mesh of the host's own, under the
+			   game's models/, whose mesh names a Doom 3 material by its full
+			   name - client/doom3.c GLASS SHARDS' models/d3/shards.md5mesh,
+			   "doom3/textures/glass/glass1" - wears that, not the skin list
+			   (no .md2 is beside it: MD5_ResolveSkins' last guess, skin.png,
+			   is nothing). No Quake II mesh names one. The entity swaps its
+			   pane's glass onto it as it draws (MAT_Remapped). */
+			memset(mesh->materials, 0, sizeof(mesh->materials));
+			mesh->materials[0] = MAT_Find(iqm_mesh->material, IT_SKIN, IF_NONE);
+			mesh->numskins = 1;
+		}
 		else
 		{
 			memcpy(mesh->materials, shared_materials, sizeof(mesh->materials));

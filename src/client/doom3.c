@@ -453,6 +453,11 @@ static void d3_scene_keep(void)
     size += D3_KEEP_ALIGN(sizeof(d3e_light_sound_t) * src->num_light_sounds);
     size += D3_KEEP_ALIGN(sizeof(d3e_spectrum_light_t) * src->num_spectrum_lights);
     size += D3_KEEP_ALIGN(sizeof(d3e_world_light_t) * src->num_world_lights);
+    // the shards (API 30): a pane's share one name, copied once
+    size += D3_KEEP_ALIGN(sizeof(d3e_shard_t) * src->num_shards);
+    for (int i = 0; i < src->num_shards; i++)
+        if (!i || src->shards[i].material != src->shards[i - 1].material)
+            size += d3_keep_str_size(src->shards[i].material);
 
     // the other copy: this one's pointers may be in the renderer's hands this frame
     const int next = d3.kept_cur ^ 1;
@@ -512,6 +517,12 @@ static void d3_scene_keep(void)
     dst->spectrum_lights = d3_keep_array(&p, src->spectrum_lights,
                                          sizeof(d3e_spectrum_light_t) * src->num_spectrum_lights);
     dst->world_lights = d3_keep_array(&p, src->world_lights, sizeof(d3e_world_light_t) * src->num_world_lights);
+
+    d3e_shard_t *shards = d3_keep_array(&p, src->shards, sizeof(d3e_shard_t) * src->num_shards);
+    for (int i = 0; shards && i < src->num_shards; i++)
+        shards[i].material = i && src->shards[i].material == src->shards[i - 1].material ?
+            shards[i - 1].material : d3_keep_str(&p, src->shards[i].material);
+    dst->shards = shards;
 
     d3.kept_cur = next;
     d3.kept_shots = shots;
@@ -871,10 +882,14 @@ static int d3_baked_cmp(const void *a, const void *b)
 }
 
 static void d3sl_free(void);    // SCRIPTED LIGHTS
+static cvar_t *d3_shards;               // GLASS SHARDS
+static void d3_shards_forget(void);
+static void d3_shards_register(void);
 
 static void d3_clear_models(void)
 {
     d3sl_free();
+    d3_shards_forget();
     d3.numviews = 0;
     Z_Free(d3.entpos[0]);
     Z_Free(d3.entpos[1]);
@@ -1968,6 +1983,9 @@ void CL_D3_MapLoaded(void)
     }
 
     d3.active = true;
+    // the broken glass's model now, not at the first pane shot (GLASS SHARDS)
+    if (d3_shards->integer)
+        d3_shards_register();
 }
 
 void CL_D3_Disconnect(void)
@@ -3864,6 +3882,7 @@ static cvar_t   *d3_fx_flow_coarse; // radius past which a puff goes on the coar
 static cvar_t   *d3_fx_flow_dust;   // 1: those big puffs and Mars's blowing dust as Flow gas (WIND-BLOWN DUST); 0 Doom 3's particles
 static cvar_t   *d3_fx_blend_bright;    // a blended particle's colour times this (d3_fx_take)
 static cvar_t   *d3_fx_blend_color;     // 1: a blended particle is a colour over the view (R_QUAD_COLOR), 0 the old glow
+static cvar_t   *d3_fx_deform;          // 1: a world gun's added flash is an effect with a material (A GUN'S FLASH IS AN EFFECT TOO)
 static cvar_t   *d3_fx_flow_rocket;         // 1: a rocket's blast a Flow fireball (D3 ROCKETS AS FLOW), 0 its particles
 static cvar_t   *d3_fx_spark_emit;          // 1: sparks light what is round them (EMISSIVE SPARKS), 0 not
 static cvar_t   *d3_fx_flow_rocket_radius;  // the fireball's ball of gas at the start, units
@@ -4621,10 +4640,24 @@ static void d3_steam_stage(d3_steam_decl_t *d, const char **p, char *material, s
     }
 }
 
+/* A FIRE THAT RISES (Matt, 2026-12-05, alphalabs1's EPD Contaminant Purge, the
+   fire in the cage: "There is a fire substance in here. Can we override this
+   with flow?"). Its func_emitter_46 is hh_fire1small2: flames of pfirebig2
+   that do not move (speed 0) and rise on "gravity world -103" - Doom 3 moves a
+   particle by -gravity x age^2 (DeclParticle.cpp), 124 units in their 1.1 s.
+   A jet's throw was its speed alone, so such a fire was no jet at all. How far
+   a stage's particles rise of themselves, along its axis (a world gravity is
+   taken along it too: the emitters stand upright). */
+static float d3_steam_rise(const d3_steam_decl_t *d)
+{
+    const float life = max(d->life, 0.0f);
+    return max(-d->gravity, 0.0f) * life * life;
+}
+
 // decl `d->name` in one .prt file's text: "particle <name> { [keys] { stage } ... }".
 // A vent's first stage; a fire jet's (d->jet) the one of its fire - not a
-// smoke picture - that gets furthest over its life. And the longest life of
-// all its stages.
+// smoke picture - that gets furthest over its life (thrown, or rising: A FIRE
+// THAT RISES). And the longest life of all its stages.
 static void d3_steam_parse(d3_steam_decl_t *d, const char *text)
 {
     const char *p = text;
@@ -4655,7 +4688,8 @@ static void d3_steam_parse(d3_steam_decl_t *d, const char *text)
                     }
                     continue;
                 }
-                const float reach = 0.5f * (stage.speed[0] + stage.speed[1]) * max(stage.life, 0.0f);
+                const float reach = 0.5f * (stage.speed[0] + stage.speed[1]) * max(stage.life, 0.0f) +
+                                    d3_steam_rise(&stage);
                 if (!Q_stristr(material, "smoke") && reach > best) {
                     best = reach;
                     *d = stage;
@@ -4827,8 +4861,9 @@ static void d3_steam_vent(const d3e_entity_t *ent, const d3_steam_decl_t *d, d3_
 static void d3_fire_jet(const d3e_entity_t *ent, const d3_steam_decl_t *d, d3_steam_vent_t *v)
 {
     const float life = max(d->life, 0.1f);
-    // as far as its fire gets, along the cone's axis; Flow's fire rises of itself
-    const float distance = max(0.5f * (d->speed[0] + d->speed[1]) * life, 0.0f);
+    // as far as its fire gets, along the cone's axis - thrown, or rising (A
+    // FIRE THAT RISES); Flow's fire rises of itself
+    const float distance = max(0.5f * (d->speed[0] + d->speed[1]) * life + d3_steam_rise(d), 0.0f);
     const float end_size = max(max(d->size[0], d->size[1]), 0.0f);
 
     r_flow_emit_t *e = &v->emit;
@@ -5655,6 +5690,24 @@ static void d3_fx_take(const d3e_scene_t *scene)
                 // and its system's entry for the picture (AN EFFECT'S OWN ENTRY)
                 out->system = d3_fx_system_name(in->system);
             }
+            /* A GUN'S FLASH IS AN EFFECT TOO (Matt, 2026-12-05, a Z-Sec's
+               machine-gun flash: "I want to override this muzzle flash
+               texture so it's emissive. I can't select it in the material
+               editor", "I need to be able to mark it is_light and tweak the
+               emissive_factor, light_factor and default_radiance"). A world
+               gun's flash - machinegun_mflash: "deform sprite", added - came
+               as a deform quad, drawn the generic way (2000 times the
+               exposure) with no material of its own, so 'mat' had nothing to
+               pick or tune. Now an added deform quad is an effect as an added
+               particle is: drawn as Doom 3 added it, and its picture's
+               material ("doom3/textures/particles/pistol_mflash_strip") takes
+               'mat' at the crosshair (vkpt transparency.c A FLASH UNDER THE
+               CROSSHAIR). Not the gun in your hands: it moves with the view
+               and has its own muzzle light. d3_fx_deform 0 (live): as before. */
+            else if (in->kind == D3E_QUAD_DEFORM && !(in->flags & D3E_QUADF_WEAPON) && d3_fx_deform->integer) {
+                out->flags |= R_QUAD_FX;
+                out->system = NULL;
+            }
             break;
         case D3E_QUAD_BLEND:
             out->blend = DECAL_BLEND;
@@ -5804,7 +5857,8 @@ static void d3_wounds_put(const d3e_wound_t *list, int count, const entity_t *e)
         memset(q, 0, sizeof(*q));
         for (int k = 0; k < 4; k++) {
             const int c = min(k, 2);
-            VectorMA(p[c], D3_WOUND_LIFT, lift[c], q->corner[k]);
+            // and past a smoothed head's curve (model_md5.c MD5_TessellateHeads)
+            VectorMA(p[c], D3_WOUND_LIFT + mesh->bulge * scale, lift[c], q->corner[k]);
             q->st[k][0] = in->st[c][0];
             q->st[k][1] = in->st[c][1];
         }
@@ -6185,11 +6239,27 @@ d3_keep_brass_models; one the game takes away is kept - every model the
 engine has is in its scene each frame, in view or not (d3e_scene.cpp), so one
 missing is gone. At most d3_keep_brass_max, the oldest going first; gone with
 the map, or a load (the game's time jumping). 0: Doom 3's way.
+
+KEPT GIBS (d3_keep_gibs, live). Matt, 2026-12-05: "can we also have an option
+to make gibs not disapear". A gibbed zombie's pieces are idMoveableItems, the
+def's def_dropGibItem1..9 (moveable_item_*_pork: static models
+models/gibs/*_pork.lwo, skin models/gibs/pork). idAFEntity_Gibbable::SpawnGibs
+(game/AFEntity.cpp) gives each the gib's time as shaderParm 7 and removes it
+4 s later; the skin's "burning corpse effect" stage (alphaTest 0.05 + 0.2 *
+(time - parm7)) burns it away over those 4 s. With it on, a piece whose path
+holds a word of d3_keep_gibs_models and whose parm 7 is set (one a gib threw,
+not a map's own gore) does not burn, and when the game takes it
+away it is kept as a casing is - in a ring of its own, so a long fight's
+casings never push a gib out. The bloody skeleton the body leaves (model_gib)
+still burns off and goes, as Doom 3's (GIBBED). At most d3_keep_gibs_max.
+0: Doom 3's way.
 ===============================================================================
 */
 #define D3_BRASS_LIVE   256     // the game's still: in the air, or on the ground under 3 s
 #define D3_BRASS        2048    // kept, a ring: the oldest written over
 #define D3_BRASS_ID     12288   // entity_t.id of kept slot 0: clear of the bodies' 16128 up
+#define D3_GIBS_KEPT    512     // kept gibs, a ring of their own
+#define D3_GIBS_ID      14400   // entity_t.id of kept gib 0: past the shards' 14336 + 32, under 16128
 
 typedef struct {
     bool            used;
@@ -6199,24 +6269,37 @@ typedef struct {
     char            model[D3_BODY_TEXT], skin[D3_BODY_TEXT];
 } d3_casing_t;
 
-static struct {
+// what keeps one kind of thing the game takes away: the casings, the gibs
+typedef struct {
     d3_casing_t     live[D3_BRASS_LIVE];
-    d3_casing_t     kept[D3_BRASS];
+    d3_casing_t     *kept;      // a ring of `size`
+    int             size;
+    int             id;         // entity_t.id of kept slot 0
     int             next;       // the kept slot the next one takes
-    int             count;      // kept, D3_BRASS at most
+    int             count;      // kept, `size` at most
     int             time;       // the last scene's game time, ms
     char            map[MAX_QPATH];
-} d3brass;
+} d3_keeper_t;
+
+static d3_casing_t  d3brass_kept[D3_BRASS];
+static d3_casing_t  d3gibs_kept[D3_GIBS_KEPT];
+static d3_keeper_t  d3brass = { .kept = d3brass_kept, .size = D3_BRASS, .id = D3_BRASS_ID };
+static d3_keeper_t  d3gibkeep = { .kept = d3gibs_kept, .size = D3_GIBS_KEPT, .id = D3_GIBS_ID };
 
 static cvar_t   *d3_keep_brass;
 static cvar_t   *d3_keep_brass_models;
 static cvar_t   *d3_keep_brass_max;
+static cvar_t   *d3_keep_gibs;
+static cvar_t   *d3_keep_gibs_models;
+static cvar_t   *d3_keep_gibs_max;
 
-static void d3_brass_clear(void)
+static void d3_keeper_clear(d3_keeper_t *k)
 {
     for (int i = 0; i < D3_BRASS_LIVE; i++)
-        d3brass.live[i].used = false;
-    d3brass.next = d3brass.count = 0;
+        k->live[i].used = false;
+    for (int i = 0; i < k->size; i++)
+        k->kept[i].used = false;
+    k->next = k->count = 0;
 }
 
 // (c)'s strings its own again, after a copy
@@ -6230,26 +6313,26 @@ static void d3_brass_own(d3_casing_t *c)
 }
 
 // a live one gone: kept where it lay
-static void d3_brass_keep(d3_casing_t *c)
+static void d3_keeper_keep(d3_keeper_t *k, d3_casing_t *c)
 {
-    d3_casing_t *k = &d3brass.kept[d3brass.next];
-    *k = *c;
-    d3_brass_own(k);
-    k->used = true;
-    k->index = -2;                  // no screen of a live entity's is its
-    k->ent.index = -2;
-    k->ent.flags &= ~(D3E_ENT_IN_VIEW | D3E_ENT_NO_SHADOW);
-    d3brass.next = (d3brass.next + 1) % D3_BRASS;
-    d3brass.count = min(d3brass.count + 1, D3_BRASS);
+    d3_casing_t *kc = &k->kept[k->next];
+    *kc = *c;
+    d3_brass_own(kc);
+    kc->used = true;
+    kc->index = -2;                 // no screen of a live entity's is its
+    kc->ent.index = -2;
+    kc->ent.flags &= ~(D3E_ENT_IN_VIEW | D3E_ENT_NO_SHADOW);
+    k->next = (k->next + 1) % k->size;
+    k->count = min(k->count + 1, k->size);
     c->used = false;
 }
 
-// a casing in this scene (the game's): kept track of
-static void d3_brass_note(const d3e_scene_t *scene, const d3e_entity_t *ent)
+// one in this scene (the game's): kept track of
+static void d3_keeper_note(d3_keeper_t *k, const d3e_scene_t *scene, const d3e_entity_t *ent)
 {
     d3_casing_t *c = NULL, *free_slot = NULL;
     for (int i = 0; i < D3_BRASS_LIVE; i++) {
-        d3_casing_t *s = &d3brass.live[i];
+        d3_casing_t *s = &k->live[i];
         if (!s->used) {
             if (!free_slot)
                 free_slot = s;
@@ -6260,7 +6343,7 @@ static void d3_brass_note(const d3e_scene_t *scene, const d3e_entity_t *ent)
         // its slot another's now (Doom 3 hands a freed one to the next
         // entity, in the same tic): the one it was went
         if (Q_stricmp(s->model, ent->model)) {
-            d3_brass_keep(s);
+            d3_keeper_keep(k, s);
             if (!free_slot)
                 free_slot = s;
             continue;
@@ -6282,56 +6365,395 @@ static void d3_brass_note(const d3e_scene_t *scene, const d3e_entity_t *ent)
     c->seen = scene->frame;
 }
 
-// after a scene's entities: the casings the game took away since are kept
-static void d3_brass_end(int frame)
+// after a scene's entities: the ones the game took away since are kept
+static void d3_keeper_end(d3_keeper_t *k, int frame)
 {
     for (int i = 0; i < D3_BRASS_LIVE; i++) {
-        d3_casing_t *c = &d3brass.live[i];
+        d3_casing_t *c = &k->live[i];
         if (c->used && c->seen != frame)
-            d3_brass_keep(c);
+            d3_keeper_keep(k, c);
     }
 }
 
-// the kept casings, the newest d3_keep_brass_max, where they lay
-static void d3_brass_draw(int frame, float time)
+// the kept ones, the newest `most_cvar`, where they lay - never burning (the
+// burn is only ever set on a scene entity's own drawing)
+static void d3_keeper_draw(const d3_keeper_t *k, cvar_t *most_cvar, int frame, float time)
 {
-    const int most = min(Cvar_ClampInteger(d3_keep_brass_max, 0, D3_BRASS), d3brass.count);
+    const int most = min(Cvar_ClampInteger(most_cvar, 0, k->size), k->count);
     for (int n = 0; n < most; n++) {
-        const int slot = (d3brass.next - 1 - n + 2 * D3_BRASS) % D3_BRASS;
-        d3_casing_t *k = &d3brass.kept[slot];
-        if (!k->used)
+        const int slot = (k->next - 1 - n + 2 * k->size) % k->size;
+        const d3_casing_t *kc = &k->kept[slot];
+        if (!kc->used)
             continue;
-        const d3_model_t *m = d3_model_for(&k->ent);
+        const d3_model_t *m = d3_model_for(&kc->ent);
         if (!m->handle)
             continue;
         entity_t e;
         memset(&e, 0, sizeof(e));
         e.model = m->handle;
-        VectorCopy(k->ent.origin, e.origin);
+        VectorCopy(kc->ent.origin, e.origin);
         VectorCopy(e.origin, e.oldorigin);
-        d3_axis_to_angles(k->ent.axis, e.angles);
+        d3_axis_to_angles(kc->ent.axis, e.angles);
         e.alpha = 1;
         e.scale = 1;
-        e.id = D3_BRASS_ID + slot;
-        d3_entity_remap(&k->ent, frame, time, &e);
-        e.d3_tint = d3sl_entity_tint(&k->ent);
+        e.id = k->id + slot;
+        d3_entity_remap(&kc->ent, frame, time, &e);
+        e.d3_tint = d3sl_entity_tint(&kc->ent);
         V_AddEntity(&e);
     }
 }
 
-// a new map, or a load (the game's time jumping): none kept
-static void d3_brass_begin(const d3e_scene_t *scene)
+// a new map, or a load (the game's time jumping), or turned off: none kept
+static void d3_keeper_begin(d3_keeper_t *k, const d3e_scene_t *scene, bool on)
 {
-    if (Q_stricmp(d3brass.map, d3.map) || scene->view.time < d3brass.time ||
-        scene->view.time - d3brass.time > 5000 || !d3_keep_brass->integer) {
-        if (d3brass.count || d3brass.next)
-            d3_brass_clear();
+    if (Q_stricmp(k->map, d3.map) || scene->view.time < k->time ||
+        scene->view.time - k->time > 5000 || !on) {
+        if (k->count || k->next)
+            d3_keeper_clear(k);
         else
             for (int i = 0; i < D3_BRASS_LIVE; i++)
-                d3brass.live[i].used = false;
-        Q_strlcpy(d3brass.map, d3.map, sizeof(d3brass.map));
+                k->live[i].used = false;
+        Q_strlcpy(k->map, d3.map, sizeof(k->map));
     }
-    d3brass.time = scene->view.time;
+    k->time = scene->view.time;
+}
+
+/*
+===============================================================================
+
+GLASS SHARDS (d3_shards, d3_keep_shards, live; API 30, d3e_shard_t). Matt,
+2026-12-05: "I am not sure I saw the broken glass effect when the glass was
+broken (with the breakable glass) Like the glass disapeared but there should
+be shards of glass, in the original game they disapear but can we keep them
+in this port so the glass stays on the floor?" A broken pane's shards came as
+quads - its heat haze and a faint added shine (d3e_scene.cpp), next to
+nothing - and Doom 3 fades a fallen shard from 2 s and takes it away at 5 s
+(game/BrittleFracture.cpp). Now the engine sends every triangle of every
+broken pane's shards where it is, and each is drawn as the pane's glass, path
+traced, through D3_SHARD_MODEL: 255 triangles with a joint each, the joint's
+3x4 matrix (affine: R_ComputeIQMTransforms takes it times the inverse bind)
+putting its triangle anywhere - the corners bound at the joint's origin, its y
+and its x go to the triangle's three, its z is the face's normal (the
+skinning moves normals by the same matrix). A batch is one entity of it: up to
+255 triangles of one material in one cluster of the map, the entity's origin
+in that cluster (its light list: vkpt looks the origin up), the pane's
+material swapped onto the mesh's. No fade: a shard stays whole until it goes.
+
+A fallen shard is kept where it came to rest: once Doom 3 is fading it (2 s
+after it fell) and it has lain still for D3_SHARD_STILL scenes of the game's
+time moving, a copy of it stays - drawn in its place from then on, and after
+the game takes it away too. No collision: a kick does not move it. At most
+d3_keep_shards_max (archived), the oldest going first; gone with the map, or
+a load (the game's time jumping), as the kept casings are. d3_keep_shards 0:
+Doom 3's way, gone at 5 s; d3_shards 0: none drawn (d3e_shardTris 0 in the
+engine: its quads, as before).
+===============================================================================
+*/
+#define D3_SHARD_TRIS       255     // D3_SHARD_MODEL: a joint a triangle
+#define D3_SHARD_BATCHES    32      // entities of it a frame: 8160 triangles, as many joint matrices
+#define D3_SHARD_KEPT       8192    // kept, a ring: the oldest written over
+#define D3_SHARD_HASH       16384   // the tables below (a power of 2, twice what goes in)
+#define D3_SHARD_STILL      3       // scenes a fading shard lies still before it is kept
+#define D3_SHARD_ID         14336   // entity_t.id of batch 0: past the casings' 12288 + 2048
+#define D3_SHARD_MODEL      "models/d3/shards.md5mesh"
+
+typedef struct {
+    float       corner[3][3];
+    float       normal[3];
+    float       at[3];          // a point beside it in its cluster
+    int         cluster;
+    int         material;       // R_D3Material's number, 0 none
+    unsigned    key;            // its corners (d3_shard_key)
+} d3_shard_t;
+
+typedef struct {
+    unsigned    key;
+    int         value;          // the still table: scenes lain still
+    int         gen;            // in the table while it is the table's
+} d3_shard_slot_t;
+
+static struct {
+    d3_shard_t      kept[D3_SHARD_KEPT];
+    int             next;           // the kept slot the next one takes
+    int             count;          // kept, D3_SHARD_KEPT at most
+    d3_shard_slot_t still[2][D3_SHARD_HASH];    // fading ones by their corners: last scene's, this one's
+    int             still_gen[2];
+    int             still_cur;
+    d3_shard_slot_t keptset[D3_SHARD_HASH];     // the kept drawn, by their corners
+    int             kept_gen;
+    int             frame;          // the scene the batches are of, -1 none
+    int             time;           // its game time, ms
+    char            map[MAX_QPATH];
+    qhandle_t       model;          // D3_SHARD_MODEL, registered with the map
+    bool            model_tried;
+    // what is drawn: made from each new scene
+    int             numbatches;
+    int             dropped;        // triangles no batch had room for
+    struct {
+        int         material;
+        int         cluster;
+        int         count;
+        vec3_t      origin;
+        int         remap[2];
+    } batch[D3_SHARD_BATCHES];
+    float           joints[D3_SHARD_BATCHES][D3_SHARD_TRIS * 12];
+    // material names to numbers, the last few looked up
+    char            matname[8][MAX_QPATH];
+    int             matnum[8];
+    int             matnext;
+} d3shard;
+
+static cvar_t   *d3_keep_shards;
+static cvar_t   *d3_keep_shards_max;
+
+// with the map (d3_clear_models): the model again, and the names' numbers
+static void d3_shards_forget(void)
+{
+    d3shard.model = 0;
+    d3shard.model_tried = false;
+    d3shard.frame = -1;
+    d3shard.numbatches = 0;
+    memset(d3shard.matname, 0, sizeof(d3shard.matname));
+    d3shard.matnext = 0;
+}
+
+static void d3_shards_register(void)
+{
+    if (!d3shard.model_tried) {
+        d3shard.model_tried = true;
+        d3shard.model = R_RegisterModel(D3_SHARD_MODEL);
+        if (!d3shard.model)
+            Com_WPrintf("Doom 3: %s did not load: broken glass is not drawn\n", D3_SHARD_MODEL);
+    }
+}
+
+static int d3_shard_material(const char *name)
+{
+    char lower[MAX_QPATH];
+    if (!name || !name[0])
+        return 0;
+    d3_model_name(lower, sizeof(lower), name);
+    for (int i = 0; i < 8; i++)
+        if (d3shard.matname[i][0] && !strcmp(d3shard.matname[i], lower))
+            return d3shard.matnum[i];
+    const int i = d3shard.matnext;
+    d3shard.matnext = (i + 1) & 7;
+    Q_strlcpy(d3shard.matname[i], lower, sizeof(d3shard.matname[i]));
+    d3shard.matnum[i] = d3_material(lower);
+    return d3shard.matnum[i];
+}
+
+// its corners, to 1/64 of a unit
+static unsigned d3_shard_key(const float corner[3][3])
+{
+    unsigned h = 2166136261u;
+    for (int k = 0; k < 3; k++)
+        for (int c = 0; c < 3; c++)
+            h = (h ^ (unsigned)(int)floorf(corner[k][c] * 64.0f + 0.5f)) * 16777619u;
+    return h;
+}
+
+// (key)'s slot in (table) of generation (gen); added if (add), else NULL if not there
+static d3_shard_slot_t *d3_shard_slot(d3_shard_slot_t *table, int gen, unsigned key, bool add)
+{
+    unsigned i = (key * 2654435761u) & (D3_SHARD_HASH - 1);
+    for (int n = 0; n < D3_SHARD_HASH; n++, i = (i + 1) & (D3_SHARD_HASH - 1)) {
+        d3_shard_slot_t *s = &table[i];
+        if (s->gen != gen) {
+            if (!add)
+                return NULL;
+            s->gen = gen;
+            s->key = key;
+            s->value = 0;
+            return s;
+        }
+        if (s->key == key)
+            return s;
+    }
+    return NULL;
+}
+
+// its cluster, from a point beside it: over it, then off either face
+static int d3_shard_cluster(const float corner[3][3], const float normal[3], vec3_t at)
+{
+    vec3_t mid;
+    for (int c = 0; c < 3; c++)
+        mid[c] = (corner[0][c] + corner[1][c] + corner[2][c]) * (1.0f / 3.0f);
+    const float lift[4] = { 2, 2, -2, 8 };
+    for (int i = 0; i < 4; i++) {
+        if (i == 1 || i == 2)
+            VectorMA(mid, lift[i], normal, at);
+        else
+            VectorSet(at, mid[0], mid[1], mid[2] + lift[i]);
+        if (!cl.bsp || !cl.bsp->nodes)
+            return -1;
+        const mleaf_t *leaf = BSP_PointLeaf(cl.bsp->nodes, at);
+        if (leaf && leaf->cluster >= 0)
+            return leaf->cluster;
+    }
+    VectorSet(at, mid[0], mid[1], mid[2] + 2);
+    return -1;
+}
+
+// a triangle into the batch of its material and cluster
+static void d3_shard_add(const float corner[3][3], const float normal[3], int material, int cluster,
+                         const vec3_t at)
+{
+    int b;
+    for (b = 0; b < d3shard.numbatches; b++)
+        if (d3shard.batch[b].material == material && d3shard.batch[b].cluster == cluster &&
+            d3shard.batch[b].count < D3_SHARD_TRIS)
+            break;
+    if (b == d3shard.numbatches) {
+        if (b == D3_SHARD_BATCHES) {
+            d3shard.dropped++;
+            return;
+        }
+        d3shard.numbatches++;
+        d3shard.batch[b].material = material;
+        d3shard.batch[b].cluster = cluster;
+        d3shard.batch[b].count = 0;
+        VectorCopy(at, d3shard.batch[b].origin);
+        d3shard.batch[b].remap[0] = -1;
+        d3shard.batch[b].remap[1] = material;
+    }
+    // rows x, y, z; columns: to corner 1 (the joint's x), to corner 2 (its
+    // y), the normal (its z), corner 0 from the entity's origin
+    float *m = d3shard.joints[b] + d3shard.batch[b].count++ * 12;
+    for (int r = 0; r < 3; r++) {
+        m[r * 4 + 0] = corner[1][r] - corner[0][r];
+        m[r * 4 + 1] = corner[2][r] - corner[0][r];
+        m[r * 4 + 2] = normal[r];
+        m[r * 4 + 3] = corner[0][r] - d3shard.batch[b].origin[r];
+    }
+}
+
+// a fallen shard lying still: kept
+static void d3_shard_keep(const d3e_shard_t *s, unsigned key)
+{
+    d3_shard_t *k = &d3shard.kept[d3shard.next];
+    memcpy(k->corner, s->corner, sizeof(k->corner));
+    VectorCopy(s->normal, k->normal);
+    k->material = d3_shard_material(s->material);
+    k->cluster = d3_shard_cluster(k->corner, k->normal, k->at);
+    k->key = key;
+    d3shard.next = (d3shard.next + 1) % D3_SHARD_KEPT;
+    d3shard.count = min(d3shard.count + 1, D3_SHARD_KEPT);
+}
+
+// a new scene: what is kept, then the batches
+static void d3_shards_update(const d3e_scene_t *scene)
+{
+    static int live[D3_SHARD_BATCHES * D3_SHARD_TRIS];
+    const bool keep = d3_keep_shards->integer != 0;
+
+    // a new map, or a load (the game's time jumping): none kept
+    if (Q_stricmp(d3shard.map, d3.map) || scene->view.time < d3shard.time ||
+        scene->view.time - d3shard.time > 5000 || !keep) {
+        d3shard.next = d3shard.count = 0;
+        d3shard.still_gen[0]++;
+        d3shard.still_gen[1]++;
+        Q_strlcpy(d3shard.map, d3.map, sizeof(d3shard.map));
+    }
+    const bool moved = scene->view.time != d3shard.time;
+    d3shard.time = scene->view.time;
+
+    // the kept to draw, the newest d3_keep_shards_max
+    const int most = keep ? min(Cvar_ClampInteger(d3_keep_shards_max, 0, D3_SHARD_KEPT), d3shard.count) : 0;
+    d3shard.kept_gen++;
+    for (int n = 0; n < most; n++) {
+        const d3_shard_t *k = &d3shard.kept[(d3shard.next - 1 - n + 2 * D3_SHARD_KEPT) % D3_SHARD_KEPT];
+        d3_shard_slot(d3shard.keptset, d3shard.kept_gen, k->key, true);
+    }
+
+    // the game's: those kept already are drawn as kept; a fading one lying
+    // still long enough is kept now
+    const int last = d3shard.still_cur, cur = last ^ 1;
+    d3shard.still_gen[cur]++;
+    d3shard.still_cur = cur;
+    int numlive = 0, newly = 0, fading = 0;
+    for (int i = 0; i < scene->num_shards && numlive < (int)q_countof(live); i++) {
+        const d3e_shard_t *s = &scene->shards[i];
+        const unsigned key = d3_shard_key(s->corner);
+        if (most && d3_shard_slot(d3shard.keptset, d3shard.kept_gen, key, false))
+            continue;
+        // (the table half full at most)
+        if (keep && s->fade < 0.999f && fading < D3_SHARD_HASH / 2) {
+            const d3_shard_slot_t *was = d3_shard_slot(d3shard.still[last], d3shard.still_gen[last], key, false);
+            d3_shard_slot_t *now = d3_shard_slot(d3shard.still[cur], d3shard.still_gen[cur], key, true);
+            fading++;
+            if (now) {
+                now->value = was ? was->value + moved : 0;
+                if (now->value >= D3_SHARD_STILL) {
+                    d3_shard_keep(s, key);
+                    newly++;
+                    continue;   // drawn as kept, below
+                }
+            }
+        }
+        live[numlive++] = i;
+    }
+
+    d3shard.numbatches = 0;
+    d3shard.dropped = 0;
+    // the kept, newest first (the ones just kept with them)...
+    const int kept = keep ? min(Cvar_ClampInteger(d3_keep_shards_max, 0, D3_SHARD_KEPT), d3shard.count) : 0;
+    for (int n = 0; n < kept; n++) {
+        const d3_shard_t *k = &d3shard.kept[(d3shard.next - 1 - n + 2 * D3_SHARD_KEPT) % D3_SHARD_KEPT];
+        d3_shard_add(k->corner, k->normal, k->material, k->cluster, k->at);
+    }
+    // ...and the game's, falling or still in their panes
+    for (int n = 0; n < numlive; n++) {
+        const d3e_shard_t *s = &scene->shards[live[n]];
+        vec3_t at;
+        const int cluster = d3_shard_cluster(s->corner, s->normal, at);
+        d3_shard_add(s->corner, s->normal, d3_shard_material(s->material), cluster, at);
+    }
+    // a batch's unused joints: their triangles a speck at its origin, facing up
+    for (int b = 0; b < d3shard.numbatches; b++) {
+        for (int t = d3shard.batch[b].count; t < D3_SHARD_TRIS; t++) {
+            float *m = d3shard.joints[b] + t * 12;
+            memset(m, 0, sizeof(float) * 12);
+            m[0] = m[5] = 0.001f;
+            m[10] = 1.0f;
+        }
+    }
+    if (d3_show->integer > 1 && (d3shard.numbatches || d3shard.dropped))
+        Com_Printf("Doom 3 shards: %d from the game (%d live), %d kept (%d new), %d batches, %d not drawn\n",
+                   scene->num_shards, numlive, kept, newly, d3shard.numbatches, d3shard.dropped);
+}
+
+// the broken panes' glass, as of the newest scene
+static void d3_shards_draw(const d3e_scene_t *scene)
+{
+    if (!d3_shards->integer) {
+        d3shard.frame = -1;
+        return;
+    }
+    d3_shards_register();
+    if (!d3shard.model)
+        return;
+    if (scene->frame != d3shard.frame) {
+        d3shard.frame = scene->frame;
+        d3_shards_update(scene);
+    }
+    for (int b = 0; b < d3shard.numbatches; b++) {
+        entity_t e;
+        memset(&e, 0, sizeof(e));
+        e.model = d3shard.model;
+        VectorCopy(d3shard.batch[b].origin, e.origin);
+        VectorCopy(e.origin, e.oldorigin);
+        e.alpha = 1;
+        e.scale = 1;
+        e.id = D3_SHARD_ID + b;
+        e.joints = d3shard.joints[b];
+        e.num_joints = D3_SHARD_TRIS;
+        if (d3shard.batch[b].material > 0) {
+            e.material_remap = d3shard.batch[b].remap;
+            e.num_material_remap = 1;
+        }
+        V_AddEntity(&e);
+    }
 }
 
 void CL_D3_RenderView(void)
@@ -6401,11 +6823,13 @@ void CL_D3_RenderView(void)
     d3sl.numtints = 0;
     d3_wounds_begin();
     d3_bodies_begin(scene);
-    d3_brass_begin(scene);
+    d3_keeper_begin(&d3brass, scene, d3_keep_brass->integer);
+    d3_keeper_begin(&d3gibkeep, scene, d3_keep_gibs->integer);
     d3_melt_begin(scene);
     if (d3_keep_bodies->integer)
         d3_gib_pieces_find(scene);
     const bool keep_brass = d3_keep_brass->integer && !shot_elsewhere;
+    const bool keep_gibs = d3_keep_gibs->integer && !shot_elsewhere;
     for (int i = 0; i < scene->num_entities; i++) {
         const d3e_entity_t *ent = &scene->entities[i];
         if (ent->kind != D3E_MODEL_MD5 && ent->kind != D3E_MODEL_STATIC)
@@ -6426,7 +6850,13 @@ void CL_D3_RenderView(void)
         // one kept already is let go
         const bool gibbed = humanoid_model && d3_gibbed(ent, i);
         const bool humanoid = humanoid_model && !gibbed;
-        const bool burning = ent->shader_parms[7] >= D3_MAX_MODE && !humanoid;
+        // a gib piece, kept when it goes (KEPT GIBS): it does not burn either.
+        // Thrown by a gib = the gib's time in its parm 7 (SpawnGibs), so a
+        // map's own gore from the same folder is never tracked
+        const bool kept_gib = d3_keep_gibs->integer && ent->kind == D3E_MODEL_STATIC &&
+            !(ent->flags & D3E_ENT_WEAPON) && ent->shader_parms[7] >= D3_MAX_MODE &&
+            d3_path_has_word(ent->model, d3_keep_gibs_models->string);
+        const bool burning = ent->shader_parms[7] >= D3_MAX_MODE && !humanoid && !kept_gib;
         if (humanoid_model && !shot_elsewhere) {
             const bool head = Q_stristr(ent->model, "head") != NULL;
             const bool dead = head || (ent->num_joints >= 20 &&
@@ -6436,7 +6866,10 @@ void CL_D3_RenderView(void)
         // a casing the game has (KEPT CASINGS): to stay when it goes
         if (keep_brass && ent->kind == D3E_MODEL_STATIC && !(ent->flags & D3E_ENT_WEAPON) &&
             d3_path_has_word(ent->model, d3_keep_brass_models->string))
-            d3_brass_note(scene, ent);
+            d3_keeper_note(&d3brass, scene, ent);
+        // ...and a gib piece (KEPT GIBS)
+        if (keep_gibs && kept_gib)
+            d3_keeper_note(&d3gibkeep, scene, ent);
 
         const d3_model_t *m = d3_model_for(ent);
         if (!m->handle) {
@@ -6529,9 +6962,16 @@ void CL_D3_RenderView(void)
     d3_bodies_draw(scene->frame, scene->view.time * 0.001f);
     // ...and the casings (KEPT CASINGS)
     if (keep_brass)
-        d3_brass_end(scene->frame);
+        d3_keeper_end(&d3brass, scene->frame);
     if (d3_keep_brass->integer)
-        d3_brass_draw(scene->frame, scene->view.time * 0.001f);
+        d3_keeper_draw(&d3brass, d3_keep_brass_max, scene->frame, scene->view.time * 0.001f);
+    // ...and the gibs (KEPT GIBS)
+    if (keep_gibs)
+        d3_keeper_end(&d3gibkeep, scene->frame);
+    if (d3_keep_gibs->integer)
+        d3_keeper_draw(&d3gibkeep, d3_keep_gibs_max, scene->frame, scene->view.time * 0.001f);
+    // ...and the broken panes' glass, falling and fallen (GLASS SHARDS)
+    d3_shards_draw(scene);
 
     /* DOOM 3'S FLASHLIGHT (d3_flashlight): the view weapon's projected light
        (d3e_light_t) as Q2RTX's flashlight beam, from where Doom 3 puts it
@@ -7047,7 +7487,10 @@ void CL_D3_Init(void)
     // with it. firejet's furthest fire stage: 86 to 129 units/s for 0.9 s,
     // 9 to 71.5 across - a flame some 115 units long, 25 each way at its tip.
     d3_fire = Cvar_Get("d3_fire", "1", CVAR_ARCHIVE);
-    d3_fire_systems = Cvar_Get("d3_fire_systems", "firejet", 0);
+    // and hh_fire1small2, alphalabs1's caged fire (A FIRE THAT RISES; also 5 on
+    // hell1, 4 on hellhole). The other hellhole fires (hh_fire1, _small,
+    // _tiny, _huge, ...) can be added here live.
+    d3_fire_systems = Cvar_Get("d3_fire_systems", "firejet hh_fire1small2", 0);
     // FIRE JETS' LAMPS: the map's lamp for a jet, live while Flow has it. Off:
     // the flame lights the room itself now (vkpt flow.c A FIRE JET'S LIGHT,
     // pt_flow_d3_jet_light) - Matt, 2026-12-02: "the actual effect should be
@@ -7063,6 +7506,7 @@ void CL_D3_Init(void)
     d3_fx_spark_emit = Cvar_Get("d3_fx_spark_emit", "1", 0);
     d3_fx_blend_bright = Cvar_Get("d3_fx_blend_bright", "1", 0);
     d3_fx_blend_color = Cvar_Get("d3_fx_blend_color", "1", 0);
+    d3_fx_deform = Cvar_Get("d3_fx_deform", "1", 0);
     d3_fx_depth_hack = Cvar_Get("d3_fx_depth_hack", "1", 0);
     d3_wounds = Cvar_Get("d3_wounds", "1", CVAR_ARCHIVE);
     // KEPT BODIES: the humanoids' bodies stay (and do not burn)
@@ -7077,6 +7521,13 @@ void CL_D3_Init(void)
     d3_keep_brass = Cvar_Get("d3_keep_brass", "0", CVAR_ARCHIVE);
     d3_keep_brass_models = Cvar_Get("d3_keep_brass_models", "weapons/shell", 0);
     d3_keep_brass_max = Cvar_Get("d3_keep_brass_max", "1024", CVAR_ARCHIVE);
+    // KEPT GIBS: a gibbed zombie's pieces stay (Matt, 12-05). 0 = Doom 3's.
+    d3_keep_gibs = Cvar_Get("d3_keep_gibs", "0", CVAR_ARCHIVE);
+    d3_keep_gibs_models = Cvar_Get("d3_keep_gibs_models", "models/gibs/", 0);
+    d3_keep_gibs_max = Cvar_Get("d3_keep_gibs_max", "512", CVAR_ARCHIVE);
+    d3_shards = Cvar_Get("d3_shards", "1", 0);
+    d3_keep_shards = Cvar_Get("d3_keep_shards", "1", CVAR_ARCHIVE);
+    d3_keep_shards_max = Cvar_Get("d3_keep_shards_max", "4096", CVAR_ARCHIVE);
     // Mars's blowing dust flies at 150-800 units/s (mc_blowdust,
     // comm1_blowdust, monorail_blowdust_1, commo2_grounddust)
     d3_fx_flow_wind_max = Cvar_Get("d3_fx_flow_wind_max", "1000", 0);

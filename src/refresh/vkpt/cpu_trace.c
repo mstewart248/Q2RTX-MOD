@@ -253,6 +253,7 @@ static struct {
 	// pt_caustics (CAUSTICS)
 	bool caustics;
 	bool caustic_ball;
+	bool caustic_thin;      // pt_caustic_thin: a double-sided caustic glass is a pane
 	const image_t *water_normal;
 	float *ripple_map;      // water_n.tga's red and green at mip GLASS_RIPPLE_LOD
 	int ripple_w, ripple_h;
@@ -2016,6 +2017,11 @@ static void ct_fetch_surface(const ct_ray_t *ray, const ct_hit_t *hit, ct_surfac
 				ct_stained_light(corner, e_u, e_v, n_room, mat, &sl);
 				ct_stained_radiance(&sl, mat, s->p, n_shade, w_o, T, s->emissive);
 				VectorScale(s->emissive, M_PI * emissive_factor * prim_emissive, s->emissive);
+				// ... as a Doom 3 light's fixture's light is lit now (LIVE LIGHTS)
+				float level[3];
+				ct_d3_light_level(p->texture_flags, mat, level);
+				for (int k = 0; k < 3; k++)
+					s->emissive[k] *= level[k];
 			}
 		}
 	}
@@ -2625,7 +2631,21 @@ static void ct_shadow_caustic(ct_worker_t *w, const float o[3], const float dir[
 			ct_tri_frame_t tri;
 			ct_tri_frame(p, hit.u, hit.v, &tri);
 			float f = 1.f;
-			if (mat->glass_caustic > 0.f)
+			if (mat->glass_caustic > 0.f && scene.caustic_thin && (p->material_id & MATERIAL_FLAG_DOUBLE_SIDED)) {
+				// a thin pane (glass_thin): straight through, less what its two
+				// faces throw back
+				float n[3] = { 0.f, 0.f, 0.f };
+				for (int c = 0; c < 3; c++)
+					VectorMA(n, tri.bary[c], tri.nrm[c], n);
+				const float len = VectorLength(n);
+				const float ci = len > 1e-4f ? min(fabsf(DotProduct(n, dir)) / len, 1.f) : 1.f;
+				const float ior = 1.f + 0.52f * mat->glass_caustic;
+				const float ct = sqrtf(max(1.f - (1.f - ci * ci) / (ior * ior), 0.f));
+				const float rs = (ci - ior * ct) / (ci + ior * ct);
+				const float rp = (ior * ci - ct) / (ior * ci + ct);
+				const float r = 0.5f * (rs * rs + rp * rp);
+				f *= 1.f - 2.f * r / (1.f + r);
+			} else if (mat->glass_caustic > 0.f)
 				f *= ct_glass_caustic(&tri, o, dir, tmax, hit.t, mat->glass_caustic);
 			if (mat->caustic_ripple > 0.f && f > 0.f)
 				f *= ct_glass_ripple(&tri, o, dir, tmax, hit.t, mat->caustic_ripple);
@@ -4602,6 +4622,7 @@ static void ct_capture_caustics(const QVKUniformBuffer_t *ubo)
 {
 	scene.caustics = Cvar_VariableValue("pt_caustics") != 0.f;
 	scene.caustic_ball = ubo->pt_caustic_ball != 0.f;
+	scene.caustic_thin = ubo->pt_caustic_thin != 0.f;
 	scene.water_normal = NULL;
 	Z_Free(scene.ripple_map);
 	scene.ripple_map = NULL;

@@ -1561,14 +1561,123 @@ void trace_caustic_hit(Ray ray)
 #endif
 }
 
+/*
+=================
+trace_caustic_hit_cut
+
+A SEE-THROUGH SURFACE CUT TO ITS SHAPE (Matt, 2026-12-05, Swann's sunglasses:
+"It looks like for some reason the roung glasses are casting square shadows").
+trace_caustic_hit asks no mask (gl_RayFlagsOpaque). A spectacle lens is a
+rectangle cut round by its mask (material.c d3_lens_mask, pt_d3_lens_cut), and
+only rays whose masked hit reads the mask saw it round: the shadow ray took the
+whole rectangle's tint, a dark square on his cheek. Where the mask cuts the
+surface away the light goes on past it, as the camera's ray does, to the next
+see-through surface - CAUSTIC_CUT_STEPS of them at most.
+=================
+*/
+#define CAUSTIC_CUT_STEPS 3
+
+void trace_caustic_hit_cut(Ray ray)
+{
+	trace_caustic_hit(ray);
+	for (int k = 0; k < CAUSTIC_CUT_STEPS && found_intersection(ray_payload_geometry); k++)
+	{
+		Triangle t = get_hit_triangle(ray_payload_geometry);
+		MaterialInfo mi = get_material_info(t.material_id);
+		if (mi.mask_texture == 0u)
+			return;
+		vec3 b = get_hit_barycentric(ray_payload_geometry);
+		vec2 uv = t.tex_coords * b;
+		perturb_tex_coord(t.material_id, t.texture_flags, global_ubo.time, uv);
+#ifdef KHR_RAY_QUERY
+		// a Quake III stage's moving cut-out (path_tracer_hit_shaders.h, which
+		// the pipeline build's ray generation does not include)
+		q3_mask_coords(t.material_id, t.positions * b, uv);
+#endif
+		if (global_textureLod(mi.mask_texture, uv, 0).x >= 0.5)
+			return;   // the surface itself
+
+		// cut away: on past it
+		ray.t_min = ray_payload_geometry.hit_distance + 0.01;
+		if (ray.t_min >= ray.t_max)
+		{
+			ray_payload_geometry.primitive_id = ~0u;
+			ray_payload_geometry.hit_distance = -1;
+			return;
+		}
+		trace_caustic_hit(ray);
+	}
+}
+
+/*
+=================
+glass_thin
+
+THIN CAUSTIC GLASS (pt_caustic_thin). glass_caustic, glass_ball_caustic and
+pt_caustics 2's photons take caustic glass for the surface of a SOLID: one bend
+from glass into air where the light leaves it (a lamp in a bulb), or in and out
+of a ball. A double-sided glass is not a solid but a sheet - Doom 3's twoSided
+panes, both faces in one surface (bsp_mesh.c face_has_back) - and was bent as if
+it were the face of a lump of glass behind it: mars_city2's specimen cases
+(textures/sfx/fridgeglass1, one curved pane each, 30 units across with 4 of
+curve) threw hard stripes of light and dark - focused down each facet, nothing
+past ~41 degrees - and the photons went on bent, inside "glass" that never
+ended (Matt, 2026-12-05: "I wanted to change these two to caustic glass but it
+looks buggy when I do"). Quake III's caustic glass (the kmlamp bulbs, the health
+orbs) is single-sided and keeps the solid's bends.
+
+A thin pane's two faces are parallel: the light comes out going the way it went
+in, a fraction of a unit to one side. All the pane changes is how much: each face
+reflects some (Fresnel, index 1 + 0.52 * caustic as the solid's), and the light
+between them goes back and forth - 2R / (1 + R) of it thrown back in all,
+(1 - R) / (1 + R) let through: 8% back face-on, more and more toward grazing.
+So the shadow ray keeps the light that goes through, straight, less what the
+pane reflects - it is no caustic, and the photons would only draw it noisier -
+and pt_caustics 2's photons carry only what the pane throws back: the curve of
+the pane gathers that into the real caustic of a glass case, the bright line it
+throws on the floor round it. 0 = the solid's bends for these too, as before.
+Live.
+=================
+*/
+bool glass_is_thin(uint material_id)
+{
+	return global_ubo.pt_caustic_thin != 0 && (material_id & MATERIAL_FLAG_DOUBLE_SIDED) != 0u;
+}
+
+// what a thin pane of index `ior` throws back, both faces, at cosine `ci` to it
+float glass_thin_reflect(float ci, float ior)
+{
+	ci = clamp(ci, 0.0, 1.0);
+	float st2 = (1.0 - ci * ci) / (ior * ior);
+	float ct = sqrt(max(1.0 - st2, 0.0));
+	float rs = (ci - ior * ct) / (ci + ior * ct);
+	float rp = (ior * ci - ct) / (ior * ci + ct);
+	float r = (ci > 0.0) ? 0.5 * (rs * rs + rp * rp) : 1.0;
+	return 2.0 * r / (1.0 + r);
+}
+
+// ... at the hit `bary` on `tri`, for light going `direction`
+float glass_thin_reflect_at(Triangle tri, vec3 bary, vec3 direction, float caustic)
+{
+	vec3 n = tri.normals * bary;
+	float ci = dot(n, n) > 1e-8 ? abs(dot(normalize(n), direction)) : 1.0;
+	return glass_thin_reflect(ci, 1.0 + 0.52 * caustic);
+}
+
 // A caustic glass's bend of the light crossing it at `bary` (see glass_caustic,
 // glass_ripple): `caustic` and `ripple` are the material's strengths.
 float glass_bend(Triangle tri, vec3 bary, Ray ray, float hit_distance, float caustic, float ripple)
 {
 	float f = 1.0;
-	// GLASSCAUSTIC: the lamp's light bent by the shape (glass_caustic)
+	// GLASSCAUSTIC: the lamp's light bent by the shape (glass_caustic) - or a
+	// thin pane's, straight through less what it reflects (glass_thin)
 	if (caustic > 0.0)
-		f *= glass_caustic(tri, bary, ray, hit_distance, caustic);
+	{
+		if (glass_is_thin(tri.material_id))
+			f *= 1.0 - glass_thin_reflect_at(tri, bary, ray.direction, caustic);
+		else
+			f *= glass_caustic(tri, bary, ray, hit_distance, caustic);
+	}
 	// caustic_ripple: and thrown in moving water ripples (glass_ripple)
 	if (ripple > 0.0 && f > 0.0)
 		f *= glass_ripple(tri, bary, ray, hit_distance, ripple);
@@ -1585,7 +1694,8 @@ vec3
 trace_caustic_ray(Ray ray, int surface_medium, vec3 anchor, int light_index, out bool photon_owned)
 {
 	photon_owned = false;
-	trace_caustic_hit(ray);
+	// a masked surface's cut-away part lets the light by (trace_caustic_hit_cut)
+	trace_caustic_hit_cut(ray);
 
 	float extinction_distance = ray.t_max - ray.t_min;
 	vec3 throughput = vec3(1);
@@ -1644,8 +1754,12 @@ trace_caustic_ray(Ray ray, int surface_medium, vec3 anchor, int light_index, out
 			if (is_glass(triangle.material_id) && (minfo.glass_caustic > 0.0 || minfo.caustic_ripple > 0.0)
 				&& any(greaterThan(base_color, vec3(0))))
 			{
+				// a thin pane (glass_thin): the light through it goes straight on, the
+				// shadow ray's to give - the photons carry only what it throws back
+				const bool thin = glass_is_thin(triangle.material_id) && minfo.glass_caustic > 0.0;
+
 				// pt_caustics 2: is this light through this glass the photons'?
-				if (light_index >= 0 && light_buffer.caustic_header.x != 0u)
+				if (!thin && light_index >= 0 && light_buffer.caustic_header.x != 0u)
 					photon_owned = caustic_owner(uint(light_index),
 						ray.origin + ray.direction * ray_payload_geometry.hit_distance) >= 0;
 
@@ -1654,8 +1768,10 @@ trace_caustic_ray(Ray ray, int surface_medium, vec3 anchor, int light_index, out
 
 				vec3 to_anchor = anchor - ray.origin;
 				float anchor_dist = length(to_anchor);
-				// play only: photo mode (the reference) averages the per-sample bend instead
-				if (global_ubo.pt_caustic_anchor != 0 && global_ubo.temporal_blend_factor == 0.0 && anchor_dist > 0.02
+				// play only: photo mode (the reference) averages the per-sample bend instead;
+				// nothing to anchor on a thin pane that only lets light through (no ripple)
+				if (!(thin && minfo.caustic_ripple <= 0.0)
+					&& global_ubo.pt_caustic_anchor != 0 && global_ubo.temporal_blend_factor == 0.0 && anchor_dist > 0.02
 					&& distance(anchor, ray.origin + ray.direction * ray.t_max) > 0.05) // not the sample itself
 				{
 					// pt_caustic_anchor: work the bend out along the line to the light's
@@ -1663,7 +1779,7 @@ trace_caustic_ray(Ray ray, int surface_medium, vec3 anchor, int light_index, out
 					// Nothing of the first hit but base_color lives past this trace.
 					c_ray.direction = to_anchor / anchor_dist;
 					c_ray.t_max = max(anchor_dist - 0.01, c_ray.t_min);
-					trace_caustic_hit(c_ray);
+					trace_caustic_hit_cut(c_ray);
 
 					// The line to the centre misses the caustic glass (round its rim,
 					// or through a gap): that light arrives unbent - only the sample's
@@ -3154,7 +3270,10 @@ get_material(
 			vec3 n_shade = dot(normal, n_room) > 0.0 ? normal : n_room;
 			StainedLight sl = stained_light(corner, e_u, e_v, n_room, minfo);
 			float E_c = M_PI * minfo.emissive_factor * triangle.emissive_factor;
-			emissive = stained_glass_radiance(sl, minfo, p, n_shade, -ray_direction, glass) * E_c;
+			// a Doom 3 light's fixture as its light is lit now (LIVE LIGHTS), as
+			// its fill and window light are (vertex_buffer.c copy_light)
+			emissive = stained_glass_radiance(sl, minfo, p, n_shade, -ray_direction, glass) * E_c
+				* d3_light_level(triangle.texture_flags, triangle.material_id);
 		}
 	}
 }

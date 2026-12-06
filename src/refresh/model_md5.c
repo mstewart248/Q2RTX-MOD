@@ -42,9 +42,11 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 //
 
 #include <assert.h>
+#include <float.h>
 #include <shared/shared.h>
 #include <common/common.h>
 #include <common/files.h>
+#include <common/cvar.h>
 #include <format/md5.h>
 #include <format/md2.h>
 #include <refresh/models.h>
@@ -747,6 +749,804 @@ static void MD5_WeldSeamNormals(iqm_model_t *iqmData, int total_verts)
 /*
 =================================================================
 
+  MD5_TessellateHeads
+
+  SMOOTHER HEADS (Matt, 2026-12-05: "do you think it's possible to tesselate
+  the enemies and NPC characters ... I think we should try the heads. That's
+  where I seem to notice it the most").  Doom 3's heads are low: the face is
+  one section of 290 to 500 triangles (scihead01 344, playerhead 502), and its
+  silhouette - jaw, cheek, skull - shows every edge, in the path tracer's
+  shadows too.
+
+  Each big section of a head model (d3_tess_heads_tris triangles or more, and
+  not an eye, teeth, tongue, hair, glasses or goggles - small, or not skin) is
+  its PN triangles (curved point-normal triangles, Vlachos 2001) sampled on a
+  grid, each triangle into N x N with N = 2 ^ d3_tess_heads_levels.  A PN
+  triangle's edge is a curve of its two corners' positions and normals alone,
+  so an edge shared across a UV seam or a mirror split, whose corners
+  MD5_WeldSeamNormals gave one normal, comes out the same on both sides (each
+  edge's points are worked out from its corners in one order, by place) and
+  no crack opens.  d3_tess_heads is how far toward the curve: 0 off (flat, as
+  before), 1 all of it.
+
+  THE OPENINGS STAY AS THEY WERE (Matt, 12-05, the first tessellated heads:
+  "The heads look a lot better, however the eyes look a little goofy"). An
+  eye socket is a hole in the face, its eyeball a section of its own behind
+  it, left flat; curved, the lids' rim moved off the eyeball and showed a
+  sliver of white with a pinprick pupil. The mouth (teeth, tongue) and the
+  neck's cut (the body, not smoothed) likewise. So an edge of an opening - one
+  triangle of the section on it, its corners taken by place, a UV seam being
+  no opening - is a straight edge of its patch.
+
+  THE HAIR FOLLOWS THE SCALP (Matt, 12-05: "maybe the hair cards are little
+  strange"). head_young (h2) has its hair as a shell of 46 triangles just off
+  the scalp; the scalp curved out through it and the shell, left flat, came
+  and went in patches. A section named hair is split the same, flat, and each
+  of its points then moved as the scalp under it moved: the nearest point of
+  the smoothed sections' triangles, the patch's offset there - all of it
+  within 1.5 units of the scalp, none past 6 (a lock standing off the head).
+
+  The section's own corners keep their indices (Doom 3's wounds name them,
+  client/doom3.c); every new point takes its triangle's texcoords and its
+  corners' bone weights by where it is, the four strongest kept, so the
+  existing skinning moves it with the face. The normals are summed and welded
+  again after. How far a section moved off its flat triangles at most is
+  iqm_mesh_t.bulge: the wounds are laid that much further off the skin, or the
+  curve would cover them.
+
+  Heads are the models of heads/ and of npcs/zheads/ (the zombies'). The
+  humanoids' shoulders, neck and upper arms are smoothed the same way within
+  their bodies (THE SHOULDERS, below), by d3_tess_shoulders.
+
+  At model load (vid_restart or a map's first load after a change).
+
+=================================================================
+*/
+
+#define MD5_TESS_MAX_LEVELS 3
+
+static bool md5_tess_section(const char *material, uint32_t num_triangles)
+{
+    static const char *const skip[] = {
+        "eye", "teeth", "tongue", "hair", "glass", "lens", "frame", "gog", "_fx", "lash"
+    };
+    const char *base = COM_SkipPath(material);
+    if ((int)num_triangles < Cvar_ClampInteger(Cvar_Get("d3_tess_heads_tris", "100", 0), 1, 100000))
+        return false;
+    for (int i = 0; i < (int)q_countof(skip); i++) {
+        if (Q_stristr(base, skip[i]))
+            return false;
+    }
+    return true;
+}
+
+/* a section that lies on the skin and follows it (THE HAIR FOLLOWS THE SCALP) -
+   and in a head, what is worn on the face (THE GOGGLES FOLLOW THE MASK): the
+   zombie security's goggle lens (shelmet.md5mesh "gog", skinned to dgog, a red
+   additive glow) sits 0.002 to 0.011 units off its mask (zsechead2, smoothed),
+   and the mask's curve moved out up to 0.14 units past half of the lens (bind
+   pose, offline): its glow showed only in the patches the curve left in front
+   (Matt, 12-05: "The glowing red on the visors of these enemies stopped
+   working ... I just checked and its tessalation"). Glasses' frames and lenses
+   sit on the nose and cheeks the same way. Eyes, teeth, tongues and lashes sit
+   in the openings, which stay as they were. */
+static bool md5_tess_follows(const char *material, bool head)
+{
+    static const char *const worn[] = { "gog", "glass", "lens", "frame", "_fx" };
+    const char *base = COM_SkipPath(material);
+    if (Q_stristr(base, "hair"))
+        return true;
+    for (int i = 0; head && i < (int)q_countof(worn); i++) {
+        if (Q_stristr(base, worn[i]))
+            return true;
+    }
+    return false;
+}
+
+// the bone weights at a point of corners c[n] by bary[n]: summed by joint,
+// the four strongest kept, summing to 255
+static void md5_tess_blend(const iqm_model_t *iqm, const uint32_t *c, const float *bary, int n, byte *io, byte *wo)
+{
+    int joint[12];
+    float weight[12];
+    int count = 0;
+
+    for (int s = 0; s < n; s++) {
+        const byte *idx = iqm->blend_indices + c[s] * 4, *wgt = iqm->blend_weights + c[s] * 4;
+        for (int k = 0; k < 4; k++) {
+            int j;
+            if (!wgt[k] || !(bary[s] > 0.0f))
+                continue;
+            for (j = 0; j < count && joint[j] != idx[k]; j++)
+                ;
+            if (j == count) {
+                if (count == (int)q_countof(joint))
+                    continue;
+                joint[count] = idx[k];
+                weight[count++] = 0.0f;
+            }
+            weight[j] += bary[s] * wgt[k];
+        }
+    }
+    for (int i = 1; i < count; i++) {
+        for (int j = i; j > 0 && weight[j] > weight[j - 1]; j--) {
+            float tw = weight[j]; weight[j] = weight[j - 1]; weight[j - 1] = tw;
+            int tj = joint[j]; joint[j] = joint[j - 1]; joint[j - 1] = tj;
+        }
+    }
+    float total = 0.0f;
+    for (int k = 0; k < 4 && k < count; k++)
+        total += weight[k];
+    int sum = 0;
+    for (int k = 0; k < 4; k++) {
+        io[k] = k < count ? (byte)joint[k] : 0;
+        wo[k] = (k < count && total > 0.0f) ? (byte)(weight[k] * 255.0f / total) : 0;
+        sum += wo[k];
+    }
+    if (count == 0 || sum == 0) {
+        memcpy(io, iqm->blend_indices + c[0] * 4, 4);
+        memcpy(wo, iqm->blend_weights + c[0] * 4, 4);
+    } else if (sum < 255) {
+        wo[0] += (byte)(255 - sum);
+    }
+}
+
+// the vertex normals, summed from the triangles (the handedness the loader
+// uses) and welded by position
+static void md5_tess_normals(iqm_model_t *iqm)
+{
+    memset(iqm->normals, 0, sizeof(float) * 3 * iqm->num_vertexes);
+    for (uint32_t t = 0; t < iqm->num_triangles; t++) {
+        const uint32_t *tri = iqm->indices + t * 3;
+        const float *p0 = iqm->positions + tri[0] * 3;
+        const float *p1 = iqm->positions + tri[1] * 3;
+        const float *p2 = iqm->positions + tri[2] * 3;
+        vec3_t d1, d2, n;
+        VectorSubtract(p1, p0, d1);
+        VectorSubtract(p2, p0, d2);
+        CrossProduct(d2, d1, n);
+        VectorNormalize(n);
+        for (int k = 0; k < 3; k++) {
+            float *dst = iqm->normals + tri[k] * 3;
+            VectorAdd(dst, n, dst);
+        }
+    }
+    MD5_WeldSeamNormals(iqm, (int)iqm->num_vertexes);
+}
+
+// a PN triangle: its corners and control points (b210 b120 b021 b012 b102 b201)
+typedef struct {
+    vec3_t p[3];
+    vec3_t b[6];
+    vec3_t c;           // b111
+} md5_pn_t;
+
+// the control point near a on edge a-b, k of the way to the curve (0: a third along, straight)
+static void md5_pn_ctrl(const float *a, const float *b, const float *na, float k, vec3_t out)
+{
+    vec3_t d;
+    VectorSubtract(b, a, d);
+    const float w = DotProduct(d, na) * k;
+    for (int j = 0; j < 3; j++)
+        out[j] = (2.0f * a[j] + b[j] - w * na[j]) * (1.0f / 3.0f);
+}
+
+static void md5_pn_make(md5_pn_t *pn, const float *p0, const float *p1, const float *p2,
+                        const float *n0, const float *n1, const float *n2, const float *k)
+{
+    VectorCopy(p0, pn->p[0]);
+    VectorCopy(p1, pn->p[1]);
+    VectorCopy(p2, pn->p[2]);
+    md5_pn_ctrl(p0, p1, n0, k[0], pn->b[0]);
+    md5_pn_ctrl(p1, p0, n1, k[0], pn->b[1]);
+    md5_pn_ctrl(p1, p2, n1, k[1], pn->b[2]);
+    md5_pn_ctrl(p2, p1, n2, k[1], pn->b[3]);
+    md5_pn_ctrl(p2, p0, n2, k[2], pn->b[4]);
+    md5_pn_ctrl(p0, p2, n0, k[2], pn->b[5]);
+    vec3_t e = { 0, 0, 0 }, v;
+    for (int i = 0; i < 6; i++)
+        VectorAdd(e, pn->b[i], e);
+    VectorScale(e, 1.0f / 6.0f, e);
+    VectorAdd(p0, p1, v);
+    VectorAdd(v, p2, v);
+    VectorScale(v, 1.0f / 3.0f, v);
+    for (int j = 0; j < 3; j++)
+        pn->c[j] = e[j] + 0.5f * (e[j] - v[j]);
+}
+
+// the patch at (u, v, w), u the weight of p[0]
+static void md5_pn_eval(const md5_pn_t *pn, float u, float v, float w, vec3_t out)
+{
+    for (int j = 0; j < 3; j++) {
+        out[j] = pn->p[0][j] * u * u * u + pn->p[1][j] * v * v * v + pn->p[2][j] * w * w * w
+               + 3.0f * (pn->b[0][j] * u * u * v + pn->b[1][j] * u * v * v + pn->b[2][j] * v * v * w +
+                         pn->b[3][j] * v * w * w + pn->b[4][j] * w * w * u + pn->b[5][j] * w * u * u)
+               + 6.0f * pn->c[j] * u * v * w;
+    }
+}
+
+// a point t of the way along a curved edge from a to b (the PN triangle's edge)
+static void md5_pn_edge(const float *a, const float *b, const float *na, const float *nb, float k, float t, vec3_t out)
+{
+    vec3_t ba, bb;
+    md5_pn_ctrl(a, b, na, k, ba);
+    md5_pn_ctrl(b, a, nb, k, bb);
+    const float s = 1.0f - t;
+    for (int j = 0; j < 3; j++)
+        out[j] = a[j] * s * s * s + 3.0f * ba[j] * s * s * t + 3.0f * bb[j] * s * t * t + b[j] * t * t * t;
+}
+
+// whether a's place comes before b's (an edge's points are worked out from
+// that end, so a seam's two copies of it agree to the bit)
+static bool md5_pos_before(const float *a, const float *b)
+{
+    for (int j = 0; j < 3; j++) {
+        if (a[j] != b[j])
+            return a[j] < b[j];
+    }
+    return false;
+}
+
+// the closest point of triangle abc to p, as weights of a, b, c
+static void md5_closest_on_tri(const float *p, const float *a, const float *b, const float *c, float *bary)
+{
+    vec3_t ab, ac, ap, bp, cp;
+    VectorSubtract(b, a, ab);
+    VectorSubtract(c, a, ac);
+    VectorSubtract(p, a, ap);
+    const float d1 = DotProduct(ab, ap), d2 = DotProduct(ac, ap);
+    if (d1 <= 0.0f && d2 <= 0.0f) { bary[0] = 1; bary[1] = 0; bary[2] = 0; return; }
+    VectorSubtract(p, b, bp);
+    const float d3 = DotProduct(ab, bp), d4 = DotProduct(ac, bp);
+    if (d3 >= 0.0f && d4 <= d3) { bary[0] = 0; bary[1] = 1; bary[2] = 0; return; }
+    const float vc = d1 * d4 - d3 * d2;
+    if (vc <= 0.0f && d1 >= 0.0f && d3 <= 0.0f) {
+        const float v = d1 / max(d1 - d3, 1e-12f);
+        bary[0] = 1 - v; bary[1] = v; bary[2] = 0;
+        return;
+    }
+    VectorSubtract(p, c, cp);
+    const float d5 = DotProduct(ab, cp), d6 = DotProduct(ac, cp);
+    if (d6 >= 0.0f && d5 <= d6) { bary[0] = 0; bary[1] = 0; bary[2] = 1; return; }
+    const float vb = d5 * d2 - d1 * d6;
+    if (vb <= 0.0f && d2 >= 0.0f && d6 <= 0.0f) {
+        const float w = d2 / max(d2 - d6, 1e-12f);
+        bary[0] = 1 - w; bary[1] = 0; bary[2] = w;
+        return;
+    }
+    const float va = d3 * d6 - d5 * d4;
+    if (va <= 0.0f && (d4 - d3) >= 0.0f && (d5 - d6) >= 0.0f) {
+        const float w = (d4 - d3) / max((d4 - d3) + (d5 - d6), 1e-12f);
+        bary[0] = 0; bary[1] = 1 - w; bary[2] = w;
+        return;
+    }
+    const float denom = 1.0f / max(va + vb + vc, 1e-12f);
+    const float v = vb * denom, w = vc * denom;
+    bary[0] = 1 - v - w; bary[1] = v; bary[2] = w;
+}
+
+// per triangle of a section: how far each of its edges curves and whether it
+// is split, edges taken by their corners' places (a UV seam joins, it does not
+// cut). An edge is split when a chosen triangle (sel, NULL all) is on it; it
+// curves (amount) only between two chosen triangles - an opening's (one
+// triangle on it: THE OPENINGS STAY AS THEY WERE) and the chosen region's
+// border (THE SHOULDERS) are straight.
+static void md5_tess_edges(const iqm_model_t *iqm, const iqm_mesh_t *mesh, const byte *sel, float amount,
+                           float *k, byte *split)
+{
+    const uint32_t first = mesh->first_vertex, nv = mesh->num_vertexes, nt = mesh->num_triangles;
+    uint32_t *rep = Z_Malloc(sizeof(uint32_t) * max(nv, 1));
+
+    uint32_t psize = 16;
+    while (psize < nv * 2)
+        psize <<= 1;
+    int32_t *pkey = Z_Malloc(sizeof(int32_t) * 3 * psize);
+    uint32_t *pvert = Z_Malloc(sizeof(uint32_t) * psize);
+    for (uint32_t i = 0; i < psize; i++)
+        pvert[i] = UINT32_MAX;
+    for (uint32_t v = 0; v < nv; v++) {
+        const float *p = iqm->positions + (first + v) * 3;
+        int32_t key[3];
+        uint32_t h = 2166136261u;
+        for (int j = 0; j < 3; j++) {
+            key[j] = (int32_t)floorf(p[j] * MD5_WELD_GRID + 0.5f);
+            h = (h ^ (uint32_t)key[j]) * 16777619u;
+        }
+        for (h &= psize - 1; ; h = (h + 1) & (psize - 1)) {
+            if (pvert[h] == UINT32_MAX) {
+                pvert[h] = v;
+                pkey[h * 3] = key[0]; pkey[h * 3 + 1] = key[1]; pkey[h * 3 + 2] = key[2];
+                rep[v] = v;
+                break;
+            }
+            if (pkey[h * 3] == key[0] && pkey[h * 3 + 1] == key[1] && pkey[h * 3 + 2] == key[2]) {
+                rep[v] = pvert[h];
+                break;
+            }
+        }
+    }
+    Z_Free(pkey);
+    Z_Free(pvert);
+
+    uint32_t esize = 16;
+    while (esize < nt * 6)
+        esize <<= 1;
+    uint32_t *ekeys = Z_Malloc(sizeof(uint32_t) * 2 * esize);
+    uint32_t *eall = Z_Mallocz(sizeof(uint32_t) * esize);
+    uint32_t *esel = Z_Mallocz(sizeof(uint32_t) * esize);
+    for (uint32_t i = 0; i < esize; i++)
+        ekeys[i * 2] = UINT32_MAX;
+    for (int pass = 0; pass < 2; pass++) {
+        for (uint32_t t = 0; t < nt; t++) {
+            const uint32_t *tri = iqm->indices + (mesh->first_triangle + t) * 3;
+            const bool chosen = !sel || sel[t];
+            for (int e = 0; e < 3; e++) {
+                uint32_t a = rep[tri[e] - first], b = rep[tri[(e + 1) % 3] - first];
+                if (a > b) { uint32_t s = a; a = b; b = s; }
+                uint32_t h = (a * 2654435761u ^ b * 40503u) & (esize - 1);
+                while (ekeys[h * 2] != UINT32_MAX && (ekeys[h * 2] != a || ekeys[h * 2 + 1] != b))
+                    h = (h + 1) & (esize - 1);
+                if (pass == 0) {
+                    ekeys[h * 2] = a;
+                    ekeys[h * 2 + 1] = b;
+                    eall[h]++;
+                    esel[h] += chosen;
+                } else {
+                    split[t * 3 + e] = esel[h] > 0;
+                    k[t * 3 + e] = (eall[h] == 2 && esel[h] == 2) ? amount : 0.0f;
+                }
+            }
+        }
+    }
+    Z_Free(ekeys);
+    Z_Free(eall);
+    Z_Free(esel);
+    Z_Free(rep);
+}
+
+/*
+THE SHOULDERS (Matt, 12-05: "I think if you do the head and shoulders of the
+humanoids that's all that needs to be done"). A Doom 3 humanoid - a model of
+characters/ or monsters/zombies/ with the shared skeleton (Lshldr and Rshldr)
+- has its triangles moved mostly (by their corners' bone weights, half or
+more) by the neck, the head, the shoulders and the upper arms smoothed as a
+head is: the silhouette from ear to elbow. The rest stays as it was; a flat
+triangle on the region's edge is fanned from its middle through the split
+edge's new points, so the two sides share every point - with a point only on
+one side, the skinning (linear in weights and place both) moved it off the
+other's straight edge as the body bent, and the path tracer saw the crack.
+Not a weapon, a muzzle flash, the burn's skeleton, teeth, eyes or a shield.
+*/
+static const char *const md5_tess_region_joints[] = {
+    "Shoulders", "Lshldr", "Rshldr", "Luparm", "Ruparm", "Luparm_orbit", "Ruparm_orbit",
+    "lshldrpad", "rshldrpad", "loneckcontrol", "loneckadjust", "Loneck", "neckcontrol", "neck",
+    "headcontrol", "head", "jaw", "Jaw"
+};
+
+static bool md5_tess_body_section(const char *material)
+{
+    static const char *const skip[] = {
+        "skeleton", "mflash", "flash", "teeth", "eye", "dead", "shield", "sheild", "glass", "lens",
+        "gog", "_fx", "lash", "tongue"
+    };
+    const char *base = COM_SkipPath(material);
+    if (!Q_strncasecmp(base, "w_", 2))     // a weapon it holds
+        return false;
+    for (int i = 0; i < (int)q_countof(skip); i++) {
+        if (Q_stristr(base, skip[i]))
+            return false;
+    }
+    return true;
+}
+
+static bool md5_tess_humanoid(const iqm_model_t *iqm, byte *region)
+{
+    bool l = false, r = false, any = false;
+    for (uint32_t j = 0; j < iqm->num_joints; j++) {
+        const char *name = iqm->jointNames + j * MAX_QPATH;
+        l |= !Q_stricmp(name, "Lshldr");
+        r |= !Q_stricmp(name, "Rshldr");
+        region[j] = 0;
+        for (int i = 0; i < (int)q_countof(md5_tess_region_joints); i++) {
+            if (!Q_stricmp(name, md5_tess_region_joints[i])) {
+                region[j] = 1;
+                any = true;
+                break;
+            }
+        }
+    }
+    return l && r && any;
+}
+
+static void MD5_TessellateHumans(model_t *model, iqm_model_t *iqm, const char *mod_name)
+{
+    if (Q_strncasecmp(mod_name, "doom3/", 6) && Q_strncasecmp(mod_name, "d3xp/", 5))
+        return;
+    if (iqm->num_meshes > MD5_MAX_MESHES || iqm->num_joints > 256)
+        return;
+    const bool head = Q_stristr(mod_name, "/heads/") || Q_stristr(mod_name, "/zheads/");
+    const bool body = !head && (Q_stristr(mod_name, "/characters/") || Q_stristr(mod_name, "/zombies/"));
+    if (!head && !body)
+        return;
+    const float amount = Cvar_ClampValue(Cvar_Get(head ? "d3_tess_heads" : "d3_tess_shoulders", "1", 0), 0.0f, 2.0f);
+    const int levels = Cvar_ClampInteger(Cvar_Get("d3_tess_heads_levels", "2", 0), 0, MD5_TESS_MAX_LEVELS);
+    if (!(amount > 0.0f) || levels <= 0)
+        return;
+    byte region[256];
+    if (body && !md5_tess_humanoid(iqm, region))
+        return;
+    const uint32_t N = 1u << levels;
+
+    // 1: smoothed (sel: which triangles, NULL all), 2: follows the smoothed
+    // ones (hair), 0: as it is
+    int role[MD5_MAX_MESHES] = { 0 };
+    byte *sel[MD5_MAX_MESHES] = { NULL };
+    float *edge_k[MD5_MAX_MESHES] = { NULL };
+    byte *edge_split[MD5_MAX_MESHES] = { NULL };
+    uint32_t smooth_tris = 0;
+    for (uint32_t m = 0; m < iqm->num_meshes; m++) {
+        const iqm_mesh_t *mesh = &iqm->meshes[m];
+        if (head) {
+            if (md5_tess_section(mesh->material, mesh->num_triangles)) {
+                role[m] = 1;
+                smooth_tris += mesh->num_triangles;
+            }
+            continue;
+        }
+        if (!md5_tess_body_section(mesh->material) || md5_tess_follows(mesh->material, false))
+            continue;
+        // THE SHOULDERS: the triangles the region's joints move half or more
+        byte *s = Z_Mallocz(max(mesh->num_triangles, 1));
+        uint32_t count = 0;
+        for (uint32_t t = 0; t < mesh->num_triangles; t++) {
+            const uint32_t *tri = iqm->indices + (mesh->first_triangle + t) * 3;
+            int w = 0;
+            for (int c = 0; c < 3; c++) {
+                const byte *bi = iqm->blend_indices + tri[c] * 4, *bw = iqm->blend_weights + tri[c] * 4;
+                for (int q = 0; q < 4; q++)
+                    w += region[bi[q]] ? bw[q] : 0;
+            }
+            s[t] = w * 2 >= 3 * 255;
+            count += s[t];
+        }
+        if (!count) {
+            Z_Free(s);
+            continue;
+        }
+        role[m] = 1;
+        sel[m] = s;
+        smooth_tris += count;
+    }
+    if (!smooth_tris)
+        return;
+    for (uint32_t m = 0; m < iqm->num_meshes; m++) {
+        if (!role[m] && md5_tess_follows(iqm->meshes[m].material, head))
+            role[m] = 2;
+    }
+
+    // the smoothed triangles' patches, for themselves and for what follows them
+    md5_pn_t *patches = Z_Malloc(sizeof(md5_pn_t) * smooth_tris);
+    uint32_t num_patches = 0;
+    for (uint32_t m = 0; m < iqm->num_meshes; m++) {
+        if (role[m] != 1)
+            continue;
+        const iqm_mesh_t *mesh = &iqm->meshes[m];
+        edge_k[m] = Z_Malloc(sizeof(float) * 3 * max(mesh->num_triangles, 1));
+        edge_split[m] = Z_Malloc(3 * max(mesh->num_triangles, 1));
+        md5_tess_edges(iqm, mesh, sel[m], amount, edge_k[m], edge_split[m]);
+        for (uint32_t t = 0; t < mesh->num_triangles; t++) {
+            if (sel[m] && !sel[m][t])
+                continue;
+            const uint32_t *tri = iqm->indices + (mesh->first_triangle + t) * 3;
+            md5_pn_make(&patches[num_patches++],
+                        iqm->positions + tri[0] * 3, iqm->positions + tri[1] * 3, iqm->positions + tri[2] * 3,
+                        iqm->normals + tri[0] * 3, iqm->normals + tri[1] * 3, iqm->normals + tri[2] * 3,
+                        edge_k[m] + t * 3);
+        }
+    }
+
+    // room for it all: each triangle at most N x N (or a fan of 3N), its
+    // edges', its inside's and its middle's points new
+    const uint32_t per_edge = N - 1, per_inside = (N - 1) * (N - 2) / 2;
+    uint32_t cap_verts = iqm->num_vertexes, cap_tris = iqm->num_triangles;
+    for (uint32_t m = 0; m < iqm->num_meshes; m++) {
+        if (!role[m])
+            continue;
+        cap_verts += iqm->meshes[m].num_triangles * (3 * per_edge + per_inside + 1);
+        cap_tris += iqm->meshes[m].num_triangles * (max(N * N, 3 * N) - 1);
+    }
+    float *pos = MOD_Malloc(sizeof(float) * 3 * cap_verts);
+    float *nrm = MOD_Malloc(sizeof(float) * 3 * cap_verts);
+    float *tc = MOD_Malloc(sizeof(float) * 2 * cap_verts);
+    byte *bi = MOD_Malloc(4 * cap_verts);
+    byte *bw = MOD_Malloc(4 * cap_verts);
+    uint32_t *idx = MOD_Malloc(sizeof(uint32_t) * 3 * cap_tris);
+    uint32_t *grid = Z_Malloc(sizeof(uint32_t) * (N + 1) * (N + 1));
+    uint32_t *ring = Z_Malloc(sizeof(uint32_t) * (3 * N + 3));
+    if (!pos || !nrm || !tc || !bi || !bw || !idx) {
+        Z_Free(grid);
+        Z_Free(ring);
+        Z_Free(patches);
+        for (uint32_t m = 0; m < iqm->num_meshes; m++) {
+            Z_Free(sel[m]);
+            Z_Free(edge_k[m]);
+            Z_Free(edge_split[m]);
+        }
+        return;
+    }
+    memset(nrm, 0, sizeof(float) * 3 * cap_verts);
+
+    const uint32_t before = iqm->num_triangles;
+    uint32_t out_v = 0, out_t = 0, patch = 0;
+    float bulge_all = 0.0f;
+
+    for (uint32_t m = 0; m < iqm->num_meshes; m++) {
+        iqm_mesh_t *mesh = &iqm->meshes[m];
+        const uint32_t first = mesh->first_vertex, nv = mesh->num_vertexes, nt = mesh->num_triangles;
+        const uint32_t base = out_v;
+
+        // the section's own corners, where they were in it
+        memcpy(pos + base * 3, iqm->positions + first * 3, sizeof(float) * 3 * nv);
+        memcpy(tc + base * 2, iqm->texcoords + first * 2, sizeof(float) * 2 * nv);
+        memcpy(bi + base * 4, iqm->blend_indices + first * 4, 4 * nv);
+        memcpy(bw + base * 4, iqm->blend_weights + first * 4, 4 * nv);
+        uint32_t local = nv;
+
+        if (!role[m]) {
+            for (uint32_t t = 0; t < nt * 3; t++)
+                idx[out_t * 3 + t] = iqm->indices[mesh->first_triangle * 3 + t] - first + base;
+            mesh->first_vertex = base;
+            mesh->first_triangle = out_t;
+            out_v += nv;
+            out_t += nt;
+            continue;
+        }
+
+        // each split edge's points once (corner pair, by index), from its lower index
+        uint32_t esize = 16;
+        while (esize < nt * 6)
+            esize <<= 1;
+        uint32_t *ekeys = Z_Malloc(sizeof(uint32_t) * 2 * esize);
+        uint32_t *efirst = Z_Malloc(sizeof(uint32_t) * esize);
+        for (uint32_t i = 0; i < esize; i++)
+            ekeys[i * 2] = UINT32_MAX;
+        float bulge = 0.0f;
+        const uint32_t first_tri_out = out_t;
+
+        for (uint32_t t = 0; t < nt; t++) {
+            const uint32_t *tri = iqm->indices + (mesh->first_triangle + t) * 3;
+            const uint32_t c[3] = { tri[0], tri[1], tri[2] };      // the old arrays' indices
+            const float zero_k[3] = { 0, 0, 0 };
+            const byte all_split[3] = { 1, 1, 1 };
+            const bool chosen = role[m] == 2 || !sel[m] || sel[m][t];
+            const float *k = role[m] == 1 ? edge_k[m] + t * 3 : zero_k;
+            const byte *split = role[m] == 1 ? edge_split[m] + t * 3 : all_split;
+
+            if (!chosen && !split[0] && !split[1] && !split[2]) {
+                for (int j = 0; j < 3; j++)
+                    idx[out_t * 3 + j] = base + (c[j] - first);
+                out_t++;
+                continue;
+            }
+
+            md5_pn_t own;
+            const md5_pn_t *pn = &own;
+            if (role[m] == 1 && chosen)
+                pn = &patches[patch++];
+            else
+                md5_pn_make(&own, iqm->positions + c[0] * 3, iqm->positions + c[1] * 3, iqm->positions + c[2] * 3,
+                            iqm->normals + c[0] * 3, iqm->normals + c[1] * 3, iqm->normals + c[2] * 3, zero_k);
+
+            // the corners
+            grid[0] = base + (c[0] - first);
+            grid[N * (N + 1)] = base + (c[1] - first);
+            grid[N] = base + (c[2] - first);
+
+            // the split edges: c0-c1 (b = s, c = 0), c1-c2 (b = N - s, c = s), c2-c0 (b = 0, c = N - s)
+            for (int e = 0; e < 3; e++) {
+                if (!split[e])
+                    continue;
+                const uint32_t x = c[e], y = c[(e + 1) % 3];
+                const uint32_t lo = min(x, y), hi = max(x, y);
+                uint32_t h = (lo * 2654435761u ^ hi * 40503u) & (esize - 1);
+                while (ekeys[h * 2] != UINT32_MAX && (ekeys[h * 2] != lo || ekeys[h * 2 + 1] != hi))
+                    h = (h + 1) & (esize - 1);
+                if (ekeys[h * 2] == UINT32_MAX) {
+                    ekeys[h * 2] = lo;
+                    ekeys[h * 2 + 1] = hi;
+                    efirst[h] = base + local;
+                    const float *plo = iqm->positions + lo * 3, *phi = iqm->positions + hi * 3;
+                    const float *nlo = iqm->normals + lo * 3, *nhi = iqm->normals + hi * 3;
+                    const bool lo_first = !md5_pos_before(phi, plo);
+                    for (uint32_t s = 1; s < N; s++) {
+                        const float t_lo = (float)s / (float)N;
+                        float *o = pos + (base + local) * 3;
+                        if (lo_first)
+                            md5_pn_edge(plo, phi, nlo, nhi, k[e], t_lo, o);
+                        else
+                            md5_pn_edge(phi, plo, nhi, nlo, k[e], 1.0f - t_lo, o);
+                        vec3_t lin, d;
+                        for (int j = 0; j < 3; j++)
+                            lin[j] = plo[j] + (phi[j] - plo[j]) * t_lo;
+                        VectorSubtract(o, lin, d);
+                        bulge = max(bulge, VectorLength(d));
+                        const float *tlo = iqm->texcoords + lo * 2, *thi = iqm->texcoords + hi * 2;
+                        tc[(base + local) * 2 + 0] = tlo[0] + (thi[0] - tlo[0]) * t_lo;
+                        tc[(base + local) * 2 + 1] = tlo[1] + (thi[1] - tlo[1]) * t_lo;
+                        const uint32_t cc[2] = { lo, hi };
+                        const float bb[2] = { 1.0f - t_lo, t_lo };
+                        md5_tess_blend(iqm, cc, bb, 2, bi + (base + local) * 4, bw + (base + local) * 4);
+                        local++;
+                    }
+                }
+                // the edge's point s steps from x
+                for (uint32_t s = 1; s < N; s++) {
+                    const uint32_t v = efirst[h] + (x == lo ? s - 1 : N - 1 - s);
+                    if (e == 0)
+                        grid[s * (N + 1)] = v;
+                    else if (e == 1)
+                        grid[(N - s) * (N + 1) + s] = v;
+                    else
+                        grid[N - s] = v;
+                }
+            }
+
+            if (!chosen) {
+                // THE SHOULDERS' border: fanned from its middle through every
+                // point round it, its split edges' too
+                const uint32_t mid = base + local;
+                {
+                    float *o = pos + mid * 3;
+                    for (int j = 0; j < 3; j++)
+                        o[j] = (iqm->positions[c[0] * 3 + j] + iqm->positions[c[1] * 3 + j] + iqm->positions[c[2] * 3 + j]) *
+                               (1.0f / 3.0f);
+                    for (int j = 0; j < 2; j++)
+                        tc[mid * 2 + j] = (iqm->texcoords[c[0] * 2 + j] + iqm->texcoords[c[1] * 2 + j] +
+                                           iqm->texcoords[c[2] * 2 + j]) * (1.0f / 3.0f);
+                    const float bary[3] = { 1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f };
+                    md5_tess_blend(iqm, c, bary, 3, bi + mid * 4, bw + mid * 4);
+                    local++;
+                }
+                uint32_t n = 0;
+                ring[n++] = grid[0];
+                if (split[0])
+                    for (uint32_t s = 1; s < N; s++)
+                        ring[n++] = grid[s * (N + 1)];
+                ring[n++] = grid[N * (N + 1)];
+                if (split[1])
+                    for (uint32_t s = 1; s < N; s++)
+                        ring[n++] = grid[(N - s) * (N + 1) + s];
+                ring[n++] = grid[N];
+                if (split[2])
+                    for (uint32_t s = 1; s < N; s++)
+                        ring[n++] = grid[N - s];
+                for (uint32_t i = 0; i < n; i++) {
+                    uint32_t *o = idx + out_t * 3;
+                    o[0] = mid;
+                    o[1] = ring[i];
+                    o[2] = ring[(i + 1) % n];
+                    out_t++;
+                }
+                continue;
+            }
+
+            // inside
+            for (uint32_t b = 1; b < N; b++) {
+                for (uint32_t cc = 1; b + cc < N; cc++) {
+                    const float v = (float)b / (float)N, w = (float)cc / (float)N, u = 1.0f - v - w;
+                    float *o = pos + (base + local) * 3;
+                    md5_pn_eval(pn, u, v, w, o);
+                    vec3_t lin, d;
+                    for (int j = 0; j < 3; j++)
+                        lin[j] = pn->p[0][j] * u + pn->p[1][j] * v + pn->p[2][j] * w;
+                    VectorSubtract(o, lin, d);
+                    bulge = max(bulge, VectorLength(d));
+                    for (int j = 0; j < 2; j++)
+                        tc[(base + local) * 2 + j] = iqm->texcoords[c[0] * 2 + j] * u +
+                                                     iqm->texcoords[c[1] * 2 + j] * v +
+                                                     iqm->texcoords[c[2] * 2 + j] * w;
+                    const float bary[3] = { u, v, w };
+                    md5_tess_blend(iqm, c, bary, 3, bi + (base + local) * 4, bw + (base + local) * 4);
+                    grid[b * (N + 1) + cc] = base + local;
+                    local++;
+                }
+            }
+
+            // its N x N, wound as it was
+            for (uint32_t b = 0; b < N; b++) {
+                for (uint32_t cc = 0; b + cc < N; cc++) {
+                    uint32_t *o = idx + out_t * 3;
+                    o[0] = grid[b * (N + 1) + cc];
+                    o[1] = grid[(b + 1) * (N + 1) + cc];
+                    o[2] = grid[b * (N + 1) + cc + 1];
+                    out_t++;
+                    if (b + cc + 2 <= N) {
+                        o = idx + out_t * 3;
+                        o[0] = grid[(b + 1) * (N + 1) + cc];
+                        o[1] = grid[(b + 1) * (N + 1) + cc + 1];
+                        o[2] = grid[b * (N + 1) + cc + 1];
+                        out_t++;
+                    }
+                }
+            }
+        }
+        Z_Free(ekeys);
+        Z_Free(efirst);
+
+        // THE HAIR FOLLOWS THE SCALP: each point as the nearest smoothed
+        // triangle moved under it
+        if (role[m] == 2) {
+            bulge = 0.0f;
+            for (uint32_t v = base; v < base + local; v++) {
+                float *p = pos + v * 3;
+                float best = FLT_MAX, best_bary[3] = { 1, 0, 0 };
+                uint32_t best_patch = 0;
+                for (uint32_t q = 0; q < num_patches; q++) {
+                    const md5_pn_t *pq = &patches[q];
+                    float bary[3];
+                    vec3_t at, d;
+                    md5_closest_on_tri(p, pq->p[0], pq->p[1], pq->p[2], bary);
+                    for (int j = 0; j < 3; j++)
+                        at[j] = pq->p[0][j] * bary[0] + pq->p[1][j] * bary[1] + pq->p[2][j] * bary[2];
+                    VectorSubtract(p, at, d);
+                    const float dist = DotProduct(d, d);
+                    if (dist < best) {
+                        best = dist;
+                        best_patch = q;
+                        VectorCopy(bary, best_bary);
+                    }
+                }
+                if (best == FLT_MAX)
+                    continue;
+                const md5_pn_t *pq = &patches[best_patch];
+                vec3_t curved, flat, off;
+                md5_pn_eval(pq, best_bary[0], best_bary[1], best_bary[2], curved);
+                for (int j = 0; j < 3; j++)
+                    flat[j] = pq->p[0][j] * best_bary[0] + pq->p[1][j] * best_bary[1] + pq->p[2][j] * best_bary[2];
+                VectorSubtract(curved, flat, off);
+                const float dist = sqrtf(best), near = 1.5f, far = 6.0f;
+                const float f = dist <= near ? 1.0f : dist >= far ? 0.0f : 1.0f - (dist - near) / (far - near);
+                VectorMA(p, f, off, p);
+                bulge = max(bulge, f * VectorLength(off));
+            }
+        }
+
+        mesh->first_vertex = base;
+        mesh->first_triangle = first_tri_out;
+        mesh->num_triangles = out_t - first_tri_out;
+        mesh->num_vertexes = local;
+        mesh->bulge = bulge;
+        bulge_all = max(bulge_all, bulge);
+        out_v += local;
+    }
+
+    Z_Free(grid);
+    Z_Free(ring);
+    Z_Free(patches);
+    for (uint32_t m = 0; m < iqm->num_meshes; m++) {
+        Z_Free(sel[m]);
+        Z_Free(edge_k[m]);
+        Z_Free(edge_split[m]);
+    }
+
+    // the old arrays stay in the hunk, unused - a few KB a model
+    iqm->positions = pos;
+    iqm->normals = nrm;
+    iqm->texcoords = tc;
+    iqm->blend_indices = bi;
+    iqm->blend_weights = bw;
+    iqm->indices = idx;
+    iqm->num_vertexes = out_v;
+    iqm->num_triangles = out_t;
+    md5_tess_normals(iqm);
+
+    Com_DPrintf("%s: %s tessellated, %u -> %u triangles (N %u, amount %.2f, bulge %.2f)\n",
+                mod_name, head ? "head" : "shoulders", before, out_t, N, amount, bulge_all);
+}
+
+/*
+=================================================================
+
   MOD_LoadMD5_Base
 
   Fills model->iqmData.  The caller owns the hunk and is responsible
@@ -1333,6 +2133,10 @@ int MOD_LoadMD5_Base(model_t *model, const void *rawdata, size_t length, const c
         // smoothing actually happens
         MD5_WeldSeamNormals(iqmData, total_verts);
     }
+
+    // Doom 3's heads and shoulders, smoother (MD5_TessellateHeads): in the bind pose, before
+    // the animation's bounds and the load scale and offset
+    MD5_TessellateHumans(model, iqmData, mod_name);
 
     model->iqmData = iqmData;
 
