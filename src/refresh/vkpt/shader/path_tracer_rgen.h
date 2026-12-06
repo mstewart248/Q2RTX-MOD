@@ -173,8 +173,9 @@ env_map(vec3 direction, bool remove_sun)
 // depends on env_map
 #include "light_lists.h"
 
-// Screen pixel this invocation is responsible for.
-ivec2 get_image_position()
+// Screen pixel of the invocation at `launch` (its rt_LaunchID) - the flow pass's
+// half-resolution dispatch asks it of the pixels round its own (flow_pass_main).
+ivec2 get_image_position_of(uvec3 launch)
 {
 	ivec2 pos;
 
@@ -183,22 +184,28 @@ ivec2 get_image_position()
 	// reflection path and field 1 the refraction path, and the two are summed back
 	// together after lighting - no checkerboard, and every pixel gets both.
 	if (global_ubo.pt_fullres_fields != 0)
-		return ivec2(rt_LaunchID.xy);
+		return ivec2(launch.xy);
 
 	// Classic checkerboard: the field holds every other pixel, densely packed.
-	bool is_even_checkerboard = push_constants.gpu_index == 0 || push_constants.gpu_index < 0 && rt_LaunchID.z == 0;
+	bool is_even_checkerboard = push_constants.gpu_index == 0 || push_constants.gpu_index < 0 && launch.z == 0;
 	if (global_ubo.pt_swap_checkerboard != 0)
 		is_even_checkerboard = !is_even_checkerboard;
 
 	if (is_even_checkerboard) {
-		pos.x = int(rt_LaunchID.x * 2) + int(rt_LaunchID.y & 1);
+		pos.x = int(launch.x * 2) + int(launch.y & 1);
 	}
 	else {
-		pos.x = int(rt_LaunchID.x * 2 + 1) - int(rt_LaunchID.y & 1);
+		pos.x = int(launch.x * 2 + 1) - int(launch.y & 1);
 	}
 
-	pos.y = int(rt_LaunchID.y);
+	pos.y = int(launch.y);
 	return pos;
+}
+
+// Screen pixel this invocation is responsible for.
+ivec2 get_image_position()
+{
+	return get_image_position_of(uvec3(rt_LaunchID));
 }
 
 ivec2 get_image_size()
@@ -1202,9 +1209,15 @@ float glass_caustic(Triangle triangle, vec3 bary, Ray ray, float hit_distance, f
 	float eta = 1.0 + 0.52 * strength; // glass over air
 	float z = hit_distance;            // glass -> lit point
 
+	// thick double-sided glass (glass_is_thick_sheet): the one face the shadow ray
+	// knows is where the light goes IN - air over glass, and no ball to look for
+	bool into_glass = global_ubo.pt_caustic_thin == 3 && (triangle.material_id & MATERIAL_FLAG_DOUBLE_SIDED) != 0u;
+	if (into_glass)
+		eta = 1.0 / eta;
+
 	// a light outside a ball: bent going in as well (glass_ball_caustic)
 	float ball;
-	if (global_ubo.pt_caustic_ball != 0 && glass_ball_caustic(triangle, ray, eta, ball))
+	if (!into_glass && global_ubo.pt_caustic_ball != 0 && glass_ball_caustic(triangle, ray, eta, ball))
 		return ball;
 
 	// light -> P. The sun's shadow ray (get_sunlight) is 10000 long: parallel light.
@@ -1641,7 +1654,24 @@ Live.
 */
 bool glass_is_thin(uint material_id)
 {
-	return global_ubo.pt_caustic_thin != 0 && (material_id & MATERIAL_FLAG_DOUBLE_SIDED) != 0u;
+	return (global_ubo.pt_caustic_thin == 1 || global_ubo.pt_caustic_thin == 2)
+		&& (material_id & MATERIAL_FLAG_DOUBLE_SIDED) != 0u;
+}
+
+/* THICK DOUBLE-SIDED GLASS (pt_caustic_thin 3; Matt, 2026-12-06: "all that glass in
+   doom3 that I mark should have caustics. even if it's double side it's thick
+   glass"). The camera already sees it so: under pt_thick_glass 2 a view ray bends
+   INTO the glass at the first face it meets, whichever way that face looks, and
+   out again at the next (reflect_refract.rgen) - a double-sided tube is drawn as
+   a glass rod, a lone pane as the face of a block. The light now takes the same
+   road: air into glass at the first crossing, glass into air at the second, by
+   COUNT, not by which way the face looks (a double-sided face looks both ways).
+   One crossing - a lamp in a tube, a pane - is one bend toward the normal: no
+   total internal reflection, so none of the hard dark stripes the lamp-inside-a-
+   lump bend (0) threw past 41 degrees on mars_city2's panes. */
+bool glass_is_thick_sheet(uint material_id)
+{
+	return global_ubo.pt_caustic_thin == 3 && (material_id & MATERIAL_FLAG_DOUBLE_SIDED) != 0u;
 }
 
 // what a thin pane of index `ior` throws back, both faces, at cosine `ci` to it

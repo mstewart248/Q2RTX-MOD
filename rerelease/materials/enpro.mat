@@ -1,0 +1,1146 @@
+
+# instance of doom3/textures/base_light/sterlightdecalred
+# enpro, created at (3390 1081 71)
+# on brush entity *19 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/base_light/sterlightdecalred; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/sterlightdecalred#51e6b661:
+#	texture_base doom3/textures/base_light/sterlightdecal_d.tga
+#	texture_normals doom3/textures/base_light/sterlightdecal_local.tga
+#	texture_roughness d3prog/0b470109.tga
+#	texture_emissive doom3/textures/base_light/sterlightdecalred_add.tga
+#	texture_mask doom3/textures/base_light/sterlightdecal_d*M3.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 10
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/a_reactorlight1_d1c#d3ffff
+# enpro, created at (4182 760 41)
+# Inherits everything from doom3/textures/base_light/a_reactorlight1_d1c#d3ffff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/a_reactorlight1_d1c#d3ffff#1fe98f03:
+#	texture_base doom3/textures/base_light/a_reactorlight1_d1c.tga
+#	texture_normals doom3/textures/base_light/a_reactorlight1_local1c.tga
+#	texture_roughness d3prog/ad707d7f.tga
+#	texture_emissive doom3/textures/base_light/a_reactorlight1_add1c*G50*Cd3ffff.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 1
+	light_factor 2
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/a_reactorlight1_d1c#dbf2ff
+# enpro, created at (4407 641 -2)
+# Inherits everything from doom3/textures/base_light/a_reactorlight1_d1c#dbf2ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/a_reactorlight1_d1c#dbf2ff#20babcde:
+#	texture_base doom3/textures/base_light/a_reactorlight1_d1c.tga
+#	texture_normals doom3/textures/base_light/a_reactorlight1_local1c.tga
+#	texture_roughness d3prog/ad707d7f.tga
+#	texture_emissive doom3/textures/base_light/a_reactorlight1_add1c*G50*Cdbf2ff.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 1
+	light_factor 2
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/models/mapobjects/enpro/enproplasmatubeglass
+# enpro, created at (-213 -236 -3614)
+# Inherits everything from doom3/models/mapobjects/enpro/enproplasmatubeglass; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/enpro/enproplasmatubeglass#316fde91:
+#	texture_base doom3/models/mapobjects/enpro/enproplasmatubeglass*W.wal
+#	texture_roughness d3prog/de5857f9.tga
+#	texture_metallic doom3/models/mapobjects/enpro/enproplasmatubeglass*C1.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0.35
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind GLASS
+#	is_light 0
+#	double_sided 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	caustic 1
+
+# instance of doom3/models/mapobjects/enpro/enproplasmatubeglass
+# enpro, created at (-213 -236 -3614)
+# Inherits everything from doom3/models/mapobjects/enpro/enproplasmatubeglass; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/enpro/enproplasmatubeglass#8a722435:
+#	texture_base doom3/models/mapobjects/enpro/enproplasmatubeglass*W.wal
+#	texture_roughness d3prog/de5857f9.tga
+#	texture_metallic doom3/models/mapobjects/enpro/enproplasmatubeglass*C1.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0.35
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0
+#	light_factor 1
+#	kind GLASS
+#	is_light 0
+#	double_sided 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	caustic 1
+
+# instance of doom3/textures/enpro/encyl1
+# enpro, created at (57 -169 -1588)
+# Inherits everything from doom3/textures/enpro/encyl1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/enpro/encyl1#a5054cc7:
+#	texture_base doom3/textures/enpro/encyl1.tga
+#	texture_normals doom3/textures/enpro/encyl1_local.tga
+#	texture_roughness d3prog/d870ace2.tga
+#	texture_emissive doom3/textures/enpro/encyl1_add.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+	light_factor 0.005
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/enpro/encyl1
+# enpro, created at (52 -210 -1620)
+# Inherits everything from doom3/textures/enpro/encyl1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/enpro/encyl1#089ad8ad:
+#	texture_base doom3/textures/enpro/encyl1.tga
+#	texture_normals doom3/textures/enpro/encyl1_local.tga
+#	texture_roughness d3prog/d870ace2.tga
+#	texture_emissive doom3/textures/enpro/encyl1_add.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+	light_factor 0.005
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/enpro/encyl1
+# enpro, created at (255 120 -1586)
+# Inherits everything from doom3/textures/enpro/encyl1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/enpro/encyl1#5537ac19:
+#	texture_base doom3/textures/enpro/encyl1.tga
+#	texture_normals doom3/textures/enpro/encyl1_local.tga
+#	texture_roughness d3prog/d870ace2.tga
+#	texture_emissive doom3/textures/enpro/encyl1_add.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+	light_factor 0.005
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/enpro/encyl1
+# enpro, created at (183 227 -1578)
+# Inherits everything from doom3/textures/enpro/encyl1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/enpro/encyl1#0ecd8e1b:
+#	texture_base doom3/textures/enpro/encyl1.tga
+#	texture_normals doom3/textures/enpro/encyl1_local.tga
+#	texture_roughness d3prog/d870ace2.tga
+#	texture_emissive doom3/textures/enpro/encyl1_add.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+	light_factor 0.005
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/enpro/encyl1
+# enpro, created at (-72 133 -1511)
+# Inherits everything from doom3/textures/enpro/encyl1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/enpro/encyl1#eec52e7d:
+#	texture_base doom3/textures/enpro/encyl1.tga
+#	texture_normals doom3/textures/enpro/encyl1_local.tga
+#	texture_roughness d3prog/d870ace2.tga
+#	texture_emissive doom3/textures/enpro/encyl1_add.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+	light_factor 0.005
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/enpro/encyl1
+# enpro, created at (-140 -6 -1496)
+# Inherits everything from doom3/textures/enpro/encyl1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/enpro/encyl1#1d3ec771:
+#	texture_base doom3/textures/enpro/encyl1.tga
+#	texture_normals doom3/textures/enpro/encyl1_local.tga
+#	texture_roughness d3prog/d870ace2.tga
+#	texture_emissive doom3/textures/enpro/encyl1_add.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+	light_factor 0.005
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/enpro/encyl1
+# enpro, created at (119 272 -1328)
+# Inherits everything from doom3/textures/enpro/encyl1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/enpro/encyl1#555c7e6b:
+#	texture_base doom3/textures/enpro/encyl1.tga
+#	texture_normals doom3/textures/enpro/encyl1_local.tga
+#	texture_roughness d3prog/d870ace2.tga
+#	texture_emissive doom3/textures/enpro/encyl1_add.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+	light_factor 1e-06
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/caves/metalswatch1
+# enpro, created at (244 -50 -1218)
+# Inherits everything from doom3/textures/caves/metalswatch1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/caves/metalswatch1#cc4326b0:
+#	texture_base doom3/textures/caves/metalswatch1_d.tga
+#	texture_normals d3prog/8cbff746.tga
+#	texture_roughness d3prog/07bfa79c.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+	specular_factor 0
+	base_factor 0
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/models/mapobjects/enpro/enproplasmatubeglass
+# enpro, created at (528 150 -3672)
+# Inherits everything from doom3/models/mapobjects/enpro/enproplasmatubeglass; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/enpro/enproplasmatubeglass#576dbda5:
+#	texture_base doom3/models/mapobjects/enpro/enproplasmatubeglass*W.wal
+#	texture_roughness d3prog/de5857f9.tga
+#	texture_metallic doom3/models/mapobjects/enpro/enproplasmatubeglass*C1.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0.35
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind GLASS
+#	is_light 0
+#	double_sided 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	caustic 1
+
+# instance of doom3/textures/base_light/sterlightdecalred
+# enpro, created at (-1546 3192 -243)
+# on brush entity *50 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/base_light/sterlightdecalred; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/sterlightdecalred#d3eb1512:
+#	texture_base doom3/textures/base_light/sterlightdecal_d.tga
+#	texture_normals doom3/textures/base_light/sterlightdecal_local.tga
+#	texture_roughness d3prog/0b470109.tga
+#	texture_emissive doom3/textures/base_light/sterlightdecalred_add.tga
+#	texture_mask doom3/textures/base_light/sterlightdecal_d*M3.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 10
+	light_factor 10
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/whiteblock
+# enpro, created at (-2123 3299 -316)
+# Inherits everything from doom3/textures/base_light/whiteblock; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/whiteblock#896fd570:
+#	texture_base doom3/textures/base_light/whiteblock.tga
+#	texture_emissive doom3/textures/base_light/whiteblock.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/whiteblock
+# enpro, created at (-1969 3275 -243)
+# Inherits everything from doom3/textures/base_light/whiteblock; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/whiteblock#679ad66a:
+#	texture_base doom3/textures/base_light/whiteblock.tga
+#	texture_emissive doom3/textures/base_light/whiteblock.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/whiteblock
+# enpro, created at (-1841 3258 -215)
+# Inherits everything from doom3/textures/base_light/whiteblock; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/whiteblock#fc42b800:
+#	texture_base doom3/textures/base_light/whiteblock.tga
+#	texture_emissive doom3/textures/base_light/whiteblock.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/sterlightdecalred#ff2100
+# enpro, created at (-2269 710 -316)
+# Inherits everything from doom3/textures/base_light/sterlightdecalred#ff2100; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/sterlightdecalred#ff2100#4cb14c33:
+#	texture_base doom3/textures/base_light/sterlightdecal_d.tga
+#	texture_normals doom3/textures/base_light/sterlightdecal_local.tga
+#	texture_roughness d3prog/0b470109.tga
+#	texture_emissive doom3/textures/base_light/sterlightdecalred_add*Cff2100.wal
+#	texture_mask doom3/textures/base_light/sterlightdecal_d*M3.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/models/mapobjects/doors/accesshatch/accesshatch#cdfffc
+# enpro, created at (-2299 684 -123)
+# Inherits everything from doom3/models/mapobjects/doors/accesshatch/accesshatch#cdfffc; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/doors/accesshatch/accesshatch#cdfffc#fe99b62d:
+#	texture_base doom3/models/mapobjects/doors/accesshatch/accesshatch_d.tga
+#	texture_normals doom3/models/mapobjects/doors/accesshatch/accesshatch_local.tga
+#	texture_roughness d3prog/b5613671.tga
+#	texture_emissive doom3/models/mapobjects/doors/accesshatch/accesshatch_add*G50*Ccdfffc.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 1
+	light_factor 2
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/whiteblock
+# enpro, created at (-1878 786 -60)
+# Inherits everything from doom3/textures/base_light/whiteblock; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/whiteblock#927faac5:
+#	texture_base doom3/textures/base_light/whiteblock.tga
+#	texture_emissive doom3/textures/base_light/whiteblock.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.01
+	light_factor 0.5
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/whiteblock
+# enpro, created at (-1878 786 -60)
+# Inherits everything from doom3/textures/base_light/whiteblock; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/whiteblock#8572e97f:
+#	texture_base doom3/textures/base_light/whiteblock.tga
+#	texture_emissive doom3/textures/base_light/whiteblock.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.01
+	light_factor 0.5
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/whiteblock
+# enpro, created at (-1801 398 -60)
+# Inherits everything from doom3/textures/base_light/whiteblock; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/whiteblock#416fc16d:
+#	texture_base doom3/textures/base_light/whiteblock.tga
+#	texture_emissive doom3/textures/base_light/whiteblock.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.01
+	light_factor 0.5
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/whiteblock
+# enpro, created at (-1559 564 -60)
+# Inherits everything from doom3/textures/base_light/whiteblock; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/whiteblock#c5fba161:
+#	texture_base doom3/textures/base_light/whiteblock.tga
+#	texture_emissive doom3/textures/base_light/whiteblock.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.01
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/whiteblock
+# enpro, created at (-1574 330 -60)
+# Inherits everything from doom3/textures/base_light/whiteblock; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/whiteblock#60f357a7:
+#	texture_base doom3/textures/base_light/whiteblock.tga
+#	texture_emissive doom3/textures/base_light/whiteblock.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.01
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/whiteblock
+# enpro, created at (-1500 -148 -46)
+# Inherits everything from doom3/textures/base_light/whiteblock; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/whiteblock#4b085544:
+#	texture_base doom3/textures/base_light/whiteblock.tga
+#	texture_emissive doom3/textures/base_light/whiteblock.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.01
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/whiteblock#d3f3ff
+# enpro, created at (-1400 461 93)
+# Inherits everything from doom3/textures/base_light/whiteblock#d3f3ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/whiteblock#d3f3ff#af799391:
+#	texture_base doom3/textures/base_light/whiteblock.tga
+#	texture_emissive doom3/textures/base_light/whiteblock*G50*Cd3f3ff.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 1
+	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/models/mapobjects/doors/techdoor1/techdr1frame
+# enpro, created at (-1773 207 -54)
+# Inherits everything from doom3/models/mapobjects/doors/techdoor1/techdr1frame; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/doors/techdoor1/techdr1frame#ea2f1b0c:
+#	texture_base doom3/models/mapobjects/doors/techdoor1/techdr1frame_d.tga
+#	texture_normals doom3/models/mapobjects/doors/techdoor1/techdr1frame_local.tga
+#	texture_roughness d3prog/d4d398d0.tga
+#	texture_emissive materialDev/doom3/models/mapobjects/doors/techdoor1/techdr1frame_d_emit.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 2
+	light_factor 0.25
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/object/a_conpanel4blk#b9f9ff
+# enpro, created at (-2028 381 -64)
+# Inherits everything from doom3/textures/object/a_conpanel4blk#b9f9ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/object/a_conpanel4blk#b9f9ff#c40fd37a:
+#	texture_base doom3/textures/object/a_conpanel4blk_d.tga
+#	texture_normals doom3/textures/object/a_conpanel4_local.tga
+#	texture_roughness d3prog/bd9c284d.tga
+#	texture_emissive doom3/textures/object/a_conpanel4_add.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/object/a_conpanel1blk#b9f9ff
+# enpro, created at (-1975 473 -52)
+# Inherits everything from doom3/textures/object/a_conpanel1blk#b9f9ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/object/a_conpanel1blk#b9f9ff#61192dbf:
+#	texture_base doom3/textures/object/a_conpanel1blk_d.tga
+#	texture_normals doom3/textures/object/a_conpanel1_local.tga
+#	texture_roughness d3prog/22374d5c.tga
+	texture_emissive materialDev/doom3/textures/object/a_conpanel1blk_d_emit_2.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/object/a_conpanel6blk#ffeec2
+# enpro, created at (-1960 488 -64)
+# Inherits everything from doom3/textures/object/a_conpanel6blk#ffeec2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/object/a_conpanel6blk#ffeec2#76df1e42:
+#	texture_base doom3/textures/object/a_conpanel6blk_d.tga
+#	texture_normals doom3/textures/object/a_conpanel6_local.tga
+#	texture_roughness d3prog/93b95447.tga
+#	texture_emissive doom3/textures/object/a_conpanel6_add.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/object/a_conpanel6blk#b9f9ff
+# enpro, created at (-1975 497 -70)
+# Inherits everything from doom3/textures/object/a_conpanel6blk#b9f9ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/object/a_conpanel6blk#b9f9ff#2f62c7a6:
+#	texture_base doom3/textures/object/a_conpanel6blk_d.tga
+#	texture_normals doom3/textures/object/a_conpanel6_local.tga
+#	texture_roughness d3prog/93b95447.tga
+	texture_emissive materialDev/doom3/textures/object/a_conpanel6blk_d_emit.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/object/a_conpanel6blk#ffeec2
+# enpro, created at (-2020 509 -74)
+# Inherits everything from doom3/textures/object/a_conpanel6blk#ffeec2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/object/a_conpanel6blk#ffeec2#8a2e9354:
+#	texture_base doom3/textures/object/a_conpanel6blk_d.tga
+#	texture_normals doom3/textures/object/a_conpanel6_local.tga
+#	texture_roughness d3prog/93b95447.tga
+	texture_emissive materialDev/doom3/textures/object/a_conpanel6blk_d_emit_2.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 2
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/object/a_conpanel6blk#ffeec2
+# enpro, created at (-2020 509 -74)
+# Inherits everything from doom3/textures/object/a_conpanel6blk#ffeec2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/object/a_conpanel6blk#ffeec2#54907269:
+#	texture_base doom3/textures/object/a_conpanel6blk_d.tga
+#	texture_normals doom3/textures/object/a_conpanel6_local.tga
+#	texture_roughness d3prog/93b95447.tga
+#	texture_emissive doom3/textures/object/a_conpanel6_add.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/whiteblock
+# enpro, created at (-1342 20 -70)
+# Inherits everything from doom3/textures/base_light/whiteblock; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/whiteblock#996891e8:
+#	texture_base doom3/textures/base_light/whiteblock.tga
+#	texture_emissive doom3/textures/base_light/whiteblock.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.01
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/models/mapobjects/doors/techdoor2/techdr2frame
+# enpro, created at (-1403 -26 -70)
+# Inherits everything from doom3/models/mapobjects/doors/techdoor2/techdr2frame; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/doors/techdoor2/techdr2frame#d5008e66:
+#	texture_base doom3/models/mapobjects/doors/techdoor2/techdr2frame_d.tga
+#	texture_normals doom3/models/mapobjects/doors/techdoor2/techdr2frame_local.tga
+#	texture_roughness d3prog/1bb90568.tga
+#	texture_emissive materialDev/doom3/models/mapobjects/doors/techdoor2/techdr2frame_d_emit_2.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 2
+	light_factor 0.5
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/models/mapobjects/doors/techdoor2/techdr2frame
+# enpro, created at (-1004 -14 -60)
+# Inherits everything from doom3/models/mapobjects/doors/techdoor2/techdr2frame; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/doors/techdoor2/techdr2frame#1444d7c6:
+#	texture_base doom3/models/mapobjects/doors/techdoor2/techdr2frame_d.tga
+#	texture_normals doom3/models/mapobjects/doors/techdoor2/techdr2frame_local.tga
+#	texture_roughness d3prog/1bb90568.tga
+#	texture_emissive materialDev/doom3/models/mapobjects/doors/techdoor2/techdr2frame_d_emit_2.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 2
+	light_factor 0.5
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/enpro/encyl2
+# enpro, created at (-166 467 -512)
+# Inherits everything from doom3/textures/enpro/encyl2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/enpro/encyl2#b7cadc5a:
+#	texture_base doom3/textures/enpro/encyl2.tga
+#	texture_normals doom3/textures/enpro/encyl2_local.tga
+#	texture_roughness d3prog/a0bcbd7d.tga
+#	texture_emissive doom3/textures/enpro/encyl2_add.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.1
+	light_factor 0.01
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/enpro/encyl2
+# enpro, created at (-286 -242 -534)
+# Inherits everything from doom3/textures/enpro/encyl2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/enpro/encyl2#bc26717d:
+#	texture_base doom3/textures/enpro/encyl2.tga
+#	texture_normals doom3/textures/enpro/encyl2_local.tga
+#	texture_roughness d3prog/a0bcbd7d.tga
+#	texture_emissive doom3/textures/enpro/encyl2_add.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.1
+	light_factor 0.01
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/enpro/encyl2
+# enpro, created at (-252 275 -551)
+# Inherits everything from doom3/textures/enpro/encyl2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/enpro/encyl2#8fc39518:
+#	texture_base doom3/textures/enpro/encyl2.tga
+#	texture_normals doom3/textures/enpro/encyl2_local.tga
+#	texture_roughness d3prog/a0bcbd7d.tga
+#	texture_emissive doom3/textures/enpro/encyl2_add.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.1
+	light_factor 0.01
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/enpro/encyl2#5ac5ff
+# enpro, created at (123 418 -572)
+# Inherits everything from doom3/textures/enpro/encyl2#5ac5ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/enpro/encyl2#5ac5ff#32ac6bb9:
+#	texture_base doom3/textures/enpro/encyl2.tga
+#	texture_normals doom3/textures/enpro/encyl2_local.tga
+#	texture_roughness d3prog/a0bcbd7d.tga
+#	texture_emissive doom3/textures/enpro/encyl2_add*G0a*R5ac5ff21.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.1
+	light_factor 0.25
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/enpro/encyl2#5ac5ff
+# enpro, created at (54 384 -572)
+# Inherits everything from doom3/textures/enpro/encyl2#5ac5ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/enpro/encyl2#5ac5ff#49ba1066:
+#	texture_base doom3/textures/enpro/encyl2.tga
+#	texture_normals doom3/textures/enpro/encyl2_local.tga
+#	texture_roughness d3prog/a0bcbd7d.tga
+#	texture_emissive doom3/textures/enpro/encyl2_add*G0a*R5ac5ff21.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.1
+	light_factor 0.01
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/enpro/encyl2
+# enpro, created at (170 346 -564)
+# Inherits everything from doom3/textures/enpro/encyl2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/enpro/encyl2#55ecf03d:
+#	texture_base doom3/textures/enpro/encyl2.tga
+#	texture_normals doom3/textures/enpro/encyl2_local.tga
+#	texture_roughness d3prog/a0bcbd7d.tga
+#	texture_emissive doom3/textures/enpro/encyl2_add.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.1
+	light_factor 0.01
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/enpro/encyl2#5ac5ff
+# enpro, created at (-189 -287 -456)
+# Inherits everything from doom3/textures/enpro/encyl2#5ac5ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/enpro/encyl2#5ac5ff#9f759aed:
+#	texture_base doom3/textures/enpro/encyl2.tga
+#	texture_normals doom3/textures/enpro/encyl2_local.tga
+#	texture_roughness d3prog/a0bcbd7d.tga
+#	texture_emissive doom3/textures/enpro/encyl2_add*G0a*R5ac5ff21.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.1
+	light_factor 0.01
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/enpro/encyl2
+# enpro, created at (-194 -262 -442)
+# Inherits everything from doom3/textures/enpro/encyl2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/enpro/encyl2#dce034d8:
+#	texture_base doom3/textures/enpro/encyl2.tga
+#	texture_normals doom3/textures/enpro/encyl2_local.tga
+#	texture_roughness d3prog/a0bcbd7d.tga
+#	texture_emissive doom3/textures/enpro/encyl2_add.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.1
+	light_factor 0.01
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/enpro/encyl2#5ac5ff
+# enpro, created at (101 -422 -584)
+# Inherits everything from doom3/textures/enpro/encyl2#5ac5ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/enpro/encyl2#5ac5ff#14011c96:
+#	texture_base doom3/textures/enpro/encyl2.tga
+#	texture_normals doom3/textures/enpro/encyl2_local.tga
+#	texture_roughness d3prog/a0bcbd7d.tga
+#	texture_emissive doom3/textures/enpro/encyl2_add*G0a*R5ac5ff21.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.1
+	light_factor 0.01
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/enpro/encyl2
+# enpro, created at (202 -402 -597)
+# Inherits everything from doom3/textures/enpro/encyl2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/enpro/encyl2#a06c1782:
+#	texture_base doom3/textures/enpro/encyl2.tga
+#	texture_normals doom3/textures/enpro/encyl2_local.tga
+#	texture_roughness d3prog/a0bcbd7d.tga
+#	texture_emissive doom3/textures/enpro/encyl2_add.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.1
+	light_factor 0.01
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/enpro/encyl2#5ac5ff
+# enpro, created at (376 -302 -626)
+# Inherits everything from doom3/textures/enpro/encyl2#5ac5ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/enpro/encyl2#5ac5ff#94561bf2:
+#	texture_base doom3/textures/enpro/encyl2.tga
+#	texture_normals doom3/textures/enpro/encyl2_local.tga
+#	texture_roughness d3prog/a0bcbd7d.tga
+#	texture_emissive doom3/textures/enpro/encyl2_add*G0a*R5ac5ff21.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.1
+	light_factor 0.01
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/enpro/encyl2
+# enpro, created at (453 -196 -615)
+# Inherits everything from doom3/textures/enpro/encyl2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/enpro/encyl2#2cb26843:
+#	texture_base doom3/textures/enpro/encyl2.tga
+#	texture_normals doom3/textures/enpro/encyl2_local.tga
+#	texture_roughness d3prog/a0bcbd7d.tga
+#	texture_emissive doom3/textures/enpro/encyl2_add.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.1
+	light_factor 0.01
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/enpro/encyl2#5ac5ff
+# enpro, created at (505 58 -624)
+# Inherits everything from doom3/textures/enpro/encyl2#5ac5ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/enpro/encyl2#5ac5ff#74bf53c5:
+#	texture_base doom3/textures/enpro/encyl2.tga
+#	texture_normals doom3/textures/enpro/encyl2_local.tga
+#	texture_roughness d3prog/a0bcbd7d.tga
+#	texture_emissive doom3/textures/enpro/encyl2_add*G0a*R5ac5ff21.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.1
+	light_factor 0.01
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1

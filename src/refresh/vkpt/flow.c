@@ -566,6 +566,18 @@ static cvar_t *cvar_pt_flow_d3_jet_smoke_brightness;
 static cvar_t *cvar_pt_flow_d3_jet_smoke_density;
 static cvar_t *cvar_pt_flow_d3_jet_brightness;
 static cvar_t *cvar_pt_flow_d3_jet_light;
+// MARCH RESOLUTION (shader/flow.h FLOW_LAYER_RES_CLASS): the resolution each
+// kind of effect's layer is marched at (flow_layer_res)
+static cvar_t *cvar_pt_flow_fire_res;
+static cvar_t *cvar_pt_flow_bfg_res;
+static cvar_t *cvar_pt_flow_bubble_res;
+static cvar_t *cvar_pt_flow_rail_res;
+static cvar_t *cvar_pt_flow_heatbeam_res;
+static cvar_t *cvar_pt_flow_d3_jet_res;
+static cvar_t *cvar_pt_flow_d3_steam_res;
+static cvar_t *cvar_pt_flow_d3_smoke_res;
+static cvar_t *cvar_pt_flow_d3_dust_res;
+static cvar_t *cvar_pt_flow_res_filter;
 static cvar_t *cvar_pt_flow_d3_steam_smoke;
 static cvar_t *cvar_pt_flow_d3_steam_density;
 static cvar_t *cvar_pt_flow_d3_steam_brightness;
@@ -665,6 +677,14 @@ static struct {
 	size_t              params_stride;
 	// this frame's FlowParams.block_dim_bits.w: the march has a grid to read
 	bool                marching;
+	// ...and the MARCH RESOLUTION classes its layers with blocks have (bit
+	// each): the flow pass's dispatches (vkpt_flow_march_passes)
+	unsigned            march_classes;
+	// a map's flow edit setting for each layer's resolution, as its effects
+	// last gave it (R_FLOW_TUNE_RES): under 0 none
+	float               layer_res_vote[FLOW_LAYERS];
+	// ...and for its cells' size (R_FLOW_TUNE_CELL, flow_layer_cell_size): under 0 none
+	float               layer_cell_vote[FLOW_LAYERS];
 
 	// What flow_lights.comp writes: FLOW_LIGHT_SUM_VEC4S vec4s a block, a
 	// set's worth light_sums_stride apart. Read on the host once the set's
@@ -2386,20 +2406,96 @@ static int flow_jet_layer(void)
 	return cvar_pt_flow_d3_jet_roar->integer ? FLOW_LAYER_D3_FIRE : FLOW_LAYER_FIRE_TRAIL;
 }
 
+/* MARCH RESOLUTION (shader/flow.h FLOW_LAYER_RES_CLASS): the class layer `l`
+   is marched at - 0 every pixel, 1 0.75, 2 0.5, 3 0.25 each way. The map's flow
+   edit setting for the kind whose gas the layer holds, as its effects last
+   gave it (layer_res_vote: a fire jet's or a vent's R_FLOW_TUNE_RES), or else
+   that kind's pt_flow_*_res. Your own plasma beam's two layers go with the
+   beam's. */
+static float flow_res_value(int l)
+{
+	if (l == FLOW_LAYER_HEATBEAM_VIEW || l == FLOW_LAYER_HEATBEAM_MIRROR)
+		l = FLOW_LAYER_HEATBEAM;
+	if (l < 0 || l >= FLOW_LAYERS)
+		return 1.f;
+	if (flow.layer_res_vote[l] > 0.f)       // 0: none (the zeroed struct, before a reset)
+		return flow.layer_res_vote[l];
+
+	const bool d3 = flow_doom3();
+	const cvar_t *c = NULL;
+	switch (l) {
+	case R_FLOW_FIRE:
+	case FLOW_LAYER_FIRE_TRAIL:
+		c = cvar_pt_flow_fire_res;
+		break;
+	case R_FLOW_PLASMA:         // FLOW_LAYER_D3_SMOKE
+		c = d3 ? cvar_pt_flow_d3_smoke_res : cvar_pt_flow_bfg_res;
+		break;
+	case R_FLOW_BUBBLES:
+		c = cvar_pt_flow_bubble_res;
+		break;
+	case FLOW_LAYER_RAIL:       // FLOW_LAYER_D3_FIRE
+		c = d3 ? cvar_pt_flow_d3_jet_res : cvar_pt_flow_rail_res;
+		break;
+	case FLOW_LAYER_RAIL_FAR:   // FLOW_LAYER_D3_STEAM
+		c = d3 ? cvar_pt_flow_d3_steam_res : cvar_pt_flow_rail_res;
+		break;
+	case FLOW_LAYER_HEATBEAM:   // FLOW_LAYER_D3_DUST
+		c = d3 ? cvar_pt_flow_d3_dust_res : cvar_pt_flow_heatbeam_res;
+		break;
+	}
+	return c ? c->value : 1.f;
+}
+
+static unsigned flow_layer_res_class(int l)
+{
+	// to the nearest quarter, 0.25 to 1
+	const int quarters = (int)floorf(flow_res_value(l) * 4.f + 0.5f);
+	return (unsigned)(4 - min(max(quarters, 1), 4));
+}
+
+// An effect of layer `l` given this frame says (or no longer says) what the
+// map's flow edit wants of the layer's resolution and cell size: kept until
+// another of the layer's does, or the map changes - gas that outlives its
+// emitters keeps it.
+static void flow_layer_res_note(int l, const r_flow_tune_t *tune)
+{
+	if (l < 0 || l >= FLOW_LAYERS)
+		return;
+	if (tune->set & (1u << R_FLOW_TUNE_RES))
+		flow.layer_res_vote[l] = max(tune->value[R_FLOW_TUNE_RES], 0.f);
+	else
+		flow.layer_res_vote[l] = -1.f;
+	if (tune->set & (1u << R_FLOW_TUNE_CELL))
+		flow.layer_cell_vote[l] = max(tune->value[R_FLOW_TUNE_CELL], 0.f);
+	else
+		flow.layer_cell_vote[l] = -1.f;
+}
+
+// A Doom 3 layer's cell size: the map's flow edit setting for the kind whose
+// gas it holds (layer_cell_vote), or else the kind's cvar
+static float flow_d3_cell_size(int layer, const cvar_t *cvar)
+{
+	const float vote = flow.layer_cell_vote[layer];
+	return max(vote > 0.f ? vote : cvar->value, 0.5f);     // 0: none, as the resolution's
+}
+
 // A layer's cell size in world units: pt_flow_cell_size, the railgun trail's
 // own finer pt_flow_rail_cell_size, pt_flow_rail_far_cell_size for its far
 // part, or the plasma beam's pt_flow_heatbeam_cell_size (FLOW_GRIDS in
-// shader/flow.h) - on a Doom 3 map, its dust's pt_flow_d3_dust_cell_size.
+// shader/flow.h) - on a Doom 3 map, its dust's pt_flow_d3_dust_cell_size, and
+// its fire jets' and steam's pt_flow_d3_jet_cell_size and _steam_cell_size or
+// the map's flow edit setting for every jet or all the steam.
 static float flow_layer_cell_size(int layer)
 {
 	switch (FLOW_LAYER_GRID(layer)) {
 	case 1:
 		if (flow_doom3())
-			return max(cvar_pt_flow_d3_jet_cell_size->value, 0.5f);
+			return flow_d3_cell_size(FLOW_LAYER_D3_FIRE, cvar_pt_flow_d3_jet_cell_size);
 		return max(cvar_pt_flow_rail_cell_size->value, 0.5f);
 	case 2:
 		if (flow_doom3())
-			return max(cvar_pt_flow_d3_steam_cell_size->value, 0.5f);
+			return flow_d3_cell_size(FLOW_LAYER_D3_STEAM, cvar_pt_flow_d3_steam_cell_size);
 		return max(cvar_pt_flow_rail_far_cell_size->value, 0.5f);
 	case 3:
 		if (flow_doom3())
@@ -6035,6 +6131,7 @@ static bool flow_simulate_inner(const refdef_t *fd, int set, FlowParams *params)
 			vec3_t world_min = { FLT_MAX, FLT_MAX, FLT_MAX };
 			vec3_t world_max = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
 			bool grid_seen[FLOW_GRIDS] = { false };
+			unsigned march_classes = 0;
 
 			for (NvFlowUint i = 0; i < sparse->layerCount; i++) {
 				const NvFlowSparseLayerParams *layer = &sparse->layers[i];
@@ -6048,8 +6145,12 @@ static bool flow_simulate_inner(const refdef_t *fd, int set, FlowParams *params)
 				FlowLayerParams *dst = &params->layers[l];
 				VectorCopy(&layer->worldMin.x, dst->world_min);
 				VectorCopy(&layer->worldMax.x, dst->world_max);
-				dst->info[0] = 1;
+				// bit 0: it has blocks; above it, its MARCH RESOLUTION class:
+				// which of the flow pass's dispatches marches it
+				const unsigned res_class = flow_layer_res_class(l);
+				dst->info[0] = 1 | (res_class << 1);
 				dst->info[1] = (uint32_t)layer->layerAndLevel;
+				march_classes |= 1u << res_class;
 
 				for (int k = 0; k < 3; k++) {
 					world_min[k] = min(world_min[k], dst->world_min[k]);
@@ -6075,6 +6176,8 @@ static bool flow_simulate_inner(const refdef_t *fd, int set, FlowParams *params)
 				have_bubbles = have_bubbles || l == R_FLOW_BUBBLES;
 			}
 
+			flow.march_classes = march_classes;
+
 			if (have_blocks) {
 				VectorCopy(world_min, params->world_min);
 				VectorCopy(world_max, params->world_max);
@@ -6090,6 +6193,7 @@ static bool flow_simulate_inner(const refdef_t *fd, int set, FlowParams *params)
 			flow.have_blocks = false;
 			flow.num_blocks = 0;
 			flow.num_gas_boxes = 0;
+			flow.march_classes = 0;
 		}
 
 		flow.params_iface->unmapParamsDesc(flow.grid_params, snapshot);
@@ -6381,6 +6485,7 @@ static int flow_steam_emit(const r_flow_emit_t *emit)
 	e->blast = emit->blast;
 	e->tune = emit->tune;
 	e->seen = true;
+	flow_layer_res_note(FLOW_LAYER_D3_STEAM, &emit->tune);
 
 	// the layer's hue: its vents', by how much steam each gives
 	const float w = emit->thickness * max(e->half[1] * e->half[2], 1.f);
@@ -6422,6 +6527,7 @@ static int flow_jet_emit(const r_flow_emit_t *emit)
 	e->heat = emit->thickness;
 	e->tune = emit->tune;
 	e->seen = true;
+	flow_layer_res_note(flow_jet_layer(), &emit->tune);
 	flow_jet_light(e);      // the flame's own light (A FIRE JET'S LIGHT)
 	flow.idle = false;
 	return R_FLOW_DRAWN;
@@ -7744,7 +7850,11 @@ VkResult vkpt_flow_initialize(void)
 	// the flame's root in the nozzle (flow_jet_spheres): how hot, over the
 	// tongues' flame; 0 = none, as before 2026-12-02 16:20
 	cvar_pt_flow_d3_jet_root = Cvar_Get("pt_flow_d3_jet_root", "1", 0);
-	cvar_pt_flow_d3_jet_cell_size = Cvar_Get("pt_flow_d3_jet_cell_size", "1", 0);
+	// Matt, 12-06, at enpro's burning rod, the simulation's cost: "I think cell
+	// size 1.25 and resolution .5 works for this effect ... default to these
+	// values" - 1.25 (was 1, about half the cells), and pt_flow_d3_jet_res 0.5.
+	// Flow edit's "all jets cell" sets it for a map (R_FLOW_TUNE_CELL).
+	cvar_pt_flow_d3_jet_cell_size = Cvar_Get("pt_flow_d3_jet_cell_size", "1.25", 0);
 	cvar_pt_flow_d3_jet_tongues = Cvar_Get("pt_flow_d3_jet_tongues", "6", 0);
 	cvar_pt_flow_d3_jet_exit = Cvar_Get("pt_flow_d3_jet_exit", "2.5", 0);
 	cvar_pt_flow_d3_jet_slow = Cvar_Get("pt_flow_d3_jet_slow", "0.5", 0);
@@ -7764,6 +7874,32 @@ VkResult vkpt_flow_initialize(void)
 	// A fire jet's light, its own flame's glow (A FIRE JET'S LIGHT), in a
 	// burning body's units (pt_flow_burn_light); 0 none. Live.
 	cvar_pt_flow_d3_jet_light = Cvar_Get("pt_flow_d3_jet_light", "5", CVAR_ARCHIVE);
+	/* MARCH RESOLUTION (shader/flow.h FLOW_LAYER_RES_CLASS; Matt, 2026-12-06:
+	   "lets work on the option for half res flow ... maybe not every flow effect
+	   needs this", "we should be able to scale the resolution to .25 .50 .75
+	   1"): the share of the render resolution, each way, that kind of effect is
+	   marched at - 1 (default) every pixel, as before; 0.75, 0.5, 0.25: one ray
+	   for the pixels round each sample of that resolution (a 2x2 block at 0.5,
+	   4x4 at 0.25), the depth at each pixel kept its own - about 56%, 25%, 6%
+	   of its march, softer. Rounded to quarters. One for each kind, as each
+	   kind's gas is a layer of its own, shared by every effect of it: on a
+	   Doom 3 map a map's flow edit setting for its fire jets, vents and blasts
+	   goes first (flow_layer_res). Live; the inline march (pt_flow_split_pass
+	   0) and reflections take no notice. */
+	cvar_pt_flow_fire_res = Cvar_Get("pt_flow_fire_res", "1", CVAR_ARCHIVE);           // explosions, rockets' fire and trails, burning bodies
+	cvar_pt_flow_bfg_res = Cvar_Get("pt_flow_bfg_res", "1", CVAR_ARCHIVE);             // the BFG's plasma
+	cvar_pt_flow_bubble_res = Cvar_Get("pt_flow_bubble_res", "1", CVAR_ARCHIVE);       // bubbles under water
+	cvar_pt_flow_rail_res = Cvar_Get("pt_flow_rail_res", "1", CVAR_ARCHIVE);           // the railgun's trail, near and far
+	cvar_pt_flow_heatbeam_res = Cvar_Get("pt_flow_heatbeam_res", "1", CVAR_ARCHIVE);   // the plasma beam
+	cvar_pt_flow_d3_jet_res = Cvar_Get("pt_flow_d3_jet_res", "0.5", CVAR_ARCHIVE);     // Doom 3's fire jets (Matt 12-06: 0.5, see pt_flow_d3_jet_cell_size)
+	cvar_pt_flow_d3_steam_res = Cvar_Get("pt_flow_d3_steam_res", "1", CVAR_ARCHIVE);   // Doom 3's steam vents and blasts
+	cvar_pt_flow_d3_smoke_res = Cvar_Get("pt_flow_d3_smoke_res", "1", CVAR_ARCHIVE);   // Doom 3's smoke and steam puffs
+	cvar_pt_flow_d3_dust_res = Cvar_Get("pt_flow_d3_dust_res", "1", CVAR_ARCHIVE);     // Doom 3's dust clouds
+	/* Below 1, the samples' volumes blended between their centres, a wall's edge
+	   kept, before they go to DLSS (primary_rays.rgen MARCH RESOLUTION FILTER):
+	   1, or 0 for each sample's block of pixels as it is. A second dispatch a
+	   class, a pixel a thread, four taps each. Live. */
+	cvar_pt_flow_res_filter = Cvar_Get("pt_flow_res_filter", "1", CVAR_ARCHIVE);
 	// Past this share of the pool the puffs go back to Doom 3's particles.
 	cvar_pt_flow_d3_budget = Cvar_Get("pt_flow_d3_budget", "0.6", 0);
 	// Its own colour and how much of the light on it it scatters, as the
@@ -8228,6 +8364,11 @@ void vkpt_flow_reset(void)
 {
 	flow.num_emitters = 0;
 	flow.d3_seen = false;
+	// the new map's flow edit settings come with its effects
+	for (int l = 0; l < FLOW_LAYERS; l++) {
+		flow.layer_res_vote[l] = -1.f;
+		flow.layer_cell_vote[l] = -1.f;
+	}
 	// the old map's, about to be freed: flow_doom3 may be asked before the
 	// new one's first frame gives it again
 	flow.env_bsp = NULL;
@@ -8719,6 +8860,22 @@ bool vkpt_flow_marching(void)
 	return flow.marching;
 }
 
+/* MARCH RESOLUTION (shader/flow.h FLOW_LAYER_RES_CLASS): the flow pass's
+   dispatches this frame wants (path_tracer.c, d3d12 passes.c) - bit c, class
+   c's (push bounce c): a layer with blocks is marched at it. A frame that
+   marches has at least one. */
+// The flow pass's dispatches: a bit for each MARCH RESOLUTION class, and
+// FLOW_PASSES_FILTERED_SHIFT above them those filtered (pt_flow_res_filter) -
+// every one below full resolution
+unsigned vkpt_flow_march_passes(void)
+{
+	if (!flow.marching)
+		return 0;
+	const unsigned classes = flow.march_classes ? flow.march_classes : 1u;
+	const unsigned filtered = cvar_pt_flow_res_filter->integer ? (classes & ~1u) : 0u;
+	return classes | (filtered << FLOW_PASSES_FILTERED_SHIFT);
+}
+
 bool vkpt_flow_env_profiled(void)
 {
 #if USE_FLOW
@@ -8824,6 +8981,7 @@ void vkpt_flow_update(const refdef_t *fd, bool render_world)
 		return;
 	flow.updated_frame = qvk.frame_counter + 1;
 	flow.marching = false;
+	flow.march_classes = 0;
 	memset(&flow.dispatch, 0, sizeof(flow.dispatch));
 #if USE_FLOW
 	flow_d3_tint_update();

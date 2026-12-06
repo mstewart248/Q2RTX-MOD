@@ -545,6 +545,7 @@ doom3/textures/common/entitygui@85:
 # doom3/textures/common/entitygui@57 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@57:
 	is_light 1
+	emissive_factor 0.1
 
 # doom3/textures/base_trim/steslashtrim2 had no entry: written by 'mat save' / mat author
 doom3/textures/base_trim/steslashtrim2:
@@ -792,6 +793,7 @@ doom3/textures/common/entitygui@17:
 # doom3/textures/common/entitygui@18 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@18:
 	is_light 1
+	emissive_factor 0.1
 
 # doom3/textures/base_wall/lfwall26 had no entry: written by 'mat save' / mat author
 doom3/textures/base_wall/lfwall26:
@@ -864,6 +866,7 @@ doom3/textures/common/entitygui@261:
 # doom3/textures/common/entitygui@58 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@58:
 	is_light 1
+	emissive_factor 0.1
 
 # doom3/textures/common/entitygui@98 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@98:
@@ -1086,7 +1089,7 @@ doom3/particles/swirlyball2/duffyboltver3_white:
 doom3/particles/enpro_plasma_tube_blue_small/dustcloud:
 	emissive_factor 2
 	is_light 1
-	light_factor 10
+	light_factor 1
 
 # doom3/textures/sfx/chiglass1blue had no entry: written by 'mat save' / mat author
 doom3/textures/sfx/chiglass1blue:
@@ -1654,3 +1657,135 @@ doom3/textures/common/entitygui@107:
 # doom3/textures/base_floor/ghotile1 had no entry: written by 'mat save' / mat author
 doom3/textures/base_floor/ghotile1:
 	texture_height materialDev/doom3/textures/base_floor/ghotile1_d_height.png
+
+# doom3/models/mapobjects/doors/techdoor1/techdr1frame had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/doors/techdoor1/techdr1frame:
+	emissive_factor 2
+	texture_emissive materialDev/doom3/models/mapobjects/doors/techdoor1/techdr1frame_d_emit.png
+	is_light 1
+
+# doom3/models/mapobjects/rover/rover_headlights had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/rover/rover_headlights:
+	is_light 1
+
+# doom3/particles/enpro_fire/ember_mid had no entry: written by 'mat save' / mat author
+doom3/particles/enpro_fire/ember_mid:
+	light_factor 2
+
+# doom3/textures/enpro/encyl1 had no entry: written by 'mat save' / mat author
+doom3/textures/enpro/encyl1:
+	light_factor 0.001
+	metalness_factor 1
+	emissive_factor 0.25
+	texture_emissive materialDev/doom3/textures/enpro/encyl1_emit.png
+
+# doom3/models/mapobjects/enpro/enproplasmatubeburner#00bbff had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/enpro/enproplasmatubeburner#00bbff:
+	emissive_factor 2
+
+# doom3/textures/enpro/encyl4 had no entry: written by 'mat save' / mat author
+doom3/textures/enpro/encyl4:
+	metalness_factor 1
+
+# doom3/textures/enpro/enwall15 had no entry: written by 'mat save' / mat author
+doom3/textures/enpro/enwall15:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/enpro/enwall15_metal.png
+
+# doom3/textures/enpro/encyl7 had no entry: written by 'mat save' / mat author
+doom3/textures/enpro/encyl7:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/enpro/encyl7_metal.png
+
+# doom3/particles/electric1/s_lightning1_whi had no entry: written by 'mat save' / mat author
+doom3/particles/electric1/s_lightning1_whi:
+	emissive_factor 4
+	is_light 1
+	light_factor 0.25
+
+# doom3/textures/decals/pressurepanel_a had no entry: written by 'mat save' / mat author
+doom3/textures/decals/pressurepanel_a:
+	metalness_factor 1
+
+# doom3/textures/base_door/airdoor had no entry: written by 'mat save' / mat author
+doom3/textures/base_door/airdoor:
+	metalness_factor 1
+
+# doom3/models/mapobjects/doors/enprodoor2 had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/doors/enprodoor2:
+	texture_metallic materialDev/doom3/models/mapobjects/doors/enprodoor2/enprodoor2_metal.png
+
+# doom3/models/mapobjects/doors/techdoor2/techdr2frame had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/doors/techdoor2/techdr2frame:
+	is_light 1
+	emissive_factor 2
+	texture_emissive materialDev/doom3/models/mapobjects/doors/techdoor2/techdr2frame_d_emit_2.png
+
+# doom3/particles/klaxonbeam1/fbeam had no entry: written by 'mat save' / mat author
+doom3/particles/klaxonbeam1/fbeam:
+	emissive_factor 0
+	caustic 0
+
+# doom3/models/mapobjects/fuel_barrel/exp_barrel_red had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/fuel_barrel/exp_barrel_red:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/models/mapobjects/fuel_barrel/exp_barrel_red_metal.png
+
+# doom3/models/mapobjects/fuel_barrel/exp_barrel had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/fuel_barrel/exp_barrel:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/models/mapobjects/fuel_barrel/exp_barrel_metal.png
+
+# doom3/textures/base_wall/skpanel3a_dust had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/skpanel3a_dust:
+	emissive_factor 0.1
+
+# doom3/textures/base_wall/skpanel3a_dust#a9f9ff had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/skpanel3a_dust#a9f9ff:
+	emissive_factor 0.1
+
+# doom3/textures/base_wall/skpanel3b_dust had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/skpanel3b_dust:
+	emissive_factor 0.1
+
+# doom3/textures/common/entitygui@11 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@11:
+	emissive_factor 0.1
+
+# doom3/textures/base_light/whiteblock#d3f3ff had no entry: written by 'mat save' / mat author
+doom3/textures/base_light/whiteblock#d3f3ff:
+	light_factor 1
+	emissive_factor 1
+
+# doom3/textures/object/a_conpanel1blk#ffeec2 had no entry: written by 'mat save' / mat author
+doom3/textures/object/a_conpanel1blk#ffeec2:
+	emissive_factor 5
+	texture_emissive materialDev/doom3/textures/object/a_conpanel1blk_d_emit.png
+
+# doom3/textures/object/a_conpanel3blk_01#b9f9ff had no entry: written by 'mat save' / mat author
+doom3/textures/object/a_conpanel3blk_01#b9f9ff:
+	emissive_factor 3
+	texture_emissive materialDev/doom3/textures/object/a_conpanel3blk_d01_emit.png
+	light_factor 0.5
+
+# doom3/textures/common/entitygui@0 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@0:
+	emissive_factor 0.1
+
+# doom3/models/weapons/plasmagun/pl_can_blue had no entry: written by 'mat save' / mat author
+doom3/models/weapons/plasmagun/pl_can_blue:
+	is_light 1
+
+# doom3/models/weapons/plasmagun/plasmagun_ventglow had no entry: written by 'mat save' / mat author
+doom3/models/weapons/plasmagun/plasmagun_ventglow:
+	is_light 1
+
+# doom3/textures/enpro/encyl2 had no entry: written by 'mat save' / mat author
+doom3/textures/enpro/encyl2:
+	emissive_factor 0.1
+	light_factor 0.01
+
+# doom3/textures/enpro/encyl2#5ac5ff had no entry: written by 'mat save' / mat author
+doom3/textures/enpro/encyl2#5ac5ff:
+	emissive_factor 0.1
+	light_factor 0.01

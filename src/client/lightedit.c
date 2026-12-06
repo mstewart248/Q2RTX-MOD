@@ -258,6 +258,13 @@ typedef struct {
     vec3_t      local_origin;
     vec3_t      local_aim;
     bool        attach_live;
+    // ... and lit only on the copies wearing this skin ("skin <name>" in the
+    // file): a light the game has on only with that skin - the sentry's
+    // flashlight, on with skins/models/monsters/sentrybeam. "" every copy.
+    char        attach_skin[MAX_QPATH];
+    // one of the CARRIED LIGHTS (le_d3_carried[carried - 1]), 0 none: made at
+    // map load with `automatic`, written once changed
+    int         carried;
 
     // RIDING with the Doom 3 light it stands in for (ent_index >= 0), one
     // bound to something (doom3.c LIGHTS THAT RIDE): its "_d3light", 0 none.
@@ -876,7 +883,7 @@ static int LE_AttachedCopies(const editlight_t *l, vec3_t origins[LE_MAX_ATTACHE
                              vec3_t aims[LE_MAX_ATTACHED_COPIES])
 {
     vec3_t  joints[LE_MAX_ATTACHED_COPIES], axes[LE_MAX_ATTACHED_COPIES][3];
-    int     n = CL_D3_JointPoses(l->attach_model, l->attach_joint, joints, axes,
+    int     n = CL_D3_JointPoses(l->attach_model, l->attach_skin, l->attach_joint, joints, axes,
                                  LE_MAX_ATTACHED_COPIES);
 
     for (int i = 0; i < n; i++) {
@@ -955,7 +962,7 @@ static void LE_StoreAttached(editlight_t *l)
         return;
     }
     if (!l->attach_model[0] ||
-        CL_D3_JointPoses(l->attach_model, l->attach_joint, joints, axes, 1) < 1)
+        CL_D3_JointPoses(l->attach_model, l->attach_skin, l->attach_joint, joints, axes, 1) < 1)
         return;
     VectorSubtract(l->origin, joints[0], delta);
     for (int c = 0; c < 3; c++) {
@@ -1051,6 +1058,11 @@ static int LE_ApplyKeyedToken(editlight_t *l, int argc, int i)
         Q_strlcpy(l->attach_model, Cmd_Argv(i + 1), sizeof(l->attach_model));
         Q_strlcpy(l->attach_joint, Cmd_Argv(i + 2), sizeof(l->attach_joint));
         return 3;
+    }
+    if (!strcmp(key, "skin")) {
+        NEED(1);
+        Q_strlcpy(l->attach_skin, Cmd_Argv(i + 1), sizeof(l->attach_skin));
+        return 2;
     }
 
 #undef NEED
@@ -1228,10 +1240,126 @@ static bool LE_D3Automatic(int live)
     return CL_D3_LightBound(live) || CL_D3_LightFireLamp(live);
 }
 
+/* CARRIED LIGHTS (Matt, 2026-12-06, the sentry on enpro: "this light should be
+   a bright flashlight", "update this character so it's flash light works
+   approrately"). A light a Doom 3 character carries that the game spawns at
+   run time, so no map light stands for it and the renderer never had it - the
+   sentry lit its way with a projected light (script/ai_character_sentry.script
+   spawn_flashlight: lights/sentrylight, bound to its head's "light" joint, 640
+   units long, its frustum 0.5 wide at 1 out), and all that showed here was the
+   glow of its lens flare. Made at each Doom 3 map's load as an attached light
+   of this editor's - marker, edit and delete as any other's - lit on each copy
+   of the model wearing the skin the game gives it while its light is on
+   (flashlight_on: sentrybeam; off: sentrynobeam). Written to the map's file
+   only once changed; deleted, the file keeps it off ("carriedoff <model>
+   <joint>"). light_d3_carried 0 (at map load): none made.
+     The sentry's: aim = the sentry's facing when the script binds the light
+   (its ik_pose, initial.md5anim) in the joint's frame - the joint's x axis is
+   (0.991, 0.012, 0.132) in the model then (Doom 3's joint maths, scratchpad
+   sentry/aim.py); cone 48 full (sentrylight.tga is dark 24 degrees out, half as
+   bright at 15); its colour the picture's core (164 157 141); brightness 2550
+   = 20000 at light_scale 2000, cl_flashlight_intensity's: as bright at its
+   core as the player's flashlight. */
+typedef struct {
+    const char  *model;     // as CL_D3_JointPoses takes it
+    const char  *joint;
+    const char  *skin;      // lit on the copies wearing it
+    float       aim[3];     // in the joint's frame
+    byte        rgb[3];
+    float       brightness;
+    float       cone;       // full degrees
+} le_carried_t;
+
+static const le_carried_t le_d3_carried[] = {
+    { "models/md5/monsters/sentry/sentry.md5mesh", "light", "skins/models/monsters/sentrybeam",
+      { 0.9912f, -0.1317f, 0.0121f }, { 255, 244, 219 }, 2550.0f, 48.0f },
+};
+
+// deleted ("carriedoff" in the file): not made at this map's loads
+static bool     le_carried_off[q_countof(le_d3_carried)];
+static cvar_t   *light_d3_carried;
+
+// the carried light (le_d3_carried) attached to that model's joint, -1 none
+static int LE_CarriedFor(const char *model, const char *joint)
+{
+    for (int c = 0; c < q_countof(le_d3_carried); c++)
+        if (!Q_stricmp(model, le_d3_carried[c].model) && !Q_stricmp(joint, le_d3_carried[c].joint))
+            return c;
+    return -1;
+}
+
+// (l) as carried light (c) is made
+static void LE_CarriedMake(editlight_t *l, int c)
+{
+    const le_carried_t *d = &le_d3_carried[c];
+
+    memset(l, 0, sizeof(*l));
+    l->ent_index = -1;
+    l->vol_scale = LIGHT_VOLUMETRIC_SCALE_UNSET;
+    l->radius = LIGHT_DEFAULT_RADIUS;
+    l->trigger_style = -1;
+    for (int k = 0; k < 3; k++)
+        l->rgb[k] = d->rgb[k];
+    l->brightness = d->brightness;
+    l->cone = d->cone;
+    VectorCopy(d->aim, l->local_aim);
+    VectorNormalize(l->local_aim);
+    VectorCopy(l->local_aim, l->aim);
+    l->have = LE_HAVE_RGB | LE_HAVE_BRIGHT | LE_HAVE_CONE | LE_HAVE_AIM;
+    Q_strlcpy(l->attach_model, d->model, sizeof(l->attach_model));
+    Q_strlcpy(l->attach_joint, d->joint, sizeof(l->attach_joint));
+    Q_strlcpy(l->attach_skin, d->skin, sizeof(l->attach_skin));
+    l->carried = c + 1;
+    l->automatic = true;
+}
+
+// a carried light as it was made: nothing about it changed
+static bool LE_CarriedUnchanged(const editlight_t *l)
+{
+    editlight_t made;
+
+    if (l->carried < 1 || l->carried > q_countof(le_d3_carried))
+        return false;
+    LE_CarriedMake(&made, l->carried - 1);
+    return l->have == made.have && !memcmp(l->rgb, made.rgb, sizeof(made.rgb)) &&
+           l->brightness == made.brightness && l->cone == made.cone &&
+           l->radius == made.radius && !l->trigger[0] &&
+           VectorLength(l->local_origin) <= 0.05f &&
+           DotProduct(l->local_aim, made.local_aim) >= 0.99999f &&
+           !Q_stricmp(l->attach_model, made.attach_model) &&
+           !Q_stricmp(l->attach_joint, made.attach_joint) &&
+           !Q_stricmp(l->attach_skin, made.attach_skin);
+}
+
+// CARRIED LIGHTS: one each at a Doom 3 map's load - but not where the file
+// already has a light on that joint (one changed and written) or keeps it off
+static void LE_D3CarriedLights(void)
+{
+    int made = 0;
+
+    if (!light_d3_carried || !light_d3_carried->integer)
+        return;
+    for (int c = 0; c < q_countof(le_d3_carried) && le_num_lights < MAX_EDIT_LIGHTS; c++) {
+        bool taken = le_carried_off[c];
+        for (int i = 0; i < le_num_lights && !taken; i++)
+            taken = le_lights[i].attach_model[0] &&
+                    LE_CarriedFor(le_lights[i].attach_model, le_lights[i].attach_joint) == c;
+        if (taken)
+            continue;
+        LE_CarriedMake(&le_lights[le_num_lights++], c);
+        made++;
+    }
+    if (made)
+        Com_DPrintf("%d Doom 3 carried light%s made editor lights (light_d3_carried)\n",
+                    made, made == 1 ? "" : "s");
+}
+
 // one made at load (LE_D3BoundLights), nothing changed - where it stands as
 // the map stood too: a riding one's place now is the game's
 static bool LE_AutomaticUnchanged(const editlight_t *l)
 {
+    if (l->carried)
+        return l->automatic && LE_CarriedUnchanged(l);
     const float *at = l->ride ? l->local_origin : l->origin;
     return l->automatic && !l->have && !l->trigger[0] &&
            Distance(at, l->ent_origin) <= 0.05f;
@@ -1249,6 +1377,9 @@ static void LE_D3BoundLights(void)
         return;
     if (!le_lights)
         le_lights = Z_Mallocz(sizeof(editlight_t) * MAX_EDIT_LIGHTS);
+
+    // and the lights its characters carry (CARRIED LIGHTS)
+    LE_D3CarriedLights();
 
     for (int j = 0; j < count && le_num_lights < MAX_EDIT_LIGHTS; j++) {
         cdynamiclight_t *c = CL_GetDynamicLight(j);
@@ -1379,6 +1510,13 @@ void LE_LoadLights(void)
                     le_kept_dormant[le_num_kept_dormant][i] = atof(Cmd_Argv(1 + i));
                 le_num_kept_dormant++;
             }
+            goto next;
+        }
+        // a carried light deleted (CARRIED LIGHTS)
+        if (!strcmp(Cmd_Argv(0), "carriedoff")) {
+            const int c = argc >= 3 ? LE_CarriedFor(Cmd_Argv(1), Cmd_Argv(2)) : -1;
+            if (c >= 0)
+                le_carried_off[c] = true;
             goto next;
         }
 
@@ -1558,6 +1696,7 @@ void LE_FreeLights(void)
     le_num_lights = 0;
     le_moved = -1;
     le_num_kept_dormant = 0;
+    memset(le_carried_off, 0, sizeof(le_carried_off));
 
     LE_FreeEnts();
 
@@ -1630,7 +1769,8 @@ static void LE_WriteLights(void)
     FS_FPrintf(f, "// x y z   r g b   brightness   radius   [volumetric scale]"
                   "   [cone d] [style n] [aim x y z] [trigger_on|trigger_off name]"
                   " [glow n] [attach model joint]\n");
-    FS_FPrintf(f, "// (attach: x y z and aim in the joint's frame - \"light attach\")\n");
+    FS_FPrintf(f, "// (attach: x y z and aim in the joint's frame - \"light attach\";"
+                  " skin name: lit only on the copies wearing it)\n");
 
     for (int i = 0; i < le_num_lights; i++) {
         editlight_t attached;
@@ -1642,6 +1782,9 @@ static void LE_WriteLights(void)
                 replacing++;
             continue;
         }
+        // a carried light as it was made: made again at the next load
+        if (LE_AutomaticUnchanged(l))
+            continue;
         placed++;
 
         // an attached light is written in its joint's frame
@@ -1672,6 +1815,8 @@ static void LE_WriteLights(void)
         LE_WriteKeyedTail(f, l, tail);
         if (l->attach_model[0])
             FS_FPrintf(f, "  attach \"%s\" \"%s\"", l->attach_model, l->attach_joint);
+        if (l->attach_model[0] && l->attach_skin[0])
+            FS_FPrintf(f, "  skin \"%s\"", l->attach_skin);
         FS_FPrintf(f, "\n");
     }
 
@@ -1716,6 +1861,11 @@ static void LE_WriteLights(void)
             FS_FPrintf(f, "mapdormant %.1f %.1f %.1f\n", le_kept_dormant[i][0],
                        le_kept_dormant[i][1], le_kept_dormant[i][2]);
     }
+
+    for (int c = 0; c < q_countof(le_d3_carried); c++)
+        if (le_carried_off[c])
+            FS_FPrintf(f, "\n// a Doom 3 character's light, deleted: not made at load\n"
+                          "carriedoff \"%s\" \"%s\"\n", le_d3_carried[c].model, le_d3_carried[c].joint);
 
     if (FS_CloseFile(f))
         Com_EPrintf("Error writing %s\n", buffer);
@@ -1977,6 +2127,12 @@ static void LE_PrintLight(const editlight_t *l)
                    l->attach_model, l->attach_joint,
                    l->local_origin[0], l->local_origin[1], l->local_origin[2],
                    l->attach_live ? "" : "   (not in the scene right now)");
+    if (l->attach_model[0] && l->attach_skin[0])
+        Com_Printf("    lit only on the copies wearing %s%s\n", l->attach_skin,
+                   l->attach_live ? "" : " (none does now)");
+    if (l->carried)
+        Com_Printf("    a Doom 3 character's light, made at load%s\n",
+                   LE_AutomaticUnchanged(l) ? ": written once changed" : "");
 
     // The path tracer drops a light whose centre is in no cluster - inside a
     // wall, or outside the map's sealed hull - before it reaches any light list
@@ -3111,6 +3267,16 @@ static void LE_Delete_f(void)
         Com_Printf("Map light at %.0f %.0f %.0f is dormant again.\n",
                    ent->origin[0], ent->origin[1], ent->origin[2]);
     }
+    // a character's light (CARRIED LIGHTS): else the next load makes it again
+    if (pick.light->attach_model[0]) {
+        const int c = LE_CarriedFor(pick.light->attach_model, pick.light->attach_joint);
+        if (c >= 0) {
+            le_carried_off[c] = true;
+            Com_Printf("The light on %s's joint %s stays off on this map "
+                       "(\"carriedoff\" in its file).\n",
+                       COM_SkipPath(le_d3_carried[c].model), le_d3_carried[c].joint);
+        }
+    }
 
     index = (int)(pick.light - le_lights);
     Com_Printf("Deleted light %d.\n", index);
@@ -3176,6 +3342,7 @@ static void LE_Attach_f(void)
     if (!Q_stricmp(joint, "off")) {
         l->attach_model[0] = 0;
         l->attach_joint[0] = 0;
+        l->attach_skin[0] = 0;
         l->attach_live = false;
     } else {
         if (!CL_D3_NearestJoint(l->origin, joint, model, sizeof(model))) {
@@ -3183,6 +3350,9 @@ static void LE_Attach_f(void)
                        "lists the nearest one's.\n", joint, Cmd_Argv(0));
             return;
         }
+        // a skin is that model's: another model's copies all light
+        if (Q_stricmp(model, l->attach_model))
+            l->attach_skin[0] = 0;
         Q_strlcpy(l->attach_model, model, sizeof(l->attach_model));
         Q_strlcpy(l->attach_joint, joint, sizeof(l->attach_joint));
         LE_StoreAttached(l);
@@ -3563,6 +3733,9 @@ void LE_Init(void)
     light_d3_bound = Cvar_Get("light_d3_bound", "1", 0);
     // ... but not a swinging fixture's or a desk lamp's (LAMPS LIGHT THEMSELVES)
     light_d3_lamps = Cvar_Get("light_d3_lamps", "0", 0);
+    // the lights Doom 3's characters carry - the sentry's flashlight - made
+    // editor lights at a Doom 3 map's load (CARRIED LIGHTS); 0 none
+    light_d3_carried = Cvar_Get("light_d3_carried", "1", 0);
 
     // Which froxel fog history a light attached to a moving model rides
     // (LE_AttachedAtRest): 1 the long one while its model stands still, the

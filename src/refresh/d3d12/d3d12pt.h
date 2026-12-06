@@ -471,6 +471,7 @@ typedef struct {
     uint32_t            light_blocks;
     uint32_t            env_groups[3];
     bool                split;              // the march as its own pass (pt_flow_split_pass)
+    uint32_t            march_passes;       // its dispatches, bit c for MARCH RESOLUTION class c (vkpt_flow_march_passes)
     bool                reflect;            // the reflect/refract bounces with the march
 } d3d12_world_flow_t;
 

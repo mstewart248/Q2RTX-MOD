@@ -49,6 +49,35 @@ with this program; if not, write to the Free Software Foundation, Inc.,
    railgun's cells left as they are (11-09). Every grid has blocks of the
    same cells, so one table and one atlas serve them all. */
 #define FLOW_GRIDS 4
+
+/* MARCH RESOLUTION (Matt, 2026-12-06, enpro's burning rod: "lets work on the
+   option for half res flow ... make it property there [flow edit] what
+   resolution that effect gets traced at ... maybe not every flow effect needs
+   this", then "we should be able to scale the resolution to .25 .50 .75 1").
+   A layer is marched at n/4 of the render resolution each way, n 1 to 4: its
+   CLASS is 4 - n (0 = every pixel, as before; 1 = 0.75, 2 = 0.5, 3 = 0.25),
+   kept in FlowLayerParams.info.x above bit 0 ("the layer has blocks"). The
+   flow pass (primary_rays.rgen flow_pass_main) is dispatched once for each
+   class a layer with blocks has, push bounce = the class, a thread for each
+   sample of that resolution, and marches only that class's layers. flow.c
+   flow_layer_res says which: a pt_flow_*_res cvar, or the map's flow edit
+   setting for its kind. A grid's gas is one kind's, shared by all its
+   emitters - every fire jet's flame is one layer - so a layer is the finest
+   it can be chosen. */
+#define FLOW_RES_CLASSES 4
+#define FLOW_LAYER_RES_CLASS(info) (((info) >> 1u) & 3u)
+/* The flow pass's push bounce: the class, and for a class below full
+   resolution with pt_flow_res_filter on, which of its two dispatches (MARCH
+   RESOLUTION FILTER in primary_rays.rgen): the march, keeping each pixel's
+   volume in PT_FLOW_FILTER, then a thread a pixel that filters and lays it.
+   vkpt_flow_march_passes says which classes are filtered, FLOW_PASSES_FILTERED
+   bits above their own. path_tracer.c and d3d12 passes.c spell these out. */
+#define FLOW_PASS_BOUNCE_STORE 4u
+#define FLOW_PASS_BOUNCE_FILTER 8u
+#define FLOW_PASSES_FILTERED_SHIFT 4u
+// flow_march's `pass`: every layer (reflections, the inline march), or 1 +
+// a class: only that class's layers
+#define FLOW_PASS_ALL 0u
 #define FLOW_LAYER_RAIL 3
 #define FLOW_LAYER_HEATBEAM 4
 #define FLOW_LAYER_RAIL_FAR 5

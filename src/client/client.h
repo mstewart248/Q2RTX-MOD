@@ -1685,8 +1685,11 @@ bool CL_D3_MenuKey(unsigned key, bool down);    // false = not the engine's: the
 void CL_D3_MenuChar(int ch);
 bool CL_D3_MenuDraw(float width, float height, float mx, float my, bool our_pointer);  // false = done, close it
 // lightedit.c "attach": joint (joint) of every .md5mesh (model) in the scene,
-// in the world - origin and axes (rows) - at most max; how many
-int CL_D3_JointPoses(const char *model, const char *joint, vec3_t *origins, vec3_t (*axes)[3], int max_poses);
+// in the world - origin and axes (rows) - at most max; how many. (skin): only
+// the copies wearing that skin decl ("skins/models/monsters/sentrybeam"); NULL
+// or "" any
+int CL_D3_JointPoses(const char *model, const char *skin, const char *joint, vec3_t *origins,
+                     vec3_t (*axes)[3], int max_poses);
 // the model of the scene's nearest .md5mesh with joint (joint) to (point); no
 // joint: the nearest one's, its joints printed
 bool CL_D3_NearestJoint(const vec3_t point, const char *joint, char *model, size_t size);

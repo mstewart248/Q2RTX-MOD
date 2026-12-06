@@ -1929,6 +1929,64 @@ bool CL_D3_Command(const char *line)
 }
 
 /*
+SHUT DOWN WHEN ANOTHER GAME PLAYS (Matt, 2026-12-06: "I was playing a doom3
+level and then switched to q3 bot mach and I had heard the doom3 title music
+playing over the bot match. Can we make sure doom3 completely shuts down when
+we play a different game"). Leaving its game, Quake II gave the engine Doom
+3's own "disconnect" - Session.cpp Session_Disconnect_f: Stop, then StartMenu,
+its main menu with the menu's music on the menu sound world - and paused the
+sound world then playing, the game's. The command ran later, on a frame of the
+engine's own thread (d3e_command queues it), and the menu's music played on
+under whatever came next: Doom 3's sound thread mixes by itself, frames or no.
+
+Now the engine is shut down - common->Shutdown: its threads, its sound, its
+game library - and its DLL let go of:
+ - when Quake II leaves its game for anything but the map the game went to
+   (CL_D3_Disconnect), with our page of its menus not up;
+ - when a map of another game comes up (CL_D3_MapLoaded), the engine still
+   running its menus only - not under the attract loop's demos, which play
+   behind the main menu.
+d3e_init runs once a load of the DLL, so the DLL is loaded again - a new engine
+- the next time Doom 3 is picked (d3_start), as it was the first time.
+*/
+static void d3_engine_stop(const char *why)
+{
+    if (d3.state != D3_RUNNING)
+        return;
+    Com_Printf("Doom 3: shutting the engine down (%s)\n", why);
+    d3_release_keys();
+    d3.api->shutdown();     // its own thread first (THE GAME'S OWN THREAD)
+    d3.api = NULL;
+    if (d3.library) {
+        Sys_FreeLibrary(d3.library);
+        d3.library = NULL;
+    }
+    d3.state = D3_OFF;
+    d3.game[0] = 0;
+    d3.map[0] = 0;
+    d3.active = false;
+    d3.following = false;
+    d3.menu = false;
+    d3.sound_paused = false;
+    // the new engine counts its scenes, ways out and pictures from the start
+    d3.seen_frame = 0;
+    d3.menu_exits = 0;
+    memset(&d3.shot, 0, sizeof(d3.shot));
+    d3.beam_serial = 0;
+    d3_clear_models();
+    d3_loading_clear();
+    d3_thread_reset();
+}
+
+// the attract loop's demo plays: Quake II's (a client demo), or Quake 1's or
+// Quake III's, which the server plays on their maps with "set nextserver
+// attract_next" after (common.c Com_AttractNext_f; a map command clears it)
+static bool d3_attract_playing(void)
+{
+    return cls.demo.playback || strstr(Cvar_VariableString("nextserver"), "attract_next");
+}
+
+/*
 A map is up (CL_PrepRefresh, after the renderer registered it): a Doom 3 one
 with d3_game 1 is the engine's. The model list is the map's own: the
 renderer let go of the last map's models with it.
@@ -1945,10 +2003,12 @@ void CL_D3_MapLoaded(void)
     bool following = d3.following;
     d3.following = false;
 
-    if (!cl.bsp || !cl.bsp->d3 || !cl.bsp->d3game)
+    // another game's map (SHUT DOWN WHEN ANOTHER GAME PLAYS)
+    if (!cl.bsp || !cl.bsp->d3 || !cl.bsp->d3game || !d3_split_map(cl.mapname, game, sizeof(game), map, sizeof(map))) {
+        if (cl.bsp && !d3.menu && !d3_attract_playing())
+            d3_engine_stop(va("another game's map, %s", cl.mapname));
         return;
-    if (!d3_split_map(cl.mapname, game, sizeof(game), map, sizeof(map)))
-        return;
+    }
 
     // the map loader's baked model files, sorted for d3_model_for
     if (cl.bsp->numd3baked > 0) {
@@ -1995,6 +2055,13 @@ void CL_D3_Disconnect(void)
         d3_release_keys();
         d3.active = false;
         d3_clear_models();
+        return;
+    }
+    // its game left for anything else: the engine goes, not to its main menu
+    // and that menu's music (SHUT DOWN WHEN ANOTHER GAME PLAYS) - unless our
+    // page of its menus is up, which shows that menu
+    if (d3.state == D3_RUNNING && d3.active && !d3.menu) {
+        d3_engine_stop("its game left");
         return;
     }
     if (d3.state == D3_RUNNING && d3.active) {
@@ -3945,6 +4012,9 @@ static struct {
     bool    flow;           // Flow took it
 } d3rockets[D3_FX_ROCKETS];
 static int d3rocket_next;
+// the map and the game time of the last scene looked at (d3_fx_rockets)
+static char d3rocket_map[MAX_QPATH];
+static int d3rocket_scene_time;
 
 static void d3_fx_rockets_clear(void)
 {
@@ -3989,6 +4059,25 @@ static bool d3_fx_rocket_name(const char *name)
 // the rockets that went off since the last scene, to Flow
 static void d3_fx_rockets(const d3e_scene_t *scene)
 {
+    /* A new map, or the game's time jumping back (or far on): none kept.
+       Matt, 2026-12-06, enpro: the intro's explosions were Flow fire the first
+       time, but not after he died and the level restarted. Doom 3 restarted
+       the map itself (no autosave), so Quake II never changed maps and nothing
+       cleared this list. idGameLocal::LoadMap sets the game time to 0, and
+       AddEntityDef reuses the first free slot, so each func_explosion
+       (grenadeExplosion.prt) of the replayed intro came back in the same
+       render entity slot with the same time offset. It matched the first
+       run's entry as already seen, so Flow got nothing. That old entry still
+       had `flow` set, so d3_fx_rocket_replaced also hid the explosion's own
+       fireball and smoke. A loaded save played the same way again does the
+       same. */
+    if (Q_stricmp(d3rocket_map, d3.map) || scene->view.time < d3rocket_scene_time ||
+        scene->view.time - d3rocket_scene_time > 5000) {
+        d3_fx_rockets_clear();
+        Q_strlcpy(d3rocket_map, d3.map, sizeof(d3rocket_map));
+    }
+    d3rocket_scene_time = scene->view.time;
+
     for (int i = 0; i < scene->num_entities; i++) {
         const d3e_entity_t *ent = &scene->entities[i];
         if (ent->kind != D3E_MODEL_PARTICLE || !d3_fx_rocket_name(ent->model))
@@ -4909,7 +4998,17 @@ static void d3_fire_smoke_cloud(const d3e_entity_t *ent, const d3_steam_decl_t *
     for (int k = 0; k < 3; k++)
         VectorMA(v->emit.origin, d->offset[k], ent->axis[k], v->emit.origin);
     v->decl = d;
-    v->reach = 0.5f * max(d->size[0], d->size[1]) + 0.5f * max(d->speed[0], d->speed[1]) * max(d->life, 0.0f)
+    /* how far its puffs get: thrown, spread, as wide as they grow - and as far
+       as their gravity carries them, which Doom 3 moves by gravity x age^2 (A
+       FIRE THAT RISES). Matt, 2026-12-06, enpro's burning rod: "black cloud
+       smoke puffs ... the really dark ones near the fire" with Flow's fire on.
+       enpro_smoke rises on gravity world -200 for 1.5 s - 450 units, its puffs
+       300 across by then - and the reach was 311 without the rise: hidden by
+       the tube, drawn again once they had climbed past it. firejetsmoke
+       (gravity 27) never went far enough to show it. */
+    const float life = max(d->life, 0.0f);
+    v->reach = 0.5f * max(d->size[0], d->size[1]) + 0.5f * max(d->speed[0], d->speed[1]) * life
+        + fabsf(d->gravity) * life * life
         + max(d->dist[0], max(d->dist[1], d->dist[2])) + 32.0f;
     v->drawn = false;
     v->follows = true;
@@ -5559,6 +5658,35 @@ static void d3_melt_frame(const d3e_scene_t *scene)
     }
 }
 
+/* THE SENTRY'S LENS FLARE (Matt, 2026-12-06, enpro): "can we not draw the fake
+   lens flare, it z fights with the body and looks cheesy anyway". The
+   flashlight's flare (models/items/flashlight/flare: deform sprite, blend add,
+   def/weapon_flashlight.def) is a quad turned to the view at the sentry's head,
+   and it cuts into the head. Doom 3's spot light is the light editor's now
+   (lightedit.c CARRIED LIGHTS). Only the sentry's flare is left out, picked by
+   distance from its "light" joint. The player's flashlight is unchanged.
+   d3_sentry_flare 1 (live): drawn as Doom 3 drew it. */
+#define D3_SENTRY_MODEL         "models/md5/monsters/sentry/sentry.md5mesh"
+#define D3_SENTRY_FLARES        8
+#define D3_SENTRY_FLARE_REACH   24.0f
+
+static cvar_t   *d3_sentry_flare;
+
+static bool d3_sentry_flare_hidden(const d3e_quad_t *in, const vec3_t *lights, int num_lights)
+{
+    if (in->kind != D3E_QUAD_DEFORM || (in->flags & D3E_QUADF_WEAPON) || !in->image ||
+        Q_stricmp(in->image, "models/items/flashlight/flare"))
+        return false;
+    vec3_t centre = { 0, 0, 0 };
+    for (int k = 0; k < 4; k++)
+        VectorAdd(centre, in->corner[k], centre);
+    VectorScale(centre, 0.25f, centre);
+    for (int i = 0; i < num_lights; i++)
+        if (DistanceSquared(centre, lights[i]) < D3_SENTRY_FLARE_REACH * D3_SENTRY_FLARE_REACH)
+            return true;
+    return false;
+}
+
 // the scene's quads as the renderer's, once a scene; its smoke as puffs for
 // Flow, given every frame (CL_D3_RenderView)
 static void d3_fx_take(const d3e_scene_t *scene)
@@ -5580,10 +5708,17 @@ static void d3_fx_take(const d3e_scene_t *scene)
     // only where Flow can be: not on renderers without it
     const bool gas = d3_fx_flow->integer > 0 && R_FlowEmit;
 
+    // where each sentry's flashlight is (THE SENTRY'S LENS FLARE)
+    vec3_t sentry_lights[D3_SENTRY_FLARES], sentry_axes[D3_SENTRY_FLARES][3];
+    const int num_sentry_lights = d3_sentry_flare->integer ? 0 :
+        CL_D3_JointPoses(D3_SENTRY_MODEL, NULL, "light", sentry_lights, sentry_axes, D3_SENTRY_FLARES);
+
     for (int i = 0; i < scene->num_quads && d3fx.num < D3_MAX_QUADS; i++) {
         const d3e_quad_t *in = &scene->quads[i];
         if (d3_fx_rocket_replaced(in, scene->view.time))
             continue;       // Flow's fireball burns in its place (D3 ROCKETS AS FLOW)
+        if (num_sentry_lights && d3_sentry_flare_hidden(in, sentry_lights, num_sentry_lights))
+            continue;       // the sentry's lens flare (THE SENTRY'S LENS FLARE)
         if (d3_melt_hides(in, scene->view.time * 0.001f))
             continue;       // a melting body's burn smoke and embers (THE BLOODY MELT)
         /* HEAT HAZE (API 20; Matt, 2026-11-29: "Doom3 has an effect that shows
@@ -5883,6 +6018,214 @@ static void d3_wounds_put(const d3e_wound_t *list, int count, const entity_t *e)
             q->blend = DECAL_DARKEN;
             break;
         }
+    }
+}
+
+/*
+THE EYES, MEASURED ("d3_eyes", once). Matt, 2026-12-03, 12-05, 12-06: the
+player's eyes white, no iris - in photo mode, and "it's in reflections too".
+Offline, the .md5mesh, its materials, images and the mirror split all check
+out, and the engine's poses headless give a centred iris; what the game draws
+was never measured. For each Doom 3 eye on the next scene's bodies, drawn as
+they are (their joints, smoothed or not), this does what the renderer does
+and prints it: the pieces the loader finds (vkpt models.c d3_eyeball_texcoords
+- three, or no iris at all), and where the iris lands on the eyeball laid on
+from the posed markers (instance_geometry.comp d3_eye, pt_d3_eye_project 1)
+and from the bind pose (0): the eyeball's span in the image, and the image's
+middle - the pupil - on it or not.
+*/
+static int d3_eyes_pending;     // scenes left to measure
+
+static void D3_Eyes_f(void)
+{
+    if (!CL_D3_Active()) {
+        Com_Printf("d3_eyes: no Doom 3 game is running\n");
+        return;
+    }
+    d3_eyes_pending = 1;
+}
+
+// the middle of three corners' bounds (Doom 3's island bounds.GetCenter())
+static void d3_eye_mid(const float *p0, const float *p1, const float *p2, vec3_t mid)
+{
+    for (int k = 0; k < 3; k++)
+        mid[k] = 0.5f * (min(min(p0[k], p1[k]), p2[k]) + max(max(p0[k], p1[k]), p2[k]));
+}
+
+static int d3_eye_root(int *parent, int v)
+{
+    while (parent[v] != v)
+        v = parent[v] = parent[parent[v]];
+    return v;
+}
+
+// the iris laid on the eyeball (piece) from marker triangles o and f, corners
+// at pos (mesh local): the eyeball's span in the image and its middle's place
+static void d3_eye_lay(const float *pos, const int *tris, const int *piece_of, int eyeball, int numtris,
+                       int o, int f, const float scale[2], const char *what)
+{
+    const int *ot = tris + o * 3, *ft = tris + f * 3;
+    vec3_t origin, focus, dir, v1, v2, up, side, centre = { 0, 0, 0 };
+    d3_eye_mid(pos + ot[0] * 3, pos + ot[1] * 3, pos + ot[2] * 3, origin);
+    d3_eye_mid(pos + ft[0] * 3, pos + ft[1] * 3, pos + ft[2] * 3, focus);
+    VectorSubtract(focus, origin, dir);
+    const float reach = VectorNormalize(dir);
+    VectorSubtract(pos + ot[1] * 3, pos + ot[2] * 3, v1);
+    VectorSubtract(pos + ot[0] * 3, pos + ot[2] * 3, v2);
+    VectorNormalize(v1);
+    VectorNormalize(v2);
+    CrossProduct(v1, v2, up);
+    CrossProduct(up, dir, side);
+    VectorMA(up, -DotProduct(up, dir), dir, up);
+    VectorMA(side, -DotProduct(side, dir), dir, side);
+    VectorNormalize(up);
+    VectorNormalize(side);
+
+    float lo[2] = { 1e9f, 1e9f }, hi[2] = { -1e9f, -1e9f };
+    int corners = 0;
+    for (int t = 0; t < numtris; t++) {
+        if (piece_of[t] != eyeball)
+            continue;
+        for (int k = 0; k < 3; k++) {
+            const float *p = pos + tris[t * 3 + k] * 3;
+            vec3_t local;
+            VectorSubtract(p, origin, local);
+            const float st[2] = { 0.5f + scale[0] * DotProduct(local, up), 0.5f + scale[1] * DotProduct(local, side) };
+            for (int j = 0; j < 2; j++) {
+                lo[j] = min(lo[j], st[j]);
+                hi[j] = max(hi[j], st[j]);
+            }
+            VectorAdd(centre, p, centre);
+            corners++;
+        }
+    }
+    if (!corners)
+        return;
+    VectorScale(centre, 1.0f / corners, centre);
+    vec3_t facing;
+    VectorSubtract(centre, origin, facing);
+    VectorNormalize(facing);
+    const float cosine = max(-1.0f, min(1.0f, DotProduct(facing, dir)));
+    const float off = RAD2DEG(acosf(cosine));
+    const bool pupil = lo[0] <= 0.5f && hi[0] >= 0.5f && lo[1] <= 0.5f && hi[1] >= 0.5f;
+    Com_Printf("    %s: eyeball spans s %.2f..%.2f, t %.2f..%.2f - pupil %s; looks %.0f deg off its facing, focus %.1f u away\n",
+               what, lo[0], hi[0], lo[1], hi[1], pupil ? "ON it" : "OFF it", off, reach);
+}
+
+// the eyes of body e (drawn so), if it has any (THE EYES, MEASURED)
+static void d3_eyes_measure(const entity_t *e, const d3e_entity_t *ent)
+{
+    static float pose[D3_MAX_WOUND_POSES * 12];
+    const model_t *model = MOD_ForHandle(e->model);
+    const iqm_model_t *iqm = model ? model->iqmData : NULL;
+    if (!iqm || !iqm->positions || !iqm->meshes || !iqm->indices)
+        return;
+    bool posed = e->joints && iqm->num_poses <= D3_MAX_WOUND_POSES && R_ComputeIQMTransforms(iqm, e, pose);
+    bool named = false;
+
+    for (uint32_t m = 0; m < iqm->num_meshes; m++) {
+        const iqm_mesh_t *mesh = &iqm->meshes[m];
+        char name[MAX_QPATH * 2];
+        Q_concat(name, sizeof(name), d3.game, "/", mesh->material);
+        const d3material_t *d3m = D3Material_Find(name);
+        if (!d3m || !d3m->eyeball || !mesh->num_triangles || !mesh->num_vertexes)
+            continue;
+        if (!named) {
+            Com_Printf("d3_eyes: %s (entity %d)%s%s, %d joints given, %u in the model%s\n", ent->model, ent->entity_num,
+                       (e->flags & RF_VIEWERMODEL) ? ", your own (seen only in reflections)" : "",
+                       (ent->flags & D3E_ENT_NOT_IN_VIEW) && !(e->flags & RF_VIEWERMODEL) ? ", your own (photo mode's camera)" : "",
+                       e->num_joints, iqm->num_joints, posed ? "" : " - NOT POSED (bind pose)");
+            named = true;
+        }
+        const int nt = (int)mesh->num_triangles, nv = (int)mesh->num_vertexes;
+        int *tris = Z_Malloc(sizeof(int) * 3 * nt);
+        int *parent = Z_Malloc(sizeof(int) * nv);
+        int *piece_of = Z_Malloc(sizeof(int) * nt);
+        float *bind = Z_Malloc(sizeof(float) * 3 * nv);
+        float *now = Z_Malloc(sizeof(float) * 3 * nv);
+        // mesh local, winding reversed (vkpt models.c, as the renderer has them)
+        for (int t = 0; t < nt; t++)
+            for (int k = 0; k < 3; k++)
+                tris[t * 3 + k] = (int)iqm->indices[(mesh->first_triangle + t) * 3 + 2 - k] - (int)mesh->first_vertex;
+        memcpy(bind, iqm->positions + mesh->first_vertex * 3, sizeof(float) * 3 * nv);
+        if (posed)
+            MD5_SkinVertices(iqm, pose, mesh->first_vertex, mesh->num_vertexes, now, NULL);
+        else
+            memcpy(now, bind, sizeof(float) * 3 * nv);
+
+        bool bad = false;
+        for (int t = 0; t < nt * 3; t++)
+            bad |= tris[t] < 0 || tris[t] >= nv;
+        int numpieces = 0, first[8] = { 0 }, count[8] = { 0 }, roots[8];
+        if (!bad) {
+            for (int v = 0; v < nv; v++)
+                parent[v] = v;
+            for (int t = 0; t < nt; t++)
+                for (int k = 1; k < 3; k++) {
+                    const int a = d3_eye_root(parent, tris[t * 3]), b = d3_eye_root(parent, tris[t * 3 + k]);
+                    if (a != b)
+                        parent[b] = a;
+                }
+            for (int t = 0; t < nt && numpieces <= 8; t++) {
+                const int r = d3_eye_root(parent, tris[t * 3]);
+                int p = 0;
+                while (p < numpieces && roots[p] != r)
+                    p++;
+                if (p == numpieces) {
+                    if (numpieces == 8) {
+                        numpieces++;
+                        break;
+                    }
+                    roots[p] = r;
+                    first[p] = t;
+                    numpieces++;
+                }
+                piece_of[t] = p;
+                count[p]++;
+            }
+        }
+        Com_Printf("  mesh %u %s: %d triangles, %d corners, %d pieces%s%s\n", m, mesh->material, nt, nv, numpieces,
+                   bad ? " - CORNERS OUT OF RANGE" : numpieces != 3 ? " - the loader lays NO iris (its image's cut corner)" : "",
+                   nt > 127 ? " - over 127: laid on once, in the bind pose" : "");
+        if (!bad && numpieces == 3) {
+            int eyeball = -1;
+            for (int p = 0; p < 3; p++)
+                if (count[p] >= 2)
+                    eyeball = p;
+            if (eyeball >= 0) {
+                // the markers, nearer first, by the bind pose (as the loader picks them)
+                vec3_t mid[3];
+                for (int p = 0; p < 3; p++) {
+                    vec3_t lo = { 1e9f, 1e9f, 1e9f }, hi = { -1e9f, -1e9f, -1e9f };
+                    for (int t = 0; t < nt; t++)
+                        if (piece_of[t] == p)
+                            for (int k = 0; k < 3; k++)
+                                for (int j = 0; j < 3; j++) {
+                                    lo[j] = min(lo[j], bind[tris[t * 3 + k] * 3 + j]);
+                                    hi[j] = max(hi[j], bind[tris[t * 3 + k] * 3 + j]);
+                                }
+                    for (int j = 0; j < 3; j++)
+                        mid[p][j] = 0.5f * (lo[j] + hi[j]);
+                }
+                int a = (eyeball + 1) % 3, b = (eyeball + 2) % 3;
+                if (Distance(mid[b], mid[eyeball]) < Distance(mid[a], mid[eyeball])) {
+                    const int s = a;
+                    a = b;
+                    b = s;
+                }
+                Com_Printf("    markers: turning point triangle %d (%d tris), looked-at triangle %d (%d tris), "
+                           "%.1f u apart in the bind pose\n", first[a], count[a], first[b], count[b], Distance(mid[a], mid[b]));
+                d3_eye_lay(now, tris, piece_of, eyeball, nt, first[a], first[b], d3m->eye_scale,
+                           posed ? "posed (pt_d3_eye_project 1)" : "unposed");
+                d3_eye_lay(bind, tris, piece_of, eyeball, nt, first[a], first[b], d3m->eye_scale,
+                           "bind pose (pt_d3_eye_project 0)");
+            }
+        }
+        Z_Free(tris);
+        Z_Free(parent);
+        Z_Free(piece_of);
+        Z_Free(bind);
+        Z_Free(now);
     }
 }
 
@@ -6952,8 +7295,15 @@ void CL_D3_RenderView(void)
         // hidden body or the gun
         if (ent->kind == D3E_MODEL_MD5 && !(e.flags & (RF_VIEWERMODEL | RF_WEAPONMODEL)))
             d3_wounds_add(scene, i, &e);
+        // its eyes, as drawn (THE EYES, MEASURED: "d3_eyes")
+        if (d3_eyes_pending && ent->kind == D3E_MODEL_MD5 && !(e.flags & RF_WEAPONMODEL))
+            d3_eyes_measure(&e, ent);
         V_AddEntity(&e);
         drawn++;
+    }
+    if (d3_eyes_pending) {
+        d3_eyes_pending = 0;
+        Com_Printf("d3_eyes: done (pupil ON it = the image's middle lies on the eyeball)\n");
     }
 
     // the humanoids the game took away this frame, kept where they lay
@@ -7261,7 +7611,8 @@ static void d3_joint_world(const d3e_entity_t *ent, int j, vec3_t origin, vec3_t
     }
 }
 
-int CL_D3_JointPoses(const char *model, const char *joint, vec3_t *origins, vec3_t (*axes)[3], int max_poses)
+int CL_D3_JointPoses(const char *model, const char *skin, const char *joint, vec3_t *origins,
+                     vec3_t (*axes)[3], int max_poses)
 {
     if (!CL_D3_Active() || !model || !model[0])
         return 0;
@@ -7277,6 +7628,9 @@ int CL_D3_JointPoses(const char *model, const char *joint, vec3_t *origins, vec3
             continue;
         d3_model_name(name, sizeof(name), ent->model);
         if (strcmp(name, key))
+            continue;
+        // a light the game has on only with that skin (the sentry's beam)
+        if (skin && skin[0] && (!ent->skin || Q_stricmp(ent->skin, skin)))
             continue;
         const int j = d3_joint_index(d3_joint_names(key), joint);
         if (j < 0 || j >= ent->num_joints)
@@ -7398,6 +7752,7 @@ static const cmdreg_t c_d3[] = {
     { "d3_key", D3_Key_f },
     { "d3_turn", D3_Turn_f },
     { "d3_skip", D3_Skip_f },
+    { "d3_eyes", D3_Eyes_f },     // THE EYES, MEASURED
     { NULL }
 };
 
@@ -7440,6 +7795,9 @@ void CL_D3_Init(void)
     d3_shots = Cvar_Get("d3_shots", "1", 0);
     d3_shot_settle = Cvar_Get("d3_shot_settle", "0.5", 0);
     d3_fx = Cvar_Get("d3_fx", "1", 0);
+    // THE SENTRY'S LENS FLARE: 0 not drawn (its light is the light editor's
+    // spot), 1 Doom 3's. Live.
+    d3_sentry_flare = Cvar_Get("d3_sentry_flare", "0", 0);
     // SMOKE AS GAS: read as each scene's effects come in. Steam stays
     // particles at 1 (Matt thought it might); 2 gives it to Flow too.
     // Default 0 = Doom 3's own particles (Matt, 2026-11-29: "This flow smoke
@@ -7490,7 +7848,25 @@ void CL_D3_Init(void)
     // and hh_fire1small2, alphalabs1's caged fire (A FIRE THAT RISES; also 5 on
     // hell1, 4 on hellhole). The other hellhole fires (hh_fire1, _small,
     // _tiny, _huge, ...) can be added here live.
-    d3_fire_systems = Cvar_Get("d3_fire_systems", "firejet hh_fire1small2", 0);
+    // And enpro_fire (Matt, 2026-12-06: "Can we make this tub on fire here in
+    // enpro a flow fire with smoke"): the broken coolant rod's fire
+    // (map_enpro.script rod_replace), rod_fire_emitter1 at -296 360 -3682,
+    // bound to the rod - three big ember_mid sprites thrown 400 units/s for
+    // 0.2 s along its cone, 45 degrees up and out through the front of the
+    // tube, where its glass is broken (enproplasmatube_broke.lwo's glass
+    // differs from the whole tube's on its +x half only). Its speed is four
+    // times firejet's, so the map's own setting slows its gas
+    // (rerelease/maps/flow/d3/enpro.cfg, FLOW EDIT: exit 1 = Doom 3's own
+    // 400 units/s, where firejet's 2.5 is tuned for ~107). The script hides
+    // the emitter when the rod is swapped out, which ends the jet.
+    // + firejet_small (Matt, 2026-12-06, enpro's burst pipe by -2418 2283
+    // -284: "a couple fire vents here that should be flow jets"): caverns.prt's
+    // smaller firejet - the same four stages, its fire thrown 86 to 300 units/s
+    // for 0.9 s, 4 to 40 across. Its jets are func_emitter_47/48 there, 66/67
+    // down the shaft below enproburst2 at 438 -2288 -1216, and the cinematic's
+    // pipeburstfire1; caverns1, cpu, recycling1, site3 and RoE's erebus3-5 and
+    // phobos3 have it too.
+    d3_fire_systems = Cvar_Get("d3_fire_systems", "firejet firejet_small hh_fire1small2 enpro_fire", 0);
     // FIRE JETS' LAMPS: the map's lamp for a jet, live while Flow has it. Off:
     // the flame lights the room itself now (vkpt flow.c A FIRE JET'S LIGHT,
     // pt_flow_d3_jet_light) - Matt, 2026-12-02: "the actual effect should be
@@ -7498,7 +7874,10 @@ void CL_D3_Init(void)
     d3_fire_lamp = Cvar_Get("d3_fire_lamp", "0", 0);
     d3_fire_lamps = Cvar_Get("d3_fire_lamps", "fire", 0);
     d3_fire_lamp_reach = Cvar_Get("d3_fire_lamp_reach", "192", 0);
-    d3_fire_smoke = Cvar_Get("d3_fire_smoke", "firejetsmoke", 0);
+    // + the rod's smoke (rod_fire_emitter2, enpro_smoke: a dark cloud blown out
+    // of the tube's front, 24 units from enpro_fire's nozzle): Flow's jet makes
+    // its own smoke from its burning (pt_flow_d3_jet_smoke_per_burn)
+    d3_fire_smoke = Cvar_Get("d3_fire_smoke", "firejetsmoke enpro_smoke", 0);
     d3_fire_smoke_range = Cvar_Get("d3_fire_smoke_range", "192", 0);
     d3_fire_speed = Cvar_Get("d3_fire_speed", "1", 0);
     d3_fire_thick = Cvar_Get("d3_fire_thick", "1", 0);

@@ -309,9 +309,49 @@ bool flow_step_add(float extinction, vec3 source, vec3 glow, float step, float t
 // The loops running over all nine layers took the reflection shader's local
 // memory from 16 bytes to 32, and holding both layers' blocks to 48 (11-09).
 #define FLOW_MARCH_LAYERS FLOW_LAYER_HEATBEAM_VIEW
-vec4 flow_march(vec3 origin, vec3 direction, float t_min, float t_max, float step_scale, float jitter, bool mirror, out float depth)
+
+// Whether layer `l` is marched by a march of `pass` (FLOW_PASS_ALL, or 1 + a
+// MARCH RESOLUTION class, flow.h): it has blocks, and - for the flow pass's
+// dispatches - is that dispatch's class. A layer left out here is never looked
+// up, so its bricks mark nothing either: the march passes its gas as clear air.
+bool flow_layer_in_pass(int l, uint pass)
+{
+	const uint info = flow_params.layers[l].info.x;
+	if (info == 0u)
+		return false;
+	return pass == FLOW_PASS_ALL || FLOW_LAYER_RES_CLASS(info) + 1u == pass;
+}
+
+/* MARCH RESOLUTION's cuts (flow_pass_main): one ray for the pixels round a
+   sample, whose own surfaces are at up to four depths. `cuts` holds them; each
+   cut_k comes back as the volume in front of cuts[k] - what had been laid on
+   before the first sample at or past it - so a pixel whose wall is nearer than
+   the gas gets none of it, and a pixel's edge against a wall is its own, not
+   the sample's. A cut under 0 is not wanted (its cut_k is nothing). */
+void flow_cut_take(float t, vec4 cuts, inout uint pending, vec3 radiance, float transmittance,
+	inout vec4 cut0, inout vec4 cut1, inout vec4 cut2, inout vec4 cut3)
+{
+	const vec4 now = vec4(radiance, transmittance);
+	if ((pending & 1u) != 0u && t >= cuts.x) { cut0 = now; pending &= ~1u; }
+	if ((pending & 2u) != 0u && t >= cuts.y) { cut1 = now; pending &= ~2u; }
+	if ((pending & 4u) != 0u && t >= cuts.z) { cut2 = now; pending &= ~4u; }
+	if ((pending & 8u) != 0u && t >= cuts.w) { cut3 = now; pending &= ~8u; }
+}
+
+vec4 flow_cut_volume(vec4 cut)
+{
+	return vec4(cut.rgb * global_ubo.prev_adapted_luminance, 1.0 - cut.a);
+}
+
+// flow_march, of the layers of `pass` only, and - `cut` - with the volume in
+// front of each of four depths besides (flow_cut_take). Every caller but the
+// flow pass's is flow_march's: all layers, no cuts - constants, so none of it
+// is left in their shaders.
+vec4 flow_march_pass(vec3 origin, vec3 direction, float t_min, float t_max, float step_scale, float jitter, bool mirror,
+	uint pass, bool cut, vec4 cuts, out float depth, out vec4 cut0, out vec4 cut1, out vec4 cut2, out vec4 cut3)
 {
 	depth = t_max;
+	cut0 = cut1 = cut2 = cut3 = vec4(0);
 
 	if (flow_params.block_dim_bits.w == 0u)
 		return vec4(0);
@@ -341,13 +381,32 @@ vec4 flow_march(vec3 origin, vec3 direction, float t_min, float t_max, float ste
 	// params where they are wanted, not held: with four grids, held, the
 	// reflection shader went from 128 registers to 167 (11-09).
 
+	const int own = mirror ? FLOW_LAYER_HEATBEAM_MIRROR : FLOW_LAYER_HEATBEAM_VIEW;
+
+	// The grids with a layer of this pass (bit g): a grid whose layers are all
+	// the other pass's is passed as if it had none.
+	uint grid_bits = 15u;
+	if (pass != FLOW_PASS_ALL)
+	{
+		grid_bits = 0u;
+		for (int l = 0; l < FLOW_MARCH_LAYERS; l++)
+		{
+			if (flow_layer_in_pass(l, pass))
+				grid_bits |= 1u << uint(FLOW_LAYER_GRID(l));
+		}
+		if (flow_layer_in_pass(own, pass))
+			grid_bits |= 1u << 3u;
+		if (grid_bits == 0u)
+			return vec4(0);
+	}
+
 	// Steps sit on a grid fixed along the ray, so moving the box does not
 	// move the samples - the finest grid's steps of those in use, so that
 	// the ray comes out of clear space close to where its gas starts.
 	float lattice = 1e30;
 	for (int g = 0; g < FLOW_GRIDS; g++)
 	{
-		if (flow_params.grids[g].x > 0.0)
+		if (flow_params.grids[g].x > 0.0 && (grid_bits & (1u << uint(g))) != 0u)
 			lattice = min(lattice, flow_params.grids[g].w);
 	}
 	lattice *= step_scale;
@@ -374,7 +433,6 @@ vec4 flow_march(vec3 origin, vec3 direction, float t_min, float t_max, float ste
 	// and grid 2's, and grid 3's FLOW_LAYER_HEATBEAM and `own`.
 	uint index12 = FLOW_NO_INDICES;
 	uint index3o = FLOW_NO_INDICES;
-	const int own = mirror ? FLOW_LAYER_HEATBEAM_MIRROR : FLOW_LAYER_HEATBEAM_VIEW;
 	uint blocks[FLOW_MARCH_LAYERS];   // each layer's flow_block_value there, 0 for none
 	for (int l = 0; l < FLOW_MARCH_LAYERS; l++)
 		blocks[l] = 0u;
@@ -394,7 +452,11 @@ vec4 flow_march(vec3 origin, vec3 direction, float t_min, float t_max, float ste
 	// Neither changes what is sampled or how it adds up.
 	const bool shared_ambient = (flow_params.limits.w & 1u) != 0u;
 	const bool pairs = (flow_params.limits.w & 2u) != 0u
-		&& flow_params.grids[1].x <= 0.0 && flow_params.grids[2].x <= 0.0 && flow_params.grids[3].x <= 0.0;
+		&& (flow_params.grids[1].x <= 0.0 || (grid_bits & 2u) == 0u)
+		&& (flow_params.grids[2].x <= 0.0 || (grid_bits & 4u) == 0u)
+		&& (flow_params.grids[3].x <= 0.0 || (grid_bits & 8u) == 0u);
+	// MARCH RESOLUTION's cuts still to take (flow_cut_take)
+	uint pending = cut ? 15u : 0u;
 
 	for (uint i = 0u; i < 4u * flow_params.limits.x && samples < flow_params.limits.x && t < t_max; i++)
 	{
@@ -409,7 +471,7 @@ vec4 flow_march(vec3 origin, vec3 direction, float t_min, float t_max, float ste
 		float t_exit = t_max;
 		for (int g = 0; g < FLOW_GRIDS; g++)
 		{
-			if (flow_params.grids[g].x <= 0.0)
+			if (flow_params.grids[g].x <= 0.0 || (grid_bits & (1u << uint(g))) == 0u)
 				continue;
 
 			// pt_flow_march 8: outside the box round a grid's blocks there is
@@ -513,7 +575,7 @@ vec4 flow_march(vec3 origin, vec3 direction, float t_min, float t_max, float ste
 					if (FLOW_LAYER_GRID(l) != g)
 						continue;
 					blocks[l] = 0u;
-					if (look && flow_params.layers[l].info.x != 0u)
+					if (look && flow_layer_in_pass(l, pass))
 					{
 						uint index;
 						blocks[l] = flow_block_value(b, int(flow_params.layers[l].info.y), index);
@@ -544,7 +606,7 @@ vec4 flow_march(vec3 origin, vec3 direction, float t_min, float t_max, float ste
 				{
 					block3 = key;
 					uint own_found = FLOW_NO_INDEX;
-					if (look && flow_params.layers[own].info.x != 0u)
+					if (look && flow_layer_in_pass(own, pass))
 					{
 						uint index;
 						// the top bit marks an allocated block
@@ -696,6 +758,8 @@ vec4 flow_march(vec3 origin, vec3 direction, float t_min, float t_max, float ste
 				flow_layer_add(FLOW_LAYER_HEATBEAM, value, position, shared_ambient, lit, ambient, have_ambient, extinction, source, glow);
 		}
 
+		if (pending != 0u)
+			flow_cut_take(t, cuts, pending, radiance, transmittance, cut0, cut1, cut2, cut3);
 		if (flow_step_add(extinction, source, glow, step, t, repeat, radiance, transmittance, depth_sum, depth_weight))
 			break;
 		t += step * repeat;
@@ -708,6 +772,8 @@ vec4 flow_march(vec3 origin, vec3 direction, float t_min, float t_max, float ste
 #if FLOW_STATS
 			flow_stat_iterations++;
 #endif
+			if (pending != 0u)
+				flow_cut_take(t, cuts, pending, radiance, transmittance, cut0, cut1, cut2, cut3);
 			if (flow_step_add(extinction_next, source_next, glow_next, step, t, 1.0, radiance, transmittance, depth_sum, depth_weight))
 				break;
 			t += step;
@@ -717,7 +783,28 @@ vec4 flow_march(vec3 origin, vec3 direction, float t_min, float t_max, float ste
 	if (depth_weight > 0.0)
 		depth = depth_sum / depth_weight;
 
+	// the cuts past every sample laid on: all of it
+	if (cut)
+	{
+		const vec4 end = vec4(radiance, transmittance);
+		if ((pending & 1u) != 0u) cut0 = end;
+		if ((pending & 2u) != 0u) cut1 = end;
+		if ((pending & 4u) != 0u) cut2 = end;
+		if ((pending & 8u) != 0u) cut3 = end;
+		cut0 = flow_cut_volume(cut0);
+		cut1 = flow_cut_volume(cut1);
+		cut2 = flow_cut_volume(cut2);
+		cut3 = flow_cut_volume(cut3);
+	}
+
 	return vec4(radiance * global_ubo.prev_adapted_luminance, 1.0 - transmittance);
+}
+
+vec4 flow_march(vec3 origin, vec3 direction, float t_min, float t_max, float step_scale, float jitter, bool mirror, out float depth)
+{
+	vec4 unused0, unused1, unused2, unused3;
+	return flow_march_pass(origin, direction, t_min, t_max, step_scale, jitter, mirror,
+		FLOW_PASS_ALL, false, vec4(-1.0), depth, unused0, unused1, unused2, unused3);
 }
 
 // `effects` from trace_effects_ray along `ray`, with the Flow volume laid in

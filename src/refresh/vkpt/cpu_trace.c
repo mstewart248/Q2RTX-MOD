@@ -4622,7 +4622,7 @@ static void ct_capture_caustics(const QVKUniformBuffer_t *ubo)
 {
 	scene.caustics = Cvar_VariableValue("pt_caustics") != 0.f;
 	scene.caustic_ball = ubo->pt_caustic_ball != 0.f;
-	scene.caustic_thin = ubo->pt_caustic_thin != 0.f;
+	scene.caustic_thin = ubo->pt_caustic_thin == 1.f || ubo->pt_caustic_thin == 2.f;
 	scene.water_normal = NULL;
 	Z_Free(scene.ripple_map);
 	scene.ripple_map = NULL;

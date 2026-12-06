@@ -2330,7 +2330,41 @@ vkpt_pt_trace_primary_rays(VkCommandBuffer cmd_buf)
 		BEGIN_PERF_MARKER(cmd_buf, PROFILER_FLOW_MARCH);
 		pt_push_constants_t push = { 0 };
 		push.gpu_index = -1;
-		dispatch_rays(cmd_buf, PIPELINE_FLOW_PASS, push, vkpt_pt_field_width(), qvk.extent_render.height, 2);
+		// MARCH RESOLUTION (shader/flow.h FLOW_LAYER_RES_CLASS): a dispatch for each
+		// class a layer with blocks has, push bounce = the class, a thread for each
+		// sample at n/4 of the resolution each way - the coarsest first, so the
+		// finer go over them
+		const unsigned passes = vkpt_flow_march_passes();
+		bool dispatched = false;
+		for (int c = 3; c >= 0; c--)     // FLOW_RES_CLASSES - 1
+		{
+			if (!(passes & (1u << c)))
+				continue;
+			if (dispatched)
+			{
+				// each writes the volume over IMG_PT_TRANSPARENT and veils the RR
+				// layer; a filter's march writes what the last filter read
+				BARRIER_BATCH_BEGIN();
+				BARRIER_COMPUTE(cmd_buf, qvk.images[VKPT_IMG_PT_TRANSPARENT]);
+				BARRIER_COMPUTE(cmd_buf, qvk.images[VKPT_IMG_DLSS_PARTICLE_LAYER]);
+				BARRIER_COMPUTE(cmd_buf, qvk.images[VKPT_IMG_PT_FLOW_FILTER]);
+				BARRIER_BATCH_END(cmd_buf);
+			}
+			const uint32_t n = 4 - c;       // FLOW_RES_CLASSES - c
+			// MARCH RESOLUTION FILTER (pt_flow_res_filter): the march keeps each
+			// pixel's volume (bounce + FLOW_PASS_BOUNCE_STORE 4), then a thread a
+			// pixel filters and lays it (+ FLOW_PASS_BOUNCE_FILTER 8)
+			const bool filtered = passes & (16u << c);     // FLOW_PASSES_FILTERED_SHIFT
+			push.bounce = c | (filtered ? 4 : 0);
+			dispatch_rays(cmd_buf, PIPELINE_FLOW_PASS, push, (vkpt_pt_field_width() * n + 3) / 4, (qvk.extent_render.height * n + 3) / 4, 2);
+			if (filtered)
+			{
+				BARRIER_COMPUTE(cmd_buf, qvk.images[VKPT_IMG_PT_FLOW_FILTER]);
+				push.bounce = c | 8;
+				dispatch_rays(cmd_buf, PIPELINE_FLOW_PASS, push, vkpt_pt_field_width(), qvk.extent_render.height, 2);
+			}
+			dispatched = true;
+		}
 		END_PERF_MARKER(cmd_buf, PROFILER_FLOW_MARCH);
 
 		// god_rays pass 0 writes ASVGF_COLOR next

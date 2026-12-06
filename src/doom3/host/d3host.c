@@ -69,6 +69,9 @@ box is switched off and a crash is printed and ends the process.
 #include <math.h>
 #include <signal.h>
 #include <dbghelp.h>
+#include <tlhelp32.h>
+#include <psapi.h>
+#pragma comment(lib, "psapi.lib")
 
 #include "doom3/d3engine.h"
 
@@ -764,6 +767,31 @@ static void write_track(FILE *f, const d3e_scene_t *sc, double t, const char *te
     }
 }
 
+// this process's threads (-restart: none of the engine's left once its DLL is gone)
+static int count_threads(void)
+{
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snap == INVALID_HANDLE_VALUE)
+        return -1;
+    THREADENTRY32 te;
+    te.dwSize = sizeof(te);
+    int n = 0;
+    const DWORD self = GetCurrentProcessId();
+    for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te))
+        n += te.th32OwnerProcessID == self;
+    CloseHandle(snap);
+    return n;
+}
+
+static double private_mb(void)
+{
+    PROCESS_MEMORY_COUNTERS_EX pmc;
+    pmc.cb = sizeof(pmc);
+    if (!GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&pmc, sizeof(pmc)))
+        return -1.0;
+    return pmc.PrivateUsage / (1024.0 * 1024.0);
+}
+
 int main(int argc, char **argv)
 {
     char here[MAX_PATH], dll_path[MAX_PATH], save_default[MAX_PATH];
@@ -777,6 +805,7 @@ int main(int argc, char **argv)
     float button_at[8][2];
     int num_button_at = 0;
     int floor_probe = 0;
+    int restarts = 0;       // -restart n: shut down, unload the DLL, load it again and run again, n times
     const char *engine_argv[256];
     int engine_argc = 0, i;
 
@@ -871,6 +900,8 @@ int main(int argc, char **argv)
             screen_file = argv[++i];
         else if (!strcmp(argv[i], "-floor"))
             floor_probe = 1;
+        else if (!strcmp(argv[i], "-restart") && i + 1 < argc)
+            restarts = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-menubutton") && i + 2 < argc && num_button_at < 8) {
             // the main menu's host button (menu_button) under x y, at the end
             button_at[num_button_at][0] = (float)atof(argv[++i]);
@@ -884,6 +915,16 @@ int main(int argc, char **argv)
         engine_argv[2] = "0";   // com_skipRenderer
     engine_argv[engine_argc] = NULL;
 
+    const int threads_before = count_threads();
+    const double mb_before = private_mb();
+    int run = 0;
+load_engine:;
+    /* -restart (2026-12-06, Q2RTX's SHUT DOWN WHEN ANOTHER GAME PLAYS: the
+       engine shut down and its DLL let go of when another game plays, loaded
+       again - a new engine, d3e_init running once a load - when Doom 3 is
+       picked again) */
+    if (run > 0)
+        fprintf(stdout, "d3host: run %d - loading the DLL again\n", run + 1);
     HMODULE dll = LoadLibraryA(dll_path);
     if (!dll) {
         fprintf(stdout, "d3host: cannot load %s (error %lu)\n", dll_path, GetLastError());
@@ -1045,6 +1086,22 @@ int main(int argc, char **argv)
         fprintf(stdout, "\nd3host: FATAL: %s\n", d3->error());
 
     d3->shutdown();
+    if (restarts > 0 && code == 0) {
+        restarts--;
+        run++;
+        const int threads_loaded = count_threads();
+        const BOOL freed = FreeLibrary(dll);
+        const HMODULE still = GetModuleHandleA(dll_path);
+        fprintf(stdout, "d3host: run %d shut down in %.1f s; threads %d before the DLL, %d after shutdown, "
+                "%d after FreeLibrary (%s, the DLL %s); private memory %.0f MB before, %.0f MB now\n",
+                run, ran, threads_before, threads_loaded, count_threads(), freed ? "ok" : "FAILED",
+                still ? "STILL LOADED" : "unloaded", mb_before, private_mb());
+        fflush(stdout);
+        if (!freed || still)
+            return 4;
+        clock_start = now_seconds() + clock_start;  // the next run's clock from now
+        goto load_engine;
+    }
     if (lights_file)
         fclose(lights_file);
     if (track_file)

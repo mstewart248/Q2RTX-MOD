@@ -117,6 +117,31 @@ uint caustic_normal_bin(vec3 n)
 	return axis * 2u + (c < 0.0 ? 1u : 0u);
 }
 
+/* COLUMNS (pt_caustics_columns 1; Matt, 2026-12-06, enpro's plasma tube: squares
+   in diagonal rows over a curved caustic). A cell's light is flux over the area of
+   surface inside it, and a cube does not know that area: a plane at a slope cuts
+   one cube in a sliver and the next nearly corner to corner. The old way divided
+   every photon by a plane's MEAN area in a cube, right on average for one plane
+   over many cubes but wrong in each cube by its own amount - a fixed pattern of
+   squares on every slope and curve, too bright by 1.2-1.5x where the lookup's cell
+   is the point's own, and never averaged away (photo mode stood still on it).
+
+   What a grid can measure exactly is a COLUMN: the cells in a row along an axis.
+   Any surface facing that way crosses the column once, and its area there,
+   projected onto the column's end, is the column's end, s^2. So a photon adds
+   flux * |n.axis| / s^2 to its cell, and the sum down the column is the
+   irradiance at any slope. The lookup adds the two cells along its main axis
+   where its plane crosses each column it blends. A photon goes in for each axis
+   its surface faces enough to be read by (above CAUSTIC_COLUMN_SHARE), so a curve
+   whose main axis changes from x to y finds every photon in either set of columns
+   - with one set per main axis, the columns next to the switch were half empty. */
+#define CAUSTIC_COLUMN_SHARE   0.35
+
+bool caustic_columns()
+{
+	return global_ubo.pt_caustics_columns != 0.0;
+}
+
 /* LEVELS. Ten cell sizes, the same everywhere in the world: pt_caustics_cell_min
    (level 0) doubling up to 512x that (level 9, 256 units at the default 0.5).
    Every photon goes into the level-9 cell it lands in, then finer ones while the
@@ -161,7 +186,9 @@ float caustic_camera_level(vec3 position)
 
 uint caustic_cell_key(ivec3 cell, int level, uint bin, out uint fingerprint)
 {
-	uvec4 k = uvec4(uvec3(cell), uint(level) | (bin << 4));
+	// the area rule is in the key: switching pt_caustics_columns starts on fresh
+	// cells instead of mixing the two in a mean (photo mode's never forgets)
+	uvec4 k = uvec4(uvec3(cell), uint(level) | (bin << 4) | (caustic_columns() ? 0x80u : 0u));
 	fingerprint = caustic_hash(k, 0x297a2d39u);
 	fingerprint = fingerprint == 0u ? 1u : fingerprint; // 0 marks an empty slot
 	return caustic_hash(k, 0x2c1b3c6du) & (CAUSTIC_CAPACITY - 1);
@@ -172,14 +199,15 @@ ivec3 caustic_cell_of(vec3 position, int level)
 	return ivec3(floor(position / caustic_level_size(level)));
 }
 
-/* The mean area of a plane with this normal inside one cell. A plane crosses a
-   cube of side s at offsets spread over s (|nx| + |ny| + |nz|), and the volume
-   is s^3, so on average it covers s^2 / (|nx| + |ny| + |nz|) of it - s^2 for a
-   floor or a wall, 0.58 s^2 on a 45-degree slope both ways. */
-float caustic_cell_area(float size, vec3 normal)
+/* pt_caustics_columns 0: the mean area of a plane with this normal inside one
+   cell, as the share of s^2 it stands for. A plane crosses a cube of side s at
+   offsets spread over s (|nx| + |ny| + |nz|), and the volume is s^3, so on average
+   it covers s^2 / (|nx| + |ny| + |nz|) of it - s^2 for a floor or a wall, 0.58 s^2
+   on a 45-degree slope both ways. Right on average, wrong in each cube (COLUMNS). */
+float caustic_cell_mean_share(vec3 normal)
 {
 	vec3 a = abs(normal);
-	return size * size / max(a.x + a.y + a.z, 1.0);
+	return max(a.x + a.y + a.z, 1.0);
 }
 
 int caustic_find_cell(ivec3 cell, int level, uint bin)
@@ -220,13 +248,12 @@ float caustic_cell_photons(int slot)
    one level below what the camera can use there - so thin light never makes fine
    cells nobody will read. A finer cell that already exists always takes the
    photon: if it missed the frames its parent dipped under the mark, it would read
-   darker than it is. */
-void caustic_deposit(vec3 position, vec3 normal, vec3 flux_over_pi, float rnd)
-{
-	if (any(isnan(flux_over_pi)) || any(isinf(flux_over_pi)))
-		return;
+   darker than it is.
 
-	uint bin = caustic_normal_bin(normal);
+   One bin's cells: `share` / s^2 is what a unit of flux adds per unit area -
+   |n.axis| for a column (COLUMNS), the mean plane's share otherwise. */
+void caustic_deposit_bin(vec3 position, uint bin, float share, vec3 flux_over_pi, float rnd)
+{
 	int finest = max(int(floor(caustic_camera_level(position))) - 1, 0);
 	float refine_at = 2.0 * max(global_ubo.pt_caustics_min_photons, 1.0);
 	float scale = caustic_fixed_scale();
@@ -259,7 +286,7 @@ void caustic_deposit(vec3 position, vec3 normal, vec3 flux_over_pi, float rnd)
 			return; // not made (or the bucket is full): the coarser cells have the photon
 
 		float size = caustic_level_size(level);
-		vec3 v = flux_over_pi * (scale / caustic_cell_area(size, normal));
+		vec3 v = flux_over_pi * (scale * share / (size * size));
 		uvec3 q = uvec3(clamp(floor(v + rnd), vec3(0), vec3(CAUSTIC_MAX_FIXED_SAMPLE)));
 
 		uint base_index = uint(found) * CAUSTIC_ACCUM_UINTS;
@@ -272,20 +299,58 @@ void caustic_deposit(vec3 position, vec3 normal, vec3 flux_over_pi, float rnd)
 	}
 }
 
+void caustic_deposit(vec3 position, vec3 normal, vec3 flux_over_pi, float rnd)
+{
+	if (any(isnan(flux_over_pi)) || any(isinf(flux_over_pi)))
+		return;
+
+	if (!caustic_columns())
+	{
+		caustic_deposit_bin(position, caustic_normal_bin(normal), caustic_cell_mean_share(normal), flux_over_pi, rnd);
+		return;
+	}
+
+	// a column set for every axis the surface faces enough to be read along (the
+	// main axis always: its share is at least 0.577)
+	for (uint axis = 0u; axis < 3u; axis++)
+	{
+		float c = (axis == 0u) ? normal.x : (axis == 1u ? normal.y : normal.z);
+		if (abs(c) > CAUSTIC_COLUMN_SHARE)
+			caustic_deposit_bin(position, axis * 2u + (c < 0.0 ? 1u : 0u), abs(c), flux_over_pi, rnd);
+	}
+}
+
 /* One level's light at a point, blended between the four cells round it in the
    surface's plane (the two axes that are not the normal's; along the normal it
    stays in the point's own cell). rgb = light, w = photons behind it. A missing
    cell leaves the blend instead of counting as dark - next to cells that exist it
-   is one that has not been made yet far more often than a shadow. */
-vec4 caustic_level_light(vec3 position, int level, uint bin, vec3 axis_n, vec3 axis_t, vec3 axis_b)
+   is one that has not been made yet far more often than a shadow.
+
+   pt_caustics_columns 1: each of the four is a column along the normal's axis
+   (COLUMNS), read as the two cells nearest where the point's plane crosses its
+   centre line - across one column a plane climbs at most 0.71 of a cell along its
+   main axis, so two hold it. 0: the point's own cell along the normal.
+
+   `dark`: how surely a missing cell is a SHADOW (caustic_rich of the cell round
+   the point's own, 0-1): it joins the blend as darkness with that share of its
+   weight. */
+vec4 caustic_level_light(vec3 position, vec3 normal, int level, uint bin, vec3 axis_n, vec3 axis_t, vec3 axis_b, float dark)
 {
 	vec3 g = position / caustic_level_size(level);
-	vec3 lo = floor(g - 0.5);
-	vec3 f = g - 0.5 - lo;
-	// the cell along the normal is the point's own; the other two start at lo
-	vec3 start = axis_n * floor(g) + (vec3(1.0) - axis_n) * lo;
-	float ft = dot(f, axis_t);
-	float fb = dot(f, axis_b);
+	float gn = dot(g, axis_n);
+	float gt = dot(g, axis_t);
+	float gb = dot(g, axis_b);
+	float lt = floor(gt - 0.5);
+	float lb = floor(gb - 0.5);
+	float ft = gt - 0.5 - lt;
+	float fb = gb - 0.5 - lb;
+
+	bool columns = caustic_columns();
+	// the plane's climb along the main axis per cell across (|n.axis_n| >= 0.577)
+	float nn = dot(normal, axis_n);
+	float climb_t = dot(normal, axis_t) / nn;
+	float climb_b = dot(normal, axis_b) / nn;
+	int count = columns ? 2 : 1;
 
 	vec4 sum = vec4(0);
 	float weight_sum = 0.0;
@@ -294,22 +359,65 @@ vec4 caustic_level_light(vec3 position, int level, uint bin, vec3 axis_n, vec3 a
 		float it = float(i & 1);
 		float ib = float(i >> 1);
 		float weight = mix(1.0 - ft, ft, it) * mix(1.0 - fb, fb, ib);
-		int slot = caustic_find_cell(ivec3(start + axis_t * it + axis_b * ib), level, bin);
-		if (slot >= 0 && weight > 0.0)
+		if (weight <= 0.0)
+			continue;
+
+		float ct = lt + it;
+		float cb = lb + ib;
+		float first = columns
+			? floor(gn - (ct + 0.5 - gt) * climb_t - (cb + 0.5 - gb) * climb_b - 0.5)
+			: floor(gn);
+
+		vec4 column = vec4(0);
+		bool found = false;
+		for (int k = 0; k < count; k++)
 		{
-			sum += weight * vec4(caustic_resolved[slot * CAUSTIC_RESOLVED_VEC4S].rgb, caustic_cell_photons(slot));
+			int slot = caustic_find_cell(ivec3(axis_n * (first + float(k)) + axis_t * ct + axis_b * cb), level, bin);
+			if (slot >= 0)
+			{
+				column += vec4(caustic_resolved[slot * CAUSTIC_RESOLVED_VEC4S].rgb, caustic_cell_photons(slot));
+				found = true;
+			}
+		}
+		if (found)
+		{
+			sum += weight * column;
 			weight_sum += weight;
+		}
+		else
+		{
+			weight_sum += weight * dark;
 		}
 	}
 
 	return weight_sum > 0.0 ? sum / weight_sum : vec4(0);
 }
 
+/* SHADOWS (pt_caustics_shadow 1; Matt, 2026-12-06, enpro: "there still is light
+   leak" - pale rectangles on a cabinet the lamp cannot see). A cell with too few
+   photons, or never made, used to mean "read the wider cell round it" - right
+   where the light is thin all over, wrong at a shadow: the wider cell's light is
+   the lit part's, and it was painted over the dark part a whole cell wide.
+
+   The wider cell knows which it is. Finer cells are made in it once it has
+   2 x pt_caustics_min_photons (caustic_deposit_bin), and each quarter of an evenly
+   lit one then holds what a lookup asks for. So a cell that is full while its
+   quarter is nearly empty has a shadow in that quarter, and the quarter is read as
+   it is - a missing one as dark. This is how sure: 0 at the count finer cells
+   start being made, 1 at twice that, when they have all had their photons. */
+float caustic_rich(float photons, float need)
+{
+	if (global_ubo.pt_caustics_shadow == 0.0)
+		return 0.0;
+	return clamp(photons / (2.0 * need) - 1.0, 0.0, 1.0);
+}
+
 /* The caustic light at a first surface: E / pi, to add to its diffuse. Nothing in
    it is random, so the same spot reads the same light from any view.
 
    The level: from 9 down, while the point's own cell exists and (below 9) holds at
-   least half pt_caustics_min_photons, never finer than the camera can use. Then
+   least half pt_caustics_min_photons - or the cell round it is full enough to say
+   this one is in shadow (caustic_rich) - never finer than the camera can use. Then
    that level blended with the one above: all the coarser one at half
    pt_caustics_min_photons, all the finer at the full number - so a change of size
    has no edge - and the camera's finest level fades in by how much finer than a
@@ -326,23 +434,26 @@ vec3 caustic_lookup(vec3 position, vec3 normal)
 
 	int chosen = -1;
 	int chosen_slot = -1;
+	float rich = 0.0;      // caustic_rich of the cell round the chosen one
+	float around = 0.0;    // the photons of the cell one level up
 	for (int level = CAUSTIC_TOP_LEVEL; level >= finest; level--)
 	{
 		int slot = caustic_find_cell(caustic_cell_of(position, level), level, bin);
-		if (slot < 0)
-			break;
-		// level 9 is the best there is, however few it holds
-		if (chosen >= 0 && caustic_cell_photons(slot) < 0.5 * need)
+		float photons = slot >= 0 ? caustic_cell_photons(slot) : 0.0;
+		float vouched = chosen >= 0 ? caustic_rich(around, need) : 0.0;
+		// level 9 is the best there is, however few it holds - and no level 9, no light
+		if (chosen < 0 ? slot < 0 : (photons < 0.5 * need && vouched <= 0.0))
 			break;
 		chosen = level;
 		chosen_slot = slot;
+		rich = vouched;
+		around = photons;
+		if (slot < 0)
+			break; // a shadow: nothing finer in it
 	}
 
 	if (chosen < 0)
 		return vec3(0);
-
-	if (global_ubo.pt_caustics_smooth == 0)
-		return max(caustic_resolved[chosen_slot * CAUSTIC_RESOLVED_VEC4S].rgb, vec3(0));
 
 	// the surface's axes, picked without indexing a vector by a runtime value
 	// (that put 112 B of direct_lighting in local memory - see caustic_normal_bin)
@@ -351,12 +462,30 @@ vec3 caustic_lookup(vec3 position, vec3 normal)
 	vec3 axis_t = axis_n.x > 0.0 ? vec3(0, 1, 0) : vec3(1, 0, 0);
 	vec3 axis_b = axis_n.z > 0.0 ? vec3(0, 1, 0) : vec3(0, 0, 1);
 
-	vec4 fine = caustic_level_light(position, chosen, bin, axis_n, axis_t, axis_b);
+	if (global_ubo.pt_caustics_smooth == 0)
+	{
+		vec3 light = chosen_slot >= 0 ? caustic_resolved[chosen_slot * CAUSTIC_RESOLVED_VEC4S].rgb : vec3(0);
+		if (caustic_columns())
+		{
+			// the point's whole column (COLUMNS): its cell and the two either side along the normal
+			ivec3 cell = caustic_cell_of(position, chosen);
+			for (int k = -1; k <= 1; k += 2)
+			{
+				int slot = caustic_find_cell(cell + ivec3(axis_n) * k, chosen, bin);
+				if (slot >= 0)
+					light += caustic_resolved[slot * CAUSTIC_RESOLVED_VEC4S].rgb;
+			}
+		}
+		return max(light, vec3(0));
+	}
+
+	vec4 fine = caustic_level_light(position, normal, chosen, bin, axis_n, axis_t, axis_b, rich);
 	if (chosen == CAUSTIC_TOP_LEVEL)
 		return max(fine.rgb, vec3(0));
 
-	vec4 coarse = caustic_level_light(position, chosen + 1, bin, axis_n, axis_t, axis_b);
-	float w = clamp(fine.w / (0.5 * need) - 1.0, 0.0, 1.0);
+	vec4 coarse = caustic_level_light(position, normal, chosen + 1, bin, axis_n, axis_t, axis_b, 0.0);
+	// the finer level by its own photons, or by the wider cell's word for it (SHADOWS)
+	float w = max(clamp(fine.w / (0.5 * need) - 1.0, 0.0, 1.0), rich);
 	if (chosen == finest)
 		w *= 1.0 - fract(camera_level);
 

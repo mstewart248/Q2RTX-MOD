@@ -1456,6 +1456,7 @@ bool d3d12_frontend_prepare_frame(refdef_t *fd, int waterLevel, d3d12_world_fram
         frame->flow.light_blocks = fdisp.light_blocks;
         memcpy(frame->flow.env_groups, fdisp.env_groups, sizeof(frame->flow.env_groups));
         frame->flow.split = marching && pt_flow_split_pass->integer != 0;
+        frame->flow.march_passes = vkpt_flow_march_passes();
         frame->flow.reflect = marching || pt_reflect_noflow->integer == 0;
     }
     // the profiler's FLOW_MARCH row (draw_profiler asks path_tracer.c)

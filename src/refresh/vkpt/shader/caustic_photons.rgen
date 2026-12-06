@@ -207,6 +207,7 @@ main()
 		return;
 
 	bool through_glass = false;
+	bool in_sheet = false; // inside thick double-sided glass (glass_is_thick_sheet): crossings counted
 	vec3 position = origin;
 
 	for (int event = 0; event < CAUSTIC_MAX_EVENTS; event++)
@@ -262,7 +263,15 @@ main()
 					/* plain light until here: what goes on through is the shadow
 					   rays' (trace_caustic_ray gives it, straight), so this photon
 					   carries only the share the pane throws back - every photon
-					   that reaches it, none spent on the light NEE has */
+					   that reaches it, none spent on the light NEE has.
+					   pt_caustic_thin 1 (2026-12-06, enpro: "light is leaking"):
+					   not even that - it is 8% of the light, unfocused, and the
+					   grid can only draw so little in cells a room wide. The
+					   photon ends here, plain light: the shadow rays have all of
+					   it past this pane (caustics.c lists no emitter for a pane
+					   then, so this is only a pane in another glass's sphere). */
+					if (global_ubo.pt_caustic_thin < 2.0)
+						return;
 					if (caustic_owner(info.x, hit_position) != int(emitter))
 						return; // another emitter of this light has this glass
 					through_glass = true;
@@ -302,6 +311,11 @@ main()
 			bool entering = dot(normal, direction) < 0.0;
 			if (!entering)
 				normal = -normal; // now against the photon either way
+			// thick double-sided glass: in at the first crossing, out at the next,
+			// whichever way the face looks - as the camera's ray has it
+			const bool sheet = glass_is_thick_sheet(material_id);
+			if (sheet)
+				entering = !in_sheet;
 
 			float ior = 1.0 + 0.52 * minfo.glass_caustic;
 			float eta = entering ? 1.0 / ior : ior;
@@ -317,7 +331,16 @@ main()
 				reflectance = 0.5 * (rs * rs + rp * rp);
 			}
 
-			direction = (photon_rand() < reflectance) ? reflect(direction, normal) : normalize(refracted);
+			if (photon_rand() < reflectance)
+			{
+				direction = reflect(direction, normal);
+			}
+			else
+			{
+				direction = normalize(refracted);
+				if (sheet)
+					in_sheet = entering;
+			}
 			position = hit_position;
 			continue;
 		}

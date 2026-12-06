@@ -119,6 +119,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 	IMG_DO(DLSS_PARTICLE_MOTION,      71, R16G16B16A16_SFLOAT, rgba16f, IMG_WIDTH_TAA,       IMG_HEIGHT_TAA ) \
 	IMG_DO(AUTHOR_MASK,               72, R16_UINT,            r16ui,   IMG_WIDTH,           IMG_HEIGHT     ) \
 	IMG_DO(PT_REFLECT_FLOW_TARGET,    73, R32G32B32A32_SFLOAT, rgba32f, IMG_WIDTH,           IMG_HEIGHT     ) \
+	IMG_DO(PT_FLOW_FILTER,            74, R32G32_UINT,         rg32ui,  IMG_WIDTH,           IMG_HEIGHT     ) \
 
 
 /* PT_PRIMARY_DIST: THE DISTANCE TO THE FIRST HIT, KEPT WHERE reflect_refract CANNOT
@@ -186,7 +187,12 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 /* PT_REFLECT_FLOW_TARGET: where the point each pixel's reflection shows WAS last frame
    (reflect_refract.rgen's new_pos_prev - an animated torch flame's point moved), the
    point reflect_flow.comp looks for in last frame's reflection. */
-#define NUM_IMAGES_BASE     74
+/* PT_FLOW_FILTER: the flow pass's volume for each pixel of a class marched below
+   full resolution, before it is filtered and laid (primary_rays.rgen MARCH
+   RESOLUTION FILTER): premultiplied rgb and alpha as halves, alpha's sign bit
+   "the volume is in front of the pixel's effects". Field pixels, as PT_RAY_LENGTH;
+   written and read only inside the flow pass's dispatches. */
+#define NUM_IMAGES_BASE     75
 
 #define LIST_IMAGES_A_B \
 	IMG_DO(PT_VISBUF_PRIM_A,          NUM_IMAGES_BASE + 0,  R32G32_UINT,         rg32ui,  IMG_WIDTH_MGPU,      IMG_HEIGHT     ) \

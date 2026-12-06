@@ -986,6 +986,16 @@ enum {
     R_FLOW_TUNE_WIDTH,          // half[1], half[2] x this
     R_FLOW_TUNE_AMOUNT,         // thickness x this
     R_FLOW_TUNE_SPEED,          // speed x this
+    // MARCH RESOLUTION (vkpt shader/flow.h FLOW_LAYER_RES_CLASS): the share of
+    // the render resolution, each way, this effect's gas is marched at - 1,
+    // 0.75, 0.5, 0.25 - the map's flow edit setting for every effect of its
+    // kind, as a layer's gas is all of them (vkpt flow.c flow_layer_res_class);
+    // not set: pt_flow_d3_*_res
+    R_FLOW_TUNE_RES,
+    // the size of the cells its gas is simulated on, in world units - the map's
+    // for every effect of its kind, as the resolution (vkpt flow.c
+    // flow_layer_cell_size); not set: pt_flow_d3_jet_cell_size, _steam_cell_size
+    R_FLOW_TUNE_CELL,
     R_FLOW_TUNE_KIND0
 };
 

@@ -3386,6 +3386,7 @@ bool d3d12_world_render(ID3D12GraphicsCommandList4 *cmd, const d3d12_world_frame
         .motion_blur_to_bloom = frame->motion_blur_to_bloom,
         .chromatic_aberration = frame->chromatic_aberration,
         .flow_split = frame->flow.split,
+        .flow_march_passes = frame->flow.march_passes,
         .flow_reflect = frame->flow.reflect,
     };
     memcpy(pf.motion_blur_push, frame->motion_blur_push, sizeof(pf.motion_blur_push));

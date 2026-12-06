@@ -298,6 +298,7 @@ typedef struct {
     // rays (pt_flow_split_pass, on a frame with a grid), and the reflect/refract bounces
     // with the march compiled in (a grid, or pt_reflect_noflow 0)
     bool        flow_split;
+    uint32_t    flow_march_passes;  // ...its dispatches: bit c, MARCH RESOLUTION class c (vkpt_flow_march_passes)
     bool        flow_reflect;
 } d3d12_passes_frame_t;
 

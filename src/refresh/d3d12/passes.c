@@ -978,7 +978,23 @@ void d3d12_record_passes(const d3d12_passes_t *p, const d3d12_passes_frame_t *f)
     // barrier after them orders the hand-off), before the fog's march writes ASVGF_COLOR
     if (f->flow_split) {
         mark(&r, PROFILER_FLOW_MARCH, PROFILER_START);
-        trace_grid(&r, D3D12_PASS_FLOW_MARCH, 0, f->field_width, f->render_height, 2);
+        // MARCH RESOLUTION (vkpt shader/flow.h FLOW_LAYER_RES_CLASS): a dispatch for
+        // each class a layer with blocks has, push bounce = the class, a thread for
+        // each sample at n/4 of the resolution each way - the coarsest first, so the
+        // finer go over them (trace_grid's barrier orders them)
+        const uint32_t passes = f->flow_march_passes ? f->flow_march_passes : 1u;
+        for (int c = 3; c >= 0; c--) {
+            if (!(passes & (1u << c)))
+                continue;
+            const uint32_t n = 4 - (uint32_t)c;
+            // MARCH RESOLUTION FILTER (pt_flow_res_filter, vkpt FLOW_PASSES_FILTERED_SHIFT):
+            // the march keeps each pixel's volume (+ FLOW_PASS_BOUNCE_STORE 4), then a
+            // thread a pixel filters and lays it (+ FLOW_PASS_BOUNCE_FILTER 8)
+            const bool filtered = passes & (16u << c);
+            trace_grid(&r, D3D12_PASS_FLOW_MARCH, c | (filtered ? 4 : 0), (f->field_width * n + 3) / 4, (f->render_height * n + 3) / 4, 2);
+            if (filtered)
+                trace_grid(&r, D3D12_PASS_FLOW_MARCH, c | 8, f->field_width, f->render_height, 2);
+        }
         mark(&r, PROFILER_FLOW_MARCH, PROFILER_STOP);
     }
     // the fog's march over the primary surfaces, then the froxel grid the filter reads

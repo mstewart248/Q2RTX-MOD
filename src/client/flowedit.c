@@ -84,7 +84,39 @@ typedef struct {
     float       lo, hi;     // the slider's range (a typed number may go past it)
     bool        whole;
     int         mode;       // FE_ROAR, FE_CALM, 0 always
+    // the map's for EVERY effect of its kind, not this one's own (FE_EVERY):
+    // its gas is one layer with theirs
+    bool        every;
 } fe_param_t;
+
+/* MARCH RESOLUTION (vkpt shader/flow.h FLOW_LAYER_RES_CLASS; Matt, 2026-12-06:
+   "make it property there what resolution that effect gets traced at ... maybe
+   not every flow effect needs this", "scale the resolution to .25 .50 .75 1").
+   The share of the render resolution, each way, the gas is drawn at - in
+   quarters. Every fire jet's flame is one Flow layer, and every vent's and
+   blast's steam another, and a layer is drawn at one resolution: so it is a
+   setting of the MAP's, for every jet (or all the steam) on it, that any one of
+   them shows. In the file: "every jet  res 0.5", "every vent  res 0.75".
+   So is the size of the CELLS the gas is simulated on (Matt, 12-06, at enpro's
+   burning rod: "make the cell size and resolution for the effect options in
+   the effect menu"): "every jet  res 0.5  cell 1.25". */
+enum { FE_EVERY_JETS, FE_EVERY_STEAM, FE_EVERY_GROUPS };
+static const char *const fe_every_word[FE_EVERY_GROUPS] = { "jet", "vent" };
+
+static int fe_every_group(int kind)
+{
+    return kind == FE_JET ? FE_EVERY_JETS : FE_EVERY_STEAM;
+}
+
+// the settings that are the map's for every effect of a kind
+enum { FE_EVERY_RES, FE_EVERY_CELL, FE_EVERY_PARAMS };
+static const int fe_every_tune[FE_EVERY_PARAMS] = { R_FLOW_TUNE_RES, R_FLOW_TUNE_CELL };
+static const char *const fe_every_name[FE_EVERY_PARAMS] = { "res", "cell" };
+
+static int fe_every_param(int tune)
+{
+    return tune == R_FLOW_TUNE_CELL ? FE_EVERY_CELL : FE_EVERY_RES;
+}
 
 static const fe_param_t fe_params[] = {
     // a fire jet (vkpt flow.c flow_jet_spheres, flow_jet_light)
@@ -109,6 +141,8 @@ static const fe_param_t fe_params[] = {
     { FE_JET, "puffs",       "puffs",         R_FLOW_TUNE_JET_PUFFS,       "pt_flow_d3_jet_puffs",        1.f,  16.f, true,  FE_CALM },
     { FE_JET, "push",        "push speed",    R_FLOW_TUNE_JET_SPEED,       "pt_flow_d3_jet_speed",        0.f,  4.f,  false, FE_CALM },
     { FE_JET, "smoke",       "smoke",         R_FLOW_TUNE_JET_SMOKE,       "pt_flow_d3_jet_smoke",        0.f,  3.f,  false, FE_CALM },
+    { FE_JET, "res",         "all jets res",  R_FLOW_TUNE_RES,             "pt_flow_d3_jet_res",          0.25f, 1.f, false, 0, true },
+    { FE_JET, "cell",        "all jets cell", R_FLOW_TUNE_CELL,            "pt_flow_d3_jet_cell_size",    0.5f, 3.f,  false, 0, true },
 
     // a steam vent (flow_steam_boxes)
     { FE_VENT, "size",        "mouth size",   R_FLOW_TUNE_SIZE,             NULL,                            0.1f, 3.f },
@@ -126,6 +160,8 @@ static const fe_param_t fe_params[] = {
     { FE_VENT, "wind_from",   "wind from",    R_FLOW_TUNE_VENT_WIND_FROM,   "pt_flow_d3_steam_wind_from",    0.f,  120.f },
     { FE_VENT, "wind_reach",  "wind reach",   R_FLOW_TUNE_VENT_WIND_REACH,  "pt_flow_d3_steam_wind_reach",   0.f,  160.f },
     { FE_VENT, "wind_couple", "wind grip",    R_FLOW_TUNE_VENT_WIND_COUPLE, "pt_flow_d3_steam_wind_couple",  0.f,  60.f },
+    { FE_VENT, "res",         "all steam res", R_FLOW_TUNE_RES,             "pt_flow_d3_steam_res",          0.25f, 1.f, false, 0, true },
+    { FE_VENT, "cell",        "all steam cell", R_FLOW_TUNE_CELL,           "pt_flow_d3_steam_cell_size",    0.5f, 3.f,  false, 0, true },
 
     // a pipe's steam blast (flow_steam_blast_spheres)
     { FE_BLAST, "size",       "size",         R_FLOW_TUNE_SIZE,             NULL,                                0.1f, 3.f },
@@ -141,6 +177,8 @@ static const fe_param_t fe_params[] = {
     { FE_BLAST, "sway",       "sway",         R_FLOW_TUNE_BLAST_SWAY,       "pt_flow_d3_steam_blast_sway",       0.f,  2.f },
     { FE_BLAST, "flicker",    "flicker rate", R_FLOW_TUNE_BLAST_FLICKER,    "pt_flow_d3_steam_blast_flicker",    0.f,  20.f },
     { FE_BLAST, "couple",     "grip / s",     R_FLOW_TUNE_BLAST_COUPLE,     "pt_flow_d3_steam_blast_couple",     0.f,  120.f },
+    { FE_BLAST, "res",        "all steam res", R_FLOW_TUNE_RES,             "pt_flow_d3_steam_res",              0.25f, 1.f, false, 0, true },
+    { FE_BLAST, "cell",       "all steam cell", R_FLOW_TUNE_CELL,           "pt_flow_d3_steam_cell_size",        0.5f, 3.f,  false, 0, true },
 };
 #define FE_NUM_PARAMS   (int)q_countof(fe_params)
 
@@ -155,7 +193,7 @@ typedef struct {
 
 #define FE_TARGETS      32
 #define FE_ROWS         24      // the most sliders a kind has
-#define FE_LABEL        13
+#define FE_LABEL        14
 
 // the panel's controls: a row's slider, number box and x, then the buttons
 enum {
@@ -180,6 +218,9 @@ static struct {
     bool            loaded;
     fe_record_t     rec[FE_MAX_RECORDS];
     int             num;
+    // the map's MARCH RESOLUTION for every jet, for all the steam: under 0 none
+    // (its pt_flow_d3_*_res)
+    float           every[FE_EVERY_GROUPS][FE_EVERY_PARAMS];
     bool            dirty;      // changed since the file was last written
 
     // the panel
@@ -266,6 +307,16 @@ static void fe_write(void)
     FS_FPrintf(f, "// Flow effects' own settings for %s - written by \"flow edit\"\n", fe.map);
     FS_FPrintf(f, "// kind (jet, vent, blast)   system   x y z   name value ...\n");
     FS_FPrintf(f, "// (a name not given: its shared pt_flow_d3_* cvar)\n");
+    FS_FPrintf(f, "// every (jet, vent)   name value ...   - the map's, for every jet / all the steam\n");
+    for (int g = 0; g < FE_EVERY_GROUPS; g++) {
+        char line[128] = "";
+        for (int e = 0; e < FE_EVERY_PARAMS; e++) {
+            if (fe.every[g][e] >= 0.0f)
+                Q_strlcat(line, va("  %s %g", fe_every_name[e], fe.every[g][e]), sizeof(line));
+        }
+        if (line[0])
+            FS_FPrintf(f, "every %s%s\n", fe_every_word[g], line);
+    }
     for (int i = 0; i < fe.num; i++) {
         const fe_record_t *r = &fe.rec[i];
         if (!r->tune.set)
@@ -287,6 +338,9 @@ static void fe_load(const char *map)
 {
     fe.num = 0;
     fe.dirty = false;
+    for (int g = 0; g < FE_EVERY_GROUPS; g++)
+        for (int e = 0; e < FE_EVERY_PARAMS; e++)
+            fe.every[g][e] = -1.0f;
     Q_strlcpy(fe.map, map, sizeof(fe.map));
     fe.loaded = true;
 
@@ -316,6 +370,34 @@ static void fe_load(const char *map)
         Q_strlcpy(word, COM_Parse(&s), sizeof(word));
         if (!word[0])
             continue;
+        // the map's, for every effect of a kind (FE_EVERY)
+        if (!Q_stricmp(word, "every")) {
+            Q_strlcpy(word, COM_Parse(&s), sizeof(word));
+            int kind = -1;
+            for (int k = 0; k < FE_KINDS; k++)
+                if (!Q_stricmp(word, fe_kind_word[k]))
+                    kind = k;
+            if (kind < 0) {
+                Com_WPrintf("%s: \"every %s\": no kind (jet, vent)\n", fe_file_name(map), word);
+                continue;
+            }
+            while (s) {
+                char name[64];
+                Q_strlcpy(name, COM_Parse(&s), sizeof(name));
+                if (!name[0])
+                    break;
+                const char *v = COM_Parse(&s);
+                if (!v[0])
+                    break;
+                const int q = fe_param_named(kind, name);
+                if (q < 0 || !fe_params[q].every) {
+                    Com_WPrintf("%s: \"%s\" is no setting for every %s\n", fe_file_name(map), name, fe_kind_name[kind]);
+                    continue;
+                }
+                fe.every[fe_every_group(kind)][fe_every_param(fe_params[q].tune)] = (float)atof(v);
+            }
+            continue;
+        }
         int kind = -1;
         for (int k = 0; k < FE_KINDS; k++)
             if (!Q_stricmp(word, fe_kind_word[k]))
@@ -352,8 +434,8 @@ static void fe_load(const char *map)
             if (!v[0])
                 break;
             const int q = fe_param_named(kind, name);
-            if (q < 0) {
-                Com_WPrintf("%s: \"%s\" is no %s setting\n", fe_file_name(map), name, fe_kind_name[kind]);
+            if (q < 0 || fe_params[q].every) {
+                Com_WPrintf("%s: \"%s\" is no %s setting of its own\n", fe_file_name(map), name, fe_kind_name[kind]);
                 continue;
             }
             r->tune.set |= 1u << fe_params[q].tune;
@@ -392,10 +474,9 @@ static float fe_value_of(const fe_record_t *r, int p)
     return c ? c->value : 0.0f;
 }
 
-void CL_FlowEditApply(const char *system, const vec3_t at, r_flow_emit_t *emit)
+// the effect's own settings, if the map's file has any for it
+static void fe_apply_own(const char *system, const vec3_t at, r_flow_emit_t *emit)
 {
-    if (!fe.loaded || strcmp(fe.map, cl.mapname))
-        fe_sync_map();
     if (!fe.num)
         return;
     const int i = fe_find(system, at);
@@ -426,6 +507,24 @@ void CL_FlowEditApply(const char *system, const vec3_t at, r_flow_emit_t *emit)
         emit->thickness *= max(r->tune.value[R_FLOW_TUNE_AMOUNT], 0.0f);
     if (set & (1u << R_FLOW_TUNE_SPEED))
         emit->speed *= max(r->tune.value[R_FLOW_TUNE_SPEED], 0.0f);
+}
+
+void CL_FlowEditApply(const char *system, const vec3_t at, r_flow_emit_t *emit)
+{
+    if (!fe.loaded || strcmp(fe.map, cl.mapname))
+        fe_sync_map();
+    fe_apply_own(system, at, emit);
+    // and the map's for every effect of its kind (FE_EVERY): the renderer's to
+    // read, as the cvar it stands in for (vkpt flow.c flow_layer_res_class,
+    // flow_layer_cell_size)
+    const int g = fe_every_group(fe_kind_of(emit));
+    for (int e = 0; e < FE_EVERY_PARAMS; e++) {
+        const float v = fe.every[g][e];
+        if (v >= 0.0f) {
+            emit->tune.set |= 1u << fe_every_tune[e];
+            emit->tune.value[fe_every_tune[e]] = v;
+        }
+    }
 }
 
 /* ------------------------------------------------------------------------- */
@@ -566,6 +665,13 @@ bool CL_FlowEditOpen(void)
     return fe.open;
 }
 
+// a row of the map's for every effect of its kind (FE_EVERY): its value, under 0 none
+static float *fe_every_slot(int row)
+{
+    const fe_param_t *p = &fe_params[fe.rows[row]];
+    return p->every ? &fe.every[fe_every_group(fe.kind)][fe_every_param(p->tune)] : NULL;
+}
+
 static void fe_set(int row, float v)
 {
     if (row < 0 || row >= fe.num_rows || fe.edit < 0)
@@ -573,6 +679,24 @@ static void fe_set(int row, float v)
     const fe_param_t *p = &fe_params[fe.rows[row]];
     if (p->whole)
         v = floorf(v + 0.5f);
+    float *every = fe_every_slot(row);
+    if (every) {
+        const char *who = fe.kind == FE_JET ? "fire jet" : "steam vent and blast";
+        const bool cell = p->tune == R_FLOW_TUNE_CELL;
+        if (cell)       // the cell size, in twentieths of a unit, 0.5 to 4
+            v = Q_clipf_fe(floorf(v * 20.0f + 0.5f) / 20.0f, 0.5f, 4.0f);
+        else            // MARCH RESOLUTION: in quarters, 0.25 to 1
+            v = Q_clipf_fe(floorf(v * 4.0f + 0.5f) * 0.25f, 0.25f, 1.0f);
+        if (*every != v) {
+            *every = v;
+            fe.dirty = true;
+            if (cell)
+                fe_status("every %s on this map: simulated on cells of %g units", who, v);
+            else
+                fe_status("every %s on this map: drawn at %g of the resolution", who, v);
+        }
+        return;
+    }
     fe_record_t *r = &fe.rec[fe.edit];
     if ((r->tune.set & (1u << p->tune)) && r->tune.value[p->tune] == v)
         return;
@@ -585,6 +709,14 @@ static void fe_reset(int row)
 {
     if (row < 0 || row >= fe.num_rows || fe.edit < 0)
         return;
+    float *every = fe_every_slot(row);
+    if (every) {
+        if (*every >= 0.0f) {
+            *every = -1.0f;
+            fe.dirty = true;
+        }
+        return;
+    }
     fe_record_t *r = &fe.rec[fe.edit];
     const unsigned bit = 1u << fe_params[fe.rows[row]].tune;
     if (r->tune.set & bit) {
@@ -595,11 +727,17 @@ static void fe_reset(int row)
 
 static float fe_row_value(int row)
 {
+    const float *every = fe_every_slot(row);
+    if (every && *every >= 0.0f)
+        return *every;
     return fe_value_of(fe.edit >= 0 ? &fe.rec[fe.edit] : NULL, fe.rows[row]);
 }
 
 static bool fe_row_set(int row)
 {
+    const float *every = fe_every_slot(row);
+    if (every)
+        return *every >= 0.0f;
     return fe.edit >= 0 && (fe.rec[fe.edit].tune.set & (1u << fe_params[fe.rows[row]].tune));
 }
 

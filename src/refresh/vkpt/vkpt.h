@@ -1672,6 +1672,8 @@ bool vkpt_flow_profiled(void);
 bool vkpt_flow_env_profiled(void);
 // this frame's march has a grid to read (set by vkpt_flow_update)
 bool vkpt_flow_marching(void);
+// MARCH RESOLUTION: the flow pass's dispatches this frame - bit c for class c (shader/flow.h)
+unsigned vkpt_flow_march_passes(void);
 
 /* NVIDIA Flow on another renderer (vid_rtx 3): its device and queue for Flow's
    own D3D12 backend, and its halves of what flow.c does with Vulkan - the

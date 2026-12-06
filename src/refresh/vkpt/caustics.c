@@ -59,6 +59,7 @@ extern cvar_t *cvar_pt_caustics;
 extern cvar_t *cvar_pt_caustics_photons;
 extern cvar_t *cvar_pt_caustics_light_range;
 extern cvar_t *cvar_pt_caustics_range;
+extern cvar_t *cvar_pt_caustic_thin;
 
 #define CAUSTIC_MAX_WORLD_CASTERS   1024
 #define CAUSTIC_MAX_MODEL_CASTERS   256
@@ -91,9 +92,27 @@ static bool material_is_caustic(const pbr_material_t *mat)
 		&& (mat->glass_caustic > 0.f || mat->caustic_ripple > 0.f);
 }
 
+/* A THIN PANE the photons leave alone (pt_caustic_thin 1; glass_thin in
+   path_tracer_rgen.h): double-sided caustic glass, whose light the shadow rays
+   carry straight through. It casts no emitter - listing one only spent the
+   photon budget on photons the shader drops at the pane (Doom 3's glass is nearly
+   all panes). 2 = the pane's thrown-back light goes by photons, as before
+   2026-12-06; 3 = thick glass, bent by photons; 0 = every caustic glass is a solid. */
+static bool material_is_pane(const pbr_material_t *mat)
+{
+	return cvar_pt_caustic_thin && cvar_pt_caustic_thin->value == 1.f
+		&& (mat->flags & MATERIAL_FLAG_DOUBLE_SIDED) && mat->glass_caustic > 0.f;
+}
+
+// caustic glass that photons go through or off
+static bool material_casts_photons(const pbr_material_t *mat)
+{
+	return material_is_caustic(mat) && !material_is_pane(mat);
+}
+
 bool vkpt_caustics_material(const pbr_material_t *mat)
 {
-	return material_is_caustic(mat);
+	return material_casts_photons(mat);
 }
 
 static float caustic_rand(void)
@@ -110,7 +129,7 @@ static uint32_t caustic_material_signature(void)
 	for (int i = 0; i <= MATERIAL_INDEX_MASK; i++)
 	{
 		const pbr_material_t *mat = MAT_ForIndex(i);
-		if (material_is_caustic(mat))
+		if (material_casts_photons(mat))
 			sig = (sig ^ (uint32_t)i) * 16777619u;
 	}
 	return sig;
@@ -129,7 +148,7 @@ static void find_world_casters(const bsp_mesh_t *wm)
 	{
 		const VboPrimitive *prim = wm->primitives + p;
 		const pbr_material_t *mat = MAT_ForIndex((int)(prim->material_id & MATERIAL_INDEX_MASK));
-		if (!material_is_caustic(mat))
+		if (!material_casts_photons(mat))
 			continue;
 
 		// 0 = not from a BSP face: a group of its own
