@@ -1689,6 +1689,16 @@ shorter than the hull's touches ceilings early, just as it would in Quake.
 A mask with nothing solid in it (a test for water, say) can only be answered
 by hull 0, whose leaves still know their liquids; the box's centre goes
 through it there.
+
+A point goes through hull 0 at its box's centre too, NOT at its origin. Quake
+lines hull 0 up by the box's corner (clip_mins 0 - mins), which for the boxes
+it really traces there - mins == maxs, off the origin - is the same spot. An
+item squeezed by a pusher is shrunk to mins = maxs = '0 0 -24' (SV_PushMove's
+"corpse" rule); traced at its origin it came to rest 24 units too low, its
+touch box inside whatever it stood on. e3m2's silver key rode its sinking
+pillar down that way, closing floor plates squeezed it, and it sat on the
+pillar where no player could touch it (GitHub #40). A box centred on its
+origin traces exactly as before.
 ==================
 */
 void BSP_Q1BoxTrace(trace_t *trace, bsp_t *bsp, int model,
@@ -1716,10 +1726,7 @@ void BSP_Q1BoxTrace(trace_t *trace, bsp_t *bsp, int model,
 
     if (width < 3 || !solidmask) {
         hull = &q->hulls[model][0];
-        if (width < 3)
-            VectorClear(offset);
-        else
-            VectorAvg(mins, maxs, offset);  // the box's centre, through hull 0
+        VectorAvg(mins, maxs, offset);  // the box's centre, through hull 0
         VectorNegate(offset, offset);
     } else {
         hull = &q->hulls[model][width <= 32 ? 1 : 2];

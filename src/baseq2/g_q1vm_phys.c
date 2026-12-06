@@ -1596,18 +1596,27 @@ void Q1_Physics(void)
     if (qvm.g->StartFrame)
         QC_Execute(qvm.g->StartFrame);
 
+    // force retouch even for stationary - every entity BEFORE anything
+    // thinks, where Quake did it entity by entity inside the loop below.
+    // A remotely used trigger_teleport (teleport_use) is live only until
+    // its nextthink, time + 0.2, and Quake's think rule runs a think up to
+    // a frame early: at 10 Hz the teleporter's SUB_Null think ran on the
+    // first retouch frame, ahead of the monsters after it in the edict
+    // list, and closed the window before they touched it (e1m2's armour
+    // room Scrags stayed in their closet, GitHub #41). Quake's own frames
+    // were short enough that the window always stayed open.
+    if (qvm.g->force_retouch) {
+        for (int i = 1; i < qvm.num_edicts; i++)
+            if (!qvm.ed[i].free)
+                Q1_LinkEdict(i, true);
+    }
+
     // treat each object in turn (num_edicts can grow as they run)
     for (int i = 0; i < qvm.num_edicts; i++) {
         if (qvm.ed[i].free)
             continue;
 
         qc_entvars_t *ev = QC_EV(i);
-
-        if (qvm.g->force_retouch) {
-            Q1_LinkEdict(i, true);  // force retouch even for stationary
-            if (qvm.ed[i].free)
-                continue;
-        }
 
         if (i > 0 && i <= game.maxclients) {
             q1_physics_client(i);
