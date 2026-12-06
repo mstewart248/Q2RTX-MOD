@@ -124,7 +124,7 @@ progs/dog_00_00:
 	texture_roughness materialDev/progs/dog_00_00_rough.png
 	roughness_override -1
 	texture_metallic materialDev/progs/dog_00_00_metal.png
-	specular_factor 0.35
+	specular_factor 0.15
 	emissive_factor 2
 	texture_emissive materialDev/progs/dog_00_00_emit.png
 
@@ -2603,8 +2603,10 @@ textures/q1/tech06_2:
 textures/q1/tech07_2:
 	texture_base materialDev/textures/q1/tech07_2.png
 	emissive_factor 0
+	texture_metallic materialDev/textures/q1/tech07_2_metal.png
 #	Remix's default roughness 0.5 - off (this material did not set one):
-#	texture_roughness 0
+	texture_roughness materialDev/textures/q1/tech07_2_rough.png
+	texture_normals materialDev/textures/q1/tech07_2_n.png
 #	roughness_override 0.5
 #	Remix metallic constant 0.475 - off, Q2RTX shades a metal map only:
 #	texture_metallic materialDev/remix/solid*M1.wal + metalness_factor 0.475
@@ -2625,6 +2627,9 @@ textures/q1/tech09_3:
 	texture_base materialDev/textures/q1/tech09_3.png
 	emissive_factor 2
 	texture_emissive materialDev/textures/q1/tech09_3_emit.png
+	texture_metallic materialDev/textures/q1/tech09_3_metal.png
+	texture_roughness materialDev/textures/q1/tech09_3_rough.png
+	texture_normals materialDev/textures/q1/tech09_3_n.png
 #	Remix roughness constant 0.775 - off, Q2RTX roughness = the maps: texture_roughness 0
 #	roughness_override 0.775
 #	Remix metallic constant 0.745 - off, Q2RTX shades a metal map only:
@@ -2667,6 +2672,9 @@ textures/q1/tech11_2:
 	texture_base materialDev/textures/q1/tech11_2.png
 	emissive_factor 2
 	texture_emissive materialDev/textures/q1/tech11_2_emit.png
+	texture_normals materialDev/textures/q1/tech09_3_n.png
+	texture_roughness materialDev/textures/q1/tech09_3_rough.png
+	texture_metallic materialDev/textures/q1/tech09_3_metal.png
 #	Remix roughness constant 0.75 - off, Q2RTX roughness = the maps: texture_roughness 0
 #	roughness_override 0.75
 #	Remix metallic constant 0.76 - off, Q2RTX shades a metal map only:
@@ -14048,9 +14056,10 @@ textures/q1/tech08_2:
 
 textures/q1/tech08_3:
 	texture_base materialDev/textures/q1/tech08_3.png
+	metal_scale 1
 #	texture_normals materialDev/textures/q1/tech08_3_n.png
-#	texture_roughness materialDev/textures/q1/tech08_3_rough.png
-#	texture_metallic materialDev/textures/q1/tech08_3_metal.png
+	texture_roughness materialDev/textures/q1/tech08_3_rough.png
+	texture_metallic materialDev/textures/q1/tech08_3_metal.png
 #	texture_height materialDev/textures/q1/tech08_3_height.png
 
 textures/q1/tech08_4:
