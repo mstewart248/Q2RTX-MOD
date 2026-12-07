@@ -336,6 +336,9 @@ engine hears it), else a steady 0.75.
 // (D3Material_Find sets it around parse_material), and whether one did
 static float    parse_mode;
 static bool     parse_read_mode;
+// A CROSS-FADE'S SECOND LOOK (D3_FADED): the copy being parsed takes the
+// second bumpmap, diffusemap and specularmap of each (take_stage)
+static bool     parse_faded;
 
 typedef struct {
     d3scripts_t *s;
@@ -1015,7 +1018,39 @@ typedef struct {
     int     num_cond;
     bool    mixed_cond;             // two different ones: something always shows
     char    cond[D3M_MAX_EXPR];
+    // A CROSS-FADE (d3material_t.fade_expr): the colour, bump and specular
+    // stages seen so far, and the first colour stage's expression
+    int     num_diffuse, num_bump, num_specular;
+    char    diffuse_expr[D3M_MAX_EXPR];
 } d3parse_t;
+
+// an expression's text without its white space, up to a comment
+static void squeeze(char *out, size_t size, const char *in)
+{
+    size_t n = 0;
+    for (; *in && n + 1 < size; in++) {
+        if (in[0] == '/' && in[1] == '/')
+            break;
+        if ((byte)*in > ' ')
+            out[n++] = Q_tolower(*in);
+    }
+    out[n] = 0;
+}
+
+// b is 1 - a as written: "1-x" or "1-(x)" for an x of a
+static bool complement_of(const char *a, const char *b)
+{
+    char A[D3M_MAX_EXPR], B[D3M_MAX_EXPR];
+    squeeze(A, sizeof(A), a);
+    squeeze(B, sizeof(B), b);
+    if (strncmp(B, "1-", 2) || !A[0])
+        return false;
+    const char *rest = B + 2;
+    if (!strcmp(rest, A))
+        return true;
+    const size_t n = strlen(rest);
+    return n == strlen(A) + 2 && rest[0] == '(' && rest[n - 1] == ')' && !strncmp(rest + 1, A, n - 2);
+}
 
 // the word "sound" in an expression's text
 static bool reads_sound(const char *text)
@@ -1156,21 +1191,38 @@ static void take_stage(d3material_t *m, d3parse_t *P, const d3stage_t *st)
 
     switch (st->kind) {
     case SK_DIFFUSE:
-        if (plain && !P->diffuse[0]) {
-            stage_image(st, P->diffuse, sizeof(P->diffuse));
-            m->rotate_rate = st->rotate_rate;
-            m->scroll_rate[0] = st->scroll_rate[0];
-            m->scroll_rate[1] = st->scroll_rate[1];
-            m->alpha_test = st->alpha_test;
+        if (plain) {
+            /* A CROSS-FADE (d3material_t.fade_expr): a second colour stage whose
+               share is 1 minus the first's, or the first's 1 minus its - each
+               drawn by its expression. Its copy D3_FADED draws the second. */
+            const int k = P->num_diffuse++;
+            if (k == 0)
+                Q_strlcpy(P->diffuse_expr, st->expr[0], sizeof(P->diffuse_expr));
+            else if (k == 1 && st->expr[0][0] && P->diffuse_expr[0] &&
+                     (complement_of(st->expr[0], P->diffuse_expr) || complement_of(P->diffuse_expr, st->expr[0])))
+                Q_strlcpy(m->fade_expr, st->expr[0], sizeof(m->fade_expr));
+            if (!P->diffuse[0] || (parse_faded && k == 1)) {
+                stage_image(st, P->diffuse, sizeof(P->diffuse));
+                m->rotate_rate = st->rotate_rate;
+                m->scroll_rate[0] = st->scroll_rate[0];
+                m->scroll_rate[1] = st->scroll_rate[1];
+                m->alpha_test = st->alpha_test;
+            }
         }
         break;
     case SK_BUMP:
-        if (st->image[0] && !P->bump[0])
-            stage_image(st, P->bump, sizeof(P->bump));
+        if (st->image[0]) {
+            const int k = P->num_bump++;
+            if (!P->bump[0] || (parse_faded && k == 1))
+                stage_image(st, P->bump, sizeof(P->bump));
+        }
         break;
     case SK_SPECULAR:
-        if (st->image[0] && !P->specular[0])
-            stage_image(st, P->specular, sizeof(P->specular));
+        if (st->image[0]) {
+            const int k = P->num_specular++;
+            if (!P->specular[0] || (parse_faded && k == 1))
+                stage_image(st, P->specular, sizeof(P->specular));
+        }
         break;
     case SK_ADD:
         if (plain && !P->glow[0]) {
@@ -1888,6 +1940,7 @@ const d3material_t *D3Material_Find(const char *name)
     Q_strlcpy(full, name, sizeof(full));
     canonical_name(full);
     int mode = 0;
+    bool faded = false;
     {
         char *slash = strrchr(full, '/');
         char *base = slash ? slash : full;
@@ -1898,10 +1951,12 @@ const d3material_t *D3Material_Find(const char *name)
         const char *modech = strrchr(base, D3_MODE);
         if (modech)
             mode = atoi(modech + 1);
+        // a cross-fade's second look (D3_FADED)
+        faded = strchr(base, D3_FADED) != NULL;
         // a GUI screen's own copy of the material is the material; so is a
-        // fixture's in its light's colour, and one in a mode but for that:
-        // cut at the first of them
-        static const char suffixes[] = { D3_GUI_SLOT, D3_TINT, D3_MODE, 0 };
+        // fixture's in its light's colour, and one in a mode or faded but for
+        // that: cut at the first of them
+        static const char suffixes[] = { D3_GUI_SLOT, D3_TINT, D3_MODE, D3_FADED, 0 };
         char *cut = NULL;
         for (const char *k = suffixes; *k; k++) {
             char *at = strchr(base, *k);
@@ -1915,7 +1970,7 @@ const d3material_t *D3Material_Find(const char *name)
 
     unsigned h = Com_HashString(full, D3M_HASH);
     for (d3cached_t *c = d3_cache[h]; c; c = c->next)
-        if (!strcmp(c->m.name, full) && c->m.mode == mode)
+        if (!strcmp(c->m.name, full) && c->m.mode == mode && c->m.faded == faded)
             return &c->m;
 
     d3scripts_t *s = scripts_for(game);
@@ -1930,16 +1985,20 @@ const d3material_t *D3Material_Find(const char *name)
     m->game = game;
     m->defined = decl != NULL;
     m->mode = mode;
+    m->faded = faded;
     VectorSet(m->glow_color, 1, 1, 1);
     const float saved_mode = parse_mode;
     const bool saved_read = parse_read_mode;
+    const bool saved_faded = parse_faded;
     parse_mode = (float)mode;
     parse_read_mode = false;
+    parse_faded = faded;
     if (decl)
         parse_material(m, s, &P, decl->body, decl->end);
     m->reads_mode = parse_read_mode;
     parse_mode = saved_mode;
     parse_read_mode = saved_read;
+    parse_faded = saved_faded;
     finish_material(m, &P, rest);
 
     c->next = d3_cache[h];
@@ -2005,7 +2064,10 @@ static void D3Material_Print_f(void)
         { "editor", m->editor },
     };
 
-    Com_Printf("%s%s\n", m->name, m->defined ? "" : "  (no script: the image of its name)");
+    Com_Printf("%s%s%s\n", m->name, m->faded ? "  (its second look, D3_FADED)" : "",
+               m->defined ? "" : "  (no script: the image of its name)");
+    if (m->fade_expr[0])
+        Com_Printf("  cross-fade to its second look (\"%s~\") by %s\n", m->name, m->fade_expr);
     for (int i = 0; i < q_countof(images); i++) {
         if (!images[i][1][0])
             continue;
@@ -2095,6 +2157,18 @@ float D3Material_LevelSound(const d3material_t *m, float time, const float *parm
         any = true;
     }
     return any ? max(level, 0.0f) : 1;
+}
+
+float D3Material_Fade(const d3material_t *m, float time, const float *parms)
+{
+    if (!m || !m->fade_expr[0] || m->game < 1 || m->game > 2)
+        return 0;
+    mlex_t x;
+    memset(&x, 0, sizeof(x));
+    x.p = m->fade_expr;
+    x.end = x.p + strlen(x.p);
+    expr_t e = { scripts_for(m->game), &x, 0, true, time, parms, 0.75f };
+    return expr_parse(&e, 0);
 }
 
 bool D3Material_DrawsNow(const d3material_t *m, float time, const float *parms)

@@ -168,6 +168,21 @@ float caustic_cell_min()
 	return max(global_ubo.pt_caustics_cell_min, 0.125);
 }
 
+/* THE WIDEST CELL A LOOKUP MAY READ (pt_caustics_cell_max; Matt, 2026-12-06, enpro,
+   in play: the tube's light in hard-edged squares on walls it cannot see, a room
+   away). A cell is a cube: it holds what landed on the lit side of a wall and is
+   read on the dark side, and a 64-256 unit cube is as wide as a Doom 3 room. Thin
+   light could only be drawn in such cubes. So it is no longer drawn by the grid at
+   all: each emitter's photons count only out to the REACH where they are dense
+   enough for cells this small (caustics.c, caustic_reach_share), the shadow rays
+   keep the light past it - they cannot leak - and no level above this one is made
+   or read. 256 and up = all ten levels, as before. */
+int caustic_top_level()
+{
+	float cells = max(global_ubo.pt_caustics_cell_max, caustic_cell_min()) / caustic_cell_min();
+	return clamp(int(floor(log2(cells) + 0.001)), 0, CAUSTIC_TOP_LEVEL);
+}
+
 float caustic_level_size(int level)
 {
 	return caustic_cell_min() * exp2(float(level));
@@ -233,12 +248,37 @@ float caustic_frame_limit()
 	return (global_ubo.temporal_blend_factor != 0.0) ? 1e9 : max(global_ubo.pt_caustics_frames, 1.0);
 }
 
+/* The frames of photons that count toward a cell's SIZE (pt_caustics_photo_refine;
+   Matt, 2026-12-06, enpro in photo mode: dark blocks all over the lit metal). Photo
+   mode's mean never stops, and its photon count never stopped with it: every cell
+   in view went on splitting down to a pixel - several million cells wanted of the
+   CAUSTIC_CAPACITY there are - the table filled, cells that could not be made read
+   as shadow, and which ones was the hash's choice. 1 = the count stops at
+   pt_caustics_frames in photo mode as in play: the same cells play draws, their
+   light averaged without limit. 0 = the count never stops, as before. */
+float caustic_count_frames()
+{
+	if (global_ubo.temporal_blend_factor != 0.0 && global_ubo.pt_caustics_photo_refine == 0.0)
+		return 1e9;
+	return max(global_ubo.pt_caustics_frames, 1.0);
+}
+
 // The photons behind a cell's mean: photons per frame times the frames it covers.
 float caustic_cell_photons(int slot)
 {
 	vec4 mean = caustic_resolved[slot * CAUSTIC_RESOLVED_VEC4S];
 	float per_frame = caustic_resolved[slot * CAUSTIC_RESOLVED_VEC4S + 1].x;
-	return per_frame * min(mean.w, caustic_frame_limit());
+	return per_frame * min(mean.w, caustic_count_frames());
+}
+
+/* 1 while every finer cell this one's photons asked for could be made, toward 0
+   after one could not (its bucket of the table was full - caustic_deposit_bin marks
+   the cell, caustic_resolve.comp keeps the mark a while). A cell that could not be
+   made is not a shadow, and this takes back the wider cell's word that it is
+   (caustic_rich). */
+float caustic_cell_open(int slot)
+{
+	return 1.0 - clamp(caustic_resolved[slot * CAUSTIC_RESOLVED_VEC4S + 1].y * 8.0, 0.0, 1.0);
 }
 
 /* One photon landing at `position`: flux / pi, divided by each cell's area as it
@@ -254,12 +294,14 @@ float caustic_cell_photons(int slot)
    |n.axis| for a column (COLUMNS), the mean plane's share otherwise. */
 void caustic_deposit_bin(vec3 position, uint bin, float share, vec3 flux_over_pi, float rnd)
 {
-	int finest = max(int(floor(caustic_camera_level(position))) - 1, 0);
+	int top = caustic_top_level();
+	int finest = min(max(int(floor(caustic_camera_level(position))) - 1, 0), top);
 	float refine_at = 2.0 * max(global_ubo.pt_caustics_min_photons, 1.0);
 	float scale = caustic_fixed_scale();
 	bool may_create = true;
+	int parent = -1;
 
-	for (int level = CAUSTIC_TOP_LEVEL; level >= finest; level--)
+	for (int level = top; level >= finest; level--)
 	{
 		ivec3 cell = caustic_cell_of(position, level);
 		int found = -1;
@@ -283,7 +325,14 @@ void caustic_deposit_bin(vec3 position, uint bin, float share, vec3 flux_over_pi
 			found = caustic_find_cell(cell, level, bin);
 		}
 		if (found < 0)
-			return; // not made (or the bucket is full): the coarser cells have the photon
+		{
+			// the bucket is full: the wider cell must not call this one a shadow
+			// (caustic_cell_open)
+			if (may_create && parent >= 0)
+				atomicOr(caustic_accum[uint(parent) * CAUSTIC_ACCUM_UINTS + 3], 0x80000000u);
+			return; // not made: the coarser cells have the photon
+		}
+		parent = found;
 
 		float size = caustic_level_size(level);
 		vec3 v = flux_over_pi * (scale * share / (size * size));
@@ -429,27 +478,28 @@ vec3 caustic_lookup(vec3 position, vec3 normal)
 
 	uint bin = caustic_normal_bin(normal);
 	float camera_level = caustic_camera_level(position);
-	int finest = int(floor(camera_level));
+	int top = caustic_top_level();
+	int finest = min(int(floor(camera_level)), top);
 	float need = max(global_ubo.pt_caustics_min_photons, 1.0);
 
 	int chosen = -1;
 	int chosen_slot = -1;
 	float rich = 0.0;      // caustic_rich of the cell round the chosen one
-	float around = 0.0;    // the photons of the cell one level up
-	for (int level = CAUSTIC_TOP_LEVEL; level >= finest; level--)
+	float around = 0.0;    // what the cell one level up says of its quarters (caustic_rich, caustic_cell_open)
+	for (int level = top; level >= finest; level--)
 	{
 		int slot = caustic_find_cell(caustic_cell_of(position, level), level, bin);
 		float photons = slot >= 0 ? caustic_cell_photons(slot) : 0.0;
-		float vouched = chosen >= 0 ? caustic_rich(around, need) : 0.0;
-		// level 9 is the best there is, however few it holds - and no level 9, no light
+		float vouched = chosen >= 0 ? around : 0.0;
+		// the top level is the best there is, however few it holds - and no cell there, no light
 		if (chosen < 0 ? slot < 0 : (photons < 0.5 * need && vouched <= 0.0))
 			break;
 		chosen = level;
 		chosen_slot = slot;
 		rich = vouched;
-		around = photons;
 		if (slot < 0)
 			break; // a shadow: nothing finer in it
+		around = caustic_rich(photons, need) * caustic_cell_open(slot);
 	}
 
 	if (chosen < 0)
@@ -480,7 +530,7 @@ vec3 caustic_lookup(vec3 position, vec3 normal)
 	}
 
 	vec4 fine = caustic_level_light(position, normal, chosen, bin, axis_n, axis_t, axis_b, rich);
-	if (chosen == CAUSTIC_TOP_LEVEL)
+	if (chosen == top)
 		return max(fine.rgb, vec3(0));
 
 	vec4 coarse = caustic_level_light(position, normal, chosen + 1, bin, axis_n, axis_t, axis_b, 0.0);

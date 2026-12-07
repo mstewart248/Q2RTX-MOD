@@ -385,11 +385,13 @@ static void Parse_Bind(menuFrameWork_t *menu)
     static const cmd_option_t o_bind[] = {
         { "s:", "status" },
         { "S:", "altstatus" },
+        { "p", "pad" },
         { NULL }
     };
     menuKeybind_t *k;
-    char *status = "Press Enter to change, Backspace to clear";
-    char *altstatus = "Press the desired key, Escape to cancel";
+    char *status = NULL;
+    char *altstatus = NULL;
+    bool pad = false;
     int c;
 
     while ((c = Cmd_ParseOptions(o_bind)) != -1) {
@@ -400,10 +402,20 @@ static void Parse_Bind(menuFrameWork_t *menu)
         case 'S':
             altstatus = cmd_optarg;
             break;
+        case 'p':
+            pad = true;     // a gamepad row: its buttons only (menu.c)
+            break;
         default:
             return;
         }
     }
+
+    if (!status)
+        status = pad ? "Press A or Enter to change, X or Backspace to clear"
+                     : "Press Enter to change, Backspace to clear";
+    if (!altstatus)
+        altstatus = pad ? "Press the gamepad button, Start or Escape to cancel"
+                        : "Press the desired key, Escape to cancel";
 
     if (Cmd_Argc() - cmd_optind < 2) {
         Com_Printf("Usage: %s <name> <command>\n", Cmd_Argv(0));
@@ -417,6 +429,7 @@ static void Parse_Bind(menuFrameWork_t *menu)
     k->generic.status = UI_CopyString(status);
     k->cmd = UI_CopyString(Cmd_ArgsFrom(cmd_optind + 1));
     k->altstatus = UI_CopyString(altstatus);
+    k->pad = pad;
 
     Menu_AddItem(menu, k);
 }

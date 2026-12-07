@@ -587,8 +587,12 @@ static int fe_pick(int num)
             best_score = score;
         }
     }
-    // within about 12 degrees of the crosshair
-    return best_score < 0.21f ? best : -1;
+    // within about 30 degrees of the crosshair. It was 12 (Matt, 2026-12-06, enpro:
+    // "the flow editor UI isn't coming up" - the console said nothing at the
+    // crosshair, with one jet 276 units off): the line measured to is the
+    // emitter's own, and the flame seen rises and drifts well off it. The best
+    // one wins anyway, so a wide cone costs nothing.
+    return best_score < 0.52f ? best : -1;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1175,7 +1179,10 @@ static void fe_list(int num)
 static void CL_Flow_f(void)
 {
     const char *sub = Cmd_Argv(1);
-    if (Q_stricmp(sub, "edit")) {
+    // "flow list", "flow 0", "flow save", "flow off": "edit" left out
+    const bool bare = !Q_stricmp(sub, "list") || !Q_stricmp(sub, "save") || !Q_stricmp(sub, "off")
+        || !Q_stricmp(sub, "close") || Q_isdigit(sub[0]);
+    if (!bare && Q_stricmp(sub, "edit")) {
         Com_Printf("usage: flow edit [list | <n> | save | off]\n"
                    "  flow edit         the fire jet, steam vent or steam blast at the crosshair, on a panel\n"
                    "  flow edit list    the ones Flow can have here, numbered; flow edit <n> picks one\n"
@@ -1192,7 +1199,7 @@ static void CL_Flow_f(void)
     }
     fe_sync_map();
 
-    const char *arg = Cmd_Argv(2);
+    const char *arg = bare ? sub : Cmd_Argv(2);
     if (!Q_stricmp(arg, "off") || !Q_stricmp(arg, "close")) {
         fe_close();
         return;

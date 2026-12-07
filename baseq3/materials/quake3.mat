@@ -6590,6 +6590,7 @@ textures/base_light/ceil1_4:
 	stage1_map materialDev/textures/base_light/ceil1_4.jpg
 #	stage2: map textures/base_light/ceil1_4.blend.tga; blendfunc GL_ONE GL_ONE
 	stage2_map materialDev/textures/base_light/ceil1_4.blend.jpg
+	light_factor 1
 #	texture_normals materialDev/textures/base_light/ceil1_4_n.png
 #	texture_roughness materialDev/textures/base_light/ceil1_4_rough.png
 #	texture_metallic materialDev/textures/base_light/ceil1_4_metal.png

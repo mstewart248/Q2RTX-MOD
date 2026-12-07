@@ -131,6 +131,30 @@ static const keyname_t keynames[] = {
     K(MWHEELRIGHT),
     K(MWHEELLEFT),
 
+    K(PAD_A),
+    K(PAD_B),
+    K(PAD_X),
+    K(PAD_Y),
+    K(PAD_BACK),
+    K(PAD_GUIDE),
+    K(PAD_START),
+    K(PAD_LSTICK),
+    K(PAD_RSTICK),
+    K(PAD_LSHOULDER),
+    K(PAD_RSHOULDER),
+    K(PAD_DPAD_UP),
+    K(PAD_DPAD_DOWN),
+    K(PAD_DPAD_LEFT),
+    K(PAD_DPAD_RIGHT),
+    K(PAD_MISC1),
+    K(PAD_PADDLE1),
+    K(PAD_PADDLE2),
+    K(PAD_PADDLE3),
+    K(PAD_PADDLE4),
+    K(PAD_TOUCHPAD),
+    K(PAD_LTRIGGER),
+    K(PAD_RTRIGGER),
+
     {"SEMICOLON", ';'}, // because a raw semicolon seperates commands
 
     {NULL, 0}
@@ -342,10 +366,21 @@ int Key_EnumBindings(int key, const char *binding)
 Key_SetBinding
 ===================
 */
+// bumped by every binding change, so an open bind menu can tell it has to
+// show them again (a "reset to defaults" row, a bind typed in the console)
+static unsigned key_bind_serial;
+
+unsigned Key_BindSerial(void)
+{
+    return key_bind_serial;
+}
+
 void Key_SetBinding(int keynum, const char *binding)
 {
     if (keynum < 0 || keynum > 255)
         return;
+
+    key_bind_serial++;
 
 // free old binding
     if (keybindings[keynum]) {
@@ -632,6 +667,39 @@ static bool Key_IsInvenBinding(const char *kb)
 
 /*
 ===================
+Key_PadKey
+
+A gamepad button as the key it stands for in the menus and the console: the
+d-pad is the arrow keys, A Enter, B Escape and X Backspace - clearing a bind
+row (Start is Escape everywhere - Key_Event). 0 = the button itself, which
+runs its binding.
+===================
+*/
+static unsigned Key_PadKey(unsigned key)
+{
+    if (!(cls.key_dest & (KEY_MENU | KEY_CONSOLE)))
+        return 0;
+
+    switch (key) {
+    case K_PAD_DPAD_UP:     return K_UPARROW;
+    case K_PAD_DPAD_DOWN:   return K_DOWNARROW;
+    case K_PAD_DPAD_LEFT:   return K_LEFTARROW;
+    case K_PAD_DPAD_RIGHT:  return K_RIGHTARROW;
+    case K_PAD_A:           return K_ENTER;
+    case K_PAD_B:           return K_ESCAPE;
+    case K_PAD_X:           return K_BACKSPACE;
+    }
+    return 0;
+}
+
+// what each held pad button was taken for when it went down, kept for its
+// release: one pressed in the game and let go in the menu still lets go of
+// its binding, and Enter pressed in a menu is not left down in the game
+static byte     pad_held[K_PAD_LAST - K_PAD_FIRST + 1];
+static byte     pad_as[K_PAD_LAST - K_PAD_FIRST + 1];
+
+/*
+===================
 Key_Event
 
 Called by the system between frames for both key up and key down events
@@ -648,9 +716,26 @@ void Key_Event(unsigned key, bool down, unsigned time)
     Com_DDDPrintf("%u: %c%s\n", time,
                   down ? '+' : '-', Key_KeynumToString(key));
 
-    // hack for menu key binding
+    // the pad's Start is Escape, everywhere - like it, never bound
+    if (key == K_PAD_START)
+        key = K_ESCAPE;
+
+    // hack for menu key binding (it gets the pad's own buttons, to bind them)
     if (key_wait_cb && down && !key_wait_cb(key_wait_arg, key)) {
         return;
+    }
+
+    if (key >= K_PAD_FIRST && key <= K_PAD_LAST) {
+        const int i = key - K_PAD_FIRST;
+
+        if (down && !pad_held[i]) {
+            pad_held[i] = 1;
+            pad_as[i] = Key_PadKey(key);
+        } else if (!down) {
+            pad_held[i] = 0;
+        }
+        if (pad_as[i])
+            key = pad_as[i];
     }
 
     // update key down and auto-repeat status
@@ -963,6 +1048,7 @@ void Key_ClearStates(void)
     }
 
     memset(buttondown, 0, sizeof(buttondown));
+    memset(pad_held, 0, sizeof(pad_held));
     anykeydown = 0;
 }
 
@@ -975,5 +1061,10 @@ void Key_WaitKey(keywaitcb_t wait, void *arg)
 {
     key_wait_cb = wait;
     key_wait_arg = arg;
+}
+
+bool Key_IsWaiting(void)
+{
+    return key_wait_cb != NULL;
 }
 

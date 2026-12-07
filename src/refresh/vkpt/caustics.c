@@ -59,6 +59,9 @@ extern cvar_t *cvar_pt_caustics;
 extern cvar_t *cvar_pt_caustics_photons;
 extern cvar_t *cvar_pt_caustics_light_range;
 extern cvar_t *cvar_pt_caustics_range;
+extern cvar_t *cvar_pt_caustics_cell_max;
+extern cvar_t *cvar_pt_caustics_min_photons;
+extern cvar_t *cvar_pt_caustics_frames;
 extern cvar_t *cvar_pt_caustic_thin;
 
 #define CAUSTIC_MAX_WORLD_CASTERS   1024
@@ -354,6 +357,37 @@ static float pair_power(const light_poly_t *light, float luminance, const vec3_t
 	}
 }
 
+/* REACH (pt_caustics_cell_max; shader: caustic_reach_share, caustic_top_level).
+   How far from the glass's centre this emitter's photons are dense enough to be
+   read in cells no wider than cell_max: `expected` a frame over pt_caustics_frames
+   frames, spread over the cone they are shot into (everywhere, for a light inside
+   the glass), thin out as 1 / distance^2 from the light, and a cell_max cell wants
+   4 x pt_caustics_min_photons - so that at half the reach, where the photons still
+   carry all the light, cells a quarter that wide have their fill. Past the reach
+   the shadow rays carry the light, as they do for a pair with no emitter. */
+static float emitter_reach(const light_poly_t *light, const caustic_sphere_t *s, float expected)
+{
+	float cell_max = cvar_pt_caustics_cell_max->value;
+	if (cell_max >= 256.f)
+		return 1e30f; // all ten levels, no limit: as before
+
+	vec3_t lc, d;
+	float lr;
+	light_bounds(light, lc, &lr);
+	VectorSubtract(s->center, lc, d);
+	float dist = VectorLength(d);
+	bool inside = dist <= s->radius + lr;
+	float sin_a = inside ? 1.f : (s->radius + lr) / dist;
+	float cos_a = inside ? -1.f : sqrtf(max(0.f, 1.f - sin_a * sin_a));
+	float solid_angle = max(2.f * CAUSTIC_PI * (1.f - cos_a), 1e-6f);
+
+	float frames = max(cvar_pt_caustics_frames->value, 1.f);
+	float want = 4.f * max(cvar_pt_caustics_min_photons->value, 1.f);
+	cell_max = max(cell_max, 0.125f);
+	float from_light = sqrtf(expected * frames * cell_max * cell_max / (solid_angle * want));
+	return max(from_light - (inside ? 0.f : dist), 0.01f);
+}
+
 static void add_light_pairs(const light_poly_t *light, uint32_t gpu_index, float light_range)
 {
 	if (light->color[0] < 0.f)
@@ -527,6 +561,10 @@ void vkpt_caustics_build(LightBuffer *lbo, bool render_world, const bsp_mesh_t *
 			uint32_t info[3] = { pair->light, first, count };
 			memcpy(e + 4, info, sizeof(info));
 			e[7] = expected;
+			const light_poly_t *pl = (int)pair->light < wm->num_light_polys
+				? wm->light_polys + pair->light : model_lights + (pair->light - wm->num_light_polys);
+			e[8] = emitter_reach(pl, s, expected);
+			e[9] = e[10] = e[11] = 0.f;
 
 			first += count;
 			num_emitters++;

@@ -4796,8 +4796,16 @@ static void process_bsp_entity(const entity_t* entity, int* instance_count)
 	   draws the other one ("+abasebtn", yellow, while a button is held in -
 	   Quake's alternate_anims), which kept blinking red until 11-25 (Matt). */
 	const bool q1_alternate = vkpt_refdef.bsp_mesh_world.q1 && entity->frame != 0;
+	/* A Doom 3 brush model the game draws, in mode 1 (its shaderParm7 - a
+	   locked door's lock lights, red): its faces' other texinfo, the
+	   materials' "%1" copies (bsp_d3.c BRUSH MODELS IN A MODE). The client
+	   says so with frame 1 (client/doom3.c). Before, mode 0 always: enpro's
+	   hazard door green while locked (Matt, 2026-12-06). */
+	const bool d3_alternate = vkpt_refdef.bsp_mesh_world.d3 && entity->frame != 0;
 	if (vkpt_refdef.bsp_mesh_world.q1)
 		mi->frame = (world_anim_steps & (ANIM_FRAME_ALTERNATE - 1)) | (q1_alternate ? ANIM_FRAME_ALTERNATE : 0);
+	else if (vkpt_refdef.bsp_mesh_world.d3)
+		mi->frame = d3_alternate ? ANIM_FRAME_ALTERNATE : 0;
 	else
 		mi->frame = entity->frame;
 	mi->alpha = (entity->flags & RF_TRANSLUCENT) ? entity->alpha : 1.f;
@@ -4822,7 +4830,7 @@ static void process_bsp_entity(const entity_t* entity, int* instance_count)
 				light->style = LIGHT_POLY_MAKE_STYLE(LIGHT_POLY_STYLE(light->style), entity->d3_tint);
 		}
 	}
-	if (q1_alternate)
+	if (q1_alternate || d3_alternate)
 		q1_alternate_model_lights(first_model_light);
 
 	if (vkpt_model_geometry_has_blas(&model->geometry))

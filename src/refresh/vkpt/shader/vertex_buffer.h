@@ -127,9 +127,10 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #define CAUSTIC_RESOLVED_VEC4S  2   // per entry: the running mean rgb + frames behind it, then photons per frame
 // (light, caustic glass) pairs the photons are shot for, written by caustics.c each
 // frame into LightBuffer.caustic_emitters: vec4 0 = the glass's bounding sphere,
-// vec4 1 = light index, first photon, photon count (as uint bits), expected count.
+// vec4 1 = light index, first photon, photon count (as uint bits), expected count,
+// vec4 2 = x: the reach, from the sphere's centre (caustic_reach_share).
 #define MAX_CAUSTIC_EMITTERS    2048
-#define CAUSTIC_EMITTER_VEC4S   2
+#define CAUSTIC_EMITTER_VEC4S   3
 // The photon pass's launch is CAUSTIC_LAUNCH_WIDTH wide and as tall as it needs.
 #define CAUSTIC_LAUNCH_WIDTH    1024
 

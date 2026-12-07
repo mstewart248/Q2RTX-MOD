@@ -385,7 +385,7 @@ process_selected_light_restir(
 		shadow_cull_mask = light_shadow_mask(light_idx, shadow_cull_mask);
 	if (check_vis) vis *= trace_shadow_ray(shadow_ray, null_light ? 0 : shadow_cull_mask);
 
-	bool photon_owned = false; // pt_caustics 2 carries this light's diffuse (trace_caustic_ray)
+	float photon_share = 0.0; // the part of this light's diffuse pt_caustics 2 carries (trace_caustic_ray)
 #ifdef ENABLE_SHADOW_CAUSTICS
 	// Only where the light is seen: contrib_polygonal reaches the result solely as
 	// vis * contrib_polygonal (and under vis > 0), so the caustic ray of an occluded
@@ -397,7 +397,7 @@ process_selected_light_restir(
 			? shadow_ray.origin + global_ubo.sun_direction * 10000.0
 			: caustic_light_anchor(int(light_idx), pos_on_light_polygonal);
 		contrib_polygonal *= trace_caustic_ray(shadow_ray, surface_medium, caustic_anchor,
-			(light_idx == RESTIR_ENV_ID) ? -1 : int(light_idx), photon_owned);
+			(light_idx == RESTIR_ENV_ID) ? -1 : int(light_idx), photon_share);
 	}
 #endif
 
@@ -460,7 +460,7 @@ process_selected_light_restir(
 	float NdotL = max(0, dot(normal, L));
 
 	float diffuse_brdf = NdotL / M_PI;
-	diffuse = photon_owned ? vec3(0) : radiance * diffuse_brdf * (vec3(1.0) - F);
+	diffuse = radiance * diffuse_brdf * (vec3(1.0) - F) * (1.0 - photon_share);
 }
 
 

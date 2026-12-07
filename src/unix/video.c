@@ -736,6 +736,140 @@ static void mouse_wheel_event(SDL_MouseWheelEvent *event)
 }
 
 /*
+===============================================================================
+
+GAMEPAD
+
+SDL's game controllers. Every pad plugged in is open; its buttons, and its
+triggers past a third of their travel, are K_PAD_* key events that run their
+bindings like any key. The sticks are read when the client builds a move
+(input.c) and by the renderer's sun (vkpt/physical_sky.c, sun_gamepad) - both
+from the pad last used.
+
+The renderer used to open its own pad for the sun, at its start-up only, and
+in vkpt_physical_sky_initialize, which the D3D12 renderer never runs: no sun
+on a pad there, and none for a pad plugged in later. It reads these now.
+
+===============================================================================
+*/
+
+#define MAX_PADS    4
+
+static SDL_GameController   *pads[MAX_PADS];
+static bool                 pad_trigger[MAX_PADS][2];
+static int                  pad_active = -1;
+static bool                 pad_init;
+
+static int pad_find(SDL_JoystickID id)
+{
+    for (int i = 0; i < MAX_PADS; i++)
+        if (pads[i] && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pads[i])) == id)
+            return i;
+    return -1;
+}
+
+static void pad_added(int device)
+{
+    if (!SDL_IsGameController(device) || pad_find(SDL_JoystickGetDeviceInstanceID(device)) >= 0)
+        return;
+
+    for (int i = 0; i < MAX_PADS; i++) {
+        if (pads[i])
+            continue;
+        pads[i] = SDL_GameControllerOpen(device);
+        if (!pads[i]) {
+            Com_WPrintf("Couldn't open gamepad: %s\n", SDL_GetError());
+            return;
+        }
+        pad_trigger[i][0] = pad_trigger[i][1] = false;
+        Com_Printf("Gamepad connected: %s\n", SDL_GameControllerName(pads[i]));
+        if (pad_active < 0)
+            pad_active = i;
+        return;
+    }
+}
+
+static void pad_removed(SDL_JoystickID id)
+{
+    int i = pad_find(id);
+
+    if (i < 0)
+        return;
+
+    Com_Printf("Gamepad disconnected: %s\n", SDL_GameControllerName(pads[i]));
+    SDL_GameControllerClose(pads[i]);
+    pads[i] = NULL;
+
+    // nothing it held stays held
+    for (int k = K_PAD_FIRST; k <= K_PAD_LAST; k++)
+        if (Key_IsDown(k))
+            Key_Event(k, false, Sys_Milliseconds());
+
+    if (pad_active == i) {
+        pad_active = -1;
+        for (int j = 0; j < MAX_PADS; j++)
+            if (pads[j]) {
+                pad_active = j;
+                break;
+            }
+    }
+}
+
+static void pad_button_event(SDL_ControllerButtonEvent *event)
+{
+    int i = pad_find(event->which);
+
+    if (i < 0)
+        return;
+    pad_active = i;
+
+    // SDL's buttons are in K_PAD_A's order, A to the touchpad
+    if (event->button < K_PAD_TOUCHPAD - K_PAD_A + 1)
+        Key_Event(K_PAD_A + event->button, event->state == SDL_PRESSED, event->timestamp);
+}
+
+static void pad_axis_event(SDL_ControllerAxisEvent *event)
+{
+    int i = pad_find(event->which);
+
+    if (i < 0)
+        return;
+    if (abs(event->value) > 16000)
+        pad_active = i;     // a real push, not a stick's drift
+
+    if (event->axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || event->axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
+        const int t = event->axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT;
+        // down past 30%, up again under 20%
+        const bool down = pad_trigger[i][t] ? event->value > 6554 : event->value > 9830;
+
+        if (down != pad_trigger[i][t]) {
+            pad_trigger[i][t] = down;
+            pad_active = i;
+            Key_Event(t ? K_PAD_RTRIGGER : K_PAD_LTRIGGER, down, event->timestamp);
+        }
+    }
+}
+
+bool VID_GamepadConnected(void)
+{
+    return pad_active >= 0 && pads[pad_active];
+}
+
+int VID_GamepadAxis(padAxis_t axis)
+{
+    if (!VID_GamepadConnected() || axis < 0 || axis >= PAD_AXIS_COUNT)
+        return 0;
+    return SDL_GameControllerGetAxis(pads[pad_active], (SDL_GameControllerAxis)axis);
+}
+
+bool VID_GamepadButton(int button)
+{
+    if (!VID_GamepadConnected() || button < 0 || button >= SDL_CONTROLLER_BUTTON_MAX)
+        return false;
+    return SDL_GameControllerGetButton(pads[pad_active], (SDL_GameControllerButton)button);
+}
+
+/*
 ============
 VID_PumpEvents
 ============
@@ -743,6 +877,13 @@ VID_PumpEvents
 void VID_PumpEvents(void)
 {
     SDL_Event    event;
+
+    // the pads already plugged in arrive as SDL_CONTROLLERDEVICEADDED
+    if (!pad_init) {
+        pad_init = true;
+        if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) < 0)
+            Com_WPrintf("Couldn't initialize SDL game controllers: %s\n", SDL_GetError());
+    }
 
     while (SDL_PollEvent(&event)) {
         switch (event.type) {
@@ -765,6 +906,19 @@ void VID_PumpEvents(void)
             break;
         case SDL_MOUSEWHEEL:
             mouse_wheel_event(&event.wheel);
+            break;
+        case SDL_CONTROLLERDEVICEADDED:
+            pad_added(event.cdevice.which);
+            break;
+        case SDL_CONTROLLERDEVICEREMOVED:
+            pad_removed(event.cdevice.which);
+            break;
+        case SDL_CONTROLLERBUTTONDOWN:
+        case SDL_CONTROLLERBUTTONUP:
+            pad_button_event(&event.cbutton);
+            break;
+        case SDL_CONTROLLERAXISMOTION:
+            pad_axis_event(&event.caxis);
             break;
         }
     }

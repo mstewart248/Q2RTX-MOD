@@ -610,7 +610,7 @@ doom3/textures/base_light/whiteblock#d3f3ff#af799391:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 1
-	light_factor 1
+	light_factor 1.5
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -1324,3 +1324,140 @@ doom3/models/mapobjects/enpro/enproplasmatubeglass#ca2a2ec6:
 #	bsp_radiance 1
 #	default_radiance 1
 	caustic 1
+
+# instance of doom3/textures/base_light/whiteblock#d3f3ff
+# enpro, created at (-1392 4130 -284)
+# Inherits everything from doom3/textures/base_light/whiteblock#d3f3ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/whiteblock#d3f3ff#1f3c0139:
+#	texture_base doom3/textures/base_light/whiteblock.tga
+#	texture_emissive doom3/textures/base_light/whiteblock*G50*Cd3f3ff.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/whiteblock#d3f3ff
+# enpro, created at (-1454 3893 -284)
+# Inherits everything from doom3/textures/base_light/whiteblock#d3f3ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/whiteblock#d3f3ff#32ca6cad:
+#	texture_base doom3/textures/base_light/whiteblock.tga
+#	texture_emissive doom3/textures/base_light/whiteblock*G50*Cd3f3ff.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/common/entitygui@261
+# enpro, created at (273 -2140 -60)
+# the model standing at (482 -2160 -124) - keyed on that spot
+# Inherits everything from doom3/textures/common/entitygui@261; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/common/entitygui@261#833189d2:
+#	texture_base d3gui/black*K.wal
+#	texture_emissive **d3gui_261**
+#	texture_mask **d3guimask_261**
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 0.3
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/textures/common/entitygui@64
+# enpro, created at (258 -2122 -60)
+# Inherits everything from doom3/textures/common/entitygui@64; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/common/entitygui@64#3028d609:
+#	texture_base d3gui/black*K.wal
+#	texture_emissive **d3gui_64**
+#	texture_mask **d3guimask_64**
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 0.3
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+#	light_factor 1
+#	kind REGULAR
+	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/textures/common/entitygui@63
+# enpro, created at (290 -2128 -3772)
+# Inherits everything from doom3/textures/common/entitygui@63; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/common/entitygui@63#996dd238:
+#	texture_base d3gui/black*K.wal
+#	texture_emissive **d3gui_63**
+#	texture_mask **d3guimask_63**
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 0.3
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/models/mapobjects/enpro/enproplasmatubeglass
+# enpro, created at (2425 -113 -90)
+# Inherits everything from doom3/models/mapobjects/enpro/enproplasmatubeglass; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/enpro/enproplasmatubeglass#53519d84:
+#	texture_base doom3/models/mapobjects/enpro/enproplasmatubeglass*W.wal
+#	texture_roughness d3prog/de5857f9.tga
+#	texture_metallic doom3/models/mapobjects/enpro/enproplasmatubeglass*C1.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0.35
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind GLASS
+#	is_light 0
+#	double_sided 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1

@@ -2391,6 +2391,50 @@ begin input
     toggle --status "(freelook)" "free look" freelook
     blank
     toggle --status "(cl_run)" "always run" cl_run
+    ifeq in_gamepad_available 1
+        blank
+        toggle --status "left stick walks, right stick looks, buttons as bound - off leaves the pad to Steam Input (in_gamepad)" \
+            "gamepad" in_gamepad
+        ifeq in_gamepad 1
+            range --status "how fast the look stick turns you (joy_sensitivity)" \
+                "gamepad look speed" joy_sensitivity 0.25 3 0.25
+            toggle --status "(joy_invert)" "invert gamepad look" joy_invert
+            toggle --status "look with the left stick, walk with the right (joy_swapsticks)" \
+                "swap sticks" joy_swapsticks
+            range --status "how far a stick moves before it counts (joy_deadzone)" \
+                "stick dead zone" joy_deadzone 0.05 0.4 0.05
+            action "gamepad button bindings" pushmenu keys_gamepad
+        endif
+    endif
+end
+
+begin keys_gamepad
+    background #212F3CD0
+    style --compact
+    title "Gamepad Bindings"
+    blank
+    bind --pad "attack" +attack
+    bind --pad "zoom" +zoom
+    bind --pad "up / jump" +moveup
+    bind --pad "down / crouch" +movedown
+    bind --pad "weapon wheel" +wheel
+    bind --pad "equipment wheel" +wheel2
+    bind --pad "next weapon" weapnext
+    bind --pad "previous weapon" weapprev
+    bind --pad "use item" invuse
+    bind --pad "prev item" invprev
+    bind --pad "next item" invnext
+    bind --pad "drop item" invdrop
+    bind --pad "inventory" inven
+    bind --pad "walk (hold)" +speed
+    bind --pad "center view" centerview
+    bind --pad "help computer" help
+    bind --pad "quick save" "save quick"
+    bind --pad "quick load" "load quick"
+    bind --pad "screenshot" screenshot
+    blank
+    action --status "every gamepad button back to how it started (in_gamepad_defaults)" \
+        "reset to defaults" in_gamepad_defaults
 end
 
 begin keys

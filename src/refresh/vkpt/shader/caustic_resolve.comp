@@ -47,7 +47,9 @@ main()
 		return;
 
 	uint base = idx * CAUSTIC_ACCUM_UINTS;
-	uint photons = caustic_accum[base + 3];
+	// the top bit: a finer cell could not be made in this one (caustic_deposit_bin)
+	uint photons = caustic_accum[base + 3] & 0x7fffffffu;
+	bool blocked = (caustic_accum[base + 3] & 0x80000000u) != 0u;
 	vec3 frame_light = vec3(caustic_accum[base + 0], caustic_accum[base + 1], caustic_accum[base + 2])
 		* (1.0 / caustic_fixed_scale());
 
@@ -65,6 +67,8 @@ main()
 	// (caustic_cell_photons), which picks the cell size a lookup reads
 	stats.x = mix(stats.x, float(photons), weight);
 	cell.w = min(frames, 1e7);
+	// caustic_cell_open: set at once, forgotten over ~70 frames without another
+	stats.y = blocked ? 1.0 : stats.y * 0.97;
 
 	// no photons any more, and faded below what could show or below a photon's
 	// worth behind it (no lookup would take it): free the slot

@@ -254,6 +254,10 @@ typedef struct {
     int         *subfirst, *subcount;
     char        (*subname)[MAX_QPATH * 2];
     int         *subent;        // the entity it stands for (ents index): where it is in the world
+    // per material of theirs (the first nummodealt): its copy in mode 1 + 1, 0
+    // for none, -1 for checked and none (BRUSH MODELS IN A MODE)
+    int         *modealt;
+    int         nummodealt;
     // the model files baked where they stand
     d3array_t   baked;          // bspd3baked_t
     d3array_t   filemodels;     // char[MAX_QPATH * 2]: the model files baked (d3tri_t.filemodel)
@@ -340,6 +344,7 @@ static void free_load(d3load_t *L)
     Z_Free(L->subcount);
     Z_Free(L->subname);
     Z_Free(L->subent);
+    Z_Free(L->modealt);
     array_free(&L->baked);
     array_free(&L->filemodels);
     array_free(&L->guis);
@@ -840,10 +845,17 @@ static void parse_map(d3load_t *L, const char *text, size_t len)
            (func_static_5052, _5320) come in; baked, the whole pipes stayed
            in front of the blocker (Matt, 2026-12-01: "it looks like these
            pipes should be broken but they are not. I thought I was
-           blocked"). */
+           blocked"). And target_setshaderparm (idTarget_SetShaderParm) sets
+           a parm on its targets: enpro's hazard door's lock lights
+           (func_static_3373, "shaderparm7" "1": red, doorlight_red_to_green)
+           go green when hazdoortrigger fires target_setshaderparm_2
+           (shaderparm7 0) with the door's unlock; baked, they were drawn in
+           mode 0, green, while the door said Locked (Matt, 2026-12-06: "this
+           door on the enpro map has green lights even though it's still
+           locked"). */
         if (!Q_stricmp(e.classname, "func_remove") || !Q_stricmp(e.classname, "target_setmodel") ||
             !Q_stricmp(e.classname, "target_entity_fadeout") || !Q_stricmp(e.classname, "target_entity_fadein") ||
-            !Q_stricmp(e.classname, "target_entity_setcolor")) {
+            !Q_stricmp(e.classname, "target_entity_setcolor") || !Q_stricmp(e.classname, "target_setshaderparm")) {
             for (int t = 0; t < numtargets; t++) {
                 uint32_t *h = array_push(&L->scriptmoved);
                 *h = d3_name_hash("", targets[t], SIZE_MAX) & ~1u;
@@ -946,12 +958,36 @@ static int script_changes(const char *m, size_t n)
     return 0;
 }
 
-static void add_model_tris(d3load_t *L, const d3model_t *m, const d3ent_t *ent)
+/* BRUSH MODELS IN A MODE (D3_MODE). A material of a .proc model that reads
+   parm7, as an entity in (mode) draws it: its "<material>%<mode>" copy, else
+   itself. Only model files had it (add_file_models), so a brush func_static
+   was drawn in mode 0 whatever its "shaderparm7" - enpro's hazard door's lock
+   lights (doorlight_red_to_green) green while locked (Matt, 2026-12-06). A
+   baked one takes its mode here; the game's take mode 1 as their faces'
+   other texinfo (modealt -> mtexinfo_t.alt), drawn while the entity's parm7
+   is 1 (client/doom3.c, vkpt process_bsp_entity). */
+static int moded_material(d3load_t *L, const char *game, int material, int mode)
 {
+    char path[MAX_QPATH * 2], moded[MAX_QPATH * 2];
+    if (!mode || material < 0 || material >= L->nummaterials)
+        return material;
+    if (Q_concat(path, sizeof(path), game, "/", L->materials[material]) >= sizeof(path))
+        return material;
+    const d3material_t *dm = D3Material_Find(path);
+    if (!dm || !dm->reads_mode ||
+        Q_snprintf(moded, sizeof(moded), "%s%c%d", L->materials[material], D3_MODE, mode) >= sizeof(moded))
+        return material;
+    return material_index(L, moded);
+}
+
+static void add_model_tris(d3load_t *L, const char *game, const d3model_t *m, const d3ent_t *ent)
+{
+    const int mode = ent ? (int)ent->parms[7] : 0;
     for (int s = 0; s < m->numsurfs; s++) {
         const d3surf_t *surf = &ARRAY_AT(L->surfs, d3surf_t, m->firstsurf + s);
         const d3vert_t *verts = &ARRAY_AT(L->verts, d3vert_t, surf->firstvert);
         const int *idx = &ARRAY_AT(L->indexes, int, surf->firstindex);
+        const int material = moded_material(L, game, surf->material, mode);
 
         for (int i = 0; i + 2 < surf->numindexes; i += 3) {
             d3tri_t tri;
@@ -959,7 +995,7 @@ static void add_model_tris(d3load_t *L, const d3model_t *m, const d3ent_t *ent)
                 const d3vert_t *in = &verts[idx[i + k]];
                 place_vert(ent, in->xyz, in->st, in->normal, &tri.v[k]);
             }
-            tri.material = surf->material;
+            tri.material = material;
             tri.ent = ent ? (int)(ent - &ARRAY_AT(L->ents, d3ent_t, 0)) : -1;
             tri.surf = m->firstsurf + s;
             tri.filemodel = 0;
@@ -1457,7 +1493,7 @@ static void build_tris(d3load_t *L, const char *game)
             continue;
 
         int first = L->tris.count;
-        add_model_tris(L, m, NULL);
+        add_model_tris(L, game, m, NULL);
         for (int t = first; t < L->tris.count; t++) {
             const d3tri_t *tri = &ARRAY_AT(L->tris, d3tri_t, t);
             for (int k = 0; k < 3; k++)
@@ -1474,7 +1510,7 @@ static void build_tris(d3load_t *L, const char *game)
         for (int j = 0; j < nummodels; j++) {
             const d3model_t *m = &ARRAY_AT(L->models, d3model_t, j);
             if (!strcmp(m->name, e->model)) {
-                add_model_tris(L, m, e);
+                add_model_tris(L, game, m, e);
                 placed++;
                 break;
             }
@@ -1501,7 +1537,7 @@ static void build_tris(d3load_t *L, const char *game)
                 if (strcmp(m->name, e->model))
                     continue;
                 int first = L->tris.count;
-                add_model_tris(L, m, NULL);
+                add_model_tris(L, game, m, NULL);
                 if (L->tris.count > first) {
                     L->subfirst[L->numsubs] = first;
                     L->subcount[L->numsubs] = L->tris.count - first;
@@ -1511,6 +1547,18 @@ static void build_tris(d3load_t *L, const char *game)
                 }
                 break;
             }
+        }
+
+        // their materials' copies in mode 1, for the faces' other texinfo
+        // (BRUSH MODELS IN A MODE); materials added here need none
+        L->nummodealt = L->nummaterials;
+        L->modealt = Z_Mallocz(sizeof(int) * max(L->nummodealt, 1));
+        for (int t = L->firstsubtri; t < L->tris.count; t++) {
+            const int m = ARRAY_AT(L->tris, d3tri_t, t).material;
+            if (m < 0 || m >= L->nummodealt || L->modealt[m])
+                continue;
+            const int alt = moded_material(L, game, m, 1);
+            L->modealt[m] = alt != m ? alt + 1 : -1;
         }
     }
 
@@ -4455,6 +4503,13 @@ int BSP_LoadD3(bsp_t *bsp, const byte *buf, size_t filelen)
         out->alt = NULL;
 #endif
     }
+#if USE_REF
+    // the game's brush models' faces in mode 1: the other texinfo, as Quake
+    // 1's other frame set is (BRUSH MODELS IN A MODE)
+    for (int i = 0; i < L.nummodealt && i < L.nummaterials; i++)
+        if (L.modealt[i] > 0 && L.modealt[i] <= L.nummaterials)
+            bsp->texinfo[i].alt = &bsp->texinfo[L.modealt[i] - 1];
+#endif
     if (!L.nummaterials)
         Q_strlcpy(bsp->texinfo[0].name, "../doom3/_default", sizeof(bsp->texinfo[0].name));
 

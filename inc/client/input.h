@@ -40,4 +40,27 @@ void IN_Frame(void);
 void IN_Activate(void);
 void IN_WarpMouse(int x, int y);
 
+// gamepad (SDL game controller): the axes in SDL's own order
+typedef enum {
+    PAD_AXIS_LEFTX,
+    PAD_AXIS_LEFTY,
+    PAD_AXIS_RIGHTX,
+    PAD_AXIS_RIGHTY,
+    PAD_AXIS_LTRIGGER,
+    PAD_AXIS_RTRIGGER,
+
+    PAD_AXIS_COUNT
+} padAxis_t;
+
+// the platform's (unix/video.c): the last pad used, raw -32768..32767, 0 when
+// there is none; a button (SDL's numbering, K_PAD_A + n) held down
+bool VID_GamepadConnected(void);
+int VID_GamepadAxis(padAxis_t axis);
+bool VID_GamepadButton(int button);
+
+// the client's (input.c): a stick, 0 left 1 right, taken by something other
+// than the game - the renderer's sun (sun_gamepad) - for this frame and the
+// next few; the game then neither moves nor turns with it
+void IN_GamepadClaimStick(int stick);
+
 #endif // INPUT_H

@@ -145,12 +145,24 @@ typedef struct {
     vec3_t      origin;
 } d3_baked_t;
 
+// A CROSS-FADE (d3material_t.fade_expr, d3_fade_swaps): materials that fade
+// to a second look - each one's number, its second look's (D3_FADED), and its
+// full name, looked up as it is checked (d3mat_reload frees what Find gave)
+#define D3_FADES        4
+typedef struct {
+    int         num;
+    int         from[D3_FADES];
+    int         to[D3_FADES];
+    char        names[D3_FADES][MAX_QPATH * 2];
+} d3_fades_t;
+
 // a skin's swaps as material numbers (R_D3Material), -1 from = every material
 #define D3_MAX_SWAPS    64
 typedef struct {
     char        name[MAX_QPATH * 2];
     int         numswaps;
     int         swaps[D3_MAX_SWAPS][2];
+    d3_fades_t  fades;                  // the materials it swaps in that cross-fade
     int         next;                   // hash chain, -1 end
 } d3_skin_t;
 
@@ -170,6 +182,7 @@ typedef struct {
     int         numtimed;
     char        timed_names[D3_MODAL_MATS][MAX_QPATH * 2];
     int         timed_from[D3_MODAL_MATS];
+    d3_fades_t  fades;                  // its own materials that cross-fade
 } d3_modal_t;
 
 // an .md5mesh's joint names, in the order of d3e_entity_t.joints
@@ -3381,6 +3394,29 @@ static void d3_reframe(const d3_frame_t *from, const d3_frame_t *to,
     }
 }
 
+// material `name` (as the scripts write it), number `from`, kept in f if it
+// cross-fades (d3material_t.fade_expr), with its second look's number
+static void d3_fade_add(d3_fades_t *f, const char *name, int from)
+{
+    char full[MAX_QPATH * 2], faded[MAX_QPATH * 2];
+
+    if (f->num >= D3_FADES || from <= 0 || !name || !name[0] ||
+        Q_concat(full, sizeof(full), d3.game, "/", name) >= sizeof(full))
+        return;
+    const d3material_t *dm = D3Material_Find(full);
+    if (!dm || !dm->fade_expr[0])
+        return;
+    if (Q_snprintf(faded, sizeof(faded), "%s%c", name, D3_FADED) >= sizeof(faded))
+        return;
+    const int to = d3_material(faded);
+    if (to <= 0)
+        return;
+    f->from[f->num] = from;
+    f->to[f->num] = to;
+    Q_strlcpy(f->names[f->num], full, sizeof(f->names[0]));
+    f->num++;
+}
+
 /*
 AN ENTITY'S MATERIAL SWAPS (entity_t.material_remap): a material over all of
 it (its "shader"), else its skin (its "skin": skins/*.skin) - the hazmat
@@ -3415,10 +3451,11 @@ static const d3_skin_t *d3_skin_for(const char *name)
             s->swaps[s->numswaps][0] = from;
             s->swaps[s->numswaps][1] = to;
             s->numswaps++;
+            d3_fade_add(&s->fades, swaps[i].to, to);
         }
     }
     if (d3_show->integer == 4)
-        Com_Printf("Doom 3 skin %s: %d of %d swaps\n", key, s->numswaps, n);
+        Com_Printf("Doom 3 skin %s: %d of %d swaps, %d cross-fading\n", key, s->numswaps, n, s->fades.num);
     return s;
 }
 
@@ -3472,6 +3509,8 @@ static d3_modal_t *d3_modal_for(const char *model)
             mm->timed_from[mm->numtimed] = d3_material(mesh.materials[i]);
             mm->numtimed++;
         }
+        if (dm->fade_expr[0])
+            d3_fade_add(&mm->fades, mesh.materials[i], d3_material(mesh.materials[i]));
         if (!dm->reads_mode || mm->num >= D3_MODAL_MATS)
             continue;
         Q_strlcpy(mm->names[mm->num], mesh.materials[i], sizeof(mm->names[0]));
@@ -3531,6 +3570,37 @@ static void d3_timed_swaps(const d3e_entity_t *ent, float time)
         if (d3.nodraw > 0)
             d3_add_swap(mm->timed_from[i], d3.nodraw);
     }
+}
+
+/*
+A CROSS-FADE (d3material_t.fade_expr): a material Doom 3 draws as two looks
+at once, each by its share - Poppy's face rotting as the lost soul takes her
+in enpro, her skin swapped to poppyfx1 at frame 165 of lostintro1 and faded
+over death_fade[(time + Parm4) * .5], two seconds from then (Matt, 2026-12-06:
+"this character was turning into a demon. I think the skin was supposed to
+change and I didn't see that" - only its first look was drawn, her face as it
+was, until lostintro2's poppyfx2). A surface draws one material here, so the
+second look (D3_FADED) takes over once its share is past half, for the entity
+at the scene's time with its parms. Materials of the skin's, then the model's
+own. d3_crossfade 0 (live): the first look always, as before.
+*/
+static cvar_t *d3_crossfade;
+
+static void d3_fade_list(const d3_fades_t *f, const d3e_entity_t *ent, float time)
+{
+    for (int i = 0; i < f->num; i++)
+        if (D3Material_Fade(D3Material_Find(f->names[i]), time, ent->shader_parms) >= 0.5f)
+            d3_add_swap(f->from[i], f->to[i]);
+}
+
+static void d3_fade_swaps(const d3e_entity_t *ent, const d3_skin_t *skin, float time)
+{
+    if (!d3_crossfade->integer)
+        return;
+    if (skin)
+        d3_fade_list(&skin->fades, ent, time);
+    if (ent->model && ent->model[0])
+        d3_fade_list(&d3_modal_for(ent->model)->fades, ent, time);
 }
 
 /* DOOM 3'S BEAM (d3_flashlight_beam 1, live). Q2RTX's flashlight is a narrow
@@ -3677,6 +3747,7 @@ static qhandle_t d3_beam_profile(const char *shader, float half)
 static void d3_entity_remap(const d3e_entity_t *ent, int frame, float time, entity_t *e)
 {
     const int start = d3_numremap;
+    const d3_skin_t *skin = NULL;
 
     if (ent->shader && ent->shader[0]) {
         char name[MAX_QPATH * 2];
@@ -3685,9 +3756,9 @@ static void d3_entity_remap(const d3e_entity_t *ent, int frame, float time, enti
         if (to)
             d3_add_swap(-1, to);
     } else if (ent->skin && ent->skin[0]) {
-        const d3_skin_t *s = d3_skin_for(ent->skin);
-        for (int i = 0; i < s->numswaps; i++)
-            d3_add_swap(s->swaps[i][0], s->swaps[i][1]);
+        skin = d3_skin_for(ent->skin);
+        for (int i = 0; i < skin->numswaps; i++)
+            d3_add_swap(skin->swaps[i][0], skin->swaps[i][1]);
     }
 
     // then its mode's, a group of their own after the skin's
@@ -3697,6 +3768,7 @@ static void d3_entity_remap(const d3e_entity_t *ent, int frame, float time, enti
     const int after_split = d3_numremap;
     d3_mode_swaps(ent);
     d3_timed_swaps(ent, time);
+    d3_fade_swaps(ent, skin, time);     // after the skin's group: its swapped-in looks too
     if (d3_numremap == after_split)
         d3_numremap = before_modes;     // no mode swaps: take the split back
 
@@ -4735,8 +4807,8 @@ static void d3_steam_stage(d3_steam_decl_t *d, const char **p, char *material, s
    that do not move (speed 0) and rise on "gravity world -103" - Doom 3 moves a
    particle by -gravity x age^2 (DeclParticle.cpp), 124 units in their 1.1 s.
    A jet's throw was its speed alone, so such a fire was no jet at all. How far
-   a stage's particles rise of themselves, along its axis (a world gravity is
-   taken along it too: the emitters stand upright). */
+   a stage's particles rise of themselves (a world gravity's up the world's z:
+   d3_fire_jet turns a tilted emitter's rising fire upright). */
 static float d3_steam_rise(const d3_steam_decl_t *d)
 {
     const float life = max(d->life, 0.0f);
@@ -4779,7 +4851,9 @@ static void d3_steam_parse(d3_steam_decl_t *d, const char *text)
                 }
                 const float reach = 0.5f * (stage.speed[0] + stage.speed[1]) * max(stage.life, 0.0f) +
                                     d3_steam_rise(&stage);
-                if (!Q_stristr(material, "smoke") && reach > best) {
+                // smoke pictures, and dust: comm_fire2's dust_sort10 cloud
+                // rises 79 units in its 1.6 s, past its flames' 53
+                if (!Q_stristr(material, "smoke") && !Q_stristr(material, "dust") && reach > best) {
                     best = reach;
                     *d = stage;
                     d->found = true;
@@ -4960,6 +5034,23 @@ static void d3_fire_jet(const d3e_entity_t *ent, const d3_steam_decl_t *d, d3_st
     VectorCopy(ent->axis[2], e->axis[0]);
     if (VectorNormalize(e->axis[0]) < 0.1f)
         VectorSet(e->axis[0], 0, 0, 1);
+    /* A FIRE THAT RISES, ON A TILTED EMITTER: enpro's lift shaft fires
+       (comm_fire2, func_emitter_51/53/63 by the pipes, Matt 2026-12-06:
+       "the top 2 flames from the pipes had flow however these two do not")
+       stand 32 degrees off upright, but their flames are not thrown (0.5
+       units/s) - they rise on the world's gravity, straight up. Where it
+       rises more than it is thrown, it burns the way it goes: the throw
+       along the cone's axis plus the rise up the world's z. A jet thrown
+       further than it rises (firejet's) keeps its cone's axis. */
+    const float throw_dist = 0.5f * (d->speed[0] + d->speed[1]) * life;
+    const float rise = d3_steam_rise(d);
+    if (d->world_gravity && rise > fabsf(throw_dist)) {
+        vec3_t way;
+        VectorScale(e->axis[0], throw_dist, way);
+        way[2] += rise;
+        if (VectorNormalize(way) > 0.1f)
+            VectorCopy(way, e->axis[0]);
+    }
     vec3_t up;
     MakeNormalVectors(e->axis[0], e->axis[1], up);
     CrossProduct(e->axis[0], e->axis[1], e->axis[2]);
@@ -7283,6 +7374,12 @@ void CL_D3_RenderView(void)
             md5++;
         }
         d3_entity_remap(ent, scene->frame, scene->view.time * 0.001f, &e);
+        // a brush model (.proc, "*N") in mode 1 - its shaderParm7, a locked
+        // door's lock lights red - draws its faces' other texinfo, their
+        // materials' "%1" copies (bsp_d3.c BRUSH MODELS IN A MODE, vkpt
+        // process_bsp_entity); the remap above reaches model files only
+        if (ent->kind == D3E_MODEL_STATIC && !COM_FileExtension(m->name)[0] && (int)ent->shader_parms[7] == 1)
+            e.frame = 1;
         // its colour now, for its "colored" glows (LIVE LIGHTS) - a light's
         // own lamp's flickering with it (LIGHTS' OWN LAMPS)
         e.d3_tint = d3sl_entity_tint(ent);
@@ -7866,7 +7963,14 @@ void CL_D3_Init(void)
     // down the shaft below enproburst2 at 438 -2288 -1216, and the cinematic's
     // pipeburstfire1; caverns1, cpu, recycling1, site3 and RoE's erebus3-5 and
     // phobos3 have it too.
-    d3_fire_systems = Cvar_Get("d3_fire_systems", "firejet firejet_small hh_fire1small2 enpro_fire", 0);
+    // + comm_fire2 (Matt, 2026-12-06, going down enpro's lift shaft: "the top
+    // 2 flames from the pipes had flow however these two do not"): ktest.prt's
+    // standing fire - pfirebig2 flames that do not move (0.5 units/s) and
+    // rise on "gravity world -94", 53 units in their 0.75 s, as hh_fire1small2
+    // (A FIRE THAT RISES). func_emitter_51/53/63 down the shaft below
+    // firejet_small's 66/67, func_emitter_59 at 1960 2080 700, and the
+    // cinematic's pipeburstfire2.
+    d3_fire_systems = Cvar_Get("d3_fire_systems", "firejet firejet_small hh_fire1small2 enpro_fire comm_fire2", 0);
     // FIRE JETS' LAMPS: the map's lamp for a jet, live while Flow has it. Off:
     // the flame lights the room itself now (vkpt flow.c A FIRE JET'S LIGHT,
     // pt_flow_d3_jet_light) - Matt, 2026-12-02: "the actual effect should be
@@ -7877,7 +7981,9 @@ void CL_D3_Init(void)
     // + the rod's smoke (rod_fire_emitter2, enpro_smoke: a dark cloud blown out
     // of the tube's front, 24 units from enpro_fire's nozzle): Flow's jet makes
     // its own smoke from its burning (pt_flow_d3_jet_smoke_per_burn)
-    d3_fire_smoke = Cvar_Get("d3_fire_smoke", "firejetsmoke enpro_smoke", 0);
+    // + the lift shaft's (enpro_elev_smoke: a dark barrelpoof cloud 48-56
+    // units over each comm_fire2, func_emitter_52/58/64)
+    d3_fire_smoke = Cvar_Get("d3_fire_smoke", "firejetsmoke enpro_smoke enpro_elev_smoke", 0);
     d3_fire_smoke_range = Cvar_Get("d3_fire_smoke_range", "192", 0);
     d3_fire_speed = Cvar_Get("d3_fire_speed", "1", 0);
     d3_fire_thick = Cvar_Get("d3_fire_thick", "1", 0);
@@ -7926,6 +8032,7 @@ void CL_D3_Init(void)
     d3_fx_flow_rocket_push = Cvar_Get("d3_fx_flow_rocket_push", "800", 0);
     d3_fx_flow_rocket_burst = Cvar_Get("d3_fx_flow_rocket_burst", "0.08", 0);
     d3_timed = Cvar_Get("d3_timed", "1", 0);
+    d3_crossfade = Cvar_Get("d3_crossfade", "1", 0);
     d3_plasma_light = Cvar_Get("d3_plasma_light", "1", 0);
     d3_plasma_ball_light = Cvar_Get("d3_plasma_ball_light", "1", CVAR_ARCHIVE);
     // 0: the canisters cast no light (Matt, 2026-11-29: "I wanted the muzzle

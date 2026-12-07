@@ -1472,6 +1472,18 @@ float caustic_emitter_expected(uint i)
 	return light_buffer.caustic_emitters[i * CAUSTIC_EMITTER_VEC4S + 1].w;
 }
 
+/* REACH (pt_caustics_cell_max - see caustic_top_level in caustics.h). How much of
+   an emitter's light at `p` the photons carry: all of it out to half the emitter's
+   reach from its glass's centre, none past the reach, and the shadow ray gives the
+   rest (trace_caustic_ray's photon_share) - the same number on both sides, so the
+   two always add up to the light once. */
+float caustic_reach_share(uint emitter, vec3 p)
+{
+	float reach = light_buffer.caustic_emitters[emitter * CAUSTIC_EMITTER_VEC4S + 2].x;
+	float d = distance(p, caustic_emitter_sphere(emitter).xyz);
+	return 1.0 - smoothstep(0.5 * reach, reach, d);
+}
+
 // Centre and radius of a light, as caustics.c works them out: a sphere's or spot's
 // own, a triangle's centroid and its farthest corner.
 void caustic_light_bounds(LightPolygon light, out vec3 center, out float radius)
@@ -1716,14 +1728,14 @@ float glass_bend(Triangle tri, vec3 bary, Ray ray, float hit_distance, float cau
 
 // `anchor`: the light's centre - see caustic_light_anchor. Pass the ray's own far
 // end to work the caustic out where the shadow ray goes (the pt_caustic_anchor 0 way).
-// `light_index`: the light's, -1 for the sun. `photon_owned` comes back true where
-// pt_caustics 2's photons carry this light through the caustic glass the ray
-// crosses (caustic_owner): the caller then gives no diffuse for it, and only the
-// specular uses what this returns.
+// `light_index`: the light's, -1 for the sun. `photon_share` comes back as the part
+// of this light's diffuse that pt_caustics 2's photons carry to the ray's start
+// through the caustic glass it crosses (caustic_owner, caustic_reach_share): the
+// caller gives only the rest, and the specular uses what this returns as it is.
 vec3
-trace_caustic_ray(Ray ray, int surface_medium, vec3 anchor, int light_index, out bool photon_owned)
+trace_caustic_ray(Ray ray, int surface_medium, vec3 anchor, int light_index, out float photon_share)
 {
-	photon_owned = false;
+	photon_share = 0.0;
 	// a masked surface's cut-away part lets the light by (trace_caustic_hit_cut)
 	trace_caustic_hit_cut(ray);
 
@@ -1790,8 +1802,12 @@ trace_caustic_ray(Ray ray, int surface_medium, vec3 anchor, int light_index, out
 
 				// pt_caustics 2: is this light through this glass the photons'?
 				if (!thin && light_index >= 0 && light_buffer.caustic_header.x != 0u)
-					photon_owned = caustic_owner(uint(light_index),
-						ray.origin + ray.direction * ray_payload_geometry.hit_distance) >= 0;
+				{
+					int owner = caustic_owner(uint(light_index),
+						ray.origin + ray.direction * ray_payload_geometry.hit_distance);
+					if (owner >= 0)
+						photon_share = caustic_reach_share(uint(owner), ray.origin);
+				}
 
 				Ray c_ray = ray;
 				bool bend = true;
@@ -1852,8 +1868,8 @@ trace_caustic_ray(Ray ray, int surface_medium, vec3 anchor, int light_index, out
 vec3
 trace_caustic_ray(Ray ray, int surface_medium, vec3 anchor)
 {
-	bool photon_owned;
-	return trace_caustic_ray(ray, surface_medium, anchor, -1, photon_owned);
+	float photon_share;
+	return trace_caustic_ray(ray, surface_medium, anchor, -1, photon_share);
 }
 
 vec3 rgbToNormal(vec3 rgb, out float len)
@@ -2027,14 +2043,14 @@ get_direct_illumination(
 	if (light_index >= 0)
 		shadow_cull_mask = light_shadow_mask(uint(light_index), shadow_cull_mask);
 	vis *= trace_shadow_ray(shadow_ray, null_light ? 0 : shadow_cull_mask);
-	bool photon_owned = false; // pt_caustics 2 carries this light's diffuse (trace_caustic_ray)
+	float photon_share = 0.0; // the part of this light's diffuse pt_caustics 2 carries (trace_caustic_ray)
 #ifdef ENABLE_SHADOW_CAUSTICS
 	// contrib only reaches the result as vis * contrib, so skip the caustic ray of an
 	// occluded or null light (same as get_sunlight already does).
 	if (enable_caustics && vis > 0.0 && !null_light)
 	{
 		contrib *= trace_caustic_ray(shadow_ray, surface_medium, caustic_light_anchor(light_index, pos_on_light),
-			light_index, photon_owned);
+			light_index, photon_share);
 	}
 #endif
 
@@ -2118,7 +2134,7 @@ get_direct_illumination(
 	float NdotL = max(0, dot(normal, L));
 
 	float diffuse_brdf = NdotL / M_PI;
-	diffuse = photon_owned ? vec3(0) : radiance * diffuse_brdf * (vec3(1.0) - F);
+	diffuse = radiance * diffuse_brdf * (vec3(1.0) - F) * (1.0 - photon_share);
 }
 
 

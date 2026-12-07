@@ -113,6 +113,34 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #define K_MWHEELLEFT    213
 #define K_MOUSELAST     213
 
+// gamepad (SDL game controller) buttons, its triggers as buttons too -
+// unix/video.c sends them, client/input.c reads the sticks
+#define K_PAD_FIRST         216
+#define K_PAD_A             216
+#define K_PAD_B             217
+#define K_PAD_X             218
+#define K_PAD_Y             219
+#define K_PAD_BACK          220
+#define K_PAD_GUIDE         221
+#define K_PAD_START         222
+#define K_PAD_LSTICK        223
+#define K_PAD_RSTICK        224
+#define K_PAD_LSHOULDER     225
+#define K_PAD_RSHOULDER     226
+#define K_PAD_DPAD_UP       227
+#define K_PAD_DPAD_DOWN     228
+#define K_PAD_DPAD_LEFT     229
+#define K_PAD_DPAD_RIGHT    230
+#define K_PAD_MISC1         231
+#define K_PAD_PADDLE1       232
+#define K_PAD_PADDLE2       233
+#define K_PAD_PADDLE3       234
+#define K_PAD_PADDLE4       235
+#define K_PAD_TOUCHPAD      236
+#define K_PAD_LTRIGGER      237
+#define K_PAD_RTRIGGER      238
+#define K_PAD_LAST          238
+
 typedef enum keydest_e {
     KEY_GAME    = 0,
     KEY_CONSOLE = (1 << 0),
@@ -145,5 +173,7 @@ int     Key_EnumBindings(int key, const char *binding);
 void    Key_WriteBindings(qhandle_t f);
 
 void    Key_WaitKey(keywaitcb_t wait, void *arg);
+bool    Key_IsWaiting(void);            // a menu bind row waits for a key
+unsigned Key_BindSerial(void);          // changes with every Key_SetBinding
 
 #endif // KEYS_H

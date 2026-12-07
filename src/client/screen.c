@@ -2967,6 +2967,42 @@ bool SCR_ItemWheelMouse(float dx, float dy)
 
 /*
 ==============
+SCR_ItemWheelStick
+
+A gamepad's look stick while the wheel is up (input.c, x right / y down, past
+its dead zone): it points at the item in its direction. Let go, it keeps the
+last one named, so releasing the button picks what the stick last pointed at.
+Returns true when it took the stick, which keeps the view still.
+==============
+*/
+bool SCR_ItemWheelStick(float x, float y)
+{
+    float   len;
+    int     slot;
+
+    if (!iw.active)
+        return false;
+
+    len = sqrtf(x * x + y * y);
+    if (len < 0.35f)
+        return true;    // too little to point with; the view stays still
+
+    SCR_ItemWheelGeometry();
+
+    // out on the band, where the mouse's cursor names a slot
+    iw.cursor_x = x / len * iw.r_out;
+    iw.cursor_y = y / len * iw.r_out;
+
+    slot = SCR_ItemWheelSlotAt(iw.cursor_x, iw.cursor_y);
+    if (slot >= 0) {
+        iw.selected = slot;
+        iw.sel_item = iw.item[slot];
+    }
+    return true;
+}
+
+/*
+==============
 SCR_ItemWheelKey
 
 The inventory key, down and up, from Key_Event.  Returns true when the wheel

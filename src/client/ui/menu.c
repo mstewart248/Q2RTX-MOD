@@ -253,18 +253,52 @@ static void Keybind_Draw(menuKeybind_t *k)
     R_ClearColor();
 }
 
+/*
+A row is a keyboard row or a gamepad one (bind --pad), and sees only its own
+side's keys: what it shows, what it takes when it waits, what Backspace and a
+third binding clear. A pad row never unbinds MOUSE1 from +attack, nor a
+keyboard row the pad's trigger.
+*/
+static bool Keybind_Takes(const menuKeybind_t *k, int key)
+{
+    return (key >= K_PAD_FIRST && key <= K_PAD_LAST) == k->pad;
+}
+
+// the next of the row's own keys bound to its command, from 'key' on; -1 none
+static int Keybind_Next(const menuKeybind_t *k, int key)
+{
+    while ((key = Key_EnumBindings(key, k->cmd)) != -1 && !Keybind_Takes(k, key))
+        key++;
+    return key;
+}
+
+// a pad button as the menu shows it - the console's names are PAD_A and so on
+static const char *Keybind_Name(int key)
+{
+    static const char *const pad_names[K_PAD_LAST - K_PAD_FIRST + 1] = {
+        "A", "B", "X", "Y", "Back", "Guide", "Start", "L stick", "R stick",
+        "LB", "RB", "D-pad up", "D-pad down", "D-pad left", "D-pad right",
+        "Misc", "Paddle 1", "Paddle 2", "Paddle 3", "Paddle 4", "Touchpad",
+        "LT", "RT"
+    };
+
+    if (key >= K_PAD_FIRST && key <= K_PAD_LAST)
+        return pad_names[key - K_PAD_FIRST];
+    return Key_KeynumToString(key);
+}
+
 static void Keybind_Push(menuKeybind_t *k)
 {
-    int key = Key_EnumBindings(0, k->cmd);
+    int key = Keybind_Next(k, 0);
 
     k->altbinding[0] = 0;
     if (key == -1) {
         strcpy(k->binding, "???");
     } else {
-        strcpy(k->binding, Key_KeynumToString(key));
-        key = Key_EnumBindings(key + 1, k->cmd);
+        Q_strlcpy(k->binding, Keybind_Name(key), sizeof(k->binding));
+        key = Keybind_Next(k, key + 1);
         if (key != -1) {
-            strcpy(k->altbinding, Key_KeynumToString(key));
+            Q_strlcpy(k->altbinding, Keybind_Name(key), sizeof(k->altbinding));
         }
     }
 }
@@ -288,12 +322,12 @@ static void Keybind_Update(menuFrameWork_t *menu)
     }
 }
 
-static void Keybind_Remove(const char *cmd)
+static void Keybind_Remove(const menuKeybind_t *k)
 {
     int key;
 
     for (key = 0; ; key++) {
-        key = Key_EnumBindings(key, cmd);
+        key = Keybind_Next(k, key);
         if (key == -1) {
             break;
         }
@@ -312,10 +346,17 @@ static bool keybind_cb(void *arg, int key)
         return false;
     }
 
+    // the other side's key (a keyboard key on a gamepad row, or the other
+    // way round): not taken, the row keeps waiting
+    if (key != K_ESCAPE && !Keybind_Takes(k, key)) {
+        UI_StartSound(QMS_BEEP);
+        return false;
+    }
+
     // menu key is hardcoded
     if (key != K_ESCAPE) {
         if (k->altbinding[0]) {
-            Keybind_Remove(k->cmd);
+            Keybind_Remove(k);
         }
         Key_SetBinding(key, k->cmd);
     }
@@ -349,7 +390,7 @@ static menuSound_t Keybind_Key(menuKeybind_t *k, int key)
     }
 
     if (key == K_BACKSPACE || key == K_DEL) {
-        Keybind_Remove(k->cmd);
+        Keybind_Remove(k);
         Keybind_Update(menu);
         return QMS_IN;
     }
@@ -2538,6 +2579,19 @@ void Menu_Draw(menuFrameWork_t *menu)
        is still gated on something having genuinely changed visibility. */
     if (Menu_UpdateConditions(menu) && menu->size) {
         menu->size(menu);
+    }
+
+    // bind rows show the bindings again once any has changed under them - a
+    // "reset to defaults" row's command, a bind typed in the console
+    {
+        static const menuFrameWork_t *bind_menu;
+        static unsigned bind_serial;
+
+        if (bind_menu != menu || bind_serial != Key_BindSerial()) {
+            bind_menu = menu;
+            bind_serial = Key_BindSerial();
+            Keybind_Update(menu);
+        }
     }
 
 //

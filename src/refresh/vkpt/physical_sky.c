@@ -25,9 +25,6 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include <stddef.h>     // offsetof
 #include <assert.h>     // static_assert: MSVC has it without, glibc needs the header
 
-#include <SDL_joystick.h>
-#include <SDL_gamecontroller.h>
-
 static VkImage          img_envmap = 0;
 static VkImageView      imv_envmap = 0;
 static VkDeviceMemory   mem_envmap = 0;
@@ -494,8 +491,6 @@ static time_t latched_local_time;
 
 static int current_preset = 0;
 
-static bool sdl_initialized = false;
-static SDL_GameController* game_controller = 0;
 
 void vkpt_physical_sky_latch_local_time()
 {
@@ -819,22 +814,8 @@ vkpt_physical_sky_initialize()
 		ATTACH_LABEL_VARIABLE(pipeline_layout_resolve, PIPELINE_LAYOUT);
 	}
 
-	if (!sdl_initialized)
-	{
-		SDL_InitSubSystem(SDL_INIT_JOYSTICK);
-		sdl_initialized = true;
-	}
-
-	for (int i = 0; i < SDL_NumJoysticks(); i++)
-	{
-		if (SDL_IsGameController(i))
-		{
-			game_controller = SDL_GameControllerOpen(i);
-			break;
-		}
-	}
-
-
+	// (the sun's gamepad is the client's now - unix/video.c - so the D3D12
+	// renderer, which never runs this, has it too; see process_gamepad_input)
 
     return initializeEnvTexture(width, height);
 }
@@ -852,12 +833,6 @@ vkpt_physical_sky_destroy()
 	vkDestroyPipelineLayout(qvk.device, pipeline_layout_resolve, NULL);
 	pipeline_layout_resolve = VK_NULL_HANDLE;
 	destroyEnvTexture();
-
-	if (game_controller)
-	{
-		SDL_GameControllerClose(game_controller);
-		game_controller = 0;
-	}
 
 	return VK_SUCCESS;
 }
@@ -1295,10 +1270,16 @@ process_gamepad_input(void)
 	if (frame_time > 1000)
 		return;
 
-	if (game_controller && sun_gamepad->integer && !((active_sun_preset() > SUN_PRESET_NONE) && (active_sun_preset() < SUN_PRESET_COUNT)) && !(effective_sun_animate() > 0.f))
+	// The pad is the client's (unix/video.c): the one last used, plugged in
+	// whenever, under either renderer. While the sun steers with a stick, that
+	// stick is the sun's alone - claimed every frame, the game neither walks
+	// nor turns with it (client/input.c, GAMEPAD).
+	if (VID_GamepadConnected() && sun_gamepad->integer && !((active_sun_preset() > SUN_PRESET_NONE) && (active_sun_preset() < SUN_PRESET_COUNT)) && !(effective_sun_animate() > 0.f))
 	{
-		float dx = SDL_GameControllerGetAxis(game_controller, sun_gamepad->integer == 1 ? SDL_CONTROLLER_AXIS_LEFTX : SDL_CONTROLLER_AXIS_RIGHTX);
-		float dy = SDL_GameControllerGetAxis(game_controller, sun_gamepad->integer == 1 ? SDL_CONTROLLER_AXIS_LEFTY : SDL_CONTROLLER_AXIS_RIGHTY);
+		IN_GamepadClaimStick(sun_gamepad->integer == 1 ? 0 : 1);
+
+		float dx = VID_GamepadAxis(sun_gamepad->integer == 1 ? PAD_AXIS_LEFTX : PAD_AXIS_RIGHTX);
+		float dy = VID_GamepadAxis(sun_gamepad->integer == 1 ? PAD_AXIS_LEFTY : PAD_AXIS_RIGHTY);
 
 		const float deadzone = 8000.f;
 		const float limit = 32768.f - deadzone;

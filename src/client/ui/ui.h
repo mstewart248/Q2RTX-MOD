@@ -328,6 +328,7 @@ typedef struct menuKeybind_s {
     char            altbinding[32];
     char            *cmd;
     char            *altstatus;
+    bool            pad;        // bind --pad: shows and takes only gamepad buttons
 } menuKeybind_t;
 
 #define MAX_PLAYERMODELS 1024

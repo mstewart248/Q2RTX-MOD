@@ -99,6 +99,21 @@ typedef struct {
     // for D3Material_DrawsNow; empty: drawn whenever its surface is.
     char        draw_if[D3M_MAX_EXPR];
 
+    /* A CROSS-FADE: two looks drawn together, each by its share - a
+       bumpmap, diffusemap and specularmap at "rgb 1 - X", then another set at
+       "rgb X". Poppy possessed in enpro (Matt, 2026-12-06: "this character
+       was turning into a demon. I think the skin was supposed to change"):
+       her skin goes to models/characters/female_npc/poppy/poppyfx1, her face
+       fading to the rotted one over death_fade[(time + Parm4) * .5], two
+       seconds from the swap (setShaderTime). Also the player going to hell,
+       head05bad, dzsechead3, the RoE berserker and zombified heads. One
+       surface draws one material here, so the client draws the second set
+       (its copy D3_FADED) once X is past half: fade_expr is X's text, the
+       second colour stage's, for D3Material_Fade. Empty: one look. faded:
+       this copy is the second set. */
+    char        fade_expr[D3M_MAX_EXPR];
+    bool        faded;
+
     // A decal drawn over what is behind it (D3OVERLAY_*), from this image.
     int         overlay;
     char        overlay_image[D3M_MAX_IMAGE];
@@ -208,6 +223,15 @@ bool D3Material_Tint(const char *name, vec3_t out);
 // the map with a "shaderparm7", client/doom3.c for one the game moves. Find
 // knows it; the slot and the tint go after it ("<material>%1#ff8020").
 #define D3_MODE         '%'
+
+// A CROSS-FADE'S SECOND LOOK (d3material_t.fade_expr): "<material>~" is it
+// drawn with its second bumpmap, diffusemap and specularmap set - what Doom 3
+// fades to. Find knows it.
+#define D3_FADED        '~'
+
+// How much of a cross-fade's second look shows on an entity with these parms
+// (12) at `time` (seconds, the view's): fade_expr, 0 for a material with none.
+float D3Material_Fade(const d3material_t *m, float time, const float *parms);
 
 // A skin's material swaps (skins/*.skin): game 1 Doom 3, 2 Resurrection of
 // Evil; names as the scripts write them, lower case, '/'. A from of "*" is

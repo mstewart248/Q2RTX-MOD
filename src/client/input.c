@@ -52,6 +52,16 @@ static cvar_t    *lookstrafe;
 static cvar_t    *m_forward;
 static cvar_t    *m_side;
 
+static cvar_t    *in_gamepad;
+static cvar_t    *in_gamepad_binds;
+static cvar_t    *joy_sensitivity;
+static cvar_t    *joy_yawspeed;
+static cvar_t    *joy_pitchspeed;
+static cvar_t    *joy_invert;
+static cvar_t    *joy_swapsticks;
+static cvar_t    *joy_deadzone;
+static cvar_t    *joy_curve;
+
 /*
 ===============================================================================
 
@@ -129,12 +139,212 @@ static void IN_Restart_f(void)
 }
 
 /*
+===============================================================================
+
+GAMEPAD
+
+The pad's buttons are K_PAD_* keys (unix/video.c) and run their bindings like
+any key; Start is Escape, and in the menus the d-pad, A and B are the arrows,
+Enter and Escape (keys.c). Its sticks are read here: the left one walks, as
+far as it is pushed (CL_BaseMove), the right one turns at a rate (CL_GamepadLook)
+or points at an item while a wheel is up. in_gamepad 0 leaves the pad to
+something else - Steam Input mapping it to keys - and the sun still moves.
+
+The sun: sun_gamepad 1/2 has steered it with the left/right stick whenever it
+is the player's to steer (no time-of-day preset, not animated), which the
+renderer knows (vkpt/physical_sky.c). That stick is then the sun's alone: the
+renderer claims it every frame it steers with it, and the game neither walks
+nor turns with a claimed stick (nor steps through a menu with it).
+
+===============================================================================
+*/
+
+static unsigned pad_claimed[2];     // Sys_Milliseconds of the last claim
+
+void IN_GamepadClaimStick(int stick)
+{
+    if (stick == 0 || stick == 1)
+        pad_claimed[stick] = Sys_Milliseconds();
+}
+
+static bool IN_GamepadStickClaimed(int stick)
+{
+    return pad_claimed[stick] && Sys_Milliseconds() - pad_claimed[stick] < 250;
+}
+
+/*
+A stick, 0 left 1 right, as x right / y down in -1..1: a round dead zone taken
+out and the rest stretched over it again, then shaped by 'curve' (1 = as
+pushed; more = finer near the middle). False while it rests in the dead zone,
+is claimed, or the pad is not the game's.
+*/
+static bool IN_GamepadStick(int stick, float curve, float *x, float *y)
+{
+    const padAxis_t ax = stick ? PAD_AXIS_RIGHTX : PAD_AXIS_LEFTX;
+    float sx, sy, len, dead, m;
+
+    *x = *y = 0;
+
+    if (!in_gamepad->integer || IN_GamepadStickClaimed(stick))
+        return false;
+
+    sx = VID_GamepadAxis(ax) / 32767.0f;
+    sy = VID_GamepadAxis(ax + 1) / 32767.0f;
+    clamp(sx, -1, 1);
+    clamp(sy, -1, 1);
+    len = sqrtf(sx * sx + sy * sy);
+    dead = Cvar_ClampValue(joy_deadzone, 0, 0.9f);
+    if (len <= dead)
+        return false;
+
+    m = min((len - dead) / (1 - dead), 1.0f);
+    if (curve > 1)
+        m = powf(m, curve);
+
+    *x = sx / len * m;
+    *y = sy / len * m;
+    return true;
+}
+
+// the sticks for walking and for turning (joy_swapsticks: the other way round)
+#define PAD_MOVE_STICK  (joy_swapsticks->integer ? 1 : 0)
+#define PAD_LOOK_STICK  (joy_swapsticks->integer ? 0 : 1)
+
+/*
+The bindings a pad starts with, given once per config (in_gamepad_binds) the
+first time a pad is seen, and only to its buttons that have none - a config's
+own pad bindings are never touched, nor brought back once the player clears
+them. The layout follows the rerelease's: triggers fire and zoom, the bumpers
+hold the two wheels.
+*/
+static void IN_GamepadDefaultBinds(void)
+{
+    static const struct {
+        int         key;
+        const char  *binding;
+    } binds[] = {
+        { K_PAD_RTRIGGER,   "+attack" },
+        { K_PAD_LTRIGGER,   "+zoom" },
+        { K_PAD_A,          "+moveup" },
+        { K_PAD_B,          "+movedown" },
+        { K_PAD_X,          "invuse" },
+        { K_PAD_Y,          "weapnext" },
+        { K_PAD_RSHOULDER,  "+wheel" },
+        { K_PAD_LSHOULDER,  "+wheel2" },
+        { K_PAD_LSTICK,     "+speed" },
+        { K_PAD_RSTICK,     "centerview" },
+        { K_PAD_DPAD_UP,    "weapprev" },
+        { K_PAD_DPAD_DOWN,  "inven" },
+        { K_PAD_DPAD_LEFT,  "invprev" },
+        { K_PAD_DPAD_RIGHT, "invnext" },
+        { K_PAD_BACK,       "help" },
+        { K_PAD_MISC1,      "screenshot" },
+    };
+
+    for (int i = 0; i < q_countof(binds); i++)
+        if (!Key_GetBindingForKey(binds[i].key))
+            Key_SetBinding(binds[i].key, binds[i].binding);
+
+    Cvar_Set("in_gamepad_binds", "1");
+    Com_Printf("Gamepad: default bindings set (bindlist shows them).\n");
+}
+
+/*
+in_gamepad_defaults: the pad's buttons back to the layout above - every pad
+binding cleared first, so buttons bound since lose theirs (the gamepad
+bindings page's "reset to defaults").
+*/
+static void IN_GamepadDefaults_f(void)
+{
+    for (int key = K_PAD_FIRST; key <= K_PAD_LAST; key++)
+        if (Key_GetBindingForKey(key))
+            Key_SetBinding(key, NULL);
+    IN_GamepadDefaultBinds();
+}
+
+/*
+In a menu the move stick steps like the d-pad, and a held d-pad direction
+repeats, as a held arrow key does: 0.4 s, then ten a second. Neither while a
+bind row waits for a button: that would bind an arrow key, or the d-pad.
+*/
+static void IN_GamepadMenuRepeat(void)
+{
+    static unsigned stick_key, dpad_key, next;
+    unsigned key = 0, now = Sys_Milliseconds();
+    float x, y;
+
+    if (!(cls.key_dest & KEY_MENU) || (cls.key_dest & KEY_CONSOLE) || !in_gamepad->integer ||
+        Key_IsWaiting()) {
+        if (stick_key)
+            Key_Event(stick_key, false, now);
+        stick_key = dpad_key = 0;
+        return;
+    }
+
+    // the stick: past half way, the axis it is pushed along most
+    if (IN_GamepadStick(PAD_MOVE_STICK, 1, &x, &y) && max(fabsf(x), fabsf(y)) > 0.5f) {
+        if (fabsf(x) > fabsf(y))
+            key = x > 0 ? K_RIGHTARROW : K_LEFTARROW;
+        else
+            key = y > 0 ? K_DOWNARROW : K_UPARROW;
+    }
+    if (key != stick_key) {
+        if (stick_key)
+            Key_Event(stick_key, false, now);
+        if (key)
+            Key_Event(key, true, now);
+        stick_key = key;
+        next = now + 400;
+    } else if (key && (int)(now - next) >= 0) {
+        Key_Event(key, true, now);      // its autorepeat
+        next = now + 100;
+    }
+    if (stick_key)
+        return;
+
+    // the d-pad sent its own first press (keys.c made it the arrow); this is
+    // its autorepeat, the same button again while it is held
+    key = 0;
+    for (int b = K_PAD_DPAD_UP; b <= K_PAD_DPAD_RIGHT; b++)
+        if (VID_GamepadButton(b - K_PAD_A) && Key_IsDown(b == K_PAD_DPAD_UP ? K_UPARROW :
+                                                         b == K_PAD_DPAD_DOWN ? K_DOWNARROW :
+                                                         b == K_PAD_DPAD_LEFT ? K_LEFTARROW : K_RIGHTARROW))
+            key = b;
+    if (key != dpad_key) {
+        dpad_key = key;
+        next = now + 400;
+    } else if (key && (int)(now - next) >= 0) {
+        Key_Event(key, true, now);
+        next = now + 100;
+    }
+}
+
+static void IN_GamepadFrame(void)
+{
+    static int available = -1;
+    const bool connected = VID_GamepadConnected();
+
+    // the menu shows the pad's rows only with a pad to use them on
+    if (available != connected) {
+        available = connected;
+        Cvar_FullSet("in_gamepad_available", connected ? "1" : "0", CVAR_ROM, FROM_CODE);
+    }
+
+    if (connected && !in_gamepad_binds->integer)
+        IN_GamepadDefaultBinds();
+
+    IN_GamepadMenuRepeat();
+}
+
+/*
 ============
 IN_Frame
 ============
 */
 void IN_Frame(void)
 {
+    IN_GamepadFrame();
+
     if (input.modified) {
         IN_Restart_f();
         return;
@@ -575,6 +785,53 @@ static void CL_AdjustAngles(int msec)
 
 /*
 ================
+CL_GamepadLook
+
+The pad's look stick: a turn rate, joy_yawspeed / joy_pitchspeed degrees a
+second at full tilt (times joy_sensitivity, and +zoom's slowdown). While an
+item wheel is up it points at an item instead.
+================
+*/
+static void CL_GamepadLook(int msec)
+{
+    float x, y, t;
+
+    if (cls.key_dest & (KEY_MENU | KEY_CONSOLE))
+        return;
+    if (!IN_GamepadStick(PAD_LOOK_STICK, Cvar_ClampValue(joy_curve, 1, 4), &x, &y))
+        return;
+    if (SCR_ItemWheelStick(x, y))
+        return;
+
+    t = msec * 0.001f * Cvar_ClampValue(joy_sensitivity, 0.05f, 10) * V_ZoomSensitivity();
+    cl.viewangles[YAW] -= x * joy_yawspeed->value * t;
+    cl.viewangles[PITCH] += y * joy_pitchspeed->value * t * (joy_invert->integer ? -1.f : 1.f);
+}
+
+/*
+================
+CL_GamepadMove
+
+The pad's move stick, as far as it is pushed: a full push is a key's full
+speed - running speed when running (cl_run, +speed).
+================
+*/
+static void CL_GamepadMove(vec3_t move)
+{
+    float x, y, scale;
+
+    if (cls.key_dest & (KEY_MENU | KEY_CONSOLE))
+        return;
+    if (!IN_GamepadStick(PAD_MOVE_STICK, 1, &x, &y))
+        return;
+
+    scale = ((in_speed.state & 1) ^ cl_run->integer) ? 2 : 1;
+    move[0] -= y * cl_forwardspeed->value * scale;
+    move[1] += x * cl_sidespeed->value * scale;
+}
+
+/*
+================
 CL_BaseMove
 
 Build the intended movement vector
@@ -602,6 +859,9 @@ static void CL_BaseMove(vec3_t move)
     if ((in_speed.state & 1) ^ cl_run->integer) {
         VectorScale(move, 2, move);
     }
+
+    // the gamepad's stick, already at its own speed
+    CL_GamepadMove(move);
 }
 
 static void CL_ClampSpeed(vec3_t move)
@@ -650,6 +910,7 @@ void CL_UpdateCmd(int msec)
 
     // adjust viewangles
     CL_AdjustAngles(msec);
+    CL_GamepadLook(msec);
 
     // get basic movement from keyboard
     CL_BaseMove(cl.localmove);
@@ -762,6 +1023,18 @@ void CL_RegisterInput(void)
     m_autosens = Cvar_Get("m_autosens", "0", 0);
     m_autosens->changed = m_autosens_changed;
     m_autosens_changed(m_autosens);
+
+    // the gamepad (GAMEPAD above)
+    in_gamepad = Cvar_Get("in_gamepad", "1", CVAR_ARCHIVE);
+    in_gamepad_binds = Cvar_Get("in_gamepad_binds", "0", CVAR_ARCHIVE);
+    joy_sensitivity = Cvar_Get("joy_sensitivity", "1", CVAR_ARCHIVE);
+    joy_yawspeed = Cvar_Get("joy_yawspeed", "200", CVAR_ARCHIVE);
+    joy_pitchspeed = Cvar_Get("joy_pitchspeed", "150", CVAR_ARCHIVE);
+    joy_invert = Cvar_Get("joy_invert", "0", CVAR_ARCHIVE);
+    joy_swapsticks = Cvar_Get("joy_swapsticks", "0", CVAR_ARCHIVE);
+    joy_deadzone = Cvar_Get("joy_deadzone", "0.15", CVAR_ARCHIVE);
+    joy_curve = Cvar_Get("joy_curve", "2", CVAR_ARCHIVE);
+    Cmd_AddCommand("in_gamepad_defaults", IN_GamepadDefaults_f);
 }
 
 /*

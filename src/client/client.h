@@ -1816,6 +1816,7 @@ void    SCR_SetCrosshairColor(void);
 // the rerelease item wheel - see the ITEM WHEEL block in screen.c
 bool    SCR_ItemWheelKey(bool down, bool autorepeat);
 bool    SCR_ItemWheelMouse(float dx, float dy);
+bool    SCR_ItemWheelStick(float x, float y);
 void    SCR_ItemWheelAbort(void);
 float   SCR_ItemWheelPhase(void);
 float   SCR_ItemWheelBlur(void);

@@ -363,6 +363,12 @@ main()
 		if (dot(flat_normal, direction) > 0.0)
 			flat_normal = -flat_normal; // the side the light arrives on
 
+		// only out to where this emitter's photons are dense enough for small cells;
+		// the shadow rays have the rest (caustic_reach_share)
+		flux *= caustic_reach_share(emitter, hit_position);
+		if (!(luminance(flux) > 0.0))
+			return;
+
 		// each level divides by its own cell's area (caustics.h)
 		caustic_deposit(hit_position, flat_normal, flux * (1.0 / M_PI), photon_rand());
 		return;
