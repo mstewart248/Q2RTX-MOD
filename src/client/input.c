@@ -319,6 +319,106 @@ static void IN_GamepadMenuRepeat(void)
     }
 }
 
+/*
+GAMEPAD RUMBLE (GitHub #45: "One of the additions in the Quake II Enhanced
+version is gamepad support along with its vibration feature"). The
+rerelease's game sends no rumble: its client shakes the pad for what it sees.
+So does this one, for what the player feels, in any game and on any server:
+  - his own gun's shot (effects.c CL_MuzzleFlash, our predicted Quake III
+    shots too), by the gun - a blaster's tap to the BFG's thump;
+  - being hurt: health and armour lost in a frame (CL_RumbleFrame), by how
+    much - not the one a second a megahealth or Quake III's over-100 counts
+    down by;
+  - landing hard (entities.c EV_FALL, EV_FALLFAR);
+  - and an earthquake while it shakes the view - the one thing the client
+    cannot tell from the view alone, so the game says it (TE_RUMBLE:
+    g_target.c target_earthquake, the Rogue nuke's aftershock), to a client
+    whose userinfo asks (in_rumble).
+Never in a demo or the attract loop. in_rumble scales it all, 0 none. A weaker shake does not cut a stronger one
+short; the motors stop when it is over (SDL's own duration).
+*/
+static inline float rumble_clip(float a, float lo, float hi)
+{
+    return a < lo ? lo : a > hi ? hi : a;
+}
+
+static cvar_t   *in_rumble;
+static float    rumble_now;     // the strength running, until rumble_until
+static unsigned rumble_until;
+
+void IN_Rumble(float low, float high, int msec)
+{
+    const unsigned now = Sys_Milliseconds();
+    const float scale = in_rumble ? rumble_clip(in_rumble->value, 0, 1) : 0;
+    const float strength = max(low, high);
+
+    if (scale <= 0 || !in_gamepad->integer || msec <= 0 || strength <= 0 || !VID_GamepadConnected())
+        return;
+    // only one's own play: not a demo, nor the attract loop's Quake and
+    // Quake III demos, which run as a game (common.c: nextserver attract_next)
+    if (cls.state != ca_active || cls.demo.playback ||
+        !Q_strncasecmp(Cvar_VariableString("nextserver"), "attract_next", 12))
+        return;
+    if ((int)(rumble_until - now) > 0 && strength < rumble_now)
+        return;
+    if (VID_GamepadRumble(low * scale, high * scale, msec)) {
+        rumble_now = strength;
+        rumble_until = now + msec;
+    }
+}
+
+// our own gun's shot (MZ_*, MZ_Q3_*): the heavy motor for the push, the light
+// one for the crack
+void CL_RumbleShot(int weapon)
+{
+    float low, high;
+    int msec;
+
+    switch (weapon) {
+    case MZ_BLASTER: case MZ_BLASTER2: case MZ_HYPERBLASTER: case MZ_BLUEHYPERBLASTER:
+    case MZ_MACHINEGUN: case MZ_CHAINGUN1: case MZ_CHAINGUN2: case MZ_CHAINGUN3:
+    case MZ_ETF_RIFLE: case MZ_HEATBEAM: case MZ_IONRIPPER:
+    case MZ_Q3_GAUNTLET: case MZ_Q3_MACHINEGUN: case MZ_Q3_LIGHTNING: case MZ_Q3_PLASMAGUN:
+    case MZ_Q3_NAILGUN: case MZ_Q3_CHAINGUN: case MZ_Q3_GRAPPLE:
+        low = 0.15f; high = 0.35f; msec = 70;
+        break;
+    case MZ_SHOTGUN: case MZ_SHOTGUN2: case MZ_GRENADE: case MZ_PROX: case MZ_PHALANX:
+    case MZ_TRACKER: case MZ_Q3_SHOTGUN: case MZ_Q3_GRENADE: case MZ_Q3_PROX:
+        low = 0.45f; high = 0.5f; msec = 140;
+        break;
+    case MZ_SSHOTGUN: case MZ_ROCKET: case MZ_RAILGUN: case MZ_Q3_ROCKET: case MZ_Q3_RAILGUN:
+    case MZ_Q3_BFG:
+        low = 0.75f; high = 0.6f; msec = 200;
+        break;
+    case MZ_BFG:
+        low = 1.0f; high = 0.7f; msec = 400;
+        break;
+    default:
+        return;     // MZ_LOGIN, MZ_RESPAWN, a flare...: not a shot
+    }
+    IN_Rumble(low, high, msec);
+}
+
+// a new frame: what it says we lost since the last (cl.oldframe)
+void CL_RumbleFrame(const player_state_t *from, const player_state_t *to)
+{
+    int lost = 0;
+
+    for (int i = 0; i < 2; i++) {
+        const int stat = i ? STAT_ARMOR : STAT_HEALTH;
+        const int was = from->stats[stat], now = to->stats[stat];
+
+        // over 100 a megahealth, and Quake III's health and armour, count
+        // down by one a second on their own
+        if (now < was && !(was > 100 && was - now == 1))
+            lost += was - now;
+    }
+    if (lost <= 0 || from->stats[STAT_HEALTH] <= 0)
+        return;
+    IN_Rumble(rumble_clip(lost / 40.0f, 0.2f, 1), rumble_clip(lost / 80.0f, 0.1f, 0.6f),
+              (int)rumble_clip(120 + lost * 4, 120, 450));
+}
+
 static void IN_GamepadFrame(void)
 {
     static int available = -1;
@@ -1034,6 +1134,8 @@ void CL_RegisterInput(void)
     joy_swapsticks = Cvar_Get("joy_swapsticks", "0", CVAR_ARCHIVE);
     joy_deadzone = Cvar_Get("joy_deadzone", "0.15", CVAR_ARCHIVE);
     joy_curve = Cvar_Get("joy_curve", "2", CVAR_ARCHIVE);
+    // GAMEPAD RUMBLE above; in the userinfo so the game sends an earthquake's
+    in_rumble = Cvar_Get("in_rumble", "1", CVAR_ARCHIVE | CVAR_USERINFO);
     Cmd_AddCommand("in_gamepad_defaults", IN_GamepadDefaults_f);
 }
 

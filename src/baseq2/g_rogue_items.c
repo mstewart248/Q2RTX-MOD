@@ -286,6 +286,7 @@ void Nuke_Quake(edict_t *self)
             continue;
         if (!e->client)
             continue;
+        G_Rumble(e, 0.9f, 0.4f, 150);   // GAMEPAD RUMBLE, in the air too
         if (!e->groundentity)
             continue;
 
@@ -518,12 +519,16 @@ void Use_IR(edict_t *ent, gitem_t *item)
 
 void Use_Invisibility(edict_t *ent, gitem_t *item)
 {
+    int timeout;
+
     ent->client->pers.inventory[ITEM_INDEX(item)]--;
 
+    // a dropped one's carried time (g_items.c), else 30 s
+    timeout = Powerup_Timeout(30 * BASE_FRAMERATE);
     if (ent->client->invisible_framenum > level.framenum)
-        ent->client->invisible_framenum += 30 * BASE_FRAMERATE;
+        ent->client->invisible_framenum += timeout;
     else
-        ent->client->invisible_framenum = level.framenum + 30 * BASE_FRAMERATE;
+        ent->client->invisible_framenum = level.framenum + timeout;
 
     gi.sound(ent, CHAN_ITEM, gi.soundindex("items/protect.wav"), 1, ATTN_NORM, 0);
 }

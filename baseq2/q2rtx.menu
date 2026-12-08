@@ -608,6 +608,10 @@ begin options
     blank
     action "effects setup" pushmenu effects
     action "screen setup" pushmenu screen
+    // only with Quake III's data installed (fs_quake3): its game options
+    ifeq fs_quake3 1
+        action "quake iii options" pushmenu quake3_options
+    endif
     ifeq fs_shareware 0
         action "download options" pushmenu downloads
         action "address book" pushmenu addressbook
@@ -964,6 +968,13 @@ begin doom3_effects
     toggle --status "rounds off the people's and zombies' shoulders and upper arms the same way. Off is Doom 3's. Applies when the models load again: vid_restart, or restart the game (d3_tess_shoulders)" \
         "smooth shoulders" d3_tess_shoulders
     blank
+    // client/doom3.c AN EMISSIVE FLASHLIGHT, vkpt main.c d3_lens_lights (GitHub #46)
+    pairs --status "how the flashlight lights the room. 'beam' is Doom 3's beam, its shape and width. 'glowing lens' makes the flashlight's lens a bright glowing surface that is the light itself: it spreads wide and bounces, and is noisier. Either goes out and dims as Doom 3's does (d3_flashlight_emissive)" \
+        "flashlight" d3_flashlight_emissive beam 0 "glowing lens" 1
+    ifeq d3_flashlight_emissive 1
+        range --status "how bright the glowing lens is; 1 is as bright straight ahead as Doom 3's beam (d3_flashlight_emissive_power)" \
+            -f "%.2f" "lens brightness" d3_flashlight_emissive_power 0.25 4 0.25
+    endif
     // client/doom3.c, a gun's light
     range --status "how much light a gun's muzzle flash throws round the room, 0 for none (d3_muzzle_light)" \
         -f "%.2f" "muzzle flash light" d3_muzzle_light 0 3 0.25
@@ -1384,6 +1395,48 @@ begin fog
     endif
 end
 
+/*
+QUAKE III OPTIONS (GitHub #48: "the other options from regular q3 ... I can't
+remember all of them"). Quake III's own Game Options and controls, as far as
+this game has them, each a cvar that already existed on the console:
+cl_autoswitch (cg_autoswitch; the game reads it, baseq2 p_weapon.c
+G_AutoSwitch, for every game's guns), cl_brass_time (cg_brassTime),
+cl_q3_marks_time (cg_marks), cl_q3_gibs_time, cl_q3_players (cg_forcemodel's
+opposite: Quake III's own models or Quake II's male), cl_q3_hud / _3d (cg_draw3dIcons)
+/ _ta / _scale (hud_q3.c), cl_zoomfov (cg_zoomfov), cl_q3_predict_shots
+(q3weapons.c). The times are ms; -1 keeps them for ever in a game of your own
+and uses Quake III's own times in a network game (q3w_life). Linked from the
+options page only with Quake III's data (fs_quake3).
+*/
+begin quake3_options
+    background #212F3CD0
+    style --compact
+    title "Quake III Options"
+    blank
+    toggle --status "picking up a gun raises it: quake iii's any gun new to you, quake ii's only from the blaster in deathmatch, quake's a better one. off keeps the gun you hold - running dry still changes it (cl_autoswitch)" "switch weapon on pickup" cl_autoswitch
+    toggle --status "your own quake iii gun's shots are seen and heard the moment you fire, as in quake iii, not on the server's next frame (cl_q3_predict_shots)" "instant shots" cl_q3_predict_shots
+    range --status "how far the zoom key narrows the view, in degrees; quake iii's is 22.5 (cl_zoomfov)" -f "%.1f" "zoom fov" cl_zoomfov 10 60 2.5
+    blank
+    pairs --status "how long ejected brass lies about. for ever keeps it in your own game and uses quake iii's 2.5 s (shells 7.5-10 s) in a network game (cl_brass_time)" \
+        "ejecting brass" cl_brass_time off 0 "2.5 seconds" 2500 "10 seconds" 10000 "1 minute" 60000 "for ever" -1
+    pairs --status "how long bullet holes and scorch marks stay on walls. for ever keeps them in your own game and uses quake iii's 10 s in a network game (cl_q3_marks_time)" \
+        "marks on walls" cl_q3_marks_time off 0 "10 seconds" 10000 "1 minute" 60000 "for ever" -1
+    pairs --status "how long quake iii gibs lie about. for ever keeps them in your own game and uses quake iii's 5-8 s in a network game (cl_q3_gibs_time)" \
+        "gibs" cl_q3_gibs_time "5 seconds" 5000 "30 seconds" 30000 "1 minute" 60000 "for ever" -1
+    blank
+    toggle --status "quake iii characters as quake iii's own models. off draws them as quake ii's male (cl_q3_players)" "quake iii player models" cl_q3_players
+    pairs --status "quake iii's status bar: for quake iii characters only, for everyone, or never - quake ii's (cl_q3_hud)" "quake iii hud" cl_q3_hud never 0 "quake iii characters" 1 everyone 2
+    ifneq cl_q3_hud 0
+        toggle --status "the head, ammo and armor on the status bar as turning models; off draws flat icons (cl_q3_hud_3d)" "3d hud icons" cl_q3_hud_3d
+        range --status "size of quake iii's status bar (cl_q3_hud_scale)" -p -f "%.0f%%" "quake iii hud scale" cl_q3_hud_scale 0.5 2 0.25
+        ifeq fs_quake3_ta 1
+            pairs --status "team arena's status bar: on its own maps, never, or wherever quake iii's is drawn (cl_q3_hud_ta)" "team arena hud" cl_q3_hud_ta never 0 "team arena maps" 1 everywhere 2
+        endif
+    endif
+    blank
+    action --align "crosshair setup..." pushmenu crosshair
+end
+
 begin crosshair
     background #212F3CD0
     style --compact
@@ -1405,6 +1458,10 @@ begin screen
     blank
     toggle --status "(cl_cinematics)" "cutscenes" cl_cinematics
     toggle --status "1080p30 cutscenes from the rerelease; falls back to the original .cin when absent (cl_hd_cinematics)" "remastered cutscenes" cl_hd_cinematics
+    // common.c EVERY DEMO (Matt, 2026-12-08): the attract loop's list, from
+    // the next demo it plays
+    pairs --status "the demos played at start-up, after the id logo: id Software's own - Quake II's, and Quake's and Quake III's with their data - or every demo the game can find, the ones you recorded too. From the next demo (cl_attract_all)" \
+        "attract mode demos" cl_attract_all "id software's" 0 "every demo" 1
     blank
 	pairs --status "(scr_showitemname)" "selected inventory item" scr_showitemname "do not show" 0 "show on change" 1 "always show" 2
     // The item wheel replaces the inventory list on the same key, so it is only
@@ -2420,6 +2477,9 @@ begin input
                 "swap sticks" joy_swapsticks
             range --status "how far a stick moves before it counts (joy_deadzone)" \
                 "stick dead zone" joy_deadzone 0.05 0.4 0.05
+            // client input.c GAMEPAD RUMBLE (GitHub #45)
+            range --status "how hard the gamepad shakes when you fire, get hurt, land hard or the ground quakes; 0% for none (in_rumble)" \
+                -p -f "%.0f%%" "vibration" in_rumble 0 1 0.1
             action "gamepad button bindings" pushmenu keys_gamepad
         endif
     endif
@@ -2429,6 +2489,23 @@ begin keys_gamepad
     background #212F3CD0
     style --compact
     title "Gamepad Bindings"
+    blank
+    // PER-GAME BINDINGS (client keys.c, GitHub #48): only with a second game installed
+    ifeq fs_quake3 1
+    ifge fs_quake1 1
+        pairs --status "which game's bindings the rows below show and set. every game: the ones all games share. a game: that game's own, which take over from the shared ones while you play it - quake ii's use item and quake iii's holdable on the same key, say. a key with no binding of its own in a game does what the shared one says (ui_bind_game)" "bindings for" ui_bind_game "every game" -1 "quake ii" 0 "quake iii" 1 quake 2
+    endif
+    endif
+    ifeq fs_quake3 1
+    ifle fs_quake1 0
+        pairs --status "which game's bindings the rows below show and set. every game: the ones all games share. a game: that game's own, which take over from the shared ones while you play it - quake ii's use item and quake iii's holdable on the same key, say. a key with no binding of its own in a game does what the shared one says (ui_bind_game)" "bindings for" ui_bind_game "every game" -1 "quake ii" 0 "quake iii" 1
+    endif
+    endif
+    ifneq fs_quake3 1
+    ifge fs_quake1 1
+        pairs --status "which game's bindings the rows below show and set. every game: the ones all games share. a game: that game's own, which take over from the shared ones while you play it - quake ii's use item and quake iii's holdable on the same key, say. a key with no binding of its own in a game does what the shared one says (ui_bind_game)" "bindings for" ui_bind_game "every game" -1 "quake ii" 0 quake 2
+    endif
+    endif
     blank
     bind --pad "attack" +attack
     bind --pad "zoom" +zoom
@@ -2458,6 +2535,23 @@ begin keys
     background #212F3CD0
     style --compact
     title "Action Key Bindings"
+    blank
+    // PER-GAME BINDINGS (client keys.c, GitHub #48): only with a second game installed
+    ifeq fs_quake3 1
+    ifge fs_quake1 1
+        pairs --status "which game's bindings the rows below show and set. every game: the ones all games share. a game: that game's own, which take over from the shared ones while you play it - quake ii's use item and quake iii's holdable on the same key, say. a key with no binding of its own in a game does what the shared one says (ui_bind_game)" "bindings for" ui_bind_game "every game" -1 "quake ii" 0 "quake iii" 1 quake 2
+    endif
+    endif
+    ifeq fs_quake3 1
+    ifle fs_quake1 0
+        pairs --status "which game's bindings the rows below show and set. every game: the ones all games share. a game: that game's own, which take over from the shared ones while you play it - quake ii's use item and quake iii's holdable on the same key, say. a key with no binding of its own in a game does what the shared one says (ui_bind_game)" "bindings for" ui_bind_game "every game" -1 "quake ii" 0 "quake iii" 1
+    endif
+    endif
+    ifneq fs_quake3 1
+    ifge fs_quake1 1
+        pairs --status "which game's bindings the rows below show and set. every game: the ones all games share. a game: that game's own, which take over from the shared ones while you play it - quake ii's use item and quake iii's holdable on the same key, say. a key with no binding of its own in a game does what the shared one says (ui_bind_game)" "bindings for" ui_bind_game "every game" -1 "quake ii" 0 quake 2
+    endif
+    endif
     blank
     bind "attack" +attack
     bind "next weapon" weapnext
@@ -2522,6 +2616,27 @@ begin weapons
     background #212F3CD0
     style --compact
     title "Weapon and Item Bindings"
+    blank
+    // PER-GAME BINDINGS (client keys.c, GitHub #48): only with a second game installed
+    ifeq fs_quake3 1
+    ifge fs_quake1 1
+        pairs --status "which game's bindings the rows below show and set. every game: the ones all games share. a game: that game's own, which take over from the shared ones while you play it - quake ii's use item and quake iii's holdable on the same key, say. a key with no binding of its own in a game does what the shared one says (ui_bind_game)" "bindings for" ui_bind_game "every game" -1 "quake ii" 0 "quake iii" 1 quake 2
+    endif
+    endif
+    ifeq fs_quake3 1
+    ifle fs_quake1 0
+        pairs --status "which game's bindings the rows below show and set. every game: the ones all games share. a game: that game's own, which take over from the shared ones while you play it - quake ii's use item and quake iii's holdable on the same key, say. a key with no binding of its own in a game does what the shared one says (ui_bind_game)" "bindings for" ui_bind_game "every game" -1 "quake ii" 0 "quake iii" 1
+    endif
+    endif
+    ifneq fs_quake3 1
+    ifge fs_quake1 1
+        pairs --status "which game's bindings the rows below show and set. every game: the ones all games share. a game: that game's own, which take over from the shared ones while you play it - quake ii's use item and quake iii's holdable on the same key, say. a key with no binding of its own in a game does what the shared one says (ui_bind_game)" "bindings for" ui_bind_game "every game" -1 "quake ii" 0 quake 2
+    endif
+    endif
+    blank
+    // Quake III kept "autoswitch weapons" with its weapon keys; also on the
+    // quake iii options page (cl_autoswitch, baseq2 p_weapon.c G_AutoSwitch)
+    toggle --status "picking up a gun raises it, by each game's own rule. off keeps the gun you hold - running dry still changes it (cl_autoswitch)" "switch weapon on pickup" cl_autoswitch
     blank
     bind "blaster" "use Blaster"
     bind "shotgun" "use Shotgun"

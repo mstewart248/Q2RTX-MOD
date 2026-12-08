@@ -1387,6 +1387,7 @@ gitem_t *FindItemByClassname(char *classname);
 edict_t *Drop_Item(edict_t *ent, gitem_t *item);
 void SetRespawn(edict_t *ent, float delay);
 void ChangeWeapon(edict_t *ent);
+bool G_AutoSwitch(edict_t *ent);   // p_weapon.c: cl_autoswitch, may a pickup raise a gun
 void SpawnItem(edict_t *ent, gitem_t *item);
 void Think_Weapon(edict_t *ent);
 int ArmorIndex(edict_t *ent);
@@ -2169,6 +2170,9 @@ void Q3_ClientEffects(edict_t *ent);
 void Q3_ClientSound(edict_t *ent);
 bool Q3_PowerupTimerStat(edict_t *ent);
 void Q3_ClearPowerups(gclient_t *client);
+bool Q3_DropsPowerups(void);
+void Q3_TossPowerups(edict_t *self);
+int Powerup_Timeout(int normal);    // g_items.c: a dropped powerup's carried frames, else normal
 
 // defined elsewhere, used by g_q3.c
 void InitTrigger(edict_t *self);
@@ -2435,6 +2439,7 @@ void G_ResetInventoryTracking(edict_t *ent);
 void ValidateSelectedItem(edict_t *ent);
 void DeathmatchScoreboardMessage(edict_t *client, edict_t *killer);
 bool G_RereleaseHud(edict_t *ent);
+void G_Rumble(edict_t *ent, float low, float high, int msec);
 void G_UpdateLevelEntry(void);
 void G_SetLevelEntry(void);
 void G_EndOfUnitMessage(bool press_button);

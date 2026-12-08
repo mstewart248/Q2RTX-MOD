@@ -51,6 +51,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "client/client.h"
 #include "client/keys.h"
 #include "server/server.h"
+#include "shared/q3huff.h"
 #include "system/system.h"
 #include "system/hunk.h"
 #include "mod_version.h"
@@ -1182,6 +1183,23 @@ Without the data none of them is listed, and the loop is Quake II's alone.
 TEAM ARENA'S TWO DEMOS (MPDEMO1 and MPDEMO2, CTF on mpteam1 and mpteam3) join
 too when its data is installed (fs_quake3_ta): Quake III demos played by the
 server on their arenas ("q3demo", server/commands.c; baseq2 g_q3demo.c).
+QUAKE III ARENA'S OWN join with its data (fs_quake3; Matt, 2026-12-08: "make
+all the demos work and add them to the demo rotation in the attract mode ...
+if they are Id Software demos"): baseq3's demo000 (q3dm15) and demo001
+(q3tourney6_ctf), recorded by 1.25 (protocol 46), demo127 (q3dm6, 1.27) and
+four (q3dm6, 1.29: pak8's four.dm_68 is pak6's four.dm_66 byte for byte, so
+only one of them), and pak0's demo001.dm3 (q3dm7) and demo002.dm3 (q3dm1),
+the retail release's own (1.09, protocol 43).
+
+EVERY DEMO (cl_attract_all, default 0, Screen Setup; Matt, 2026-12-08: "an
+option somewhere to include all demos (including user made) in the attract
+mode random demo list"): on top of those, every demo the game can find - a
+.dm2 in demos/ (the players' own "record"s among them), a Quake III .dm_* in
+baseq3's demos/, a loose Quake 1 .dem in id1 or an add-on's directory. The
+list is made again when the setting changes, from the next demo. A demo that
+won't start - a Quake III or Quake 1 one whose map isn't there, or one this
+can't read - is left out from then on and the next one plays instead, so a
+player's odd file can't stop the loop.
 
 Only demos that are actually installed join the loop, and with none at all
 the logo is skipped too and the player stays on the main menu. A player on
@@ -1204,12 +1222,19 @@ read every time a demo ends and flipping it takes effect on the next one.
 =================
 */
 #if USE_CLIENT
+#define MAX_ATTRACT_DEMOS   256
+
 static cvar_t      *cl_attract_random;
+static cvar_t      *cl_attract_all;     // every demo installed, players' own too, not just id's
 static cvar_t      *cl_attract_logo;    // the id logo the last launch opened on (Com_StartAttractLoop)
-static const char  *attract_demos[32];  // a .dm2's name, a Quake 1 demo's path ("id1/..."), a Team Arena one's ("missionpack/...")
+// a .dm2's name, a Quake 1 demo's path ("id1/<episode>/..."), a Quake III
+// one's ("baseq3/demos/...", Team Arena's "missionpack/demos/...")
+static char         attract_demos[MAX_ATTRACT_DEMOS][MAX_QPATH];
+static bool         attract_failed[MAX_ATTRACT_DEMOS];  // wouldn't start: left out from then on
 static int          attract_count;
+static int          attract_all_built = -1;    // cl_attract_all the list was made with
 static int          attract_last = -1;  // demo playing now, -1 = still the logo
-static int          attract_bag[q_countof(attract_demos)];
+static int          attract_bag[MAX_ATTRACT_DEMOS];
 static int          attract_bag_left;
 static int          attract_openers[3]; // each game's first demo - Quake II, Quake, Quake III - those installed
 static int          attract_num_openers;
@@ -1237,15 +1262,17 @@ static int Com_AttractShuffle(void)
         const bool first_round = attract_played <= attract_num_openers;
 
         for (i = 0; i < attract_count; i++) {
-            if (i != attract_last && !(first_round && Com_AttractIsOpener(i)))
+            if (i != attract_last && !attract_failed[i] && !(first_round && Com_AttractIsOpener(i)))
                 attract_bag[attract_bag_left++] = i;
         }
         if (!attract_bag_left) {    // just the openers installed
             for (i = 0; i < attract_count; i++) {
-                if (i != attract_last)
+                if (i != attract_last && !attract_failed[i])
                     attract_bag[attract_bag_left++] = i;
             }
         }
+        if (!attract_bag_left)      // just the one playing now
+            return attract_last >= 0 && !attract_failed[attract_last] ? attract_last : -1;
         for (i = attract_bag_left - 1; i > 0; i--) {
             j = Q_rand_uniform(i + 1);
             t = attract_bag[i];
@@ -1257,40 +1284,184 @@ static int Com_AttractShuffle(void)
     return attract_bag[--attract_bag_left];
 }
 
+// the next demo to try, -1 for none left
+static int Com_AttractPick(void)
+{
+    int i, next;
+
+    while (attract_played < attract_num_openers) {
+        next = attract_openers[attract_played]; // one of each game first: Quake II, Quake, Quake III
+        if (!attract_failed[next])
+            return next;
+        attract_played++;
+    }
+    if (cl_attract_random->integer && attract_count > 1)
+        return Com_AttractShuffle();
+
+    attract_bag_left = 0;   // turning random back on starts a fresh round
+    for (i = 1; i <= attract_count; i++) {
+        next = (attract_last + i) % attract_count;
+        if (next >= 0 && !attract_failed[next])
+            return next;
+    }
+    return -1;
+}
+
+// demo (index) started: false = it can't be played. A Quake 1 or Quake III
+// one is started here, so it is known at once; the "set nextserver" comes
+// after its map, which clears nextserver (SV_ParseMapCmd)
+static bool Com_AttractPlay(int index)
+{
+    const char *demo = attract_demos[index];
+
+    if (!Q_strncasecmp(demo, "id1/", 4)) {
+        if (!SV_PlayQ1Demo(demo))
+            return false;
+    } else if (!Q_strncasecmp(demo, "missionpack/", 12) || !Q_strncasecmp(demo, "baseq3/", 7)) {
+        if (!SV_PlayQ3Demo(demo))
+            return false;
+    } else {
+        Cbuf_InsertText(&cmd_buffer, va("demo %s.dm2; popmenu; set nextserver attract_next\n", demo));
+        return true;
+    }
+    Cbuf_InsertText(&cmd_buffer, "popmenu; set nextserver attract_next\n");
+    return true;
+}
+
+static void Com_AttractBuildList(void);
+
 static void Com_AttractNext_f(void)
 {
-    int next;
+    int next, tries;
 
     if (!attract_count) {
         Com_Printf("The attract loop is not running.\n");
         return;
     }
 
-    if (attract_played < attract_num_openers) {
-        next = attract_openers[attract_played]; // one of each game first: Quake II, Quake, Quake III
-    } else if (cl_attract_random->integer && attract_count > 1) {
-        next = Com_AttractShuffle();
-    } else {
-        next = (attract_last + 1) % attract_count;
-        attract_bag_left = 0;   // turning random back on starts a fresh round
+    // the "every demo" setting changed: the list again, without the openers
+    if (cl_attract_all->integer != attract_all_built) {
+        Com_AttractBuildList();
+        attract_last = -1;
+        attract_bag_left = 0;
+        attract_played = max(attract_played, attract_num_openers);
+        if (!attract_count) {
+            Com_Printf("No demos installed: the attract loop stops.\n");
+            return;
+        }
     }
 
-    attract_last = next;
-    attract_played++;
-    if (!Q_strncasecmp(attract_demos[next], "id1/", 4))
-        Cbuf_InsertText(&cmd_buffer, va("q1demo %s; popmenu; set nextserver attract_next\n",
-                                        attract_demos[next]));
-    else if (!Q_strncasecmp(attract_demos[next], "missionpack/", 12))
-        Cbuf_InsertText(&cmd_buffer, va("q3demo %s; popmenu; set nextserver attract_next\n",
-                                        attract_demos[next]));
-    else
-        Cbuf_InsertText(&cmd_buffer, va("demo %s.dm2; popmenu; set nextserver attract_next\n",
-                                        attract_demos[next]));
+    for (tries = 0; tries < attract_count; tries++) {
+        next = Com_AttractPick();
+        if (next < 0)
+            break;
+        attract_last = next;
+        attract_played++;
+        if (Com_AttractPlay(next))
+            return;
+        Com_Printf("Attract loop: skipping %s from now on\n", attract_demos[next]);
+        attract_failed[next] = true;
+    }
+    Com_Printf("The attract loop has no demo it can play.\n");
 }
 
-// started: false = no demos installed. now = at start-up, run at once;
-// otherwise (the attract command) next in the command buffer
-static bool Com_StartAttractLoop(bool now)
+// a demo for the loop, once
+static void Com_AttractAdd(const char *name)
+{
+    int i;
+
+    if (attract_count >= MAX_ATTRACT_DEMOS || strlen(name) >= MAX_QPATH)
+        return;
+    for (i = 0; i < attract_count; i++) {
+        if (!Q_stricmp(attract_demos[i], name))
+            return;
+    }
+    Q_strlcpy(attract_demos[attract_count], name, MAX_QPATH);
+    attract_failed[attract_count] = false;
+    attract_count++;
+}
+
+// this Quake III demo is listed already, from whichever pak: demos/MPDEMO1
+// is Team Arena's, and four.dm_68 is four.dm_66 - the same name in any
+// version from 1.29 (protocol 66) on. demo001.dm3 (1.09) and demo001.dm_48
+// (1.25) are two different matches
+static bool Com_AttractHasQuake3(const char *path)
+{
+    char stem[MAX_QPATH], other[MAX_QPATH];
+    int i, protocol = Q3Huff_DemoProtocol(path);
+
+    COM_StripExtension(stem, COM_SkipPath(path), sizeof(stem));
+    for (i = 0; i < attract_count; i++) {
+        int theirs;
+
+        if (Q_strncasecmp(attract_demos[i], "baseq3/", 7) &&
+            Q_strncasecmp(attract_demos[i], "missionpack/", 12))
+            continue;
+        COM_StripExtension(other, COM_SkipPath(attract_demos[i]), sizeof(other));
+        if (Q_stricmp(stem, other))
+            continue;
+        theirs = Q3Huff_DemoProtocol(attract_demos[i]);
+        if (theirs == protocol || (theirs >= Q3HUFF_PROTOCOL && protocol >= Q3HUFF_PROTOCOL))
+            return true;
+    }
+    return false;
+}
+
+static void Com_AttractAddQuake3(const char *path)
+{
+    if (!Com_AttractHasQuake3(path) && FS_FileExists(path))
+        Com_AttractAdd(path);
+}
+
+// EVERY DEMO (cl_attract_all): the rest the game can find, one directory deep
+static void Com_AttractAddAll(void)
+{
+    static const char *const quake1_episodes[] = {
+        "id1", "hipnotic", "rogue", "dopa", "mg1", "mg3", "ctf"
+    };
+    char path[MAX_QPATH], stem[MAX_QPATH];
+    void **list;
+    int i, j, n;
+
+    // Quake II's: a .dm2 in demos/ - the remaster's, a mod's, the players' own
+    list = FS_ListFiles("demos", ".dm2", 0, &n);
+    for (i = 0; i < n; i++) {
+        if (Q_snprintf(path, sizeof(path), "demos/%s", (char *)list[i]) >= sizeof(path) ||
+            !FS_FileExists(path))
+            continue;
+        COM_StripExtension(stem, (char *)list[i], sizeof(stem));
+        Com_AttractAdd(stem);
+    }
+    FS_FreeList(list);
+
+    // Quake III's, any version this reads (q3huff.h, g_q3demo.c)
+    if (Cvar_VariableInteger("fs_quake3")) {
+        list = FS_ListFiles("demos", ".dm3;.dm_45;.dm_46;.dm_48;.dm_66;.dm_67;.dm_68;.dm_71", 0, &n);
+        for (i = 0; i < n; i++) {
+            if (Q_snprintf(path, sizeof(path), "baseq3/demos/%s", (char *)list[i]) < sizeof(path))
+                Com_AttractAddQuake3(path);
+        }
+        FS_FreeList(list);
+    }
+
+    // Quake 1's loose ones: <basedir>/id1/<name>.dem, an add-on's in
+    // <basedir>/id1/<episode>/ (its paks' are id's, listed already)
+    for (j = 0; j < (int)q_countof(quake1_episodes); j++) {
+        if (!Cvar_VariableInteger(va("fs_quake1_%s", quake1_episodes[j])))
+            continue;
+        list = FS_ListFiles(strcmp(quake1_episodes[j], "id1") ? quake1_episodes[j] : "",
+                            ".dem", FS_TYPE_REAL, &n);
+        for (i = 0; i < n; i++) {
+            if (Q_snprintf(path, sizeof(path), "id1/%s/%s", quake1_episodes[j],
+                           (char *)list[i]) < sizeof(path) && FS_FileExists(path))
+                Com_AttractAdd(path);
+        }
+        FS_FreeList(list);
+    }
+}
+
+// the demos installed, and each game's opener
+static void Com_AttractBuildList(void)
 {
     static const char *const base_demos[] = {
         "demo1", "demo2"
@@ -1309,6 +1480,13 @@ static bool Com_StartAttractLoop(bool now)
     static const char *const team_arena_demos[] = {
         "missionpack/demos/MPDEMO1.dm_48", "missionpack/demos/MPDEMO2.dm_48"
     };
+    // Quake III Arena's own (baseq3 pak0, pak4, pak5, pak8 / pak6):
+    // four.dm_66 only without pak8's identical four.dm_68 (Com_AttractHasQuake3)
+    static const char *const quake3_demos[] = {
+        "baseq3/demos/demo001.dm3", "baseq3/demos/demo002.dm3",
+        "baseq3/demos/demo000.dm_48", "baseq3/demos/demo001.dm_48",
+        "baseq3/demos/demo127.dm_48", "baseq3/demos/four.dm_68", "baseq3/demos/four.dm_66"
+    };
     const char *const *demos = base_demos;
     int num_demos = q_countof(base_demos);
     char path[MAX_QPATH];
@@ -1320,14 +1498,12 @@ static bool Com_StartAttractLoop(bool now)
     }
 
     attract_count = 0;
-    attract_last = -1;
-    attract_bag_left = 0;
     attract_num_openers = 0;
-    attract_played = 0;
-    for (i = 0; i < num_demos && attract_count < (int)q_countof(attract_demos); i++) {
+    attract_all_built = cl_attract_all->integer;
+    for (i = 0; i < num_demos; i++) {
         Q_snprintf(path, sizeof(path), "demos/%s.dm2", demos[i]);
         if (FS_FileExists(path))
-            attract_demos[attract_count++] = demos[i];
+            Com_AttractAdd(demos[i]);
     }
     if (attract_count > 0)
         attract_openers[attract_num_openers++] = 0;     // demo1
@@ -1335,29 +1511,49 @@ static bool Com_StartAttractLoop(bool now)
     // Quake 1's, an episode's only with that episode installed: "id1/rogue/"
     // would find id1's own demo1.dem without it
     first = attract_count;
-    for (i = 0; i < (int)q_countof(quake1_demos) && attract_count < (int)q_countof(attract_demos); i++) {
+    for (i = 0; i < (int)q_countof(quake1_demos); i++) {
         char episode[16];
         const char *s = quake1_demos[i] + 4;
         size_t n = strchr(s, '/') - s;
         memcpy(episode, s, n);
         episode[n] = 0;
         if (Cvar_VariableInteger(va("fs_quake1_%s", episode)) && FS_FileExists(quake1_demos[i]))
-            attract_demos[attract_count++] = quake1_demos[i];
+            Com_AttractAdd(quake1_demos[i]);
     }
     if (attract_count > first)
         attract_openers[attract_num_openers++] = first; // Quake's first demo
 
     // Team Arena's, with its data (fs_quake3_ta): "missionpack/" reads its
-    // paks only
+    // paks only; then Quake III Arena's own ("baseq3/" its paths only). Team
+    // Arena's MPDEMO1 stays Quake III's opener, as before Arena's joined
     first = attract_count;
     if (Cvar_VariableInteger("fs_quake3") && Cvar_VariableInteger("fs_quake3_ta")) {
-        for (i = 0; i < (int)q_countof(team_arena_demos) && attract_count < (int)q_countof(attract_demos); i++) {
+        for (i = 0; i < (int)q_countof(team_arena_demos); i++) {
             if (FS_FileExists(team_arena_demos[i]))
-                attract_demos[attract_count++] = team_arena_demos[i];
+                Com_AttractAdd(team_arena_demos[i]);
         }
+    }
+    if (Cvar_VariableInteger("fs_quake3")) {
+        for (i = 0; i < (int)q_countof(quake3_demos); i++)
+            Com_AttractAddQuake3(quake3_demos[i]);
     }
     if (attract_count > first)
         attract_openers[attract_num_openers++] = first; // Quake III's first demo
+
+    if (cl_attract_all->integer)
+        Com_AttractAddAll();
+}
+
+// started: false = no demos installed. now = at start-up, run at once;
+// otherwise (the attract command) next in the command buffer
+static bool Com_StartAttractLoop(bool now)
+{
+    int i;
+
+    attract_last = -1;
+    attract_bag_left = 0;
+    attract_played = 0;
+    Com_AttractBuildList();
 
     if (!attract_count) {
         Com_DPrintf("No demos installed, skipping the attract loop\n");
@@ -1484,6 +1680,7 @@ void Qcommon_Init(int argc, char **argv)
     cl_running = Cvar_Get("cl_running", "0", CVAR_ROM);
     cl_paused = Cvar_Get("cl_paused", "0", CVAR_ROM);
     cl_attract_random = Cvar_Get("cl_attract_random", "1", CVAR_ARCHIVE);
+    cl_attract_all = Cvar_Get("cl_attract_all", "0", CVAR_ARCHIVE);
     cl_attract_logo = Cvar_Get("cl_attract_logo", "", CVAR_ARCHIVE);
     Cmd_AddCommand("attract_next", Com_AttractNext_f);
     Cmd_AddCommand("attract", Com_Attract_f);

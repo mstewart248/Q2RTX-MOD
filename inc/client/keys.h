@@ -172,6 +172,18 @@ char    *Key_GetBindingForKey(int keynum);
 int     Key_EnumBindings(int key, const char *binding);
 void    Key_WriteBindings(qhandle_t f);
 
+// PER-GAME BINDINGS (keys.c): a key's binding in one game, over the shared one
+#define KEY_BINDGAME_NONE   -1      // the shared table, every game's
+#define KEY_BINDGAME_Q2     0
+#define KEY_BINDGAME_Q3     1
+#define KEY_BINDGAME_Q1     2
+#define KEY_BINDGAMES       3
+
+int     Key_EnumBindingsGame(int game, int key, const char *binding);
+void    Key_SetBindingGame(int game, int keynum, const char *binding);
+void    Key_UnbindGame(int game, int keynum);
+int     Key_BindEditGame(void);     // the layer the menu's bind rows edit (ui_bind_game)
+
 void    Key_WaitKey(keywaitcb_t wait, void *arg);
 bool    Key_IsWaiting(void);            // a menu bind row waits for a key
 unsigned Key_BindSerial(void);          // changes with every Key_SetBinding

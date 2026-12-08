@@ -509,7 +509,9 @@ void TossClientWeapon(edict_t *self)
     if (Q1W_KeepsOnDeath(item))     // Quake's axe and shotgun
         item = NULL;
 
-    if (!((int)(dmflags->value) & DF_QUAD_DROP))
+    // Quake III's maps drop every running powerup, the quad too, by its own
+    // rule (g_q3.c Q3_TossPowerups, below)
+    if (!((int)(dmflags->value) & DF_QUAD_DROP) || Q3_DropsPowerups())
         quad = false;
     else
         quad = (self->client->quad_framenum > (level.framenum + 10));
@@ -536,6 +538,8 @@ void TossClientWeapon(edict_t *self)
         drop->nextthink = self->client->quad_framenum;
         drop->think = G_FreeEdict;
     }
+
+    Q3_TossPowerups(self);
 }
 
 
@@ -648,6 +652,7 @@ void player_die(edict_t *self, edict_t *inflictor, edict_t *attacker, int damage
     self->client->invincible_framenum = 0;
     self->client->breather_framenum = 0;
     self->client->enviro_framenum = 0;
+    Q3_ClearPowerups(self->client);     // haste, regen, flight, battle suit: Quake III clears them at death
     self->flags &= ~FL_POWER_ARMOR;
 
     // ROGUE (p_client.cpp): the cloak goes too, and an owned sphere is told

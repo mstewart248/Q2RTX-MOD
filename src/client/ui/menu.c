@@ -264,10 +264,12 @@ static bool Keybind_Takes(const menuKeybind_t *k, int key)
     return (key >= K_PAD_FIRST && key <= K_PAD_LAST) == k->pad;
 }
 
-// the next of the row's own keys bound to its command, from 'key' on; -1 none
+// the next of the row's own keys bound to its command, from 'key' on; -1 none.
+// In the game the bindings page has picked (ui_bind_game; keys.c PER-GAME
+// BINDINGS): its own binding where it has one, every game's otherwise
 static int Keybind_Next(const menuKeybind_t *k, int key)
 {
-    while ((key = Key_EnumBindings(key, k->cmd)) != -1 && !Keybind_Takes(k, key))
+    while ((key = Key_EnumBindingsGame(Key_BindEditGame(), key, k->cmd)) != -1 && !Keybind_Takes(k, key))
         key++;
     return key;
 }
@@ -331,7 +333,7 @@ static void Keybind_Remove(const menuKeybind_t *k)
         if (key == -1) {
             break;
         }
-        Key_SetBinding(key, NULL);
+        Key_UnbindGame(Key_BindEditGame(), key);
     }
 }
 
@@ -358,7 +360,7 @@ static bool keybind_cb(void *arg, int key)
         if (k->altbinding[0]) {
             Keybind_Remove(k);
         }
-        Key_SetBinding(key, k->cmd);
+        Key_SetBindingGame(Key_BindEditGame(), key, k->cmd);
     }
 
     Keybind_Update(menu);

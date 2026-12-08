@@ -959,6 +959,11 @@ void IN_Activate(void);
 
 void CL_RegisterInput(void);
 void CL_UpdateCmd(int msec);
+// GAMEPAD RUMBLE (input.c): a shake of the pad (low and high motors 0..1);
+// our own gun's shot (effects.c), what a new frame says we lost (entities.c)
+void IN_Rumble(float low, float high, int msec);
+void CL_RumbleShot(int weapon);
+void CL_RumbleFrame(const player_state_t *from, const player_state_t *to);
 void CL_FinalizeCmd(void);
 void CL_SendCmd(void);
 

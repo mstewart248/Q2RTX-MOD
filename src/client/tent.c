@@ -3820,6 +3820,10 @@ void CL_ParseTEnt(void)
         cl.poi_beep_time = cl.time + POI_BEEP_INTERVAL;
         break;
 
+    case TE_RUMBLE:
+        IN_Rumble(te.count / 255.0f, te.color / 255.0f, te.time);
+        break;
+
     case TE_DAMAGE_INDICATOR:
         for (i = 0; i < te.count; i++)
             SCR_AddDamageIndicator(te.path[i], te.di_bits[i]);

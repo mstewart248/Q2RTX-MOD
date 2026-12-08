@@ -570,7 +570,7 @@ bool Pickup_Q1Weapon(edict_t *ent, edict_t *other)
     }
 
     current = client->newweapon ? client->newweapon : client->pers.weapon;
-    if (Q1W_Rank(item) < Q1W_Rank(current))
+    if (Q1W_Rank(item) < Q1W_Rank(current) && G_AutoSwitch(other))
         client->newweapon = item;
 
     return true;
@@ -611,7 +611,8 @@ bool Q1W_PickupAmmo(edict_t *ent, edict_t *other)
         return false;
 
     best_after = Q1W_BestWeapon(other);
-    if (client->pers.weapon == best_before && best_after != best_before && !client->newweapon)
+    if (client->pers.weapon == best_before && best_after != best_before && !client->newweapon &&
+        G_AutoSwitch(other))
         client->newweapon = best_after;
 
     if (!(ent->spawnflags & (DROPPED_ITEM | DROPPED_PLAYER_ITEM)) && deathmatch->value)

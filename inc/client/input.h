@@ -57,6 +57,9 @@ typedef enum {
 bool VID_GamepadConnected(void);
 int VID_GamepadAxis(padAxis_t axis);
 bool VID_GamepadButton(int button);
+// both motors of that pad, 0..1 (low the heavy one, high the light one), for
+// (msec); a new call replaces what is running. False: no pad, or no motors
+bool VID_GamepadRumble(float low, float high, int msec);
 
 // the client's (input.c): a stick, 0 left 1 right, taken by something other
 // than the game - the renderer's sun (sun_gamepad) - for this frame and the

@@ -682,6 +682,76 @@ void Q3_ClearPowerups(gclient_t *client)
 }
 
 /*
+=================
+Q3_DropsPowerups / Q3_TossPowerups
+
+Quake III's TossClientItems (g_combat.c): on its maps a dying player drops
+every powerup still running, outside team deathmatch (GT_TEAM; CTF and Team
+Arena's modes drop them too), whatever DF_QUAD_DROP says. Each lies on the
+floor 30 seconds like any dropped item, and whoever takes it gets the whole
+seconds its carrier had left (drop->count, at least 1) on top of their own:
+Pickup_Q3Powerup for Quake III's four, Pickup_Powerup for the quad, the
+invisibility and the environment suit that stand in on its maps. Quake II's
+maps keep Quake II's rule (TossClientWeapon). GitHub #48: they vanished with
+their carrier.
+=================
+*/
+bool Q3_DropsPowerups(void)
+{
+    return level.q3map && deathmatch->value && !(G_TeamPlay() && !G_CTF());
+}
+
+void Q3_TossPowerups(edict_t *self)
+{
+    // Quake III's powerup order (PW_QUAD, PW_BATTLESUIT, PW_HASTE, PW_INVIS,
+    // PW_REGEN, PW_FLIGHT); the environment suit is the battle suit without
+    // Quake III's item amounts (g_q3_items 0)
+    static const char *const classnames[] = {
+        "item_quad", "item_q3_battlesuit", "item_enviro", "item_q3_haste",
+        "item_invisibility", "item_q3_regen", "item_q3_flight"
+    };
+    gclient_t   *client = self->client;
+    float       angle = 45;
+    int         i;
+
+    if (!client || !Q3_DropsPowerups())
+        return;
+
+    for (i = 0; i < q_countof(classnames); i++) {
+        gitem_t *item = FindItemByClassname((char *)classnames[i]);
+        int     *timer;
+        edict_t *drop;
+        int     left;
+
+        if (!item)
+            continue;
+        if (!strcmp(classnames[i], "item_quad"))
+            timer = &client->quad_framenum;
+        else if (!strcmp(classnames[i], "item_enviro"))
+            timer = &client->enviro_framenum;
+        else if (!strcmp(classnames[i], "item_invisibility"))
+            timer = &client->invisible_framenum;
+        else
+            timer = Q3_PowerupTimer(client, item);
+        if (!timer || *timer <= level.framenum)
+            continue;
+
+        left = (*timer - level.framenum) / BASE_FRAMERATE;
+        if (left < 1)
+            left = 1;
+
+        client->v_angle[YAW] += angle;
+        drop = Drop_Item(self, item);
+        client->v_angle[YAW] -= angle;
+        drop->spawnflags |= DROPPED_PLAYER_ITEM;
+        drop->count = left;
+        angle += 45;
+
+        *timer = 0;
+    }
+}
+
+/*
 ==============================================================================
 
 TELEPORTERS

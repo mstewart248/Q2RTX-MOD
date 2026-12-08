@@ -1391,6 +1391,11 @@ typedef enum {
 	TE_TA_PROX_EXPLOSION,
 	TE_TA_JUICED,
 	TE_TA_CHAINGUN,
+	// GAMEPAD RUMBLE (client input.c, GitHub #45), fork-local: append below,
+	// never above. UNICAST to a client whose userinfo has in_rumble (no
+	// other client knows it): [byte low motor][byte high motor][short msec].
+	// The game's for what the client cannot see for itself, an earthquake.
+	TE_RUMBLE,
 
     TE_NUM_ENTITIES
 } temp_event_t;

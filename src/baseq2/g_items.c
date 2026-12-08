@@ -223,11 +223,21 @@ bool Pickup_Powerup(edict_t *ent, edict_t *other)
     other->client->pers.inventory[ITEM_INDEX(ent->item)]++;
 
     if (deathmatch->value) {
+        // dropped by a dying player on a Quake III map with count seconds
+        // left (g_q3.c Q3_TossPowerups): taken at once, for those seconds -
+        // only the quad, invisibility and environment suit, whose uses take
+        // the carried time (Powerup_Timeout)
+        bool carried = (ent->spawnflags & DROPPED_PLAYER_ITEM) && ent->count > 0 &&
+                       (ent->item->use == Use_Quad || ent->item->use == Use_Envirosuit ||
+                        ent->item->use == Use_Invisibility);
+
         if (!(ent->spawnflags & DROPPED_ITEM))
             SetRespawn(ent, ent->item->quantity);
         if (((int)dmflags->value & DF_INSTANT_ITEMS) || ((ent->item->use == Use_Quad) && (ent->spawnflags & DROPPED_PLAYER_ITEM)) ||
-            Powerup_UseAtPickup(ent, other)) {
-            if ((ent->item->use == Use_Quad) && (ent->spawnflags & DROPPED_PLAYER_ITEM))
+            carried || Powerup_UseAtPickup(ent, other)) {
+            if (carried)
+                quad_drop_timeout_hack = ent->count * BASE_FRAMERATE;
+            else if ((ent->item->use == Use_Quad) && (ent->spawnflags & DROPPED_PLAYER_ITEM))
                 quad_drop_timeout_hack = ent->nextthink - level.framenum;
             ent->item->use(other, ent->item);
         }
@@ -501,15 +511,35 @@ void Use_Breather(edict_t *ent, gitem_t *item)
 
 //======================================================================
 
+/*
+=================
+Powerup_Timeout
+
+The frames a powerup's use gives: what a dropped one carried
+(quad_drop_timeout_hack, set by Pickup_Powerup just before the use), else
+its own. For the uses outside Use_Quad and its two copies.
+=================
+*/
+int Powerup_Timeout(int normal)
+{
+    int timeout = quad_drop_timeout_hack ? quad_drop_timeout_hack : normal;
+
+    quad_drop_timeout_hack = 0;
+    return timeout;
+}
+
 void Use_Envirosuit(edict_t *ent, gitem_t *item)
 {
+    int timeout;
+
     ent->client->pers.inventory[ITEM_INDEX(item)]--;
     ValidateSelectedItem(ent);
 
+    timeout = Powerup_Timeout(300);
     if (ent->client->enviro_framenum > level.framenum)
-        ent->client->enviro_framenum += 300;
+        ent->client->enviro_framenum += timeout;
     else
-        ent->client->enviro_framenum = level.framenum + 300;
+        ent->client->enviro_framenum = level.framenum + timeout;
 
 //  gi.sound(ent, CHAN_ITEM, gi.soundindex("items/damage.wav"), 1, ATTN_NORM, 0);
 }
@@ -701,7 +731,7 @@ bool Pickup_Ammo(edict_t *ent, edict_t *other)
     if (!Add_Ammo(other, ent->item, count))
         return false;
 
-    if (weapon && !oldcount) {
+    if (weapon && !oldcount && G_AutoSwitch(other)) {
         if (other->client->pers.weapon != ent->item && (!deathmatch->value || other->client->pers.weapon == FindItem("blaster")))
             other->client->newweapon = ent->item;
     }

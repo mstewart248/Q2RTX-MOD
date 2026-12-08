@@ -68,6 +68,7 @@ server is killed and the menu comes back.
 */
 
 #include "g_local.h"
+#include "shared/q3huff.h"
 
 // q3bot/qcommon/q_math.c, renamed for the game (q3_rename.h): Quake III's own
 // direction table and shotgun pattern
@@ -111,6 +112,7 @@ float   Q3_Q_crandom(int *seed);
 #define Q3D_CS_SOUNDS           288
 #define Q3D_CS_PLAYERS          544
 #define Q3D_CS_LOCATIONS        608
+#define Q3D_CS_LOCATIONS_43     672     // 1.09's, after 128 players'
 #define Q3D_MAX_MODELS          256
 #define Q3D_MAX_SOUNDS          256
 #define Q3D_MAX_LOCATIONS       64
@@ -150,12 +152,17 @@ float   Q3_Q_crandom(int *seed);
 #define Q3D_PM_SPINTERMISSION   6
 #define Q3D_PMF_DUCKED          1
 
-// statIndex_t, Team Arena's (MISSIONPACK: STAT_PERSISTANT_POWERUP is 2)
+// statIndex_t, Team Arena's (MISSIONPACK: STAT_PERSISTANT_POWERUP is 2);
+// Quake III Arena's own has no STAT_PERSISTANT_POWERUP and the rest one
+// lower (every base demo, 1.09 to 1.29: STAT_WEAPONS 2 matches the gun
+// held). Team Arena's on its maps (level.ta_map), Arena's elsewhere -
+// both write "baseq3" and "baseq3-1" in their configstrings (Q3D_STAT)
 #define Q3D_STAT_HEALTH         0
 #define Q3D_STAT_HOLDABLE_ITEM  1
 #define Q3D_STAT_PERSISTANT     2
 #define Q3D_STAT_ARMOR          4
 #define Q3D_STAT_DEAD_YAW       5
+#define Q3D_STAT(i)             ((i) >= Q3D_STAT_ARMOR && !level.ta_map ? (i) - 1 : (i))
 #define Q3D_PERS_SCORE          0
 
 // powerup_t
@@ -420,6 +427,44 @@ static const q3d_field_t q3d_ps_fields[] = {
 };
 #undef PSF
 
+// Protocol 66 and later (1.29-1.32): the same fields in ioq3 msg.c's
+// entityStateFields / playerStateFields order, sent as a count of fields
+// then a changed bit for each (q3d_read_delta_entity68 / _ps68)
+#define ESF(f, b)   { q_offsetof(q3d_es_t, f), b }
+static const q3d_field_t q3d_es_fields68[] = {
+    ESF(pos.trTime, 32), ESF(pos.trBase[0], 0), ESF(pos.trBase[1], 0), ESF(pos.trDelta[0], 0),
+    ESF(pos.trDelta[1], 0), ESF(pos.trBase[2], 0), ESF(apos.trBase[1], 0), ESF(pos.trDelta[2], 0),
+    ESF(apos.trBase[0], 0), ESF(event, 10), ESF(angles2[1], 0), ESF(eType, 8),
+    ESF(torsoAnim, 8), ESF(eventParm, 8), ESF(legsAnim, 8), ESF(groundEntityNum, Q3D_GENTITYNUM_BITS),
+    ESF(pos.trType, 8), ESF(eFlags, 19), ESF(otherEntityNum, Q3D_GENTITYNUM_BITS), ESF(weapon, 8),
+    ESF(clientNum, 8), ESF(angles[1], 0), ESF(pos.trDuration, 32), ESF(apos.trType, 8),
+    ESF(origin[0], 0), ESF(origin[1], 0), ESF(origin[2], 0), ESF(solid, 24),
+    ESF(powerups, 16), ESF(modelindex, 8), ESF(otherEntityNum2, Q3D_GENTITYNUM_BITS), ESF(loopSound, 8),
+    ESF(generic1, 8), ESF(origin2[2], 0), ESF(origin2[0], 0), ESF(origin2[1], 0),
+    ESF(modelindex2, 8), ESF(angles[0], 0), ESF(time, 32), ESF(apos.trTime, 32),
+    ESF(apos.trDuration, 32), ESF(apos.trBase[2], 0), ESF(apos.trDelta[0], 0), ESF(apos.trDelta[1], 0),
+    ESF(apos.trDelta[2], 0), ESF(time2, 32), ESF(angles[2], 0), ESF(angles2[0], 0),
+    ESF(angles2[2], 0), ESF(constantLight, 32), ESF(frame, 16),
+};
+#undef ESF
+
+#define PSF(f, b)   { q_offsetof(q3d_ps_t, f), b }
+static const q3d_field_t q3d_ps_fields68[] = {
+    PSF(commandTime, 32), PSF(origin[0], 0), PSF(origin[1], 0), PSF(bobCycle, 8),
+    PSF(velocity[0], 0), PSF(velocity[1], 0), PSF(viewangles[1], 0), PSF(viewangles[0], 0),
+    PSF(weaponTime, -16), PSF(origin[2], 0), PSF(velocity[2], 0), PSF(legsTimer, 8),
+    PSF(pm_time, -16), PSF(eventSequence, 16), PSF(torsoAnim, 8), PSF(movementDir, 4),
+    PSF(events[0], 8), PSF(legsAnim, 8), PSF(events[1], 8), PSF(pm_flags, 16),
+    PSF(groundEntityNum, Q3D_GENTITYNUM_BITS), PSF(weaponstate, 4), PSF(eFlags, 16), PSF(externalEvent, 10),
+    PSF(gravity, 16), PSF(speed, 16), PSF(delta_angles[1], 16), PSF(externalEventParm, 8),
+    PSF(viewheight, -8), PSF(damageEvent, 8), PSF(damageYaw, 8), PSF(damagePitch, 8),
+    PSF(damageCount, 8), PSF(generic1, 8), PSF(pm_type, 8), PSF(delta_angles[0], 16),
+    PSF(delta_angles[2], 16), PSF(torsoTimer, 12), PSF(eventParms[0], 8), PSF(eventParms[1], 8),
+    PSF(clientNum, 8), PSF(weapon, 5), PSF(viewangles[2], 0), PSF(grapplePoint[0], 0),
+    PSF(grapplePoint[1], 0), PSF(grapplePoint[2], 0), PSF(jumppad_ent, Q3D_GENTITYNUM_BITS), PSF(loopSound, 16),
+};
+#undef PSF
+
 // 1.27's entity delta masks: the fields (bit i of byte i / 8) an index in 5
 // bits stands for; 31 sends the mask itself
 static const byte q3d_known_masks[31][7] = {
@@ -512,6 +557,18 @@ static struct {
     bool        bad;
     int         message_num;
 
+    // which Quake III wrote it (THE FORMAT): huff - protocol 66 or later
+    // (.dm_66/67/68), Huffman coded with ioq3's field order; else 1.27's
+    // bit stream (es_table / ps_table), whose player state 1.25 (protocol
+    // 46) sent without its last field, generic1, and which 1.09 (protocol
+    // 43, .dm3: proto43) sent with fewer fields still, other events and no
+    // acknowledge (q3d_tables43)
+    bool        huff;
+    bool        proto43;
+    const q3d_field_t *es_table, *ps_table;
+    int         es_count, ps_count;
+    int         cs_locations;   // CS_LOCATIONS: 1.09 had 128 players' (672)
+
     char        *cs[Q3D_MAX_CONFIGSTRINGS];
     char        bcs[Q3D_BIG_STRING];    // a configstring coming in pieces (bcs0/1/2)
     q3d_es_t    *baselines;             // Q3D_MAX_GENTITIES (TAG_LEVEL)
@@ -562,21 +619,111 @@ READING
 ==============================================================================
 */
 
+/*
+QUAKE III 1.09 (protocol 43: baseq3 pak0's demos/demo001.dm3 on q3dm7 and
+demo002.dm3 on q3dm1, the retail release's own). Worked out from those two
+(Claude's session scratchpad, 2026-12-08: hyp43.py ... full43.py; both read
+to their end markers, 67.3 s and 70.0 s, every item's pos.trBase on its
+origin, every player's stats and ammo whole): 1.27's bit stream and delta
+masks, but
+  - no reliable acknowledge at a message's start, and a long at a
+    snapshot's (the acknowledge, moved there);
+  - no svc_EOF: a message just ends;
+  - an entity has 1.27's fields without generic1 (50), eFlags in 16 bits;
+  - the player state has 1.27's without jumppad_ent, loopSound and
+    generic1, externalEvent in 8 bits;
+  - one entity type fewer before ET_EVENTS (12), and entity_event_t
+    without 1.27's EV_GLOBAL_TEAM_SOUND (47) and EV_MISSILE_MISS_METAL (52):
+    the same up to EV_GLOBAL_SOUND (46), 47-50 its 48-51, 51 on its 53 on
+    (quad pickup, teleports, bullet hits, missiles, rail, shotgun, pain,
+    obituaries, gibs all land where 1.27's do);
+  - CS_LOCATIONS 672 (128 players' configstrings before it).
+Read as 1.27's with these tables, the events and entity types turned into
+1.27's as they are read (q3d_fix43), so the rest goes by 1.27's.
+*/
+#define Q3D_ET_EVENTS_43    12
+
+static q3d_field_t q3d_es_fields43[q_countof(q3d_es_fields) - 1];  // no generic1
+static q3d_field_t q3d_ps_fields43[q_countof(q3d_ps_fields) - 3];  // no jumppad_ent, loopSound, generic1
+
+static void q3d_tables43(void)
+{
+    int i;
+
+    memcpy(q3d_es_fields43, q3d_es_fields, sizeof(q3d_es_fields43));
+    memcpy(q3d_ps_fields43, q3d_ps_fields, sizeof(q3d_ps_fields43));
+    for (i = 0; i < (int)q_countof(q3d_es_fields43); i++)
+        if (q3d_es_fields43[i].ofs == q_offsetof(q3d_es_t, eFlags))
+            q3d_es_fields43[i].bits = 16;
+    for (i = 0; i < (int)q_countof(q3d_ps_fields43); i++)
+        if (q3d_ps_fields43[i].ofs == q_offsetof(q3d_ps_t, externalEvent))
+            q3d_ps_fields43[i].bits = 8;
+}
+
+// a 1.09 event as 1.27's, its toggle bits kept
+static int q3d_event43(int ev)
+{
+    int bits = ev & Q3D_EV_EVENT_BITS;
+
+    ev &= ~Q3D_EV_EVENT_BITS;
+    if (ev >= 51)
+        ev += 2;
+    else if (ev >= 47)
+        ev++;
+    return ev | bits;
+}
+
+// a field just read from a 1.09 demo, as 1.27 would have sent it
+static void q3d_fix43(byte *base, const q3d_field_t *f, bool entity)
+{
+    int v;
+
+    memcpy(&v, base + f->ofs, sizeof(v));
+    if (entity && f->ofs == q_offsetof(q3d_es_t, eType)) {
+        if (v >= Q3D_ET_EVENTS_43)
+            v = Q3D_ET_EVENTS + q3d_event43(v - Q3D_ET_EVENTS_43);
+    } else if (entity && f->ofs == q_offsetof(q3d_es_t, event)) {
+        v = q3d_event43(v);
+    } else if (!entity && (f->ofs == q_offsetof(q3d_ps_t, events[0]) ||
+                           f->ofs == q_offsetof(q3d_ps_t, events[1]) ||
+                           f->ofs == q_offsetof(q3d_ps_t, externalEvent))) {
+        v = q3d_event43(v);
+    } else {
+        return;
+    }
+    memcpy(base + f->ofs, &v, sizeof(v));
+}
+
+static q3huff_tree_t   q3d_huff_tree;
+static bool             q3d_huff_built;
+
+// MSG_ReadBits: least significant bit first; from protocol 66 only the
+// low bits & 7 as they are, then each byte a Huffman code (q3huff.h)
 static int q3d_bits(int bits)
 {
     bool        sgn = bits < 0;
     unsigned    v = 0;
-    int         i;
+    int         i, plain;
 
     if (sgn)
         bits = -bits;
-    for (i = 0; i < bits; i++) {
+    plain = q3d.huff ? (bits & 7) : bits;
+    for (i = 0; i < plain; i++) {
         if (q3d.bit >= q3d.msglen * 8) {
             q3d.bad = true;
             return 0;
         }
         v |= ((unsigned)(q3d.msg[q3d.bit >> 3] >> (q3d.bit & 7)) & 1u) << i;
         q3d.bit++;
+    }
+    for (; i < bits; i += 8) {
+        int c = Q3Huff_Symbol(&q3d_huff_tree, q3d.msg, q3d.msglen, &q3d.bit);
+
+        if (c < 0 || c > 255) {
+            q3d.bad = true;
+            return 0;
+        }
+        v |= (unsigned)c << i;
     }
     if (sgn && bits < 32 && (v & (1u << (bits - 1))))
         v |= ~0u << bits;
@@ -624,6 +771,32 @@ static void q3d_read_field(byte *base, const q3d_field_t *f)
     }
 }
 
+// a field from protocol 66 on: an entity's (zero_bit) first says whether it
+// is 0, and a float's next whether it is a whole number in 13 bits (0) or
+// all 32 (1) - the other way round from 1.27's
+static void q3d_read_field68(byte *base, const q3d_field_t *f, bool zero_bit)
+{
+    if (!f->bits) {
+        float v = 0;
+
+        if (!zero_bit || q3d_bits(1)) {
+            if (q3d_bits(1)) {
+                int raw = q3d_long();
+                memcpy(&v, &raw, sizeof(v));
+            } else {
+                v = (float)(q3d_bits(Q3D_FLOAT_INT_BITS) - Q3D_FLOAT_INT_BIAS);
+            }
+        }
+        memcpy(base + f->ofs, &v, sizeof(v));
+    } else {
+        int v = 0;
+
+        if (!zero_bit || q3d_bits(1))
+            v = q3d_bits(f->bits);
+        memcpy(base + f->ofs, &v, sizeof(v));
+    }
+}
+
 // MSG_ReadDeltaEntity: false when the entity was removed
 static bool q3d_read_delta_entity(const q3d_es_t *from, q3d_es_t *to, int number)
 {
@@ -637,17 +810,36 @@ static bool q3d_read_delta_entity(const q3d_es_t *from, q3d_es_t *to, int number
     if (!q3d_bits(1))
         return true;    // no change
 
+    if (q3d.huff) {
+        // how many of q3d_es_fields68 it goes up to, then a bit each
+        int count = q3d_byte();
+
+        if (count > (int)q_countof(q3d_es_fields68)) {
+            q3d.bad = true;
+            return true;
+        }
+        for (i = 0; i < count; i++)
+            if (q3d_bits(1))
+                q3d_read_field68((byte *)to, &q3d_es_fields68[i], true);
+        return true;
+    }
+
     index = q3d_bits(5);
     if (index == 31) {
-        for (i = 0; i < 6; i++)
-            mask[i] = q3d_bits(8);
-        mask[6] = q3d_bits(3);
+        // a bit for each field: 51 (1.25, 1.27), 50 (1.09)
+        memset(mask, 0, sizeof(mask));
+        for (i = 0; i < q3d.es_count; i += 8)
+            mask[i >> 3] = q3d_bits(min(8, q3d.es_count - i));
     } else {
         memcpy(mask, q3d_known_masks[index], sizeof(mask));
     }
-    for (i = 0; i < q_countof(q3d_es_fields); i++)
-        if (mask[i >> 3] & (1 << (i & 7)))
-            q3d_read_field((byte *)to, &q3d_es_fields[i]);
+    for (i = 0; i < q3d.es_count; i++) {
+        if (mask[i >> 3] & (1 << (i & 7))) {
+            q3d_read_field((byte *)to, &q3d.es_table[i]);
+            if (q3d.proto43)
+                q3d_fix43((byte *)to, &q3d.es_table[i], true);
+        }
+    }
     return true;
 }
 
@@ -657,9 +849,27 @@ static void q3d_read_delta_ps(const q3d_ps_t *from, q3d_ps_t *to)
     int i, bits;
 
     *to = *from;
-    for (i = 0; i < q_countof(q3d_ps_fields); i++)
-        if (q3d_bits(1))
-            q3d_read_field((byte *)to, &q3d_ps_fields[i]);
+    if (q3d.huff) {
+        int count = q3d_byte();
+
+        if (count > (int)q_countof(q3d_ps_fields68)) {
+            q3d.bad = true;
+            return;
+        }
+        for (i = 0; i < count; i++)
+            if (q3d_bits(1))
+                q3d_read_field68((byte *)to, &q3d_ps_fields68[i], false);
+        if (!q3d_bits(1))
+            return;     // none of the arrays changed
+    } else {
+        for (i = 0; i < q3d.ps_count; i++) {
+            if (q3d_bits(1)) {
+                q3d_read_field((byte *)to, &q3d.ps_table[i]);
+                if (q3d.proto43)
+                    q3d_fix43((byte *)to, &q3d.ps_table[i], false);
+            }
+        }
+    }
 
     if (q3d_bits(1)) {
         bits = q3d_bits(16);
@@ -720,10 +930,20 @@ static void q3d_parse_gamestate(void)
 
     q3d_long();     // the server command sequence
     for (;;) {
-        int c = q3d_byte();
+        int c;
 
-        if (q3d.bad || c == Q3D_SVC_EOF || c == Q3D_SVC_BAD)
+        if (!q3d.huff && q3d.msglen * 8 - q3d.bit < 8)
+            break;      // 1.09: no svc_EOF, the message just ends
+        c = q3d_byte();
+        if (q3d.bad || c == Q3D_SVC_BAD)
             break;
+        if (c == Q3D_SVC_EOF) {
+            if (q3d.huff) {
+                q3d_long();     // clientNum
+                q3d_long();     // checksumFeed
+            }
+            break;
+        }
         if (c == Q3D_SVC_CONFIGSTRING) {
             int index = q3d_short();
             q3d_set_cs(index, q3d_string(buf, sizeof(buf)));
@@ -736,6 +956,17 @@ static void q3d_parse_gamestate(void)
         } else {
             q3d.bad = true;
         }
+    }
+
+    // 1.25 (protocol 46) sent the player state without generic1, which 1.27
+    // added at its end: the rest reads the same (both baseq3 pak4 demos).
+    // Team Arena's own are protocol 47 (1.27, Nov 20 2000) and have it
+    if (!q3d.huff && !q3d.proto43) {
+        int protocol = atoi(Info_ValueForKey(q3d_cs(Q3D_CS_SERVERINFO), "protocol"));
+
+        q3d.ps_count = (int)q_countof(q3d_ps_fields);
+        if (protocol > 0 && protocol <= 46)
+            q3d.ps_count--;
     }
 }
 
@@ -826,6 +1057,8 @@ static void q3d_parse_snapshot(void)
 
     memset(&snap, 0, sizeof(snap));
     snap.message_num = q3d.message_num;
+    if (q3d.proto43)
+        q3d_long();     // 1.09: the reliable acknowledge, here
     snap.server_time = q3d_long();
     delta = q3d_byte();
     snap.valid = true;
@@ -873,8 +1106,9 @@ static bool q3d_next_message(void)
     q3d.message_num = seq;
     q3d.pos += len;
 
-    q3d_long();     // the reliable acknowledge
-    while (!q3d.bad && q3d.msglen * 8 - q3d.bit >= 8) {
+    if (!q3d.proto43)
+        q3d_long();     // the reliable acknowledge (1.09: in the snapshot)
+    while (!q3d.bad && q3d.msglen * 8 - q3d.bit >= (q3d.huff ? 1 : 8)) {
         int cmd = q3d_byte();
 
         if (cmd == Q3D_SVC_EOF || cmd == Q3D_SVC_BAD)
@@ -895,7 +1129,8 @@ static bool q3d_next_message(void)
             q3d.bad = true;
             break;
         }
-        q3d.bit = (q3d.bit + 7) & ~7;   // the next command starts on a byte
+        if (!q3d.huff)
+            q3d.bit = (q3d.bit + 7) & ~7;   // 1.27: the next command starts on a byte
     }
     return !q3d.bad;
 }
@@ -1119,10 +1354,10 @@ static void q3d_cs_changed(int index)
         q3d.sounds[index - Q3D_CS_SOUNDS] = 0;
     } else if (index >= Q3D_CS_PLAYERS && index < Q3D_CS_PLAYERS + Q3D_MAX_CLIENTS) {
         q3d_player_info(index - Q3D_CS_PLAYERS);
-    } else if (index > Q3D_CS_LOCATIONS && index <= Q3D_CS_LOCATIONS + MAX_TA_LOCATIONS &&
-               index < Q3D_CS_LOCATIONS + Q3D_MAX_LOCATIONS) {
+    } else if (index > q3d.cs_locations && index <= q3d.cs_locations + MAX_TA_LOCATIONS &&
+               index < q3d.cs_locations + Q3D_MAX_LOCATIONS) {
         // Quake III's location n is the HUD's CS_TA_LOCATIONS + n - 1
-        gi.configstring(CS_TA_LOCATIONS + index - Q3D_CS_LOCATIONS - 1, (char *)q3d_cs(index));
+        gi.configstring(CS_TA_LOCATIONS + index - q3d.cs_locations - 1, (char *)q3d_cs(index));
     }
 }
 
@@ -1419,6 +1654,27 @@ static bool q3d_load(const char *mapname)
     gi.FreeFile(buf);
     q3d.size = len;
 
+    // the format, as Quake III tells them apart: by the extension
+    q3d.huff = Q3Huff_DemoProtocol(q3d.path) >= Q3HUFF_PROTOCOL;
+    q3d.proto43 = Q3Huff_DemoProtocol(q3d.path) == Q3HUFF_DM3_PROTOCOL;
+    q3d.es_table = q3d_es_fields;
+    q3d.es_count = (int)q_countof(q3d_es_fields);
+    q3d.ps_table = q3d_ps_fields;
+    q3d.ps_count = (int)q_countof(q3d_ps_fields);
+    q3d.cs_locations = Q3D_CS_LOCATIONS;
+    if (q3d.proto43) {
+        q3d_tables43();
+        q3d.es_table = q3d_es_fields43;
+        q3d.es_count = (int)q_countof(q3d_es_fields43);
+        q3d.ps_table = q3d_ps_fields43;
+        q3d.ps_count = (int)q_countof(q3d_ps_fields43);
+        q3d.cs_locations = Q3D_CS_LOCATIONS_43;
+    }
+    if (q3d.huff && !q3d_huff_built) {
+        Q3Huff_Build(&q3d_huff_tree);
+        q3d_huff_built = true;
+    }
+
     q3d.baselines = gi.TagMalloc(sizeof(q3d_es_t) * Q3D_MAX_GENTITIES, TAG_LEVEL);
     memset(q3d.baselines, 0, sizeof(q3d_es_t) * Q3D_MAX_GENTITIES);
     q3d.parse_ents = gi.TagMalloc(sizeof(q3d_es_t) * Q3D_MAX_PARSE_ENTITIES, TAG_LEVEL);
@@ -1558,8 +1814,8 @@ void Q3Demo_LevelStart(void)
         q3d_player_info(i);
     q3d_update_hud();
     for (i = 1; i < Q3D_MAX_LOCATIONS && i <= MAX_TA_LOCATIONS; i++)
-        if (q3d_cs(Q3D_CS_LOCATIONS + i)[0])
-            gi.configstring(CS_TA_LOCATIONS + i - 1, (char *)q3d_cs(Q3D_CS_LOCATIONS + i));
+        if (q3d_cs(q3d.cs_locations + i)[0])
+            gi.configstring(CS_TA_LOCATIONS + i - 1, (char *)q3d_cs(q3d.cs_locations + i));
 
     for (i = 1; i < Q3D_MAX_SOUNDS; i++)
         q3d_sound_index(i);
@@ -2738,7 +2994,7 @@ static void q3d_view(float frac)
         VectorClear(ps->viewoffset);
     } else if (health <= 0) {
         // dead: on the side, looking at the killer (CG_OffsetFirstPersonView)
-        VectorSet(ps->viewangles, -15, qp->stats[Q3D_STAT_DEAD_YAW], 40);
+        VectorSet(ps->viewangles, -15, qp->stats[Q3D_STAT(Q3D_STAT_DEAD_YAW)], 40);
         VectorSet(ps->viewoffset, 0, 0, qp->viewheight);
     } else {
         float xyspeed = sqrtf(velocity[0] * velocity[0] + velocity[1] * velocity[1]);
@@ -2802,8 +3058,8 @@ static void q3d_view(float frac)
     if (!normal)
         return;     // the intermission: none
     ps->stats[STAT_HEALTH] = (short)clamp(health, -999, 999);
-    ps->stats[STAT_ARMOR] = (short)qp->stats[Q3D_STAT_ARMOR];
-    if (qp->stats[Q3D_STAT_ARMOR] > 0)
+    ps->stats[STAT_ARMOR] = (short)qp->stats[Q3D_STAT(Q3D_STAT_ARMOR)];
+    if (qp->stats[Q3D_STAT(Q3D_STAT_ARMOR)] > 0)
         ps->stats[STAT_ARMOR_ICON] = gi.imageindex("i_bodyarmor");
     if (gun && gun->ammo && qp->weapon >= 0 && qp->weapon < 16 && qp->ammo[qp->weapon] >= 0) {
         gitem_t *ammo = FindItem(gun->ammo);
@@ -2859,7 +3115,7 @@ static void q3d_view(float frac)
             ps->stats[STAT_CTF_FLAG_PIC] = pic2;
         else if (qp->powerups[Q3D_PW_NEUTRALFLAG])
             ps->stats[STAT_CTF_FLAG_PIC] = gi.imageindex("/icons/iconf_neutral1.tga");
-        ps->stats[STAT_CTF_TECH] = q3d_item_icon(qp->stats[Q3D_STAT_PERSISTANT]);
+        ps->stats[STAT_CTF_TECH] = level.ta_map ? q3d_item_icon(qp->stats[Q3D_STAT_PERSISTANT]) : 0;
     } else {
         // a free-for-all's score boxes (p_hud.c G_SetQ3ScoreStats)
         int mine = qp->persistant[Q3D_PERS_SCORE], s1 = atoi(q3d_cs(Q3D_CS_SCORES1));

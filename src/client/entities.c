@@ -251,9 +251,13 @@ static void parse_entity_event(int number)
         break;
     case EV_FALL:
         S_StartSound(NULL, number, CHAN_AUTO, S_RegisterSound("*fall2.wav"), 1, ATTN_NORM, 0);
+        if (number == cl.frame.clientNum + 1)
+            IN_Rumble(0.5f, 0.3f, 200);     // GAMEPAD RUMBLE (input.c)
         break;
     case EV_FALLFAR:
         S_StartSound(NULL, number, CHAN_AUTO, S_RegisterSound("*fall1.wav"), 1, ATTN_NORM, 0);
+        if (number == cl.frame.clientNum + 1)
+            IN_Rumble(0.9f, 0.5f, 350);
         break;
     }
 }
@@ -448,6 +452,12 @@ void CL_DeltaFrame(void)
     }
 
     check_player_lerp(&cl.oldframe, &cl.frame, 1);
+
+    // what this frame says we lost (GAMEPAD RUMBLE, input.c): the same player,
+    // frame after frame, not a demo being skipped through
+    if (cl.oldframe.valid && cl.oldframe.clientNum == cl.frame.clientNum &&
+        prevstate == ca_active && !cls.demo.seeking)
+        CL_RumbleFrame(&cl.oldframe.ps, &cl.frame.ps);
 
 #if USE_FPS
     if (CL_FRAMESYNC)

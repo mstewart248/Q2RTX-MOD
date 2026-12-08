@@ -33,6 +33,34 @@ bool G_RereleaseHud(edict_t *ent)
            atoi(Info_ValueForKey(ent->client->pers.userinfo, "cl_rerelease_hud")) > 0;
 }
 
+static inline float rumble_clip(float a, float lo, float hi)
+{
+    return a < lo ? lo : a > hi ? hi : a;
+}
+
+/*
+===============
+G_Rumble
+
+GAMEPAD RUMBLE (client input.c, GitHub #45): shake this player's pad - both
+motors 0..1, for (msec) - if his client asked (in_rumble in its userinfo:
+only ours knows TE_RUMBLE). For what the client cannot see for itself, an
+earthquake; its shots, hurts and falls it rumbles for on its own.
+===============
+*/
+void G_Rumble(edict_t *ent, float low, float high, int msec)
+{
+    if (!ent->client || !ent->client->pers.connected ||
+        atof(Info_ValueForKey(ent->client->pers.userinfo, "in_rumble")) <= 0)
+        return;
+    gi.WriteByte(svc_temp_entity);
+    gi.WriteByte(TE_RUMBLE);
+    gi.WriteByte((int)(rumble_clip(low, 0, 1) * 255));
+    gi.WriteByte((int)(rumble_clip(high, 0, 1) * 255));
+    gi.WriteShort(min(max(msec, 0), 32767));
+    gi.unicast(ent, false);
+}
+
 
 /*
 ======================================================================

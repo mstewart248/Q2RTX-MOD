@@ -17,6 +17,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 */
 
 #include "server.h"
+#include "shared/q3huff.h"
 
 /*
 ===============================================================================
@@ -500,44 +501,41 @@ loop's Quake 1 entries (Com_StartAttractLoop). When it ends, nextserver runs,
 as after a .dm2.
 ==================
 */
-static void SV_Q1Demo_f(void)
+// false: it can't be played (why printed); also the attract loop's, which
+// goes on to the next demo then (common.c Com_AttractNext)
+bool SV_PlayQ1Demo(const char *name)
 {
     char        path[MAX_QPATH], episode[16], map[MAX_QPATH], q2map[MAX_QPATH];
     byte        *buf;
     int         len, i;
 
-    if (Cmd_Argc() != 2) {
-        Com_Printf("Usage: %s id1/<episode>/<demo>[.dem]\n", Cmd_Argv(0));
-        return;
-    }
-
-    Q_strlcpy(path, Cmd_Argv(1), sizeof(path));
+    Q_strlcpy(path, name, sizeof(path));
     if (!*COM_FileExtension(path))
         Q_strlcat(path, ".dem", sizeof(path));
 
     // the episode the demo plays in: its models, sounds and map
     const char *s = path;
     if (Q_strncasecmp(s, "id1/", 4) || !strchr(s + 4, '/')) {
-        Com_Printf("%s: give the demo as id1/<episode>/<name>.dem\n", Cmd_Argv(0));
-        return;
+        Com_Printf("%s: give the demo as id1/<episode>/<name>.dem\n", "q1demo");
+        return false;
     }
     s += 4;
     len = strchr(s, '/') - s;
     if (len <= 0 || len >= (int)sizeof(episode)) {
-        Com_Printf("%s: bad episode in %s\n", Cmd_Argv(0), path);
-        return;
+        Com_Printf("%s: bad episode in %s\n", "q1demo", path);
+        return false;
     }
     memcpy(episode, s, len);
     episode[len] = 0;
     if (!Cvar_VariableInteger(va("fs_quake1_%s", episode))) {
-        Com_Printf("%s: Quake 1's %s is not installed\n", Cmd_Argv(0), episode);
-        return;
+        Com_Printf("%s: Quake 1's %s is not installed\n", "q1demo", episode);
+        return false;
     }
 
     len = FS_LoadFile(path, (void **)&buf);
     if (len < 0 || !buf) {
-        Com_Printf("%s: couldn't load %s\n", Cmd_Argv(0), path);
-        return;
+        Com_Printf("%s: couldn't load %s\n", "q1demo", path);
+        return false;
     }
 
     // the header's CD track line, then the first block: its length, the view
@@ -583,8 +581,8 @@ static void SV_Q1Demo_f(void)
     FS_FreeFile(buf);
 
     if (!map[0]) {
-        Com_Printf("%s: %s is not a Quake 1 demo this can play\n", Cmd_Argv(0), path);
-        return;
+        Com_Printf("%s: %s is not a Quake 1 demo this can play\n", "q1demo", path);
+        return false;
     }
 
     // the episode's maps are q1/<map>, and q1/<episode>/<map> for the add-ons
@@ -593,8 +591,8 @@ static void SV_Q1Demo_f(void)
     else
         Q_snprintf(q2map, sizeof(q2map), "q1/%s/%s", episode, map);
     if (!FS_FileExistsEx(va("maps/%s.bsp", q2map), 0)) {
-        Com_Printf("%s: %s's map %s isn't there\n", Cmd_Argv(0), path, q2map);
-        return;
+        Com_Printf("%s: %s's map %s isn't there\n", "q1demo", path, q2map);
+        return false;
     }
 
     Com_Printf("Quake 1 demo %s on %s\n", path, q2map);
@@ -602,6 +600,16 @@ static void SV_Q1Demo_f(void)
     sv_q1demo_next = true;
     Cmd_TokenizeString(va("map %s force", q2map), false);
     SV_Map(true);
+    return true;
+}
+
+static void SV_Q1Demo_f(void)
+{
+    if (Cmd_Argc() != 2) {
+        Com_Printf("Usage: %s id1/<episode>/<demo>[.dem]\n", Cmd_Argv(0));
+        return;
+    }
+    SV_PlayQ1Demo(Cmd_Argv(1));
 }
 
 /*
@@ -619,47 +627,67 @@ Team Arena entries (Com_StartAttractLoop). When it ends, nextserver runs, as
 after a .dm2.
 ==================
 */
-static void SV_Q3Demo_f(void)
+bool SV_PlayQ3Demo(const char *name)
 {
+    static q3huff_tree_t    tree;
+    static bool             tree_built;
     char        path[MAX_QPATH], map[MAX_QPATH];
-    byte        *buf;
+    byte        *buf, *first = NULL;
     int         len;
 
-    if (Cmd_Argc() != 2) {
-        Com_Printf("Usage: %s <demo>.dm_48\n", Cmd_Argv(0));
-        return;
-    }
-
-    Q_strlcpy(path, Cmd_Argv(1), sizeof(path));
+    Q_strlcpy(path, name, sizeof(path));
     if (!*COM_FileExtension(path))
         Q_strlcat(path, ".dm_48", sizeof(path));
+    if (Q3Huff_DemoProtocol(path) <= 0) {
+        Com_Printf("q3demo: %s is not a Quake III demo (.dm3, .dm_48, .dm_66, .dm_68)\n", path);
+        return false;
+    }
     if (!Cvar_VariableInteger("fs_quake3")) {
-        Com_Printf("%s: Quake III Arena is not installed\n", Cmd_Argv(0));
-        return;
+        Com_Printf("%s: Quake III Arena is not installed\n", "q3demo");
+        return false;
     }
     if (!Q_strncasecmp(path, "missionpack/", 12) && !Cvar_VariableInteger("fs_quake3_ta")) {
-        Com_Printf("%s: Quake III Team Arena is not installed\n", Cmd_Argv(0));
-        return;
+        Com_Printf("%s: Quake III Team Arena is not installed\n", "q3demo");
+        return false;
     }
 
     len = FS_LoadFile(path, (void **)&buf);
     if (len < 0 || !buf) {
-        Com_Printf("%s: couldn't load %s\n", Cmd_Argv(0), path);
-        return;
+        Com_Printf("%s: couldn't load %s\n", "q3demo", path);
+        return false;
     }
 
     // the first block: [sequence][length], then the message - not Huffman
-    // coded in protocol 48, and every read up to the first entity baseline
+    // coded in protocol 46/48, and every read up to the first entity baseline
     // starts on a byte, so it reads as bytes: the reliable acknowledge,
     // svc_gamestate (2), the command sequence, then svc_configstring (3)
-    // [short index][string]... from 0, the serverinfo
+    // [short index][string]... from 0, the serverinfo. From protocol 66 each
+    // of those bytes is a Huffman code (q3huff.h): decoded first, as far as
+    // they go as bytes, they read the same
     map[0] = 0;
     if (len >= 8 + 9) {
         int msglen = buf[4] | (buf[5] << 8) | (buf[6] << 16) | ((unsigned)buf[7] << 24);
         const byte *m = buf + 8, *end = m + msglen;
 
-        if (msglen > 9 && end <= buf + len && m[4] == 2) {
-            m += 9;
+        if (msglen > 0 && end <= buf + len && Q3Huff_DemoProtocol(path) >= Q3HUFF_PROTOCOL) {
+            int n;
+
+            if (!tree_built) {
+                Q3Huff_Build(&tree);
+                tree_built = true;
+            }
+            first = Z_Malloc(MAX_INFO_STRING * 4);
+            n = Q3Huff_DecodeBytes(&tree, m, msglen, first, MAX_INFO_STRING * 4);
+            m = first;
+            end = first + n;
+            msglen = n;
+        }
+
+        // the reliable acknowledge first, but in 1.09's .dm3
+        int skip = Q3Huff_DemoProtocol(path) == Q3HUFF_DM3_PROTOCOL ? 0 : 4;
+
+        if (msglen > skip + 5 && end <= buf + len && m[skip] == 2) {
+            m += skip + 5;
             while (m + 3 <= end && *m == 3) {
                 int index = (short)(m[1] | (m[2] << 8));
                 const byte *s = m + 3;
@@ -682,15 +710,16 @@ static void SV_Q3Demo_f(void)
             }
         }
     }
+    Z_Free(first);
     FS_FreeFile(buf);
 
     if (!map[0] || strchr(map, '/') || strchr(map, '\\') || strstr(map, "..")) {
-        Com_Printf("%s: %s is not a Quake III demo this can play\n", Cmd_Argv(0), path);
-        return;
+        Com_Printf("%s: %s is not a Quake III demo this can play\n", "q3demo", path);
+        return false;
     }
     if (!FS_FileExistsEx(va("maps/%s.bsp", map), 0)) {
-        Com_Printf("%s: %s's map %s isn't there\n", Cmd_Argv(0), path, map);
-        return;
+        Com_Printf("%s: %s's map %s isn't there\n", "q3demo", path, map);
+        return false;
     }
 
     Com_Printf("Quake III demo %s on %s\n", path, map);
@@ -698,6 +727,16 @@ static void SV_Q3Demo_f(void)
     sv_q3demo_next = true;
     Cmd_TokenizeString(va("map %s force", map), false);
     SV_Map(true);
+    return true;
+}
+
+static void SV_Q3Demo_f(void)
+{
+    if (Cmd_Argc() != 2) {
+        Com_Printf("Usage: %s <demo>.dm3|.dm_48|.dm_66|.dm_68\n", Cmd_Argv(0));
+        return;
+    }
+    SV_PlayQ3Demo(Cmd_Argv(1));
 }
 
 static void SV_Map_c(genctx_t *ctx, int argnum)

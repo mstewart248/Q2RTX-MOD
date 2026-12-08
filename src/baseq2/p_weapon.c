@@ -168,6 +168,29 @@ void PlayerNoise(edict_t *who, vec3_t where, int type)
 }
 
 
+/*
+=================
+G_AutoSwitch
+
+Whether picking up a gun may raise it: the player's cl_autoswitch (userinfo;
+the menu's "switch weapon on pickup", Quake III's cg_autoswitch). 0 keeps the
+gun in hand; 1, or no key at all (a bot, an older client), lets each game's own
+rule decide - Quake II's (only from the blaster in deathmatch), Quake III's
+(any gun new to you but the machinegun), Quake's (a better gun). Running out
+of ammo still changes guns either way.
+=================
+*/
+bool G_AutoSwitch(edict_t *ent)
+{
+    char *value;
+
+    if (!ent || !ent->client)
+        return false;
+    value = Info_ValueForKey(ent->client->pers.userinfo, "cl_autoswitch");
+    return !*value || atoi(value) != 0;
+}
+
+
 bool Pickup_Weapon(edict_t *ent, edict_t *other)
 {
     int         index;
@@ -205,7 +228,7 @@ bool Pickup_Weapon(edict_t *ent, edict_t *other)
 
     // (Quake's Ranger keeps a BFG10K and raises it as Quake raises a better
     // gun: g_q1weap.c)
-    if (other->client->pers.weapon != ent->item &&
+    if (G_AutoSwitch(other) && other->client->pers.weapon != ent->item &&
         (other->client->pers.inventory[index] == 1) &&
         (!deathmatch->value || other->client->pers.weapon == FindItem("blaster") ||
          Q1W_RaiseOnPickup(other, ent->item)))

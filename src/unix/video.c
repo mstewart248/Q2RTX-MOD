@@ -862,6 +862,23 @@ int VID_GamepadAxis(padAxis_t axis)
     return SDL_GameControllerGetAxis(pads[pad_active], (SDL_GameControllerAxis)axis);
 }
 
+static inline float rumble_clip(float a, float lo, float hi)
+{
+    return a < lo ? lo : a > hi ? hi : a;
+}
+
+// GAMEPAD RUMBLE (client input.c): both motors, 0..1, for (msec); a new call
+// replaces what is running. False when the pad has no motors.
+bool VID_GamepadRumble(float low, float high, int msec)
+{
+    if (!VID_GamepadConnected())
+        return false;
+    low = rumble_clip(low, 0, 1);
+    high = rumble_clip(high, 0, 1);
+    return SDL_GameControllerRumble(pads[pad_active], (Uint16)(low * 65535), (Uint16)(high * 65535),
+                                    (Uint32)max(msec, 0)) == 0;
+}
+
 bool VID_GamepadButton(int button)
 {
     if (!VID_GamepadConnected() || button < 0 || button >= SDL_CONTROLLER_BUTTON_MAX)

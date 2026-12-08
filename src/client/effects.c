@@ -295,6 +295,7 @@ void CL_MuzzleFlash(void)
     // Our own gun in first person is handled separately - CL_AddViewWeapon is
     // the only place that knows where the view model actually ended up.
     if (mz.entity == cl.frame.clientNum + 1) {
+        CL_RumbleShot(mz.weapon);   // GAMEPAD RUMBLE (input.c)
         // Your own gun, in EITHER view. It needs the view flash for what you see
         // down the barrel (first person only), and a flash on the player model's
         // gun - which mirrors draw in first person and which IS the flash in

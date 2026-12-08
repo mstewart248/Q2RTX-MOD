@@ -796,6 +796,7 @@ void V_RenderView(void)
         cl.refdef.quads = NULL;
         cl.refdef.num_d3_lights = 0;    // and its map lights as they are now (LIVE LIGHTS)
         cl.refdef.d3_lights = NULL;
+        VectorClear(cl.refdef.d3_lens_glow);    // and its flashlight's lens (d3_flashlight_emissive)
         CL_D3_RenderView();
 
         // a levelshot (levelshot.c): the map's intermission camera, Quake III's fov

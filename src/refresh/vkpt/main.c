@@ -4700,6 +4700,104 @@ static void d3_screen_model_lights(const entity_t *entity, const model_t *model,
 	instance_model_lights(count, polys, transform, hash, entity, false);
 }
 
+/* DOOM 3'S FLASHLIGHT AS A GLOWING LENS (refdef_t.d3_lens_glow: client
+   doom3.c AN EMISSIVE FLASHLIGHT, d3_flashlight_emissive; GitHub #46). The
+   view model's lens (the mesh drawn with models/items/flashlight/bulb: a
+   square about 3.3 units across at the flashlight's front, two triangles) is
+   made a light this frame, where its joints put it (as skinned_model_lights),
+   facing the way the beam went (d3_lens_dir - Doom 3 wound it the other way)
+   - so it lights what is in front of it, and the bounces carry it on. Its
+   radiance is the glow over its area: the glow is what it sends straight
+   ahead in all, whatever the lens's size. Not the lens's own picture: its
+   colour is the light's (a light polygon of no material). */
+#define D3_LENS_MATERIAL    "models/items/flashlight/bulb"
+#define D3_LENS_LIGHT_TRIS  8
+static void d3_lens_lights(const entity_t *entity, const model_t *model, int entity_index)
+{
+	static float pose[IQM_MAX_JOINTS * 12];
+	const refdef_t *fd = vkpt_refdef.fd;
+	if (!fd || !(entity->flags & RF_WEAPONMODEL) || !bsp_world_model
+	    || max(fd->d3_lens_glow[0], max(fd->d3_lens_glow[1], fd->d3_lens_glow[2])) <= 0.f)
+		return;
+	const iqm_model_t *iqm = model->iqmData;
+	if (!iqm || !iqm->positions || !iqm->num_poses || iqm->num_poses > IQM_MAX_JOINTS || !model->meshes)
+		return;
+
+	light_poly_t polys[D3_LENS_LIGHT_TRIS];
+	int count = 0;
+	bool posed = false;
+	for (int m = 0; m < model->nummeshes && count < D3_LENS_LIGHT_TRIS; m++)
+	{
+		const maliasmesh_t *mesh = model->meshes + m;
+		const pbr_material_t *mat = mesh->numskins ? mesh->materials[0] : NULL;
+		// "doom3/models/items/flashlight/bulb" (models.c: the game's own prefix)
+		const char *name = mat ? strchr(mat->name, '/') : NULL;
+		if (!name || Q_stricmp(name + 1, D3_LENS_MATERIAL) || !mesh->indices || !mesh->positions)
+			continue;
+		if (!posed)
+		{
+			if (!R_ComputeIQMTransforms(iqm, entity, pose))
+				return;
+			posed = true;
+		}
+		const uint32_t base = (uint32_t)(mesh->positions - (const vec3_t *)iqm->positions);
+		for (int tri = 0; tri < mesh->numtris && count < D3_LENS_LIGHT_TRIS; tri++)
+		{
+			light_poly_t *light = polys + count;
+			memset(light, 0, sizeof(*light));
+			for (int k = 0; k < 3; k++)
+				MD5_SkinVertices(iqm, pose, base + (uint32_t)mesh->indices[tri * 3 + k], 1, light->positions + k * 3, NULL);
+			if (!get_triangle_off_center(light->positions, light->off_center, NULL, 1.f))
+				continue;
+			light->cluster = -1;
+			light->material = NULL;
+			light->volumetric_scale = LIGHT_VOLUMETRIC_SCALE_UNSET;
+			light->emissive_factor = 1.f;
+			light->type = DYNLIGHT_POLYGON;
+			count++;
+		}
+	}
+	if (!count)
+		return;
+
+	float transform[16];
+	create_entity_matrix(transform, (entity_t *)entity, true);
+	entity_hash_t hash;
+	hash.entity = entity_index + 1;
+	hash.model = (~entity->model) ^ 0x200;  // apart from its own light polys and a screen's
+	hash.mesh = 0;
+	hash.bsp = 0;
+	const int first = num_model_lights;
+	instance_model_lights(count, polys, transform, hash, NULL, false);
+
+	// in the world: each one facing along the beam, and the glow shared out by area
+	float area = 0.f;
+	for (int i = first; i < num_model_lights; i++)
+	{
+		light_poly_t *light = model_lights + i;
+		vec3_t e1, e2, n;
+		VectorSubtract(light->positions + 3, light->positions + 0, e1);
+		VectorSubtract(light->positions + 6, light->positions + 0, e2);
+		CrossProduct(e1, e2, n);
+		if (DotProduct(n, fd->d3_lens_dir) < 0.f)
+		{
+			vec3_t t;
+			VectorCopy(light->positions + 3, t);
+			VectorCopy(light->positions + 6, light->positions + 3);
+			VectorCopy(t, light->positions + 6);
+			get_triangle_off_center(light->positions, light->off_center, NULL, 1.f);
+		}
+		area += 0.5f * VectorLength(n);
+	}
+	if (area <= 1e-3f)
+	{
+		num_model_lights = first;
+		return;
+	}
+	for (int i = first; i < num_model_lights; i++)
+		VectorScale(fd->d3_lens_glow, 1.f / area, model_lights[i].color);
+}
+
 /* A skeletal model's light polys where its joints put them this frame
    (models.c extract_model_lights: light_poly_verts) - each vertex skinned as
    the mesh's is drawn (MD5_SkinVertices, with the bone matrices
@@ -5384,6 +5482,8 @@ prepare_entities(EntityUploadInfo* upload_info)
 
 			// a Doom 3 screen swapped onto it and made a light (a door's panel)
 			d3_screen_model_lights(entity, model, i);
+			// Doom 3's flashlight's lens, made the light (d3_flashlight_emissive)
+			d3_lens_lights(entity, model, i);
 		}
 	}
 

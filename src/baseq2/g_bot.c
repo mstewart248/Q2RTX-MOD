@@ -1125,6 +1125,81 @@ static int Bot_FreeSlot(void)
     return -1;
 }
 
+/*
+=================
+Bot_Gender
+
+The "gender" a bot's userinfo carries, as gender_auto gives a person's (client
+main.c CL_FixUpGender): a Quake III model's own animation.cfg "sex" line (a
+Team Arena character's is its body's: James male, Janet female), Quake II's
+male and cyborg and Quake's Ranger male, female and crakhor female, anything
+else none. Bots had no gender key at all, so every one of them was "it" in the
+obituaries (IsNeutral; GitHub #48). Remembered per model.
+=================
+*/
+#define BOT_GENDER_CACHE    32
+
+static const char *Bot_Gender(const char *skin)
+{
+    static struct {
+        char    model[MAX_QPATH];
+        char    sex;
+    } cache[BOT_GENDER_CACHE];
+    static int  next;
+    char        model[MAX_QPATH];
+    const char  *slash = strchr(skin, '/');
+    size_t      len = slash ? (size_t)(slash - skin) : strlen(skin);
+    char        sex = 'n';
+    int         i;
+
+    if (!len || len >= sizeof(model))
+        return "none";
+    memcpy(model, skin, len);
+    model[len] = 0;
+
+    for (i = 0; i < BOT_GENDER_CACHE; i++)
+        if (cache[i].model[0] && !Q_stricmp(cache[i].model, model))
+            break;
+    if (i < BOT_GENDER_CACHE) {
+        sex = cache[i].sex;
+    } else {
+        if (!Q_stricmp(model, "male") || !Q_stricmp(model, "cyborg") || !Q_stricmp(model, "quake1"))
+            sex = 'm';
+        else if (!Q_stricmp(model, "female") || !Q_stricmp(model, "crakhor") || !Q_stricmp(model, "crackhor"))
+            sex = 'f';
+        else if (gi.LoadFile && gi.LoadFile(va("players/%s/tris.md2", model), NULL) < 0) {
+            const ta_character_t *ta = TA_Character(model);
+            void    *data = NULL;
+            int     size = gi.LoadFile(va("models/players/%s/animation.cfg", ta ? ta->body : model), &data);
+
+            if (size > 0 && data) {
+                const char *p = data;
+
+                sex = 'm';      // Quake III's own default (q3player.c q3p_parse_anims)
+                while (p) {
+                    char *tok = COM_Parse(&p);
+
+                    if (!*tok || (*tok >= '0' && *tok <= '9') || *tok == '-')
+                        break;  // the animations: past the keywords
+                    if (!Q_stricmp(tok, "sex")) {
+                        tok = COM_Parse(&p);
+                        sex = Q_tolower(tok[0]) == 'f' ? 'f' : Q_tolower(tok[0]) == 'n' ? 'n' : 'm';
+                        break;
+                    }
+                }
+            }
+            if (data)
+                gi.FreeFile(data);
+        }
+
+        Q_strlcpy(cache[next].model, model, sizeof(cache[next].model));
+        cache[next].sex = sex;
+        next = (next + 1) % BOT_GENDER_CACHE;
+    }
+
+    return sex == 'm' ? "male" : sex == 'f' ? "female" : "none";
+}
+
 static bool Bot_Spawn(int i)
 {
     bot_t   *b = &bots[i];
@@ -1144,6 +1219,7 @@ static bool Bot_Spawn(int i)
     userinfo[0] = 0;
     Info_SetValueForKey(userinfo, "name", name);
     Info_SetValueForKey(userinfo, "skin", b->skin);
+    Info_SetValueForKey(userinfo, "gender", Bot_Gender(b->skin));
     Info_SetValueForKey(userinfo, "hand", "2");
     Info_SetValueForKey(userinfo, "fov", "90");
     Info_SetValueForKey(userinfo, "spectator", "0");

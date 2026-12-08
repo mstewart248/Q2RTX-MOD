@@ -76,6 +76,8 @@ static cvar_t   *d3_smooth_joints;  // 1: and the models' poses (d3_joints_smoot
 static cvar_t   *d3_volume_dB;      // Doom 3's sound against Quake II's (d3_sound_volume_db)
 static cvar_t   *d3_flashlight;     // 1: Doom 3's flashlight casts Q2RTX's flashlight beam
 static cvar_t   *d3_flashlight_beam;    // 1: the beam's shape and width are Doom 3's
+static cvar_t   *d3_flashlight_emissive;        // 1: the flashlight's lens glows and is the light, no beam (#46)
+static cvar_t   *d3_flashlight_emissive_power;  // its brightness: 1 = Doom 3's beam's, straight ahead
 static cvar_t   *d3_muzzle_light;   // a gun's flash of light: its radius times this as the intensity, 0 none
 static cvar_t   *d3_plasma_light;           // 1: the plasma gun's light is its balls' and canisters', not a flash
 static cvar_t   *d3_plasma_ball_light;      // a ball's light: 1 = the power of the gun's flash at its peak, 0 none
@@ -7584,6 +7586,30 @@ void CL_D3_RenderView(void)
         vec3_t org, at;
         VectorMA(l->origin, 8.0f, dir, at);
         d3_reframe(&game_view, &view, at, axis, org, drawn_axis);
+        /* AN EMISSIVE FLASHLIGHT (d3_flashlight_emissive 1, live; GitHub #46,
+           markusdev: "flashlights to be truly emissive, such that light
+           accurately bounces"). No beam: the flashlight's lens - the view
+           model's models/items/flashlight/bulb, a small square at its front -
+           glows and lights the room as any glowing surface does, all round the
+           way it faces (vkpt main.c d3_lens_lights). Matt, 2026-12-08: he
+           tried it early and it was noisy and the light went everywhere, and
+           the flashlight's own sequences broke - so it is off by default, and
+           it goes by this light: it glows only while the game has the light on
+           (the script's flashlight( false ) in a cinematic, or the light
+           toggled off, takes this light away) and as bright as the light's
+           material makes it now (shade: weapons.def lights/flashlight5's
+           "rgb bathroomtable[ time * .05 ] * parm3" - alphalabs2's plasma
+           discharges dim it by parm3, global_flashlight_intensity). Power 1:
+           straight ahead as bright as the beam (cl_flashlight_intensity, as
+           the spot light's on its axis: 2 x intensity / 25). Only the view
+           model has the lens: none in third person. */
+        if (d3_flashlight_emissive->integer) {
+            const float k = 2.0f * Cvar_VariableValue("cl_flashlight_intensity") / 25.0f *
+                            max(d3_flashlight_emissive_power->value, 0.0f);
+            VectorScale(l->shade, k, cl.refdef.d3_lens_glow);
+            VectorCopy(drawn_axis[0], cl.refdef.d3_lens_dir);
+            break;
+        }
         // Doom 3's width: its frustum's half-width at the target (flashTarget
         // 1280, flashRight and flashUp 640: 26.6 degrees), and its picture
         // (d3_beam_profile); 0 = Q2RTX's 90 degrees
@@ -8014,6 +8040,8 @@ void CL_D3_Init(void)
     d3_volume_dB = Cvar_Get("d3_volume_dB", "9.5", CVAR_ARCHIVE);
     d3_flashlight = Cvar_Get("d3_flashlight", "1", 0);
     d3_flashlight_beam = Cvar_Get("d3_flashlight_beam", "1", 0);
+    d3_flashlight_emissive = Cvar_Get("d3_flashlight_emissive", "0", CVAR_ARCHIVE);
+    d3_flashlight_emissive_power = Cvar_Get("d3_flashlight_emissive_power", "1", CVAR_ARCHIVE);
     d3_muzzle_light = Cvar_Get("d3_muzzle_light", "1.5", CVAR_ARCHIVE);
     d3_mouse_pace = Cvar_Get("d3_mouse_pace", "1", 0);
     d3_look_ahead = Cvar_Get("d3_look_ahead", "1", 0);

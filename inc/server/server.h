@@ -51,6 +51,11 @@ char *SV_GetSaveInfo(const char *dir);
 // [Q2RTX] the local server has a player from another machine (bots are not
 // clients): the client's spent brass and marks then fade as Quake III's do
 bool SV_HasRemoteClients(void);
+// [Q2RTX] a Quake 1 / Quake III demo started on its map (the q1demo / q3demo
+// commands, server/commands.c); false = it can't be played, why printed. The
+// attract loop's, which goes on to another demo then (common.c)
+bool SV_PlayQ1Demo(const char *path);
+bool SV_PlayQ3Demo(const char *path);
 #endif
 
 #endif // SERVER_H

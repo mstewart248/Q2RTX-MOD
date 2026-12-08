@@ -23,6 +23,29 @@ static void         *key_wait_arg;
 
 static char     *keybindings[256];
 
+/*
+PER-GAME BINDINGS (GitHub #48: "having all these games share binds,
+particularly Quake 2 and Quake 3"). keybindings[] above is every game's; a
+key may also have a binding of its own in one game (bindgame q2|q3|q1 <key>
+<command>), which takes its place while that game is played - Quake III's
+"useitem" and Quake II's "invuse" on the same key, say. NULL here: the shared
+binding; "": nothing in that game. Which game is being played: Key_PlayedGame
+(Doom 3 has its own engine and keys, and no layer). Written after the shared
+binds (Key_WriteBindings); unbindall clears them too, so default.cfg resets
+everything. The menu's bind rows edit the layer ui_bind_game names.
+*/
+static char     *keybindings_game[KEY_BINDGAMES][256];
+
+static const char *const key_bindgame_names[KEY_BINDGAMES] = { "q2", "q3", "q1" };
+
+// the layer each '+' key went down in, so its key up sends the same button's
+// '-' even if the game changed under it (KEY_BINDGAME_NONE: the shared one)
+static signed char  key_down_game[256];
+
+static cvar_t   *ui_bind_game;
+
+static unsigned key_bind_serial;    // Key_BindSerial, below
+
 // bitmap of keys not passed to interpreter while in console
 static byte     consolekeys[256 / 8];
 
@@ -313,15 +336,51 @@ Key_GetBinding
 Returns the name of the first key found.
 ===================
 */
+/*
+Which game's own bindings are in force: the guns in your hands first - Quake
+under its own progs or with Quake's guns, Quake III with its guns - and with
+Quake II's guns the map's game (a Quake III arena, a Quake map). None outside
+a level, nor in Doom 3, whose keys are its own (doom3.c).
+*/
+static int Key_PlayedGame(void)
+{
+    if (cls.state != ca_active || CL_D3_Active())
+        return KEY_BINDGAME_NONE;
+    if (cl.q1vm[0] || CL_Q1W_Self() || (cl.q1_weapons && !cl.q3_weapons))
+        return KEY_BINDGAME_Q1;
+    if (CL_Q3W_Self())
+        return KEY_BINDGAME_Q3;
+    if (cl.bsp && cl.bsp->q3)
+        return KEY_BINDGAME_Q3;
+    if (cl.bsp && cl.bsp->q1)
+        return KEY_BINDGAME_Q1;
+    return KEY_BINDGAME_Q2;
+}
+
+// a key's binding in a game's layer, else the shared one (game < 0: shared)
+static char *Key_BindingIn(int game, int key)
+{
+    if (game >= 0 && game < KEY_BINDGAMES && keybindings_game[game][key])
+        return keybindings_game[game][key];
+    return keybindings[key];
+}
+
+// what a key does now, in the game being played (Key_PlayedGame)
+static char *Key_ActiveBinding(int key)
+{
+    return Key_BindingIn(Key_PlayedGame(), key);
+}
+
+// the first key that does this now - the game's own binding counts
 char *Key_GetBinding(const char *binding)
 {
     int key;
 
     for (key = 0; key < 256; key++) {
-        if (keybindings[key]) {
-            if (!Q_stricmp(keybindings[key], binding)) {
-                return Key_KeynumToString(key);
-            }
+        char *kb = Key_ActiveBinding(key);
+
+        if (kb && !Q_stricmp(kb, binding)) {
+            return Key_KeynumToString(key);
         }
     }
 
@@ -363,13 +422,86 @@ int Key_EnumBindings(int key, const char *binding)
 
 /*
 ===================
+Key_EnumBindingsGame / Key_SetBindingGame / Key_UnbindGame / Key_BindEditGame
+
+The menu's bind rows: the keys that do 'binding' in one game - its own
+binding, or the shared one where it has none - and setting or clearing one
+there. game KEY_BINDGAME_NONE is the shared table, as Key_EnumBindings and
+Key_SetBinding. Key_BindEditGame: the layer the rows edit (ui_bind_game).
+===================
+*/
+int Key_EnumBindingsGame(int game, int key, const char *binding)
+{
+    if (key < 0) {
+        key = 0;
+    }
+    for (; key < 256; key++) {
+        char *kb = Key_BindingIn(game, key);
+
+        if (kb && !Q_stricmp(kb, binding)) {
+            return key;
+        }
+    }
+
+    return -1;
+}
+
+static void Key_SetLayer(int game, int keynum, const char *binding)
+{
+    key_bind_serial++;
+    if (keybindings_game[game][keynum]) {
+        Z_Free(keybindings_game[game][keynum]);
+    }
+    keybindings_game[game][keynum] = Z_CopyString(binding);
+}
+
+void Key_SetBindingGame(int game, int keynum, const char *binding)
+{
+    if (keynum < 0 || keynum > 255)
+        return;
+    if (game < 0 || game >= KEY_BINDGAMES) {
+        Key_SetBinding(keynum, binding);
+        return;
+    }
+    // the shared binding already does it: no binding of the game's own
+    if (binding && keybindings[keynum] && !Q_stricmp(keybindings[keynum], binding))
+        binding = NULL;
+    Key_SetLayer(game, keynum, binding);
+}
+
+// the key does nothing in this game: its own binding goes, and a shared one
+// is masked ("")
+void Key_UnbindGame(int game, int keynum)
+{
+    if (keynum < 0 || keynum > 255)
+        return;
+    if (game < 0 || game >= KEY_BINDGAMES) {
+        Key_SetBinding(keynum, NULL);
+        return;
+    }
+    Key_SetLayer(game, keynum, keybindings[keynum] && keybindings[keynum][0] ? "" : NULL);
+}
+
+int Key_BindEditGame(void)
+{
+    int game = ui_bind_game ? ui_bind_game->integer : KEY_BINDGAME_NONE;
+
+    return game >= 0 && game < KEY_BINDGAMES ? game : KEY_BINDGAME_NONE;
+}
+
+static void ui_bind_game_changed(cvar_t *self)
+{
+    key_bind_serial++;      // the open bind menu shows the other game's keys
+}
+
+/*
+===================
 Key_SetBinding
 ===================
 */
-// bumped by every binding change, so an open bind menu can tell it has to
-// show them again (a "reset to defaults" row, a bind typed in the console)
-static unsigned key_bind_serial;
-
+// key_bind_serial (top) is bumped by every binding change, so an open bind
+// menu can tell it has to show them again (a "reset to defaults" row, a bind
+// typed in the console)
 unsigned Key_BindSerial(void)
 {
     return key_bind_serial;
@@ -456,11 +588,98 @@ Key_Unbindall_f
 */
 static void Key_Unbindall_f(void)
 {
-    int     i;
+    int     i, g;
 
     for (i = 0; i < 256; i++)
         if (keybindings[i])
             Key_SetBinding(i, NULL);
+
+    // every game's own too: default.cfg starts with this
+    for (g = 0; g < KEY_BINDGAMES; g++)
+        for (i = 0; i < 256; i++)
+            if (keybindings_game[g][i])
+                Key_SetLayer(g, i, NULL);
+}
+
+static int Key_BindGameNum(const char *name)
+{
+    int g;
+
+    for (g = 0; g < KEY_BINDGAMES; g++)
+        if (!Q_stricmp(name, key_bindgame_names[g]))
+            return g;
+    return -1;
+}
+
+/*
+===================
+Key_BindGame_f / Key_UnbindGame_f
+
+bindgame <q2|q3|q1> <key> [command]: the key's binding in that game alone,
+over the shared one (an empty command: nothing in that game).
+unbindgame <q2|q3|q1> <key>: the shared binding again.
+===================
+*/
+static void Key_BindGame_f(void)
+{
+    int c = Cmd_Argc(), g, b;
+
+    if (c < 3) {
+        Com_Printf("bindgame <q2|q3|q1> <key> [command] : a key's binding in one game only, "
+                   "over the one every game shares (\"\" for nothing there)\n");
+        return;
+    }
+    g = Key_BindGameNum(Cmd_Argv(1));
+    if (g < 0) {
+        Com_Printf("\"%s\" isn't a game: q2, q3 or q1\n", Cmd_Argv(1));
+        return;
+    }
+    b = Key_StringToKeynum(Cmd_Argv(2));
+    if (b == -1) {
+        Com_Printf("\"%s\" isn't a valid key\n", Cmd_Argv(2));
+        return;
+    }
+
+    if (c == 3) {
+        if (keybindings_game[g][b])
+            Com_Printf("\"%s\" in %s = \"%s\"\n", Cmd_Argv(2), key_bindgame_names[g], keybindings_game[g][b]);
+        else
+            Com_Printf("\"%s\" has no %s binding of its own\n", Cmd_Argv(2), key_bindgame_names[g]);
+        return;
+    }
+
+    Key_SetLayer(g, b, Cmd_ArgsFrom(3));
+}
+
+static void Key_UnbindGame_f(void)
+{
+    int g, b;
+
+    if (Cmd_Argc() != 3) {
+        Com_Printf("unbindgame <q2|q3|q1> <key> : the key does what every game's binding says again\n");
+        return;
+    }
+    g = Key_BindGameNum(Cmd_Argv(1));
+    b = Key_StringToKeynum(Cmd_Argv(2));
+    if (g < 0 || b == -1) {
+        Com_Printf("unbindgame <q2|q3|q1> <key>\n");
+        return;
+    }
+    Key_SetLayer(g, b, NULL);
+}
+
+static void Key_BindGame_c(genctx_t *ctx, int argnum)
+{
+    int g;
+
+    if (argnum == 1) {
+        for (g = 0; g < KEY_BINDGAMES; g++)
+            Prompt_AddMatch(ctx, key_bindgame_names[g]);
+    } else if (argnum == 2) {
+        Key_Name_g(ctx);
+    } else {
+        Com_Generic_c(ctx, argnum - 3);
+    }
 }
 
 
@@ -506,12 +725,22 @@ Writes lines containing "bind key value"
 */
 void Key_WriteBindings(qhandle_t f)
 {
-    int     i;
+    int     i, g;
 
     for (i = 0; i < 256; i++) {
         if (keybindings[i] && keybindings[i][0]) {
             FS_FPrintf(f, "bind %s \"%s\"\n", Key_KeynumToString(i),
                        keybindings[i]);
+        }
+    }
+
+    // each game's own, "" included (nothing in that game)
+    for (g = 0; g < KEY_BINDGAMES; g++) {
+        for (i = 0; i < 256; i++) {
+            if (keybindings_game[g][i]) {
+                FS_FPrintf(f, "bindgame %s %s \"%s\"\n", key_bindgame_names[g],
+                           Key_KeynumToString(i), keybindings_game[g][i]);
+            }
         }
     }
 }
@@ -525,12 +754,20 @@ Key_Bindlist_f
 */
 static void Key_Bindlist_f(void)
 {
-    int     i;
+    int     i, g;
 
     for (i = 0; i < 256; i++) {
         if (keybindings[i] && keybindings[i][0]) {
             Com_Printf("%s \"%s\"\n", Key_KeynumToString(i),
                        keybindings[i]);
+        }
+    }
+    for (g = 0; g < KEY_BINDGAMES; g++) {
+        for (i = 0; i < 256; i++) {
+            if (keybindings_game[g][i]) {
+                Com_Printf("%s only: %s \"%s\"\n", key_bindgame_names[g],
+                           Key_KeynumToString(i), keybindings_game[g][i]);
+            }
         }
     }
 }
@@ -540,6 +777,8 @@ static cmdreg_t c_keys[] = {
     { "unbind", Key_Unbind_f, Key_Unbind_c },
     { "unbindall", Key_Unbindall_f },
     { "bindlist", Key_Bindlist_f },
+    { "bindgame", Key_BindGame_f, Key_BindGame_c },
+    { "unbindgame", Key_UnbindGame_f },
 
     { NULL }
 };
@@ -646,6 +885,14 @@ void Key_Init(void)
 // register our functions
 //
     Cmd_Register(c_keys);
+
+    // which game's bindings the menu's bind rows show and set: -1 every
+    // game's, 0 Quake II's own, 1 Quake III's, 2 Quake's (PER-GAME BINDINGS)
+    ui_bind_game = Cvar_Get("ui_bind_game", "-1", 0);
+    ui_bind_game->changed = ui_bind_game_changed;
+
+    for (i = 0; i < 256; i++)
+        key_down_game[i] = KEY_BINDGAME_NONE;
 }
 
 /*
@@ -865,7 +1112,7 @@ void Key_Event(unsigned key, bool down, unsigned time)
     // which would only have hurried the podium along: photo mode, the screen set
     // aside till it ends (ui/q3sp.c)
     if (cls.key_dest == KEY_MENU && down && keydown[key] == 1 &&
-        keybindings[key] && !Q_stricmp(keybindings[key], "pause") &&
+        Key_ActiveBinding(key) && !Q_stricmp(Key_ActiveBinding(key), "pause") &&
         UI_SP_PodiumPhotoStart()) {
         return;
     }
@@ -878,7 +1125,7 @@ void Key_Event(unsigned key, bool down, unsigned time)
     // it.  When it did not - wheel switched off, not in the rerelease, dead,
     // watching a demo - the binding runs as it always has and opens the old
     // inventory list.
-    if (Key_IsInvenBinding(keybindings[key]) &&
+    if (Key_IsInvenBinding(Key_ActiveBinding(key)) &&
         (cls.key_dest == KEY_GAME || !down)) {
         // Quake 1 under its own progs: the key is Quake's held scoreboard
         // (+showscores), shown while it is down (g_q1vm_game.c)
@@ -908,7 +1155,9 @@ void Key_Event(unsigned key, bool down, unsigned time)
 // with ups.
 //
         if (!down) {
-            kb = keybindings[key];
+            // the binding it went down in (PER-GAME BINDINGS)
+            kb = Key_BindingIn(key_down_game[key], key);
+            key_down_game[key] = KEY_BINDGAME_NONE;
             if (kb && kb[0] == '+') {
                 Q_snprintf(cmd, sizeof(cmd), "-%s %i %i\n",
                            kb + 1, key, time);
@@ -926,8 +1175,9 @@ void Key_Event(unsigned key, bool down, unsigned time)
         // generate button up command when released
         Q_SetBit(buttondown, key);
 
-        kb = keybindings[key];
-        if (kb) {
+        key_down_game[key] = Key_PlayedGame();
+        kb = Key_BindingIn(key_down_game[key], key);
+        if (kb && *kb) {
             if (kb[0] == '+') {
                 // button commands add keynum and time as a parm
                 Q_snprintf(cmd, sizeof(cmd), "%s %i %i\n", kb, key, time);

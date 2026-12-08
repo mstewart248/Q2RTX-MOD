@@ -688,6 +688,14 @@ typedef struct refdef_s {
     int                 num_d3_lights;
     const float         *d3_lights;     // [num_d3_lights * 3]
 
+    // [Q2RTX] Doom 3's flashlight as a glowing lens (client/doom3.c
+    // d3_flashlight_emissive, GitHub #46): the view weapon's lens
+    // (models/items/flashlight/bulb) is a light, its two triangles shining
+    // this much straight ahead in all - Doom 3's light as lit now - toward
+    // d3_lens_dir (vkpt main.c d3_lens_lights). 0 0 0: none.
+    vec3_t              d3_lens_glow;
+    vec3_t              d3_lens_dir;
+
     int         decal_beg;
     int         decal_end;
     decal_t     decal[MAX_DECALS];

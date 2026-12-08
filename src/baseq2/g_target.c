@@ -1103,6 +1103,9 @@ void target_earthquake_think(edict_t *self)
         // launches you straight out of the 64-unit drop pod before it can eject
         // you. Do not restore the impulse without re-tuning every MGU quake.
         e->client->quake_framenum = level.framenum + 1 * BASE_FRAMERATE;
+        // and his pad, as hard as the quake (speed 200 the default), a
+        // little past the next frame's
+        G_Rumble(e, min(max(self->speed / 600.0f, 0.25f), 1.0f), min(max(self->speed / 1600.0f, 0.1f), 0.5f), 150);
     }
 
     if (level.framenum < self->timestamp)

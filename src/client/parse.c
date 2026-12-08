@@ -1161,6 +1161,12 @@ static void CL_ParseTEntPacket(void)
 
     // directional damage indicators - a count, then a damage byte and a
     // direction for each
+    case TE_RUMBLE:
+        te.count = MSG_ReadByte();      // the low motor, 0-255
+        te.color = MSG_ReadByte();      // the high one
+        te.time = MSG_ReadShort();      // msec
+        break;
+
     case TE_DAMAGE_INDICATOR:
         te.count = MSG_ReadByte();
         for (i = 0; i < te.count; i++) {

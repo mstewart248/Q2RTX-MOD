@@ -535,8 +535,9 @@ bool Pickup_Q3Weapon(edict_t *ent, edict_t *other)
     }
 
     // switch to a gun new to us (Quake III's cg_autoswitch), bar the
-    // machinegun everyone already has
-    if (!had && client->pers.weapon != item && item->tag != Q3W_MACHINEGUN)
+    // machinegun everyone already has; cl_autoswitch 0 never (G_AutoSwitch)
+    if (!had && client->pers.weapon != item && item->tag != Q3W_MACHINEGUN &&
+        G_AutoSwitch(other))
         client->newweapon = item;
 
     return true;

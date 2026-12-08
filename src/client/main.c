@@ -3285,6 +3285,9 @@ static void CL_InitLocal(void)
     info_gender = Cvar_Get("gender", "male", CVAR_USERINFO | CVAR_ARCHIVE);
     info_gender->modified = false; // clear this so we know when user sets it manually
     info_uf = Cvar_Get("uf", "", CVAR_USERINFO);
+    // 0: picking up a gun never raises it (Quake III's cg_autoswitch 0); 1:
+    // each game's own rule. The game reads it (baseq2 p_weapon.c G_AutoSwitch)
+    Cvar_Get("cl_autoswitch", "1", CVAR_USERINFO | CVAR_ARCHIVE);
 
 	// Generate a random user name to avoid new users being kicked out of MP servers.
 	// The default quake2 config files set the user name to "Player", same as the cvar initialization above.
