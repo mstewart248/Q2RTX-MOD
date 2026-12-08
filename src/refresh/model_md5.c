@@ -47,6 +47,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include <common/common.h>
 #include <common/files.h>
 #include <common/cvar.h>
+#include <common/d3material.h>
 #include <format/md5.h>
 #include <format/md2.h>
 #include <refresh/models.h>
@@ -805,6 +806,26 @@ static void MD5_WeldSeamNormals(iqm_model_t *iqmData, int total_verts)
 
 #define MD5_TESS_MAX_LEVELS 3
 
+/* A DOOM 3 EYE ("deform eyeBall") is never smoothed, whatever its name: its
+   pieces are the eye's rig - the eyeball and two lone marker triangles, the
+   point it turns about and the point it looks at (vkpt models.c
+   d3_eyeball_texcoords). The name filters below miss most of them (leftbrown,
+   rightplayer, lefthead05...), and the cinematic player's body
+   (mocap/player.md5mesh, its eyes skinned to the Head joint) had its eyes cut
+   up by THE SHOULDERS: 9 triangles became 24, and its irises went (Matt,
+   2026-12-07, enpro's last cinematic: "white eyes with no iris"; measured in
+   game, d3_eyes + d3_tess_shoulders 0 vs 1). */
+static bool md5_tess_d3_eye(const char *mod_name, const char *material)
+{
+    const char *slash = strchr(mod_name, '/');
+    char name[MAX_QPATH * 2];
+    if (!slash || slash == mod_name)
+        return false;
+    Q_snprintf(name, sizeof(name), "%.*s/%s", (int)(slash - mod_name), mod_name, material);
+    const d3material_t *d3 = D3Material_Find(name);
+    return d3 && d3->eyeball;
+}
+
 static bool md5_tess_section(const char *material, uint32_t num_triangles)
 {
     static const char *const skip[] = {
@@ -1188,6 +1209,8 @@ static void MD5_TessellateHumans(model_t *model, iqm_model_t *iqm, const char *m
     uint32_t smooth_tris = 0;
     for (uint32_t m = 0; m < iqm->num_meshes; m++) {
         const iqm_mesh_t *mesh = &iqm->meshes[m];
+        if (md5_tess_d3_eye(mod_name, mesh->material))
+            continue;
         if (head) {
             if (md5_tess_section(mesh->material, mesh->num_triangles)) {
                 role[m] = 1;
@@ -1518,6 +1541,7 @@ static void MD5_TessellateHumans(model_t *model, iqm_model_t *iqm, const char *m
         mesh->num_triangles = out_t - first_tri_out;
         mesh->num_vertexes = local;
         mesh->bulge = bulge;
+        mesh->tessellated = true;
         bulge_all = max(bulge_all, bulge);
         out_v += local;
     }

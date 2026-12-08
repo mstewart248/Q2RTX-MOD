@@ -1065,6 +1065,8 @@ indirect_lighting(
 			vec3 mapped_normal;
 			float metallic;
 			get_material_allow_pom = false;
+			// a Doom 3 cross-fade's first look only (get_material_fade, 12-07)
+			get_material_fade = false;
 			// the second bounce without a program's stage settings (get_material, 12-03)
 			get_material_stage_props = spec_bounce_index == 0;
 			get_material(triangle, bary, triangle.tex_coords * bary, vec2(0), vec2(0), lod,

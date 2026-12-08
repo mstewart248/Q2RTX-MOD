@@ -29,16 +29,19 @@ effect ... a bunch of sliders ... So I could turn this one down a little bit
 but not effect the other fires I already saw?"
 
 What it edits: the Flow effects a Doom 3 map keeps going - its fire jets
-(FIRE JETS), steam vents (VENT STEAM) and pipes' steam blasts (STEAM BLASTS),
-client/doom3.c. Each is found again by its particle system and where its
-emitter stands, so the settings hold across saves, reloads and sessions:
-maps/flow/<map>.cfg, beside the light editor's maps/lights/<map>.cfg -
+(FIRE JETS), steam vents (VENT STEAM), pipes' steam blasts (STEAM BLASTS) and
+lost souls' fire (LOST SOULS' FIRE), client/doom3.c. Each is found again by its
+particle system and where its emitter stands, so the settings hold across
+saves, reloads and sessions: maps/flow/<map>.cfg, beside the light editor's
+maps/lights/<map>.cfg -
 
     // kind   system   x y z   name value ...
     jet  firejet  -1142.0 -1964.0 212.0   size 0.7 light 3
 
 A setting not in the line is the shared one (its pt_flow_d3_* cvar), so a
-jet given only `size` still follows every other cvar. Quake II's Flow effects
+jet given only `size` still follows every other cvar. The lost souls fly about
+and come and go: theirs is one line for every soul on the map, at no place
+("soul lost_flame1  0.0 0.0 0.0  size 0.8"), whichever soul it was set on. Quake II's Flow effects
 come and go - explosions, trails - and have nothing to keep settings for.
 
 How: "flow edit" picks the jet, vent or blast nearest the crosshair ("flow
@@ -66,10 +69,10 @@ static inline float Q_clipf_fe(float a, float lo, float hi)
     return a < lo ? lo : a > hi ? hi : a;
 }
 
-enum { FE_JET, FE_VENT, FE_BLAST, FE_KINDS };
-static const char *const fe_kind_name[FE_KINDS] = { "fire jet", "steam vent", "steam blast" };
+enum { FE_JET, FE_VENT, FE_BLAST, FE_SOUL, FE_KINDS };
+static const char *const fe_kind_name[FE_KINDS] = { "fire jet", "steam vent", "steam blast", "lost soul fire" };
 // the file's word for each
-static const char *const fe_kind_word[FE_KINDS] = { "jet", "vent", "blast" };
+static const char *const fe_kind_word[FE_KINDS] = { "jet", "vent", "blast", "soul" };
 
 // shown only with pt_flow_d3_jet_roar 1 (the default) / 0
 #define FE_ROAR     1
@@ -99,13 +102,16 @@ typedef struct {
    them shows. In the file: "every jet  res 0.5", "every vent  res 0.75".
    So is the size of the CELLS the gas is simulated on (Matt, 12-06, at enpro's
    burning rod: "make the cell size and resolution for the effect options in
-   the effect menu"): "every jet  res 0.5  cell 1.25". */
-enum { FE_EVERY_JETS, FE_EVERY_STEAM, FE_EVERY_GROUPS };
-static const char *const fe_every_word[FE_EVERY_GROUPS] = { "jet", "vent" };
+   the effect menu"): "every jet  res 0.5  cell 1.25". The lost souls' fire
+   has its own layer and grid (vkpt flow.c FLOW_LAYER_D3_SOUL; Matt, 12-07:
+   "I should be able to control the cell size and resolution for this effect
+   only"): "every soul  res 0.5  cell 1". */
+enum { FE_EVERY_JETS, FE_EVERY_STEAM, FE_EVERY_SOULS, FE_EVERY_GROUPS };
+static const char *const fe_every_word[FE_EVERY_GROUPS] = { "jet", "vent", "soul" };
 
 static int fe_every_group(int kind)
 {
-    return kind == FE_JET ? FE_EVERY_JETS : FE_EVERY_STEAM;
+    return kind == FE_JET ? FE_EVERY_JETS : kind == FE_SOUL ? FE_EVERY_SOULS : FE_EVERY_STEAM;
 }
 
 // the settings that are the map's for every effect of a kind
@@ -179,6 +185,37 @@ static const fe_param_t fe_params[] = {
     { FE_BLAST, "couple",     "grip / s",     R_FLOW_TUNE_BLAST_COUPLE,     "pt_flow_d3_steam_blast_couple",     0.f,  120.f },
     { FE_BLAST, "res",        "all steam res", R_FLOW_TUNE_RES,             "pt_flow_d3_steam_res",              0.25f, 1.f, false, 0, true },
     { FE_BLAST, "cell",       "all steam cell", R_FLOW_TUNE_CELL,           "pt_flow_d3_steam_cell_size",        0.5f, 3.f,  false, 0, true },
+
+    /* the lost souls' fire - every soul's: a fire jet out of the back of the
+       skull (vkpt flow.c LOST SOULS' FIRE, flow_jet_spheres, flow_soul_light),
+       the jet's settings and shared cvars, and its own light, flame
+       brightness, push up and place. Its light is saved as "glow": a record
+       from before 12-07 18:50 had "light" for the old puffs' (36.6 on enpro),
+       some 100 times too bright on a jet's fire - left out, with a warning,
+       when the map loads. */
+    { FE_SOUL, "size",        "size",         R_FLOW_TUNE_SIZE,            NULL,                          0.1f, 3.f },
+    { FE_SOUL, "length",      "length",       R_FLOW_TUNE_LENGTH,          NULL,                          0.1f, 3.f },
+    { FE_SOUL, "width",       "width",        R_FLOW_TUNE_WIDTH,           NULL,                          0.1f, 3.f },
+    { FE_SOUL, "amount",      "amount",       R_FLOW_TUNE_AMOUNT,          NULL,                          0.f,  3.f },
+    { FE_SOUL, "glow",        "its light",    R_FLOW_TUNE_SOUL_LIGHT,      "pt_flow_d3_soul_glow",        0.f,  40.f },
+    { FE_SOUL, "brightness",  "flame brightness", R_FLOW_TUNE_SOUL_BRIGHTNESS, "pt_flow_d3_soul_brightness", 0.f, 100.f },
+    { FE_SOUL, "back",        "out the back", R_FLOW_TUNE_SOUL_BACK,       "d3_soul_fire_back",           0.f,  24.f },
+    { FE_SOUL, "rise",        "push up",      R_FLOW_TUNE_SOUL_RISE,       "pt_flow_d3_soul_rise",        0.f,  200.f },
+    { FE_SOUL, "exit",        "exit speed",   R_FLOW_TUNE_JET_EXIT,        "pt_flow_d3_jet_exit",         0.f,  8.f },
+    { FE_SOUL, "temperature", "heat",         R_FLOW_TUNE_JET_TEMPERATURE, "pt_flow_d3_soul_temperature", 0.f,  5.f },
+    { FE_SOUL, "fuel",        "fuel",         R_FLOW_TUNE_JET_FUEL,        "pt_flow_d3_jet_fuel",         0.f,  3.f },
+    { FE_SOUL, "flame",       "flame core",   R_FLOW_TUNE_JET_FLAME,       "pt_flow_d3_soul_flame",       0.f,  1.f },
+    { FE_SOUL, "root",        "root heat",    R_FLOW_TUNE_JET_ROOT,        "pt_flow_d3_jet_root",         0.f,  3.f },
+    { FE_SOUL, "tongues",     "tongues",      R_FLOW_TUNE_JET_TONGUES,     "pt_flow_d3_jet_tongues",      1.f,  16.f, true },
+    { FE_SOUL, "hold",        "hold",         R_FLOW_TUNE_JET_HOLD,        "pt_flow_d3_jet_hold",         0.05f, 1.f },
+    { FE_SOUL, "lumps",       "lumps",        R_FLOW_TUNE_JET_LUMPS,       "pt_flow_d3_jet_lumps",        0.f,  2.f },
+    { FE_SOUL, "slow",        "slow down",    R_FLOW_TUNE_JET_SLOW,        "pt_flow_d3_jet_slow",         0.f,  0.9f },
+    { FE_SOUL, "sway",        "sway",         R_FLOW_TUNE_JET_SWAY,        "pt_flow_d3_jet_sway",         0.f,  2.f },
+    { FE_SOUL, "flicker",     "flicker rate", R_FLOW_TUNE_JET_FLICKER,     "pt_flow_d3_jet_flicker",      0.f,  20.f },
+    { FE_SOUL, "surge",       "surge",        R_FLOW_TUNE_JET_SURGE,       "pt_flow_d3_jet_surge",        0.f,  0.9f },
+    { FE_SOUL, "couple",      "grip / s",     R_FLOW_TUNE_JET_COUPLE,      "pt_flow_d3_jet_couple",       0.f,  100.f },
+    { FE_SOUL, "res",         "all souls res", R_FLOW_TUNE_RES,            "pt_flow_d3_soul_res",         0.25f, 1.f, false, 0, true },
+    { FE_SOUL, "cell",        "all souls cell", R_FLOW_TUNE_CELL,          "pt_flow_d3_soul_cell_size",   0.5f, 3.f,  false, 0, true },
 };
 #define FE_NUM_PARAMS   (int)q_countof(fe_params)
 
@@ -269,6 +306,8 @@ static int fe_kind_of(const r_flow_emit_t *emit)
 {
     if (emit->kind == R_FLOW_JET)
         return FE_JET;
+    if (emit->kind == R_FLOW_SOUL)
+        return FE_SOUL;
     return emit->blast ? FE_BLAST : FE_VENT;
 }
 
@@ -305,9 +344,9 @@ static void fe_write(void)
         return;
     }
     FS_FPrintf(f, "// Flow effects' own settings for %s - written by \"flow edit\"\n", fe.map);
-    FS_FPrintf(f, "// kind (jet, vent, blast)   system   x y z   name value ...\n");
+    FS_FPrintf(f, "// kind (jet, vent, blast, soul)   system   x y z   name value ...   - a soul's: every soul's\n");
     FS_FPrintf(f, "// (a name not given: its shared pt_flow_d3_* cvar)\n");
-    FS_FPrintf(f, "// every (jet, vent)   name value ...   - the map's, for every jet / all the steam\n");
+    FS_FPrintf(f, "// every (jet, vent, soul)   name value ...   - the map's, for every jet / all the steam / every soul\n");
     for (int g = 0; g < FE_EVERY_GROUPS; g++) {
         char line[128] = "";
         for (int e = 0; e < FE_EVERY_PARAMS; e++) {
@@ -378,7 +417,7 @@ static void fe_load(const char *map)
                 if (!Q_stricmp(word, fe_kind_word[k]))
                     kind = k;
             if (kind < 0) {
-                Com_WPrintf("%s: \"every %s\": no kind (jet, vent)\n", fe_file_name(map), word);
+                Com_WPrintf("%s: \"every %s\": no kind (jet, vent, soul)\n", fe_file_name(map), word);
                 continue;
             }
             while (s) {
@@ -403,7 +442,7 @@ static void fe_load(const char *map)
             if (!Q_stricmp(word, fe_kind_word[k]))
                 kind = k;
         if (kind < 0) {
-            Com_WPrintf("%s: \"%s\" is no kind (jet, vent, blast)\n", fe_file_name(map), word);
+            Com_WPrintf("%s: \"%s\" is no kind (jet, vent, blast, soul)\n", fe_file_name(map), word);
             continue;
         }
         Q_strlcpy(system, COM_Parse(&s), sizeof(system));
@@ -538,10 +577,17 @@ static cl_flow_target_t fe_targets[FE_TARGETS];
 static void fe_target_line(const cl_flow_target_t *t, vec3_t a, vec3_t b, float *radius)
 {
     const r_flow_emit_t *e = &t->emit;
+    *radius = max(max(e->half[1], e->half[2]), 8.0f) + 8.0f;
+    // a lost soul: its skull's middle (`end`) to the end of its jet, out of
+    // the back
+    if (e->kind == R_FLOW_SOUL) {
+        VectorCopy(e->end, a);
+        VectorMA(e->origin, e->half[0], e->axis[0], b);
+        return;
+    }
     const float length = e->blast || e->kind == R_FLOW_JET ? e->half[0] : max(e->half[0], 48.0f);
     VectorCopy(e->origin, a);
     VectorMA(e->origin, length, e->axis[0], b);
-    *radius = max(max(e->half[1], e->half[2]), 8.0f) + 8.0f;
 }
 
 // how far the view's line passes from segment a-b, and how far along the view
@@ -649,8 +695,12 @@ static void fe_open(int target)
     fe.cx = fe.cy = -1.0f;     // put by the first draw
     fe.scale = fe_ui_scale();
     Con_Close(true);
-    fe_status("%s %s at (%.0f %.0f %.0f)%s", fe_kind_name[kind], t->system, t->at[0], t->at[1], t->at[2],
-              t->drawn ? "" : " - Flow does not have it now (too far, or d3_steam / d3_fire 0?)");
+    if (kind == FE_SOUL)
+        fe_status("%s - every lost soul on this map%s", fe_kind_name[kind],
+                  t->drawn ? "" : " - Flow does not have this one now (d3_soul_fire 0, or its pool full?)");
+    else
+        fe_status("%s %s at (%.0f %.0f %.0f)%s", fe_kind_name[kind], t->system, t->at[0], t->at[1], t->at[2],
+                  t->drawn ? "" : " - Flow does not have it now (too far, or d3_steam / d3_fire 0?)");
 }
 
 static void fe_close(void)
@@ -685,7 +735,7 @@ static void fe_set(int row, float v)
         v = floorf(v + 0.5f);
     float *every = fe_every_slot(row);
     if (every) {
-        const char *who = fe.kind == FE_JET ? "fire jet" : "steam vent and blast";
+        const char *who = fe.kind == FE_JET ? "fire jet" : fe.kind == FE_SOUL ? "lost soul" : "steam vent and blast";
         const bool cell = p->tune == R_FLOW_TUNE_CELL;
         if (cell)       // the cell size, in twentieths of a unit, 0.5 to 4
             v = Q_clipf_fe(floorf(v * 20.0f + 0.5f) / 20.0f, 0.5f, 4.0f);
@@ -1161,7 +1211,7 @@ void CL_FlowEditDraw(void)
 static void fe_list(int num)
 {
     if (!num) {
-        Com_Printf("No fire jets, steam vents or steam blasts near enough for Flow here.\n");
+        Com_Printf("No fire jets, steam vents, steam blasts or lost souls near enough for Flow here.\n");
         return;
     }
     for (int i = 0; i < num; i++) {
@@ -1170,8 +1220,10 @@ static void fe_list(int num)
         VectorSubtract(t->emit.origin, cl.refdef.vieworg, d);
         const int r = fe_find(t->system, t->at);
         const bool own = r >= 0 && fe.rec[r].tune.set;
+        // a lost soul's record is every soul's, at no place: where this one is
+        const float *at = fe_kind_of(&t->emit) == FE_SOUL ? t->emit.origin : t->at;
         Com_Printf("%2d  %-11s %-22s at %6.0f %6.0f %6.0f  %5.0f units%s%s\n", i,
-                   fe_kind_name[fe_kind_of(&t->emit)], t->system, t->at[0], t->at[1], t->at[2],
+                   fe_kind_name[fe_kind_of(&t->emit)], t->system, at[0], at[1], at[2],
                    VectorLength(d), t->drawn ? "" : "  (not in Flow now)", own ? "  - its own settings" : "");
     }
 }

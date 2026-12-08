@@ -282,6 +282,7 @@ static struct {
     // that failed is not tried again before the next d3d12_world_init.
     ID3D12PipelineState *pass_pso[2][D3D12_NUM_PASSES];
     bool                pass_set_failed[2];
+    bool                pass_q3_only_failed[D3D12_NUM_PASSES];  // a q3_only pass's, not tried again
     // SER (pt_ser): indirect lighting as ray generation shaders, [spec_q3][0 without the
     // reorder (pt_ser 2), 1 with it (pt_ser 1), 2 with it before the triangle fetch
     // (pt_ser 3)][first bounce, later], made when first asked for; their raygen records,
@@ -449,6 +450,8 @@ static bool pass_is_fog(int i)
 // [1] for a pass with no Quake III code
 static int pass_slot(int i, int q3, int q3_fog)
 {
+    if (d3d12_pass_info[i].q3_only)
+        return q3;      // [0] stays empty
     if (!d3d12_pass_info[i].q2_shader)
         return 1;
     return pass_is_fog(i) ? q3_fog : q3;
@@ -465,7 +468,7 @@ static bool make_pass_set(int q3, int q3_fog)
     pass_psos_t *pp = Z_Mallocz(sizeof(*pp));
     for (int i = 0; i < D3D12_NUM_PASSES; i++) {
         const int slot = pass_slot(i, q3, q3_fog);
-        if (w.pass_pso[slot][i])
+        if (w.pass_pso[slot][i] || (d3d12_pass_info[i].q3_only && (!slot || w.pass_q3_only_failed[i])))
             continue;
         pp->name[i] = slot ? d3d12_pass_info[i].shader : d3d12_pass_info[i].q2_shader;
         pp->code[i] = d3d12_load_shader(pp->name[i], &pp->size[i]);
@@ -479,7 +482,11 @@ static bool make_pass_set(int q3, int q3_fog)
             FS_FreeFile(pp->code[i]);
         const int slot = pass_slot(i, q3, q3_fog);
         w.pass_pso[slot][i] = pp->pso[i];
-        if (!pp->pso[i]) {
+        if (!pp->pso[i] && d3d12_pass_info[i].q3_only) {
+            // the frame does without it (passes.c checks): an older shader folder
+            w.pass_q3_only_failed[i] = true;
+            Com_WPrintf("D3D12: no pipeline for %s - the primary rays stay one pass\n", pp->name[i]);
+        } else if (!pp->pso[i]) {
             ok = false;
             w.pass_set_failed[slot] = true;
             if (pp->code[i])
@@ -539,7 +546,8 @@ void d3d12_world_prepare_q3_shaders(bool pt, bool fog)
     if (!w.initialized || w.pass_set_failed[0] || w.pass_set_failed[1])
         return;
     for (int i = 0; i < D3D12_NUM_PASSES; i++) {
-        if (!w.pass_pso[pass_slot(i, q3, q3_fog)][i]) {
+        if ((d3d12_pass_info[i].q3_only ? q3 && !w.pass_q3_only_failed[i] : true)
+            && !w.pass_pso[pass_slot(i, q3, q3_fog)][i]) {
             if (!make_pass_set(q3, q3_fog))
                 Com_WPrintf("D3D12: the pipelines for the Quake III code could not be made ahead\n");
             return;
@@ -2168,7 +2176,7 @@ bool d3d12_world_init(void)
     if (!psos && (!q3 || !q3_fog)) {
         bool only_q2_builds = true;     // every pass with no Quake III code was made
         for (int i = 0; i < D3D12_NUM_PASSES; i++)
-            if (!d3d12_pass_info[i].q2_shader && !w.pass_pso[1][i])
+            if (!d3d12_pass_info[i].q2_shader && !d3d12_pass_info[i].q3_only && !w.pass_pso[1][i])
                 only_q2_builds = false;
         if (only_q2_builds) {
             w.pass_set_failed[0] = true;
@@ -3386,6 +3394,8 @@ bool d3d12_world_render(ID3D12GraphicsCommandList4 *cmd, const d3d12_world_frame
         .motion_blur_to_bloom = frame->motion_blur_to_bloom,
         .chromatic_aberration = frame->chromatic_aberration,
         .flow_split = frame->flow.split,
+        // THE PROGRAMS IN A PASS OF THEIR OWN: only with the Quake III code in, over the tile lists
+        .program_pass = tiles && vkpt_spec_q3 != 0 && vkpt_q3_program_pass(),
         .flow_march_passes = frame->flow.march_passes,
         .flow_reflect = frame->flow.reflect,
     };

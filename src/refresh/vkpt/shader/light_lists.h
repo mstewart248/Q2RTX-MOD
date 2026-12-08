@@ -88,11 +88,31 @@ projected_sphere_area(mat3 positions, vec3 p, vec3 n, vec3 V, float phong_exp, f
 	vec3 position = positions[0] - p;
 	float sphere_radius = positions[1].x;
 	float dist = length(position);
+
+	// A POINT INSIDE THE BALL (light_sampling.h sample_projected_sphere): an
+	// effect's puff around the point lights the half over the surface - 2 in
+	// this measure, times the light's weight, times the fire a line crosses on
+	// average (t / 2 r over every direction: 1/2 at the middle, 1/4 at the
+	// edge); its mirror direction too
+	const float inside = positions[1].y;
+	if (inside > 0 && dist < sphere_radius)
+		return min(2 * inside * (sphere_radius - 0.5 * dist) / (2 * sphere_radius), max_irradiance)
+			* mix(1.0, phong_scale, phong_weight);
+
 	float rdist = 1.0 / dist;
 	vec3 L = position * rdist;
 
+	// the centre under the surface: none - except a puff that reaches up over
+	// it from there (the lost soul's fire, from inside the skull), by the share
+	// of it over the surface's plane, roughly
+	float over = 1.0;
 	if (dot(n, L) <= 0)
-		return 0.0;
+	{
+		float sin_size = sphere_radius * rdist;
+		if (!(inside > 0) || dot(n, L) <= -sin_size)
+			return 0.0;
+		over = (dot(n, L) + sin_size) / (2 * sin_size);
+	}
 
 	float specular = phong(n, L, V, phong_exp) * phong_scale;
 	float brdf = mix(1.0, specular, phong_weight);
@@ -100,7 +120,7 @@ projected_sphere_area(mat3 positions, vec3 p, vec3 n, vec3 V, float phong_exp, f
 	float irradiance = 2 * (1 - sqrt(max(0, 1 - square(sphere_radius * rdist))));
 	irradiance = min(irradiance, max_irradiance); //max solid angle
 
-	return irradiance * brdf;
+	return irradiance * brdf * over;
 }
 
 float

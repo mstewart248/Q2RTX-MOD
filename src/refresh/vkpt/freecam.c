@@ -126,7 +126,19 @@ static void vkpt_freecam_mousemove(void)
 	   round only while the right button is held (Ctrl + right: zoom) - the left
 	   one paints. Photo mode's own: left looks, right zooms, both roll. */
 	bool look, zoom, roll;
-	if (MAT_AuthorActive())
+	/* 'flow edit' (flowedit.c) opened in photo mode (Matt, 2026-12-06: "Mouse is
+	   not working in flow editor. I can't move the mouse cursor"): the game's own
+	   mouse code, which moves its panel's cursor, does not run while paused
+	   (CL_UpdateCmd) - this does. The cursor takes the mouse; the right button
+	   held looks round, as it does in play. */
+	if (CL_FlowEditOpen())
+	{
+		if (CL_FlowEditMouse(dx, dy))
+			return;
+		look = true;
+		zoom = roll = false;
+	}
+	else if (MAT_AuthorActive())
 	{
 		bool right = Key_IsDown(K_MOUSE2) && !MAT_AuthorMouseOverPanel();
 		look = right && !Key_IsDown(K_CTRL);

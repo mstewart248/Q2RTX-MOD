@@ -861,7 +861,7 @@ doom3/textures/enpro/encyl2#b7cadc5a:
 #	metalness_factor 0
 #	specular_factor 1
 #	base_factor 1
-	emissive_factor 0.1
+	emissive_factor 0.25
 	light_factor 0.01
 #	kind REGULAR
 #	is_light 1
@@ -884,7 +884,7 @@ doom3/textures/enpro/encyl2#bc26717d:
 #	metalness_factor 0
 #	specular_factor 1
 #	base_factor 1
-	emissive_factor 0.1
+	emissive_factor 0.25
 	light_factor 0.01
 #	kind REGULAR
 #	is_light 1
@@ -907,7 +907,7 @@ doom3/textures/enpro/encyl2#8fc39518:
 #	metalness_factor 0
 #	specular_factor 1
 #	base_factor 1
-	emissive_factor 0.1
+	emissive_factor 0.25
 	light_factor 0.01
 #	kind REGULAR
 #	is_light 1
@@ -930,7 +930,7 @@ doom3/textures/enpro/encyl2#5ac5ff#32ac6bb9:
 #	metalness_factor 0
 #	specular_factor 1
 #	base_factor 1
-	emissive_factor 0.1
+	emissive_factor 0.25
 	light_factor 0.25
 #	kind REGULAR
 #	is_light 1
@@ -953,7 +953,7 @@ doom3/textures/enpro/encyl2#5ac5ff#49ba1066:
 #	metalness_factor 0
 #	specular_factor 1
 #	base_factor 1
-	emissive_factor 0.1
+	emissive_factor 0.25
 	light_factor 0.01
 #	kind REGULAR
 #	is_light 1
@@ -976,7 +976,7 @@ doom3/textures/enpro/encyl2#55ecf03d:
 #	metalness_factor 0
 #	specular_factor 1
 #	base_factor 1
-	emissive_factor 0.1
+	emissive_factor 0.25
 	light_factor 0.01
 #	kind REGULAR
 #	is_light 1
@@ -999,7 +999,7 @@ doom3/textures/enpro/encyl2#5ac5ff#9f759aed:
 #	metalness_factor 0
 #	specular_factor 1
 #	base_factor 1
-	emissive_factor 0.1
+	emissive_factor 0.25
 	light_factor 0.01
 #	kind REGULAR
 #	is_light 1
@@ -1022,7 +1022,7 @@ doom3/textures/enpro/encyl2#dce034d8:
 #	metalness_factor 0
 #	specular_factor 1
 #	base_factor 1
-	emissive_factor 0.1
+	emissive_factor 0.25
 	light_factor 0.01
 #	kind REGULAR
 #	is_light 1
@@ -1045,7 +1045,7 @@ doom3/textures/enpro/encyl2#5ac5ff#14011c96:
 #	metalness_factor 0
 #	specular_factor 1
 #	base_factor 1
-	emissive_factor 0.1
+	emissive_factor 0.25
 	light_factor 0.01
 #	kind REGULAR
 #	is_light 1
@@ -1068,7 +1068,7 @@ doom3/textures/enpro/encyl2#a06c1782:
 #	metalness_factor 0
 #	specular_factor 1
 #	base_factor 1
-	emissive_factor 0.1
+	emissive_factor 0.25
 	light_factor 0.01
 #	kind REGULAR
 #	is_light 1
@@ -1114,7 +1114,7 @@ doom3/textures/enpro/encyl2#2cb26843:
 #	metalness_factor 0
 #	specular_factor 1
 #	base_factor 1
-	emissive_factor 0.1
+	emissive_factor 0.25
 	light_factor 0.01
 #	kind REGULAR
 #	is_light 1
@@ -1137,7 +1137,7 @@ doom3/textures/enpro/encyl2#5ac5ff#74bf53c5:
 #	metalness_factor 0
 #	specular_factor 1
 #	base_factor 1
-	emissive_factor 0.1
+	emissive_factor 0.25
 	light_factor 0.01
 #	kind REGULAR
 #	is_light 1
@@ -1458,6 +1458,26 @@ doom3/models/mapobjects/enpro/enproplasmatubeglass#53519d84:
 #	kind GLASS
 #	is_light 0
 #	double_sided 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/particles/enpro_robotarmtube/dustcloud
+# enpro, created at (2836 185 144)
+# Inherits everything from doom3/particles/enpro_robotarmtube/dustcloud; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/particles/enpro_robotarmtube/dustcloud#1ca2a9a3:
+#	texture_base doom3/textures/particles/dustcloud.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 0
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
 #	light_styles 1
 #	bsp_radiance 1
 #	default_radiance 1

@@ -407,6 +407,125 @@ static struct {
 	char text[5][64];
 } graph;
 
+/* PROFILER_LOG (Matt 2026-12-08, d3/enpro on D3D12: the primary rays took one of
+   two times a frame - ~0.77 or ~1.28 ms at 3254x1701, the slow one in runs of 1-5
+   frames, about half the frames, and never with the console down (the game paused);
+   no other pass changed with it. pt_heat_haze 0 and d3_fx 0 changed nothing: "it
+   seems totally random"). What each sample of the graph was, beside its times, so
+   the slow frames can be matched to something. Noted as the frame is prepared,
+   under the serial its GPU slot gets (cpuprof_last.serial + 1, as gpu_timers.c and
+   vk_slot_serial do), and taken by graph_record with that frame's results.
+   profiler_log writes the graph's frames to logs/<name>.csv: the times, the
+   categories, the CPU rows, the counters, these facts, and every row's begin and
+   end in us from the GPU frame's begin - which shows what ran beside what. A copy
+   a frame; the file only on the command. */
+typedef struct {
+	uint32_t serial;
+	uint32_t prepares;		// vkpt_prepare_frame calls this frame (a camera's picture is one more)
+	uint32_t frame_counter;	// qvk.frame_counter: its slot is this mod the frames in flight
+	float time;				// fd->time
+	float origin[3], angles[3];
+	uint32_t entities, particles_in, quads, dlights;
+	uint32_t model_instances, prims, prims_opaque, prims_transparent, prims_masked;
+	uint32_t prims_viewer_model, prims_viewer_weapon, prims_explosions, prims_blood;
+	uint32_t tr_particles, tr_sprites, tr_beams;	// what became effect geometry (transparency.c)
+	int32_t haze, q3_code;
+	float decal_multiply;
+	float jitter[2];
+	int32_t field_offset;
+} frame_facts_t;
+
+static frame_facts_t facts_ring[CPUPROF_RING];
+static frame_facts_t graph_facts[GRAPH_SAMPLES];
+// each row's begin and end, us from PROFILER_GPU_FRAME's begin; -1e9 where it did not run
+static float graph_rows_us[GRAPH_SAMPLES][NUM_PROFILER_ENTRIES][2];
+
+static frame_facts_t *
+facts_now(void)
+{
+	const uint32_t serial = cpuprof_last.serial + 1;
+	frame_facts_t *f = &facts_ring[serial % CPUPROF_RING];
+	if (f->serial != serial)
+	{
+		memset(f, 0, sizeof(*f));
+		f->serial = serial;
+	}
+	return f;
+}
+
+void
+vkpt_profiler_note_frame(const refdef_t *fd, const EntityUploadInfo *u, const QVKUniformBuffer_t *ubo)
+{
+	frame_facts_t *f = facts_now();
+	f->prepares++;
+	f->frame_counter = qvk.frame_counter;
+	if (fd)
+	{
+		f->time = fd->time;
+		VectorCopy(fd->vieworg, f->origin);
+		VectorCopy(fd->viewangles, f->angles);
+		f->entities = (uint32_t)max(fd->num_entities, 0);
+		f->particles_in = (uint32_t)max(fd->num_particles, 0);
+		f->quads = (uint32_t)max(fd->num_quads, 0);
+		f->dlights = (uint32_t)max(fd->num_dlights, 0);
+	}
+	if (u)
+	{
+		f->model_instances = u->num_instances;
+		f->prims = u->num_prims;
+		f->prims_opaque = u->opaque_prim_count;
+		f->prims_transparent = u->transparent_prim_count;
+		f->prims_masked = u->masked_prim_count;
+		f->prims_viewer_model = u->viewer_model_prim_count;
+		f->prims_viewer_weapon = u->viewer_weapon_prim_count;
+		f->prims_explosions = u->explosions_prim_count;
+		f->prims_blood = u->blood_prim_count;
+	}
+	if (ubo)
+	{
+		f->haze = ubo->haze_count;
+		f->decal_multiply = ubo->pt_d3_decal_multiply;
+		f->jitter[0] = ubo->sub_pixel_jitter[0];
+		f->jitter[1] = ubo->sub_pixel_jitter[1];
+		f->field_offset = ubo->pt_field_offset;
+	}
+	f->q3_code = (int32_t)vkpt_spec_q3;
+}
+
+void
+vkpt_profiler_note_transparency(uint32_t particles, uint32_t sprites, uint32_t beams)
+{
+	frame_facts_t *f = facts_now();
+	f->tr_particles = particles;
+	f->tr_sprites = sprites;
+	f->tr_beams = beams;
+}
+
+// graph_record's sample k: frame `serial`'s facts and its rows' times
+static void
+log_record(int k, uint32_t serial)
+{
+	const frame_facts_t *f = serial ? &facts_ring[serial % CPUPROF_RING] : NULL;
+	if (f && f->serial == serial)
+		graph_facts[k] = *f;
+	else
+		memset(&graph_facts[k], 0, sizeof(graph_facts[k]));
+
+	const uint64_t *r = profiler_data.query_pool_results;
+	const uint64_t base = r[PROFILER_GPU_FRAME * 2];
+	for (int i = 0; i < NUM_PROFILER_ENTRIES; i++)
+	{
+		const uint64_t begin = r[i * 2 + 0], end = r[i * 2 + 1];
+		if (!base || !begin || !end || end < begin)
+		{
+			graph_rows_us[k][i][0] = graph_rows_us[k][i][1] = -1e9f;
+			continue;
+		}
+		graph_rows_us[k][i][0] = (float)((double)(int64_t)(begin - base) * 1e-3 * qvk.timestampPeriod);
+		graph_rows_us[k][i][1] = (float)((double)(int64_t)(end - base) * 1e-3 * qvk.timestampPeriod);
+	}
+}
+
 /* THE PANELS' TOPS (Matt, 11-07). Frame time: 33.3 ms (30 fps), so its middle
    line is 16.7 ms (60 fps). Fps: 120, its middle line 60. Each doubled for what
    does not fit, the middle line then being the top before, and changed only on a
@@ -1106,6 +1225,7 @@ graph_record(uint32_t serial)
 	graph.gpu_ms[graph.next] = gpu_ms;
 	graph.presents[graph.next] = (uint8_t)max(1, min(presents, 255));
 	categories_of(profiler_data.query_pool_results, graph.cat_ms[graph.next]);
+	log_record(graph.next, serial);
 	graph.gap_ms[graph.next] = frame_extras.gpu_gap_ms;
 	graph.shot[graph.next] = serial && cap.skip_from && serial - cap.skip_from <= cap.skip_to - cap.skip_from;
 	memcpy(graph.cpu_rows[graph.next], rows, sizeof(rows));
@@ -2663,4 +2783,92 @@ vkpt_profiler_dump(void)
 	upload_spikes_reset();
 
 	Com_Printf("PROFDUMP end\n");
+}
+
+/* profiler_log [name]: the graph's frames, oldest first, to logs/<name>.csv
+   (profiler_frames by default) - see PROFILER_LOG above. One line a frame; a row's
+   b/e columns only for the rows that ran in one of them. */
+void
+vkpt_profiler_log(void)
+{
+	if (!graph.count)
+	{
+		Com_Printf("profiler_log: no frames recorded yet\n");
+		return;
+	}
+	static const char *const entry_names[] = {
+#define PROFILER_DO(name, indent) #name,
+		PROFILER_LIST
+#undef PROFILER_DO
+	};
+	static const char *const counter_names[] = {
+#define CPUPROF_DC(id) #id,
+		CPUPROF_COUNTER_LIST
+#undef CPUPROF_DC
+	};
+
+	char path[MAX_OSPATH];
+	const char *name = Cmd_Argc() > 1 ? Cmd_Argv(1) : "profiler_frames";
+	qhandle_t f = FS_EasyOpenFile(path, sizeof(path), FS_MODE_WRITE | FS_FLAG_TEXT, "logs/", name, ".csv");
+	if (!f)
+		return;
+
+	const int first = (graph.next - graph.count + GRAPH_SAMPLES) % GRAPH_SAMPLES;
+	bool ran[NUM_PROFILER_ENTRIES] = { false };
+	for (int s = 0; s < graph.count; s++)
+	{
+		const int k = (first + s) % GRAPH_SAMPLES;
+		for (int i = 0; i < NUM_PROFILER_ENTRIES; i++)
+			if (graph_rows_us[k][i][0] > -1e8f)
+				ran[i] = true;
+	}
+
+	FS_FPrintf(f, "sample,serial,frame_ms,cpu_ms,gpu_ms,gap_ms,presents,shot");
+	for (int c = 0; c < NUM_CATS; c++)
+		FS_FPrintf(f, ",\"cat %s\"", cat_info[c].name);   // quoted: "uploads, hud, copy"
+	for (int r = 0; r < NUM_CPUROWS; r++)
+		FS_FPrintf(f, ",\"cpu %s\"", cpurow_info[r].name);
+	for (int c = 0; c < CPUPROF_COUNTER_COUNT; c++)
+		FS_FPrintf(f, ",n %s", counter_names[c]);
+	FS_FPrintf(f, ",prepares,frame_counter,time,x,y,z,pitch,yaw,roll,entities,particles_in,quads,dlights,"
+		"model_instances,prims,prims_opaque,prims_transparent,prims_masked,prims_viewer_model,prims_viewer_weapon,"
+		"prims_explosions,prims_blood,tr_particles,tr_sprites,tr_beams,haze,q3_code,decal_multiply,jitter_x,jitter_y,"
+		"field_offset");
+	for (int i = 0; i < NUM_PROFILER_ENTRIES; i++)
+		if (ran[i])
+			FS_FPrintf(f, ",%s b,%s e", entry_names[i] + 9, entry_names[i] + 9);
+	FS_FPrintf(f, "\n");
+
+	for (int s = 0; s < graph.count; s++)
+	{
+		const int k = (first + s) % GRAPH_SAMPLES;
+		const frame_facts_t *x = &graph_facts[k];
+		FS_FPrintf(f, "%d,%u,%.3f,%.3f,%.3f,%.3f,%u,%u", s, x->serial, graph.frame_ms[k], graph.cpu_ms[k],
+			graph.gpu_ms[k], graph.gap_ms[k], graph.presents[k], graph.shot[k]);
+		for (int c = 0; c < NUM_CATS; c++)
+			FS_FPrintf(f, ",%.3f", graph.cat_ms[k][c]);
+		for (int r = 0; r < NUM_CPUROWS; r++)
+			FS_FPrintf(f, ",%.3f", graph.cpu_rows[k][r]);
+		for (int c = 0; c < CPUPROF_COUNTER_COUNT; c++)
+			FS_FPrintf(f, ",%u", graph.counts[k][c]);
+		FS_FPrintf(f, ",%u,%u,%.3f,%.1f,%.1f,%.1f,%.2f,%.2f,%.2f,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%d,%d,%.2f,%.4f,%.4f,%d",
+			x->prepares, x->frame_counter, x->time, x->origin[0], x->origin[1], x->origin[2],
+			x->angles[0], x->angles[1], x->angles[2], x->entities, x->particles_in, x->quads, x->dlights,
+			x->model_instances, x->prims, x->prims_opaque, x->prims_transparent, x->prims_masked,
+			x->prims_viewer_model, x->prims_viewer_weapon, x->prims_explosions, x->prims_blood,
+			x->tr_particles, x->tr_sprites, x->tr_beams, x->haze, x->q3_code, x->decal_multiply,
+			x->jitter[0], x->jitter[1], x->field_offset);
+		for (int i = 0; i < NUM_PROFILER_ENTRIES; i++)
+		{
+			if (!ran[i])
+				continue;
+			if (graph_rows_us[k][i][0] > -1e8f)
+				FS_FPrintf(f, ",%.1f,%.1f", graph_rows_us[k][i][0], graph_rows_us[k][i][1]);
+			else
+				FS_FPrintf(f, ",,");
+		}
+		FS_FPrintf(f, "\n");
+	}
+	FS_CloseFile(f);
+	Com_Printf("profiler_log: %d frames to %s\n", graph.count, path);
 }

@@ -1333,6 +1333,10 @@ static void parse_material(d3material_t *m, d3scripts_t *s, d3parse_t *P, const 
             // else a .gui of its own, drawn wherever the material is
             if (mlex_next(&x))
                 m->gui_global = Q_strncasecmp(mlex_word(&x), "entity", 6) != 0;
+        } else if (!strcmp(kw, "unsmoothedtangents")) {
+            // its normal map was baked against each corner's largest triangle
+            // (vkpt models.c md5_d3_unsmoothed_frames)
+            m->unsmoothed_tangents = true;
         } else if (!strcmp(kw, "renderbump") || !strcmp(kw, "decalinfo")) {
             // a model of it has Doom 3's own normals (d3model.c RENDERBUMP)
             if (kw[0] == 'r')

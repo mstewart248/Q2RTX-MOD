@@ -89,10 +89,23 @@ vec4 q3_prop_sum = vec4(0);     // roughness, metalness, specular factor, -
 vec4 q3_prop_w = vec4(0);       // ... their weights, and the normal's
 vec3 q3_prop_normal = vec3(0);  // tangent space, weighted
 
+// Whether material_id has a program that runs this frame - read even where the
+// programs' code is compiled out (spec_q3_program_pass 1, global_ubo.h), which hands
+// such a pixel to the pass with it
+bool q3_material_has_program(uint material_id)
+{
+	if (!Q3_SHADERS || global_ubo.pt_q3_program_eval == 0)
+		return false;
+	uint index = material_id & MATERIAL_INDEX_MASK;
+	return (light_buffer.material_table[index * MATERIAL_UINTS + 9] >> 16) != 0u;
+}
+
 uint q3_program_offset(uint material_id)
 {
-	// spec_q3 0 (global_ubo.h): no programs, and all of the code below goes
-	if (!Q3_SHADERS)
+	// spec_q3 0 (global_ubo.h): no programs, and all of the code below goes; so in
+	// the primary rays' first pass of two (spec_q3_program_pass 1), which leaves the
+	// pixels with one to the second
+	if (!Q3_SHADERS || spec_q3_program_pass == 1u)
 		return 0u;
 	// pt_q3_program_eval 0: the code stays, no program runs (an A/B, global_ubo.h)
 	if (global_ubo.pt_q3_program_eval == 0)

@@ -842,7 +842,7 @@ void CL_Disconnect(error_type_t type)
         return;
     }
 
-    CL_D3_Disconnect();     // Doom 3's game leaves its map too
+    CL_D3_Disconnect(type == ERR_RECONNECT);    // Doom 3's game leaves its map too
 
     SCR_EndLoadingPlaque(); // get rid of loading plaque
 

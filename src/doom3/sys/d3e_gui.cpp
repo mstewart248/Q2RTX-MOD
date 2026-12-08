@@ -801,8 +801,10 @@ static void StartWorkers( void ) {
 	std::lock_guard<std::mutex> lock( queueLock );
 	workersQuit = false;
 	for ( int i = 0; i < n; i++ ) {
-		// detached: the DLL is never unloaded before the process ends, and a
-		// joinable thread left at exit would end the process with an error
+		// detached: a joinable thread left at exit would end the process with
+		// an error. D3E_GuiShutdown waits for them; each holds this DLL loaded
+		// a moment longer, until it has returned (client/doom3.c THE DLL
+		// REALLY GOES waits for that)
 		std::thread( Worker ).detach();
 		liveWorkers++;
 	}

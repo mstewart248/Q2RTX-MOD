@@ -74,6 +74,10 @@ set_target_properties(d3engine PROPERTIES PREFIX "")
 # AL_LIBTYPE_STATIC: openal-soft's headers otherwise declare every al* function
 # dllimport, which the static OpenAL built above is not
 set_target_properties(d3engine PROPERTIES COMPILE_DEFINITIONS "__DOOM_DLL__;AL_LIBTYPE_STATIC;${TOOLS_DEFINES}")
+# its OpenAL's WASAPI message thread can be ended (d3engine.cmake THE MESSAGE THREAD ENDS)
+if(D3E_OPENAL_END_THREADS)
+	target_compile_definitions(d3engine PRIVATE D3E_OPENAL_END_THREADS)
+endif()
 target_include_directories(d3engine PRIVATE "${CMAKE_SOURCE_DIR}/libs/imgui" "${D3E_INC}")
 set_target_properties(d3engine PROPERTIES LINK_FLAGS "${ldflags}")
 target_link_libraries(d3engine

@@ -230,52 +230,27 @@ Two things in the menu go further (pt_flow_lighting, pt_flow_collision):
 #define FLOW_TRAIL_JUMP     128.f
 
 /*
-DOOM 3'S SMOKE (R_FLOW_PUFF, client/doom3.c). Matt, 11-28: "For these smoke
-effects can we use flow if flow particles are turned on. These old fake smoke
-effects don't look that great." Every particle of a Doom 3 smoke, steam or dust
-system is given, each frame it is there, as a ball of gas where Doom 3 has it
-(flow_puff_spheres) - so the gas takes the shape and the motion the effect was
-made with, and Flow makes it a soft volume, lit by the world, that lingers,
-curls and thins out behind the particles.
-
-Doom 3 has no BFG ball, plasma beam or railgun of Quake II's, so on its maps two
-of their layers are its own (flow_d3_layer): the BFG's, on grid 0 at
-pt_flow_cell_size, for smoke and steam; and the plasma beam's, on grid 3 - at
-pt_flow_d3_dust_cell_size there - for the big dust clouds: mars_city1's
-mc_blowdust past the window is eight particles 1200 units across, which a
-3-unit grid could never hold. No new layer or grid, so the march's registers
-stay as they were (flow.glsl: four grids took the reflection shader from 128
-registers to 167, 11-09).
-
-A puff's smoke goes into Flow's smoke channel, and that times its shade (0
-black, 1 white) into the fuel channel, which nothing burns on these layers. The
-march colours the smoke by their ratio (FLOW_COLORMAP_SHADE), so white steam and
-black smoke share a layer and mix where they meet. The hue is the layer's,
-from its puffs together (flow.d3_tint): steam grey-white, Mars dust brown.
+DOOM 3'S LAYERS. Doom 3 has no BFG ball, plasma beam or railgun of Quake II's,
+so on its maps their layers are its own effects', each on its own grid at its
+own cell size - no new layer or grid, so the march's registers stay as they
+were (flow.glsl: four grids took the reflection shader from 128 registers to
+167, 11-09). Matt, 2026-12-07: "For flow effects in doom3 we should have
+explosions, fire jets and steam", and a BFG to come. Grid 0 has the
+explosions (R_FLOW_FIRE, FLOW_LAYER_FIRE_TRAIL); the BFG's layer beside them
+is free for Doom 3's BFG. Doom 3's smoke and dust as Flow gas (d3_fx_flow,
+d3_fx_flow_dust: "That never looked right") went that day, and its dust grid
+is the lost souls' fire's.
 */
-#define FLOW_LAYER_D3_SMOKE     R_FLOW_PLASMA
-#define FLOW_LAYER_D3_DUST      FLOW_LAYER_HEATBEAM
 // A vent's steam (R_FLOW_STEAM, VENT STEAM): the railgun trail's far layer, on
 // grid 2 at pt_flow_d3_steam_cell_size - Doom 3 has no railgun
 #define FLOW_LAYER_D3_STEAM     FLOW_LAYER_RAIL_FAR
 // A fire jet's flame (R_FLOW_JET, A FIRE JET ROARS): the railgun trail's near
 // layer, on grid 1 at pt_flow_d3_jet_cell_size - Doom 3 has no railgun
 #define FLOW_LAYER_D3_FIRE      FLOW_LAYER_RAIL
-#define FLOW_MAX_PUFFS          768
-#define FLOW_PUFF_LUID          (0x5D3ull << 48)
-
-typedef struct {
-	vec3_t          origin;
-	float           radius;
-	float           smoke;      // the smoke channel's target
-	float           shade;      // the fuel channel's, as a share of that
-	int             layer;      // FLOW_LAYER_D3_SMOKE or _DUST
-	// Mars's blowing dust (WIND-BLOWN DUST): the particle's velocity, units/s,
-	// and the id its lumps are placed by
-	bool            wind;
-	vec3_t          velocity;
-	unsigned        id;
-} flow_puff_t;
+// A lost soul's fire (R_FLOW_SOUL, LOST SOULS' FIRE): the plasma beam's layer,
+// on grid 3 at pt_flow_d3_soul_cell_size - Doom 3 has no plasma beam. Its
+// first-person layers stay empty there.
+#define FLOW_LAYER_D3_SOUL      FLOW_LAYER_HEATBEAM
 
 typedef struct {
 	r_flow_kind_t   kind;
@@ -324,11 +299,14 @@ typedef struct {
 	// (R_FLOW_JET, flow_jet_spheres): the same frame, `half` its length,
 	// nozzle and tip (r_flow_emit_t), `heat` how much it burns, its speed.
 	// A pipe's steam blast (R_FLOW_STEAM with `blast`, flow_steam_blast_spheres):
-	// a fire jet's frame and sizes, `heat` how much steam.
+	// a fire jet's frame and sizes, `heat` how much steam. A lost soul's fire
+	// (R_FLOW_SOUL, LOST SOULS' FIRE): a fire jet's, out of the back of its
+	// skull.
 	vec3_t          axis[3];
 	float           speed;
 	bool            blast;
-	// R_FLOW_JET, R_FLOW_STEAM: its own settings, as given (FLOW EDIT, flow_tuned)
+	// R_FLOW_JET, R_FLOW_STEAM, R_FLOW_SOUL: its own settings, as given (FLOW
+	// EDIT, flow_tuned)
 	r_flow_tune_t   tune;
 } flow_emitter_t;
 
@@ -347,7 +325,7 @@ typedef struct {
 	// Something on fire's (R_FLOW_BURN, flow_burn_light): never shared with a
 	// burst, and the first to go to one when every slot is taken.
 	bool            burn;
-	bool            lit;        // the glow has come back: the light below is real
+	bool            lit;       // the glow has come back: the light below is real
 	vec3_t          origin;
 	vec3_t          radiance;   // absolute, like any light's
 	float           radius;
@@ -503,19 +481,15 @@ static cvar_t *cvar_pt_flow_heatbeam_near_fade;
 static cvar_t *cvar_pt_flow_heatbeam_near_brightness;
 static cvar_t *cvar_pt_flow_heatbeam_relay;
 static cvar_t *cvar_pt_flow_heatbeam_cell_size;
-static cvar_t *cvar_pt_flow_d3_dust_cell_size;
-static cvar_t *cvar_pt_flow_d3_thickness;
-static cvar_t *cvar_pt_flow_d3_density;
-static cvar_t *cvar_pt_flow_d3_couple_rate;
-static cvar_t *cvar_pt_flow_d3_damping;
-static cvar_t *cvar_pt_flow_d3_fade;
 static cvar_t *cvar_pt_flow_d3_cooling;
-static cvar_t *cvar_pt_flow_d3_vorticity;
-static cvar_t *cvar_pt_flow_d3_wind_lumps;
-static cvar_t *cvar_pt_flow_d3_wind_gust;
-static cvar_t *cvar_pt_flow_d3_wind_couple;
-static cvar_t *cvar_pt_flow_d3_wind_drag;
-static cvar_t *cvar_pt_flow_d3_wind_vorticity;
+// LOST SOULS' FIRE (a fire jet's, flow_jet_spheres; the rest are the jet's)
+static cvar_t *cvar_pt_flow_d3_soul_cell_size;
+static cvar_t *cvar_pt_flow_d3_soul_res;
+static cvar_t *cvar_pt_flow_d3_soul_rise;
+static cvar_t *cvar_pt_flow_d3_soul_glow;
+static cvar_t *cvar_pt_flow_d3_soul_brightness;
+static cvar_t *cvar_pt_flow_d3_soul_temperature;
+static cvar_t *cvar_pt_flow_d3_soul_flame;
 static cvar_t *cvar_pt_flow_d3_steam_cell_size;
 static cvar_t *cvar_pt_flow_d3_steam_buoyancy;
 static cvar_t *cvar_pt_flow_d3_steam_cooling;
@@ -569,14 +543,14 @@ static cvar_t *cvar_pt_flow_d3_jet_light;
 // MARCH RESOLUTION (shader/flow.h FLOW_LAYER_RES_CLASS): the resolution each
 // kind of effect's layer is marched at (flow_layer_res)
 static cvar_t *cvar_pt_flow_fire_res;
+static cvar_t *cvar_pt_flow_trail_res;
+static cvar_t *cvar_pt_flow_res_dynamic_ms;
 static cvar_t *cvar_pt_flow_bfg_res;
 static cvar_t *cvar_pt_flow_bubble_res;
 static cvar_t *cvar_pt_flow_rail_res;
 static cvar_t *cvar_pt_flow_heatbeam_res;
 static cvar_t *cvar_pt_flow_d3_jet_res;
 static cvar_t *cvar_pt_flow_d3_steam_res;
-static cvar_t *cvar_pt_flow_d3_smoke_res;
-static cvar_t *cvar_pt_flow_d3_dust_res;
 static cvar_t *cvar_pt_flow_res_filter;
 static cvar_t *cvar_pt_flow_d3_steam_smoke;
 static cvar_t *cvar_pt_flow_d3_steam_density;
@@ -593,8 +567,6 @@ static cvar_t *cvar_pt_flow_d3_steam_blast_couple;
 static cvar_t *cvar_pt_flow_d3_steam_blast_sway;
 static cvar_t *cvar_pt_flow_d3_steam_blast_flicker;
 static cvar_t *cvar_pt_flow_d3_budget;
-static cvar_t *cvar_pt_flow_d3_brightness;
-static cvar_t *cvar_pt_flow_d3_scatter;
 static cvar_t *cvar_pt_flow_heatbeam_mirror;
 static cvar_t *cvar_pt_flow_heatbeam_trails;
 static cvar_t *cvar_pt_flow_heatbeam_lean;
@@ -685,6 +657,9 @@ static struct {
 	float               layer_res_vote[FLOW_LAYERS];
 	// ...and for its cells' size (R_FLOW_TUNE_CELL, flow_layer_cell_size): under 0 none
 	float               layer_cell_vote[FLOW_LAYERS];
+	// ...and the lost souls' flame brightness (R_FLOW_TUNE_SOUL_BRIGHTNESS,
+	// flow_layer_look), as the souls last gave it: under 0 none
+	float               d3_soul_brightness_vote;
 
 	// What flow_lights.comp writes: FLOW_LIGHT_SUM_VEC4S vec4s a block, a
 	// set's worth light_sums_stride apart. Read on the host once the set's
@@ -774,10 +749,12 @@ static struct {
 	// the simulation that reads them is done, so they live here.
 	NvFlowGridSimulateLayerParams   simulate[FLOW_LAYERS];
 	NvFlowGridSimulateLayerParams   *simulate_ptrs[FLOW_LAYERS];
-	// an emitter's own, and the sphere that ends a trail's glow; and Doom 3's
-	// puffs (flow_puff_spheres)
-	NvFlowGridEmitterSphereParams   spheres[2 * FLOW_MAX_EMITTERS + 3 * FLOW_MAX_PUFFS];
-	NvFlowGridEmitterSphereParams   *sphere_ptrs[2 * FLOW_MAX_EMITTERS + 3 * FLOW_MAX_PUFFS];
+	// an emitter's own, and the sphere that ends a trail's glow; and room the
+	// emitters of many spheres share - fire jets, things on fire, rocket
+	// trails, lost souls - kept as it was while Doom 3's smoke puffs had a
+	// share of it too (three each of 768, until 12-07)
+	NvFlowGridEmitterSphereParams   spheres[2 * FLOW_MAX_EMITTERS + 3 * 768];
+	NvFlowGridEmitterSphereParams   *sphere_ptrs[2 * FLOW_MAX_EMITTERS + 3 * 768];
 	NvFlowGridEmitterBoxParams      boxes[FLOW_MAX_BOXES];
 	NvFlowGridEmitterBoxParams      *box_ptrs[FLOW_MAX_BOXES];
 	NvFlowGridEmitterMeshParams     mesh;
@@ -933,22 +910,18 @@ static struct {
 	int                     num_dlights;
 	int                     layer_shadow[FLOW_LAYERS];
 
-	// Doom 3's smoke given this frame (R_FLOW_PUFF, flow_puff_emit), and its
-	// layers' hue - [0] FLOW_LAYER_D3_SMOKE, [1] FLOW_LAYER_D3_DUST, [2] the
-	// vents' steam (FLOW_LAYER_D3_STEAM): this frame's sums, and what the look
-	// has, eased toward them
-	flow_puff_t             puffs[FLOW_MAX_PUFFS];
-	int                     num_puffs;
-	vec3_t                  d3_tint_sum[3];
-	float                   d3_tint_weight[3];
-	vec3_t                  d3_tint[3];
-	bool                    d3_have_tint[3];
-	// past pt_flow_d3_budget of the pool: puffs go back to Doom 3's particles
-	// until it is under three quarters of that again
+	// the vents' steam's hue (FLOW_LAYER_D3_STEAM): this frame's sum, and what
+	// the look has, eased toward it
+	vec3_t                  d3_tint_sum;
+	float                   d3_tint_weight;
+	vec3_t                  d3_tint;
+	bool                    d3_have_tint;
+	// past pt_flow_d3_budget of the pool: no new Doom 3 effect - a vent, a fire
+	// jet, a lost soul's fire - until it is under three quarters of that again
 	bool                    d3_refusing;
 #endif
-	// a puff was given since the last map change: Doom 3's map, on a renderer
-	// that gives no env_bsp (flow_doom3)
+	// a Doom 3 effect was given since the last map change: Doom 3's map, on a
+	// renderer that gives no env_bsp (flow_doom3)
 	bool                    d3_seen;
 } flow;
 
@@ -1431,6 +1404,7 @@ static int flow_take_kept_light(int layer, const vec3_t origin, float gather, fl
 	l->lit = false;
 	return slot;
 }
+static bool flow_doom3(void);
 
 /*
 The sums flow_lights.comp wrote for `set` two frames ago, read now that the
@@ -1798,8 +1772,6 @@ static bool flow_in_grille(const flow_grille_t *g, const float *v)
 	return true;
 }
 
-static bool flow_doom3(void);
-
 // A box round `mins` to `maxs`, `pad` more each way, for the collision mesh
 // (flow.gas_boxes), as the *count-th; *count goes up by one.
 static void flow_gas_box(int *count, const vec3_t mins, const vec3_t maxs, float pad)
@@ -1815,12 +1787,11 @@ static void flow_gas_box(int *count, const vec3_t mins, const vec3_t maxs, float
 	}
 }
 
-// A layer whose gas goes through the walls: Doom 3's dust, and its vents'
-// steam with pt_flow_d3_steam_collide 0 (flow_layer_params).
+// A layer whose gas goes through the walls: Doom 3's vents' steam with
+// pt_flow_d3_steam_collide 0 (flow_layer_params).
 static bool flow_layer_passes_walls(int l)
 {
-	return flow_doom3() && (l == FLOW_LAYER_D3_DUST
-		|| (l == FLOW_LAYER_D3_STEAM && !cvar_pt_flow_d3_steam_collide->integer));
+	return flow_doom3() && l == FLOW_LAYER_D3_STEAM && !cvar_pt_flow_d3_steam_collide->integer;
 }
 
 // After Flow's step: its blocks of the layers that collide, for the next
@@ -2380,17 +2351,23 @@ typedef char flow_rail_far_layer_after_styles[(FLOW_LAYER_RAIL_FAR == R_FLOW_STY
 typedef char flow_fire_trail_layer_after_rail_far[(FLOW_LAYER_FIRE_TRAIL == R_FLOW_STYLES + 1) ? 1 : -1];
 typedef char flow_heatbeam_view_layers_last[(FLOW_LAYER_HEATBEAM_VIEW == R_FLOW_STYLES + 2 && FLOW_LAYER_HEATBEAM_MIRROR == R_FLOW_STYLES + 3) ? 1 : -1];
 
-// A Doom 3 map (FLOW_LAYER_D3_SMOKE): the world's, or - on a renderer that
-// gives none (vkpt_flow_set_env) - a puff given since the last map change.
+// A Doom 3 map (DOOM 3'S LAYERS): the world's, or - on a renderer that gives
+// none (vkpt_flow_set_env) - a Doom 3 effect given since the last map change.
 static bool flow_doom3(void)
 {
 	return flow.env_bsp ? flow.env_bsp->d3 : flow.d3_seen;
 }
 
-// One of Doom 3's smoke layers: the BFG's and the plasma beam's, on its maps.
+// The vents' steam's layer, on a Doom 3 map (VENT STEAM): no fire in it
 static bool flow_d3_layer(int layer)
 {
-	return (layer == FLOW_LAYER_D3_SMOKE || layer == FLOW_LAYER_D3_DUST || layer == FLOW_LAYER_D3_STEAM) && flow_doom3();
+	return layer == FLOW_LAYER_D3_STEAM && flow_doom3();
+}
+
+// The lost souls' fire's layer, on a Doom 3 map (LOST SOULS' FIRE)
+static bool flow_d3_soul_layer(int layer)
+{
+	return layer == FLOW_LAYER_D3_SOUL && flow_doom3();
 }
 
 // The fire jets' own layer, on a Doom 3 map (A FIRE JET ROARS)
@@ -2406,12 +2383,100 @@ static int flow_jet_layer(void)
 	return cvar_pt_flow_d3_jet_roar->integer ? FLOW_LAYER_D3_FIRE : FLOW_LAYER_FIRE_TRAIL;
 }
 
+/* DYNAMIC MARCH RESOLUTION. Matt, 2026-12-07: "It would also be nice to have
+   a dynamic option where if the flow march ever exceeds 2.0 or 3.0ms that we
+   half resolution all the effects. This would be just for the quake games",
+   "lets allow people to set .25 .5 .75 1.0 or dynamic", "dynamic will be if
+   the flow march takes longer than 2 ms". An effect whose pt_flow_*_res is 0
+   ("dynamic" on the Flow menu) is marched at every pixel until the march
+   (PROFILER_FLOW_MARCH, the GPU's time for the flow pass - both renderers,
+   always timed; none with pt_flow_split_pass 0) takes longer than
+   pt_flow_res_dynamic_ms, then at half each way (a quarter of its samples).
+   Back to every pixel once what the march would take at full - its time at
+   half times how much the switch saved (`ratio`, measured a few frames after
+   it, 2 to 4) - is under 0.8 of the limit for half a second, and not before
+   two seconds at half, so it does not flick between the two. Quake's maps
+   only: on a Doom 3 map "dynamic" is every pixel. Said in the console (not
+   on the screen) each way. */
+static struct {
+	bool        halved;
+	unsigned    since;          // when it went to half, Sys_Milliseconds
+	unsigned    under_since;    // since when the full estimate has been under the limit
+	bool        under;
+	float       trigger_ms;     // the march when it went to half
+	float       ratio;          // full / half, 0 until measured
+	int         settle;         // calls since the switch, for the readings to show it
+} flow_res_dynamic;
+
+static bool flow_res_dynamic_used(void)
+{
+	const cvar_t *const quake[] = { cvar_pt_flow_fire_res, cvar_pt_flow_trail_res, cvar_pt_flow_bfg_res,
+		cvar_pt_flow_bubble_res, cvar_pt_flow_rail_res, cvar_pt_flow_heatbeam_res };
+	for (int i = 0; i < (int)LENGTH(quake); i++)
+		if (!(quake[i]->value > 0.f))
+			return true;
+	return false;
+}
+
+// once a step (flow_simulate_inner)
+static void flow_res_dynamic_update(void)
+{
+	const float limit = cvar_pt_flow_res_dynamic_ms->value;
+	if (!(limit > 0.f) || flow_doom3() || !flow_res_dynamic_used()) {
+		flow_res_dynamic.halved = false;
+		return;
+	}
+
+	const float march = (float)vkpt_get_profiler_result(PROFILER_FLOW_MARCH);
+	const unsigned now = Sys_Milliseconds();
+	if (!flow_res_dynamic.halved) {
+		if (march > limit) {
+			flow_res_dynamic.halved = true;
+			flow_res_dynamic.since = now;
+			flow_res_dynamic.under = false;
+			flow_res_dynamic.trigger_ms = march;
+			flow_res_dynamic.ratio = 0.f;
+			flow_res_dynamic.settle = 0;
+			Con_SkipNotify(true);
+			Com_Printf("Flow: march %.2f ms, over %.1f ms - \"dynamic\" effects at half resolution\n", march, limit);
+			Con_SkipNotify(false);
+		}
+		return;
+	}
+
+	// the readings are some frames behind the switch
+	if (flow_res_dynamic.settle < 6) {
+		flow_res_dynamic.settle++;
+		return;
+	}
+	if (flow_res_dynamic.ratio <= 0.f && march > 0.f)
+		flow_res_dynamic.ratio = min(max(flow_res_dynamic.trigger_ms / march, 2.f), 4.f);
+	const float full = march * (flow_res_dynamic.ratio > 0.f ? flow_res_dynamic.ratio : 4.f);
+	if (full >= 0.8f * limit) {
+		flow_res_dynamic.under = false;
+		return;
+	}
+	if (!flow_res_dynamic.under) {
+		flow_res_dynamic.under = true;
+		flow_res_dynamic.under_since = now;
+	}
+	if (now - flow_res_dynamic.since >= 2000 && now - flow_res_dynamic.under_since >= 500) {
+		flow_res_dynamic.halved = false;
+		Con_SkipNotify(true);
+		Com_Printf("Flow: march %.2f ms at half (about %.2f at full) - \"dynamic\" effects at full resolution\n",
+			march, full);
+		Con_SkipNotify(false);
+	}
+}
+
 /* MARCH RESOLUTION (shader/flow.h FLOW_LAYER_RES_CLASS): the class layer `l`
    is marched at - 0 every pixel, 1 0.75, 2 0.5, 3 0.25 each way. The map's flow
    edit setting for the kind whose gas the layer holds, as its effects last
    gave it (layer_res_vote: a fire jet's or a vent's R_FLOW_TUNE_RES), or else
    that kind's pt_flow_*_res. Your own plasma beam's two layers go with the
-   beam's. */
+   beam's. A pt_flow_*_res of 0 is "dynamic" (DYNAMIC MARCH RESOLUTION, below):
+   every pixel, or half each way while the march is slow - on Quake's maps
+   (I, II and III); on a Doom 3 map, every pixel. */
 static float flow_res_value(int l)
 {
 	if (l == FLOW_LAYER_HEATBEAM_VIEW || l == FLOW_LAYER_HEATBEAM_MIRROR)
@@ -2425,11 +2490,13 @@ static float flow_res_value(int l)
 	const cvar_t *c = NULL;
 	switch (l) {
 	case R_FLOW_FIRE:
-	case FLOW_LAYER_FIRE_TRAIL:
 		c = cvar_pt_flow_fire_res;
 		break;
-	case R_FLOW_PLASMA:         // FLOW_LAYER_D3_SMOKE
-		c = d3 ? cvar_pt_flow_d3_smoke_res : cvar_pt_flow_bfg_res;
+	case FLOW_LAYER_FIRE_TRAIL:
+		c = cvar_pt_flow_trail_res;
+		break;
+	case R_FLOW_PLASMA:
+		c = cvar_pt_flow_bfg_res;
 		break;
 	case R_FLOW_BUBBLES:
 		c = cvar_pt_flow_bubble_res;
@@ -2440,11 +2507,15 @@ static float flow_res_value(int l)
 	case FLOW_LAYER_RAIL_FAR:   // FLOW_LAYER_D3_STEAM
 		c = d3 ? cvar_pt_flow_d3_steam_res : cvar_pt_flow_rail_res;
 		break;
-	case FLOW_LAYER_HEATBEAM:   // FLOW_LAYER_D3_DUST
-		c = d3 ? cvar_pt_flow_d3_dust_res : cvar_pt_flow_heatbeam_res;
+	case FLOW_LAYER_HEATBEAM:   // FLOW_LAYER_D3_SOUL
+		c = d3 ? cvar_pt_flow_d3_soul_res : cvar_pt_flow_heatbeam_res;
 		break;
 	}
-	return c ? c->value : 1.f;
+	if (!c)
+		return 1.f;
+	if (c->value > 0.f)
+		return c->value;
+	return !d3 && flow_res_dynamic.halved ? 0.5f : 1.f;
 }
 
 static unsigned flow_layer_res_class(int l)
@@ -2483,9 +2554,9 @@ static float flow_d3_cell_size(int layer, const cvar_t *cvar)
 // A layer's cell size in world units: pt_flow_cell_size, the railgun trail's
 // own finer pt_flow_rail_cell_size, pt_flow_rail_far_cell_size for its far
 // part, or the plasma beam's pt_flow_heatbeam_cell_size (FLOW_GRIDS in
-// shader/flow.h) - on a Doom 3 map, its dust's pt_flow_d3_dust_cell_size, and
-// its fire jets' and steam's pt_flow_d3_jet_cell_size and _steam_cell_size or
-// the map's flow edit setting for every jet or all the steam.
+// shader/flow.h) - on a Doom 3 map, its fire jets', steam's and lost souls'
+// fire's pt_flow_d3_jet_cell_size, _steam_cell_size and _soul_cell_size, or
+// the map's flow edit setting for every jet, all the steam or every soul.
 static float flow_layer_cell_size(int layer)
 {
 	switch (FLOW_LAYER_GRID(layer)) {
@@ -2499,20 +2570,18 @@ static float flow_layer_cell_size(int layer)
 		return max(cvar_pt_flow_rail_far_cell_size->value, 0.5f);
 	case 3:
 		if (flow_doom3())
-			return max(cvar_pt_flow_d3_dust_cell_size->value, 2.f);
+			return flow_d3_cell_size(FLOW_LAYER_D3_SOUL, cvar_pt_flow_d3_soul_cell_size);
 		return max(cvar_pt_flow_heatbeam_cell_size->value, 0.5f);
 	default:
 		return max(cvar_pt_flow_cell_size->value, 0.5f);
 	}
 }
 
-// What a unit of smoke on one of Doom 3's layers takes out per world unit:
-// pt_flow_d3_density per cell of its own grid - the dust's coarse one, too;
-// the vents' steam, pt_flow_d3_steam_density.
+// What a unit of the vents' steam takes out per world unit:
+// pt_flow_d3_steam_density per cell of its own grid
 static float flow_d3_extinction(int layer)
 {
-	const cvar_t *density = layer == FLOW_LAYER_D3_STEAM ? cvar_pt_flow_d3_steam_density : cvar_pt_flow_d3_density;
-	return max(density->value, 1e-4f) / flow_layer_cell_size(layer);
+	return max(cvar_pt_flow_d3_steam_density->value, 1e-4f) / flow_layer_cell_size(layer);
 }
 
 // How many times slower than as tuned a railgun trail fades: the menu's
@@ -2730,57 +2799,35 @@ static void flow_layer_simulate(NvFlowGridSimulateLayerParams *simulate, int lay
 	// upward at 200 units/s^2.
 	NvFlowAdvectionCombustionParams *advection = &simulate->advection;
 
-	// Doom 3's smoke (FLOW_LAYER_D3_SMOKE): nothing in it burns, heats or
-	// rises of itself - its puffs move as Doom 3's particles were made to.
-	// The fuel is the smoke's shade (FLOW_COLORMAP_SHADE): it must never
-	// burn, and must thin out as the smoke does, or the colour would drift as
-	// it goes - the same share a second, and the same flat fade, which moves
-	// the ratio only in the last faint wisps. No collision for the dust: its
-	// clouds are outdoors and thousands of units across, and the collision
-	// mesh would be cut for all of that (flow_collision_update, which leaves
-	// its blocks out: flow_layer_passes_walls).
+	/* A vent's steam (VENT STEAM): warm air, so it rises as it cools; it
+	   thins as it mixes, the still air slows it, and it is curled hard, as the
+	   railgun's trail is, into wisps. Its warmth never burns and is no colour
+	   (flow_layer_look). Its fuel is none; it keeps the 0.7 damping and 0.1
+	   fade it had while Doom 3's smoke shared its settings (pt_flow_d3_damping
+	   and _fade, gone 12-07 with that smoke). */
 	if (flow_d3_layer(layer)) {
-		const float damping = Cvar_ClampValue(cvar_pt_flow_d3_damping, 0.f, 1.f);
-		const float fade = max(cvar_pt_flow_d3_fade->value, 0.f);
 		advection->ignitionTemp = 1e6f;
 		advection->burnPerTemp = 0.f;
-		advection->buoyancyPerTemp = 0.f;
-		advection->smoke.damping = damping;
-		advection->smoke.fade = fade;
-		advection->fuel.damping = damping;
-		advection->fuel.fade = fade;
-		advection->velocity.damping = 0.5f;
-		simulate->vorticity.forceScale = max(cvar_pt_flow_d3_vorticity->value, 0.f);
+		advection->fuel.damping = 0.7f;
+		advection->fuel.fade = 0.1f;
+		advection->buoyancyPerTemp = max(cvar_pt_flow_d3_steam_buoyancy->value, 0.f);
+		advection->coolingRate = max(cvar_pt_flow_d3_steam_cooling->value, 0.f);
+		advection->smoke.damping = Cvar_ClampValue(cvar_pt_flow_d3_steam_damping, 0.f, 1.f);
+		advection->smoke.fade = max(cvar_pt_flow_d3_steam_fade->value, 0.f);
+		advection->velocity.damping = Cvar_ClampValue(cvar_pt_flow_d3_steam_drag, 0.f, 1.f);
+		simulate->vorticity.forceScale = max(cvar_pt_flow_d3_steam_vorticity->value, 0.f);
 		// speed alone keeps no block, as the railgun's (above)
 		simulate->summaryAllocate.speedThresholdMinSmoke = simulate->summaryAllocate.smokeThreshold;
-		// a vent's steam (VENT STEAM): warm air, so it rises as it cools; it
-		// thins as it mixes, the still air slows it, and it is curled hard,
-		// as the railgun's trail is, into wisps. Its warmth never burns
-		// (ignitionTemp above) and is no colour (flow_layer_look).
-		if (layer == FLOW_LAYER_D3_STEAM) {
-			advection->buoyancyPerTemp = max(cvar_pt_flow_d3_steam_buoyancy->value, 0.f);
-			advection->coolingRate = max(cvar_pt_flow_d3_steam_cooling->value, 0.f);
-			advection->smoke.damping = Cvar_ClampValue(cvar_pt_flow_d3_steam_damping, 0.f, 1.f);
-			advection->smoke.fade = max(cvar_pt_flow_d3_steam_fade->value, 0.f);
-			advection->velocity.damping = Cvar_ClampValue(cvar_pt_flow_d3_steam_drag, 0.f, 1.f);
-			simulate->vorticity.forceScale = max(cvar_pt_flow_d3_steam_vorticity->value, 0.f);
-			/* pt_flow_d3_steam_collide 0: through the walls, as Doom 3's
-			   particles go. 1 (default): the walls hold it, and it comes out
-			   through its vent's grille (A VENT'S GRILLE). */
-			if (!cvar_pt_flow_d3_steam_collide->integer)
-				simulate->physicsCollisionEnabled = NV_FLOW_FALSE;
-		}
-		if (layer == FLOW_LAYER_D3_DUST) {
+		/* pt_flow_d3_steam_collide 0: through the walls, as Doom 3's
+		   particles go. 1 (default): the walls hold it, and it comes out
+		   through its vent's grille (A VENT'S GRILLE). */
+		if (!cvar_pt_flow_d3_steam_collide->integer)
 			simulate->physicsCollisionEnabled = NV_FLOW_FALSE;
-			// the wind it was given keeps blowing, and its shear curls
-			// (WIND-BLOWN DUST)
-			advection->velocity.damping = Cvar_ClampValue(cvar_pt_flow_d3_wind_drag, 0.f, 1.f);
-			simulate->vorticity.forceScale = max(cvar_pt_flow_d3_wind_vorticity->value, 0.f);
-		}
 		return;
 	}
 
-	/* A fire jet's flame (A FIRE JET ROARS): a fire of its own. Its burning
+	/* A fire jet's flame (A FIRE JET ROARS), and a lost soul's, which is one
+	   (LOST SOULS' FIRE) on a grid of its own: a fire of its own. Its burning
 	   gas swells (pt_flow_d3_jet_expand, Flow's divergencePerBurn - none on
 	   any other fire), which is what makes a flame billow and roll rather
 	   than stand; the vorticity (pt_flow_d3_jet_vorticity) rolls the shear
@@ -2790,7 +2837,7 @@ static void flow_layer_simulate(NvFlowGridSimulateLayerParams *simulate, int lay
 	   end and rises, and goes in a couple of seconds. Speed alone keeps no
 	   block, as the railgun's and the steam's: the curls go on moving the
 	   air long after its smoke is gone. */
-	if (flow_d3_fire_layer(layer)) {
+	if (flow_d3_fire_layer(layer) || flow_d3_soul_layer(layer)) {
 		advection->buoyancyPerTemp = max(cvar_pt_flow_d3_jet_buoyancy->value, 0.f);
 		advection->coolingRate = max(cvar_pt_flow_d3_jet_cooling->value, 0.f);
 		advection->smokePerBurn = max(cvar_pt_flow_d3_jet_smoke_per_burn->value, 0.f);
@@ -2953,12 +3000,12 @@ static float flow_emitter_life(const flow_emitter_t *e)
 	return max(cvar_pt_flow_burst->value, 0.f);
 }
 
-// A trail, a plasma beam, something on fire, a vent's steam and a fire jet:
-// given every frame, gone the first one it is not.
+// A trail, a plasma beam, something on fire, a vent's steam, a fire jet and a
+// lost soul's fire: given every frame, gone the first one it is not.
 static bool flow_emitter_given(const flow_emitter_t *e)
 {
 	return e->kind == R_FLOW_TRAIL || e->kind == R_FLOW_BURN || e->kind == R_FLOW_STEAM ||
-		e->kind == R_FLOW_JET || FLOW_LAYER_IS_HEATBEAM(e->layer);
+		e->kind == R_FLOW_JET || e->kind == R_FLOW_SOUL || FLOW_LAYER_IS_HEATBEAM(e->layer);
 }
 
 static bool flow_emitter_emitting(const flow_emitter_t *e)
@@ -4326,22 +4373,8 @@ static void flow_warm_emitters(int *num_spheres, int *num_boxes, float cell_size
 	flow_line_box(num_boxes, FLOW_WARM_LUID + 1, FLOW_LAYER_RAIL, a, b, flow_layer_cell_size(FLOW_LAYER_RAIL), 0.f);
 }
 
-/*
-WIND-BLOWN DUST (client/doom3.c, the same title). Matt, 2026-11-28: "it should
-martian dust blowing in the wind. It looks just kind of like floating blobby
-balls". A particle of Mars's blowing dust is not one ball here but a few lumps
-(pt_flow_d3_wind_lumps, fewer on a small one), placed and sized by its id, so
-the same particle keeps the same ragged shape from frame to frame. Each lump
-pushes the air it covers (pt_flow_d3_wind_couple) at the particle's measured
-velocity, its speed and heading strayed by pt_flow_d3_wind_gust - so the lumps
-shear past each other and past the still air round them, and the dust grid's
-curl (pt_flow_d3_wind_vorticity) rolls that shear into billows. The dust
-grid's air keeps its speed (pt_flow_d3_wind_drag), so what a lump leaves
-behind blows on downwind and thins out instead of standing where it was laid.
-The lumps are flattened toward the ground, as blown dust is, and each is
-thicker or thinner, so the cloud is uneven. A lump's smoke is the depth the
-particle's ball had, across the lump's own width.
-*/
+// A well-mixed 32-bit hash: the steam's gusts, a blast's and a fire jet's
+// lumps (it was Doom 3's blowing dust's first, gone 12-07)
 static uint32_t flow_wind_hash(uint32_t x)
 {
 	x ^= x >> 16;
@@ -4350,73 +4383,6 @@ static uint32_t flow_wind_hash(uint32_t x)
 	x *= 0x846ca68bu;
 	x ^= x >> 16;
 	return x;
-}
-
-// 0 to 1, the next of a lump's numbers
-static float flow_wind_random(uint32_t *seed)
-{
-	*seed = flow_wind_hash(*seed + 0x9e3779b9u);
-	return (float)(*seed & 0xffffffu) * (1.f / 16777216.f);
-}
-
-static void flow_wind_direction(uint32_t *seed, vec3_t dir)
-{
-	const float z = 2.f * flow_wind_random(seed) - 1.f;
-	const float a = 2.f * (float)M_PI * flow_wind_random(seed);
-	const float s = sqrtf(max(1.f - z * z, 0.f));
-	VectorSet(dir, s * cosf(a), s * sinf(a), z);
-}
-
-static int flow_wind_lumps(const flow_puff_t *p, int i, int num_spheres, float rate)
-{
-	const float cell = flow_layer_cell_size(p->layer);
-	const int most = Cvar_ClampInteger(cvar_pt_flow_d3_wind_lumps, 1, 8);
-	const int lumps = min(most, 1 + (int)(p->radius / (3.f * cell)));
-	const float gust = max(cvar_pt_flow_d3_wind_gust->value, 0.f);
-	const float couple = max(cvar_pt_flow_d3_wind_couple->value, 0.f);
-	const float speed = VectorLength(p->velocity);
-	uint32_t seed = flow_wind_hash(p->id * 2654435761u + 0x5d3u);
-
-	for (int j = 0; j < lumps && num_spheres < (int)LENGTH(flow.spheres); j++) {
-		float r = lumps == 1 ? p->radius : p->radius * (0.45f + 0.25f * flow_wind_random(&seed));
-		r = max(r, 1.5f * cell);
-		vec3_t dir, at, push;
-		flow_wind_direction(&seed, dir);
-		dir[2] *= 0.5f;
-		const float out = lumps == 1 ? 0.f : max(p->radius - r, 0.f) * (0.3f + 0.7f * flow_wind_random(&seed));
-		VectorMA(p->origin, out, dir, at);
-
-		flow_wind_direction(&seed, dir);
-		VectorScale(p->velocity, 1.f + gust * (2.f * flow_wind_random(&seed) - 1.f), push);
-		VectorMA(push, gust * speed, dir, push);
-		const float smoke = p->smoke * (p->radius / r) * (0.6f + 0.6f * flow_wind_random(&seed));
-
-		NvFlowGridEmitterSphereParams *sphere = &flow.spheres[num_spheres];
-		*sphere = NvFlowEmitterSphereParams_default;
-		sphere->luid = FLOW_PUFF_LUID | ((uint64_t)i << 3) | (uint64_t)j;
-		sphere->layer = p->layer;
-		sphere->position.x = at[0];
-		sphere->position.y = at[1];
-		sphere->position.z = at[2];
-		sphere->radius = r;
-		sphere->multisample = NV_FLOW_TRUE;
-		sphere->velocity.x = push[0];
-		sphere->velocity.y = push[1];
-		sphere->velocity.z = push[2];
-		sphere->divergence = 0.f;
-		sphere->temperature = 0.f;
-		sphere->fuel = smoke * p->shade;
-		sphere->burn = 0.f;
-		sphere->smoke = smoke;
-		sphere->coupleRateVelocity = speed > 0.f ? couple : 0.f;
-		sphere->coupleRateDivergence = 0.f;
-		sphere->coupleRateTemperature = 0.f;
-		sphere->coupleRateFuel = rate;
-		sphere->coupleRateBurn = 0.f;
-		sphere->coupleRateSmoke = rate;
-		flow.sphere_ptrs[num_spheres++] = sphere;
-	}
-	return num_spheres;
 }
 
 /*
@@ -4842,10 +4808,14 @@ Worked out, not seen.
 */
 static int flow_jet_spheres(const flow_emitter_t *e, int num_spheres)
 {
-	if (!cvar_pt_flow_d3_jet_roar->integer)
+	// a lost soul's fire is this jet, always roaring, on its own layer and
+	// grid, pushed up as it leaves (LOST SOULS' FIRE)
+	const bool soul = e->kind == R_FLOW_SOUL;
+	if (!soul && !cvar_pt_flow_d3_jet_roar->integer)
 		return flow_jet_spheres_calm(e, num_spheres);
 
-	const int layer = flow_jet_layer();
+	const int layer = soul ? FLOW_LAYER_D3_SOUL : flow_jet_layer();
+	const float rise = soul ? max(flow_tuned(e, R_FLOW_TUNE_SOUL_RISE, cvar_pt_flow_d3_soul_rise), 0.f) : 0.f;
 	const float cell = flow_layer_cell_size(layer);
 	// a ball for each tongue and its flame, and one for the root
 	const int tongues = min(flow_tuned_int(e, R_FLOW_TUNE_JET_TONGUES, cvar_pt_flow_d3_jet_tongues, 1, 16),
@@ -4858,7 +4828,8 @@ static int flow_jet_spheres(const flow_emitter_t *e, int num_spheres)
 	const float lumps = flow_tuned_clamp(e, R_FLOW_TUNE_JET_LUMPS, cvar_pt_flow_d3_jet_lumps, 0.f, 2.f);
 	const float couple = max(flow_tuned(e, R_FLOW_TUNE_JET_COUPLE, cvar_pt_flow_d3_jet_couple), 0.f);
 	const float heat_rate = 0.75f / max(flow.step_time, 1e-3f);
-	const float flame = flow_tuned_clamp(e, R_FLOW_TUNE_JET_FLAME, cvar_pt_flow_d3_jet_flame, 0.f, 1.f);
+	const float flame = flow_tuned_clamp(e, R_FLOW_TUNE_JET_FLAME,
+		soul ? cvar_pt_flow_d3_soul_flame : cvar_pt_flow_d3_jet_flame, 0.f, 1.f);
 	const float slow = flow_tuned_clamp(e, R_FLOW_TUNE_JET_SLOW, cvar_pt_flow_d3_jet_slow, 0.f, 0.9f);
 	const float sway = flow_tuned_clamp(e, R_FLOW_TUNE_JET_SWAY, cvar_pt_flow_d3_jet_sway, 0.f, 2.f);
 	const float t = e->age * max(flow_tuned(e, R_FLOW_TUNE_JET_FLICKER, cvar_pt_flow_d3_jet_flicker), 0.f);
@@ -4866,7 +4837,8 @@ static int flow_jet_spheres(const flow_emitter_t *e, int num_spheres)
 	const float surge = 1.f + flow_tuned_clamp(e, R_FLOW_TUNE_JET_SURGE, cvar_pt_flow_d3_jet_surge, 0.f, 0.9f)
 		* (2.f * flow_steam_noise(jet_seed, 0.45f * t) - 1.f);
 	const float much = max(e->heat, 0.f);
-	const float temperature = max(flow_tuned(e, R_FLOW_TUNE_JET_TEMPERATURE, cvar_pt_flow_d3_jet_temperature), 0.f) * much;
+	const float temperature = max(flow_tuned(e, R_FLOW_TUNE_JET_TEMPERATURE,
+		soul ? cvar_pt_flow_d3_soul_temperature : cvar_pt_flow_d3_jet_temperature), 0.f) * much;
 	const float fuel = max(flow_tuned(e, R_FLOW_TUNE_JET_FUEL, cvar_pt_flow_d3_jet_fuel), 0.f) * much * surge;
 	const float speed = e->speed * max(flow_tuned(e, R_FLOW_TUNE_JET_EXIT, cvar_pt_flow_d3_jet_exit), 0.f) * surge;
 
@@ -4899,7 +4871,7 @@ static int flow_jet_spheres(const flow_emitter_t *e, int num_spheres)
 		sphere->multisample = NV_FLOW_TRUE;
 		sphere->velocity.x = e->axis[0][0] * speed;
 		sphere->velocity.y = e->axis[0][1] * speed;
-		sphere->velocity.z = e->axis[0][2] * speed;
+		sphere->velocity.z = e->axis[0][2] * speed + rise;
 		sphere->divergence = 0.f;
 		sphere->temperature = temperature * root;
 		sphere->fuel = fuel;
@@ -4937,6 +4909,7 @@ static int flow_jet_spheres(const flow_emitter_t *e, int num_spheres)
 		VectorScale(e->axis[0], speed * (1.f - slow * f), velocity);
 		VectorMA(velocity, 0.4f * sway * speed * f * n_side, e->axis[1], velocity);
 		VectorMA(velocity, 0.4f * sway * speed * f * n_up, e->axis[2], velocity);
+		velocity[2] += rise;
 
 		NvFlowGridEmitterSphereParams *sphere = &flow.spheres[num_spheres];
 		*sphere = NvFlowEmitterSphereParams_default;
@@ -4981,46 +4954,33 @@ static int flow_jet_spheres(const flow_emitter_t *e, int num_spheres)
 }
 
 /*
-Doom 3's puffs given this frame (flow_puff_emit), as balls that fill the cells
-they cover toward their smoke and shade at pt_flow_d3_couple_rate. Nothing
-else: no heat, no push, no velocity - the particles' own motion moves the
-balls, and the gas they leave behind is Flow's to curl and thin out. Mars's
-blowing dust is lumps that push the air (flow_wind_lumps, above).
+LOST SOULS' FIRE (R_FLOW_SOUL, client/doom3.c the same title). Matt,
+2026-12-07: "Can we try to implement a flow fire effect for the lost soul fire
+... I should be able to control the cell size and resolution for this effect
+only." Then, of the first try (puffs of heat round the skull, as a burning
+body's): "the fire looks like bright orange smoke ... When I look at this [a
+fire jet] it's nice and bright and you can see the light it's giving off" -
+"The lsot soul should be a flame jet just possibly with a different cell size".
+
+The puffs had heat and no fuel: only a ball some 1.5 units across was at the
+top of the fire's colour map, and it cooled out of it in a quarter of a
+second, so what showed was cooler gas made bright - orange smoke - and the
+light, the colour map summed over the gas (flow_lights.comp), steep at the top
+(2.5 at 0.6, 34 at 0.85, 195 at 1), came to next to nothing at any strength.
+
+So a soul's fire is a fire jet (flow_jet_spheres, A FIRE JET ROARS): its
+burning fuel, its root, its tongues, the pt_flow_d3_jet_* settings (its heat,
+flame core and flame's brightness its own: pt_flow_d3_soul_temperature, _flame,
+_brightness), and how its
+gas rises, cools, burns and looks (flow_layer_simulate, flow_layer_look) - out
+of the back of the skull: `origin` d3_soul_fire_back behind the flame joint,
+blowing along axis[0], away from the face, `half` its length and widths and
+`speed` as the client gives them, pushed up as it leaves at
+pt_flow_d3_soul_rise. On a layer and a grid of its own (FLOW_LAYER_D3_SOUL):
+its cells (pt_flow_d3_soul_cell_size), the resolution it is drawn at
+(pt_flow_d3_soul_res) and its flame's brightness (pt_flow_d3_soul_brightness)
+are flow edit's "every soul" for the map. Its light: flow_soul_light.
 */
-static int flow_puff_spheres(int num_spheres)
-{
-	const float rate = max(cvar_pt_flow_d3_couple_rate->value, 0.f);
-	for (int i = 0; i < flow.num_puffs && num_spheres < (int)LENGTH(flow.spheres); i++) {
-		const flow_puff_t *p = &flow.puffs[i];
-		if (p->wind) {
-			num_spheres = flow_wind_lumps(p, i, num_spheres, rate);
-			continue;
-		}
-		NvFlowGridEmitterSphereParams *sphere = &flow.spheres[num_spheres];
-		*sphere = NvFlowEmitterSphereParams_default;
-		sphere->luid = FLOW_PUFF_LUID | (uint64_t)i;
-		sphere->layer = p->layer;
-		sphere->position.x = p->origin[0];
-		sphere->position.y = p->origin[1];
-		sphere->position.z = p->origin[2];
-		sphere->radius = p->radius;
-		sphere->multisample = NV_FLOW_TRUE;
-		sphere->velocity.x = sphere->velocity.y = sphere->velocity.z = 0.f;
-		sphere->divergence = 0.f;
-		sphere->temperature = 0.f;
-		sphere->fuel = p->smoke * p->shade;
-		sphere->burn = 0.f;
-		sphere->smoke = p->smoke;
-		sphere->coupleRateVelocity = 0.f;
-		sphere->coupleRateDivergence = 0.f;
-		sphere->coupleRateTemperature = 0.f;
-		sphere->coupleRateFuel = rate;
-		sphere->coupleRateBurn = 0.f;
-		sphere->coupleRateSmoke = rate;
-		flow.sphere_ptrs[num_spheres++] = sphere;
-	}
-	return num_spheres;
-}
 
 static void flow_build_params(float dt)
 {
@@ -5056,6 +5016,10 @@ static void flow_build_params(float dt)
 		}
 		if (e->kind == R_FLOW_JET) {
 			num_spheres = flow_jet_spheres(e, num_spheres);
+			continue;
+		}
+		if (e->kind == R_FLOW_SOUL) {
+			num_spheres = flow_jet_spheres(e, num_spheres);     // a jet out of its skull
 			continue;
 		}
 		if (e->kind == R_FLOW_TRAIL && e->layer == R_FLOW_FIRE) {
@@ -5201,8 +5165,6 @@ static void flow_build_params(float dt)
 		}
 	}
 
-	num_spheres = flow_puff_spheres(num_spheres);
-
 	if (flow.warm_now)
 		flow_warm_emitters(&num_spheres, &num_boxes, cell_size);
 
@@ -5230,7 +5192,9 @@ static void flow_build_params(float dt)
 				active[flow.sphere_ptrs[i]->layer] = true;
 		bool any = false;
 		for (int l = 0; l < FLOW_LAYERS; l++) {
-			if (FLOW_LAYER_IS_HEATBEAM(l) && flow_heatbeam_lean())
+			// the plasma beam's lean layers have no walls - not the lost
+			// souls' fire, whose layer it is on a Doom 3 map
+			if (FLOW_LAYER_IS_HEATBEAM(l) && flow_heatbeam_lean() && !flow_d3_soul_layer(l))
 				active[l] = false;
 			if (!active[l])
 				flow.simulate[l].physicsCollisionEnabled = NV_FLOW_FALSE;
@@ -5464,7 +5428,7 @@ static bool flow_emit_seen(const r_flow_emit_t *emit, float *seen_from, float *s
 
 	vec3_t mins, maxs;
 	switch (emit->kind) {
-	case R_FLOW_PUFF:
+	case R_FLOW_SOUL:
 	case R_FLOW_STEAM:
 	case R_FLOW_JET:
 		return true;
@@ -5558,8 +5522,10 @@ static flow_light_t *flow_trail_light(const flow_emitter_t *e)
 	if (e->light < 0 || e->light >= FLOW_MAX_LIGHTS)
 		return NULL;
 	flow_light_t *l = &flow.lights[e->light];
-	// a fire jet burns on a layer of its own (flow_jet_layer), not its emitter's
-	const int layer = e->kind == R_FLOW_JET ? flow_jet_layer() : e->layer;
+	// a fire jet burns on a layer of its own (flow_jet_layer), not its
+	// emitter's, and a lost soul on its own (FLOW_LAYER_D3_SOUL)
+	const int layer = e->kind == R_FLOW_JET ? flow_jet_layer()
+		: e->kind == R_FLOW_SOUL ? FLOW_LAYER_D3_SOUL : e->layer;
 	if (l->layer != layer || l->generation != e->light_generation)
 		return NULL;
 	return l;
@@ -5594,6 +5560,55 @@ static void flow_jet_light(flow_emitter_t *e)
 	if (!l) {
 		const float gather = max(64.f, 0.5f * e->half[0] + 64.f + max(e->half[1], e->half[2]));
 		e->light = flow_take_kept_light(flow_jet_layer(), middle, gather, strength);
+		if (e->light < 0)
+			return;     // every slot taken: again next frame
+		l = &flow.lights[e->light];
+		e->light_generation = l->generation;
+	}
+
+	VectorCopy(middle, l->seed);
+	l->age = 0.f;
+	l->follow = true;
+	l->strength = strength;
+}
+
+/*
+A LOST SOUL'S LIGHT (LOST SOULS' FIRE): a fire jet's (A FIRE JET'S LIGHT) - its
+fire's own glow, gathered over the whole of it, as bright as all of it and as
+wide as it is spread, so it flickers and streams with the fire - at
+pt_flow_d3_soul_glow times FLOW_LIGHT_UNIT, where the glow is: in the fire,
+behind the head. It was kept in the skull's middle once (the fire was round the
+face then), lighting the face from inside: Matt, 2026-12-07, of that with the
+fire out of the back - "I am seeing orange blotches on the face ... I think
+the light is casting on to the smoke but not on to environment as much". In
+the skull the skull itself hid it from the room, and the face was lit by a
+ball of light inside the skull's surface. A kept light, as a jet's and a
+burning body's: no more than half the slots between them, so with many souls
+and jets about some souls' fire lights nothing. With pt_flow_lighting.
+*/
+static void flow_soul_light(flow_emitter_t *e)
+{
+	flow_light_t *l = flow_trail_light(e);
+	const float strength = flow_tuned(e, R_FLOW_TUNE_SOUL_LIGHT, cvar_pt_flow_d3_soul_glow);
+
+	if (!cvar_pt_flow_lighting->integer || !(strength > 0.f)) {
+		if (l)
+			l->layer = -1;
+		e->light = -1;
+		return;
+	}
+
+	/* Gathered as a jet's (flow_jet_light): from the middle of the jet out of
+	   the back of the skull, half its length and as far again as the fire
+	   burns on and rises - and the soul pushes it up (pt_flow_d3_soul_rise),
+	   so as far again as that goes in the fire's life, some. The light goes to
+	   the glow's middle (follow). */
+	vec3_t middle;
+	VectorMA(e->origin, 0.5f * e->half[0], e->axis[0], middle);
+	if (!l) {
+		const float rise = max(flow_tuned(e, R_FLOW_TUNE_SOUL_RISE, cvar_pt_flow_d3_soul_rise), 0.f);
+		const float gather = max(64.f, 0.5f * e->half[0] + 64.f + max(e->half[1], e->half[2]) + min(0.5f * rise, 96.f));
+		e->light = flow_take_kept_light(FLOW_LAYER_D3_SOUL, middle, gather, strength);
 		if (e->light < 0)
 			return;     // every slot taken: again next frame
 		l = &flow.lights[e->light];
@@ -6028,6 +6043,7 @@ static bool flow_simulate_inner(const refdef_t *fd, int set, FlowParams *params)
 {
 	flow_pool_stats();
 	flow_pool_resize();
+	flow_res_dynamic_update();
 	FLOW_MARK(FLOW_MARK_POOL);
 
 	float dt = 0.f;
@@ -6400,17 +6416,10 @@ static void flow_emit_blast(const r_flow_emit_t *emit)
 	}
 }
 
-/*
-One particle of Doom 3's smoke for this frame (R_FLOW_PUFF; see
-FLOW_LAYER_D3_SMOKE). Its smoke is set so that its middle lets through what
-Doom 3's picture did - the particle's coverage times pt_flow_d3_thickness of
-optical depth across its diameter - whatever its size; flow_puff_spheres fills
-its ball toward that. Past pt_flow_d3_budget of the pool it is refused - the
-client draws the particle - until the gas is under three quarters of that
-again, so a system does not flick between the two at the edge.
-*/
-// Whether Doom 3's smoke and steam may have more of the pool: not past
-// pt_flow_d3_budget of it, and not again until under three quarters of that.
+// Whether Doom 3's effects - its vents, fire jets and lost souls - may have
+// more of the pool: not past pt_flow_d3_budget of it, and not again until
+// under three quarters of that, so one does not flick between Flow and Doom
+// 3's particles at the edge.
 static bool flow_d3_room(void)
 {
 	const float budget = Cvar_ClampValue(cvar_pt_flow_d3_budget, 0.f, 1.f) * (float)flow.max_blocks;
@@ -6421,36 +6430,49 @@ static bool flow_d3_room(void)
 	return !flow.d3_refusing;
 }
 
-static int flow_puff_emit(const r_flow_emit_t *emit)
+// A lost soul's fire (LOST SOULS' FIRE: a fire jet, flow_jet_spheres), given
+// every frame it burns: one emitter by its key, as a fire jet's. A new one only
+// while Doom 3's gas has room (flow_d3_room); refused, the client draws Doom 3's
+// flames.
+static int flow_soul_emit(const r_flow_emit_t *emit)
 {
 	flow.d3_seen = true;
-	if (!flow_doom3() || emit->radius <= 0.f || emit->thickness <= 0.f)
-		return 0;
-	if (!flow_d3_room() || flow.num_puffs >= FLOW_MAX_PUFFS)
+	if (!flow_doom3() || emit->thickness <= 0.f || emit->speed < 0.f || emit->half[0] <= 0.f)
 		return 0;
 
-	const int d = emit->coarse ? 1 : 0;
-	const int layer = d ? FLOW_LAYER_D3_DUST : FLOW_LAYER_D3_SMOKE;
-	const float r = max(emit->radius, flow_layer_cell_size(layer));
-	const float thickness = min(emit->thickness, 1.f) * max(cvar_pt_flow_d3_thickness->value, 0.f);
-
-	flow_puff_t *p = &flow.puffs[flow.num_puffs++];
-	VectorCopy(emit->origin, p->origin);
-	p->radius = r;
-	p->layer = layer;
-	p->shade = min(max(emit->shade, 0.f), 1.f);
-	p->smoke = thickness / (2.f * r * flow_d3_extinction(layer));
-	p->wind = emit->wind;   // Mars's blowing dust (WIND-BLOWN DUST)
-	VectorCopy(emit->velocity, p->velocity);
-	p->id = emit->id;
-
-	// the layer's hue: its puffs', by how much of the view each covers
-	const float w = min(emit->thickness, 1.f) * r * r;
-	VectorMA(flow.d3_tint_sum[d], w, emit->tint, flow.d3_tint_sum[d]);
-	flow.d3_tint_weight[d] += w;
-
+	flow_emitter_t *e = NULL;
+	for (int i = 0; i < flow.num_emitters && !e; i++) {
+		if (flow.emitters[i].kind == R_FLOW_SOUL && flow.emitters[i].key == emit->key)
+			e = &flow.emitters[i];
+	}
+	if (!e) {
+		if (!flow_d3_room())
+			return 0;
+		// on the fire's layer as far as the emitter list goes, as a fire
+		// jet's: its gas is FLOW_LAYER_D3_SOUL's (flow_jet_spheres), and that
+		// is the plasma beam's, whose emitters are beams
+		e = flow_new_emitter(R_FLOW_SOUL, FLOW_LAYER_FIRE_TRAIL, emit->origin, 1.f);
+		e->key = emit->key;
+		e->light = -1;
+		VectorCopy(emit->origin, e->last);
+	}
+	VectorCopy(emit->origin, e->origin);
+	VectorCopy(emit->end, e->end);      // its light's place: the skull's middle
+	for (int k = 0; k < 3; k++) {
+		VectorCopy(emit->axis[k], e->axis[k]);
+		e->half[k] = max(emit->half[k], 0.f);
+	}
+	e->speed = emit->speed;
+	e->heat = emit->thickness;
+	e->tune = emit->tune;
+	e->seen = true;
+	flow_layer_res_note(FLOW_LAYER_D3_SOUL, &emit->tune);
+	// its flame's brightness, flow edit's for every soul (flow_layer_look)
+	flow.d3_soul_brightness_vote = (emit->tune.set & (1u << R_FLOW_TUNE_SOUL_BRIGHTNESS)) ?
+		max(emit->tune.value[R_FLOW_TUNE_SOUL_BRIGHTNESS], 0.f) : -1.f;
+	flow_soul_light(e);
 	flow.idle = false;
-	return R_FLOW_DRAWN;
+	return R_FLOW_DRAWN | (flow_trail_light(e) ? R_FLOW_LIT : 0);
 }
 
 // A Doom 3 vent's steam (VENT STEAM): one emitter for as long as it is given,
@@ -6489,8 +6511,8 @@ static int flow_steam_emit(const r_flow_emit_t *emit)
 
 	// the layer's hue: its vents', by how much steam each gives
 	const float w = emit->thickness * max(e->half[1] * e->half[2], 1.f);
-	VectorMA(flow.d3_tint_sum[2], w, emit->tint, flow.d3_tint_sum[2]);
-	flow.d3_tint_weight[2] += w;
+	VectorMA(flow.d3_tint_sum, w, emit->tint, flow.d3_tint_sum);
+	flow.d3_tint_weight += w;
 
 	flow.idle = false;
 	return R_FLOW_DRAWN;
@@ -6748,8 +6770,8 @@ static int vkpt_flow_emit(const r_flow_emit_t *emit)
 		}
 		break;
 
-	case R_FLOW_PUFF:
-		return flow_puff_emit(emit);
+	case R_FLOW_SOUL:
+		return flow_soul_emit(emit);
 
 	case R_FLOW_STEAM:
 		return flow_steam_emit(emit);
@@ -7681,36 +7703,26 @@ VkResult vkpt_flow_initialize(void)
 	cvar_pt_flow_heatbeam_relay = Cvar_Get("pt_flow_heatbeam_relay", "0.25", 0);
 	cvar_pt_flow_heatbeam_cell_size = Cvar_Get("pt_flow_heatbeam_cell_size", "1", CVAR_ARCHIVE);
 
-	// DOOM 3'S SMOKE (R_FLOW_PUFF; see FLOW_LAYER_D3_SMOKE). All read every
-	// frame. The cell size of its big dust clouds' grid - the plasma beam's
-	// on a Doom 3 map, where there is no plasma beam.
-	cvar_pt_flow_d3_dust_cell_size = Cvar_Get("pt_flow_d3_dust_cell_size", "24", 0);
-	// How thick a puff is through its middle where Doom 3 drew it fully
-	// covering (its alpha 1): the optical depth, e^-1.5 = 22% let through.
-	cvar_pt_flow_d3_thickness = Cvar_Get("pt_flow_d3_thickness", "1.5", 0);
-	// Its extinction per unit of smoke per cell, as pt_flow_density is the
-	// fire's; with the thickness above it only sets how big the numbers in
-	// the smoke channel are.
-	cvar_pt_flow_d3_density = Cvar_Get("pt_flow_d3_density", "0.01", 0);
-	// How fast a puff fills the cells it covers, per second.
-	cvar_pt_flow_d3_couple_rate = Cvar_Get("pt_flow_d3_couple_rate", "20", 0);
-	// The share of the gas lost each second once no puff holds it, and a
-	// flat fade a second that finishes off the last wisps.
-	cvar_pt_flow_d3_damping = Cvar_Get("pt_flow_d3_damping", "0.7", 0);
-	cvar_pt_flow_d3_fade = Cvar_Get("pt_flow_d3_fade", "0.1", 0);
 	// A Doom 3 map's fire (its rockets'): pt_flow_cooling times this.
 	cvar_pt_flow_d3_cooling = Cvar_Get("pt_flow_d3_cooling", "1.6", 0);
-	cvar_pt_flow_d3_vorticity = Cvar_Get("pt_flow_d3_vorticity", "0.4", 0);
-	// Mars's blowing dust (WIND-BLOWN DUST): the most lumps a particle is
-	// made of; how much each lump's push strays from the particle's velocity,
-	// a share of its speed; how fast a lump brings the air it covers to that
-	// push, per second; how fast the dust grid's air loses its speed, per
-	// second; and the dust grid's curl.
-	cvar_pt_flow_d3_wind_lumps = Cvar_Get("pt_flow_d3_wind_lumps", "5", 0);
-	cvar_pt_flow_d3_wind_gust = Cvar_Get("pt_flow_d3_wind_gust", "0.35", 0);
-	cvar_pt_flow_d3_wind_couple = Cvar_Get("pt_flow_d3_wind_couple", "4", 0);
-	cvar_pt_flow_d3_wind_drag = Cvar_Get("pt_flow_d3_wind_drag", "0.1", 0);
-	cvar_pt_flow_d3_wind_vorticity = Cvar_Get("pt_flow_d3_wind_vorticity", "2", 0);
+	/* LOST SOULS' FIRE (R_FLOW_SOUL), all live: a fire jet out of the back of
+	   the skull (flow_jet_spheres), the jets' every setting but these. Its
+	   grid's cells - the plasma beam's grid on a Doom 3 map, a fire some 20
+	   units long - and the share of the resolution it is drawn at (with the
+	   other pt_flow_*_res below; Matt, 12-07: "no high res"); a push up as it
+	   leaves (units/s); its light (flow_soul_light): x FLOW_LIGHT_UNIT, as a
+	   jet's; its flame's brightness, heat and flame core, as the jets'
+	   pt_flow_d3_jet_brightness, _temperature and _flame. The defaults are
+	   Matt's on enpro (flow edit, 2026-12-07: "I think this should be the
+	   default this looks more or less perfect"); the client's d3_soul_fire_*
+	   hold the rest of it. The light is "glow", as flow edit saves it: the
+	   puffs' pt_flow_d3_soul_light (5, archived) is another scale. */
+	cvar_pt_flow_d3_soul_cell_size = Cvar_Get("pt_flow_d3_soul_cell_size", "1.25", 0);
+	cvar_pt_flow_d3_soul_rise = Cvar_Get("pt_flow_d3_soul_rise", "57", 0);
+	cvar_pt_flow_d3_soul_glow = Cvar_Get("pt_flow_d3_soul_glow", "0.746", CVAR_ARCHIVE);
+	cvar_pt_flow_d3_soul_brightness = Cvar_Get("pt_flow_d3_soul_brightness", "40", 0);
+	cvar_pt_flow_d3_soul_temperature = Cvar_Get("pt_flow_d3_soul_temperature", "1.19", 0);
+	cvar_pt_flow_d3_soul_flame = Cvar_Get("pt_flow_d3_soul_flame", "1", 0);
 	// A vent's steam (VENT STEAM, R_FLOW_STEAM), all live, as tuned on
 	// mc_underground's catwalk vents (self-test 10, 12-01: some 220-250
 	// blocks for the three, Flow 0.61 ms + its march 0.58 ms at Matt's view,
@@ -7885,27 +7897,31 @@ VkResult vkpt_flow_initialize(void)
 	   kind's gas is a layer of its own, shared by every effect of it: on a
 	   Doom 3 map a map's flow edit setting for its fire jets, vents and blasts
 	   goes first (flow_layer_res). Live; the inline march (pt_flow_split_pass
-	   0) and reflections take no notice. */
-	cvar_pt_flow_fire_res = Cvar_Get("pt_flow_fire_res", "1", CVAR_ARCHIVE);           // explosions, rockets' fire and trails, burning bodies
+	   0) and reflections take no notice. 0: "dynamic" (DYNAMIC MARCH
+	   RESOLUTION), every pixel, or half while the march takes longer than
+	   pt_flow_res_dynamic_ms (Matt, 12-07: "dynamic will be if the flow march
+	   takes longer than 2 ms"; 0 none: every pixel). On the Flow menu for
+	   Quake I, II and III's effects (Matt, 12-07: "Can we have the resolution
+	   slider by effect the flow menu for quake 1, 2 and 3?"), the rocket's
+	   trail apart from the explosions since then. */
+	cvar_pt_flow_res_dynamic_ms = Cvar_Get("pt_flow_res_dynamic_ms", "2", 0);
+	cvar_pt_flow_fire_res = Cvar_Get("pt_flow_fire_res", "1", CVAR_ARCHIVE);           // explosions and the grenade's smoke trail
+	cvar_pt_flow_trail_res = Cvar_Get("pt_flow_trail_res", "1", CVAR_ARCHIVE);         // a rocket's flame and trail, burning bodies and gibs
 	cvar_pt_flow_bfg_res = Cvar_Get("pt_flow_bfg_res", "1", CVAR_ARCHIVE);             // the BFG's plasma
 	cvar_pt_flow_bubble_res = Cvar_Get("pt_flow_bubble_res", "1", CVAR_ARCHIVE);       // bubbles under water
 	cvar_pt_flow_rail_res = Cvar_Get("pt_flow_rail_res", "1", CVAR_ARCHIVE);           // the railgun's trail, near and far
 	cvar_pt_flow_heatbeam_res = Cvar_Get("pt_flow_heatbeam_res", "1", CVAR_ARCHIVE);   // the plasma beam
 	cvar_pt_flow_d3_jet_res = Cvar_Get("pt_flow_d3_jet_res", "0.5", CVAR_ARCHIVE);     // Doom 3's fire jets (Matt 12-06: 0.5, see pt_flow_d3_jet_cell_size)
 	cvar_pt_flow_d3_steam_res = Cvar_Get("pt_flow_d3_steam_res", "1", CVAR_ARCHIVE);   // Doom 3's steam vents and blasts
-	cvar_pt_flow_d3_smoke_res = Cvar_Get("pt_flow_d3_smoke_res", "1", CVAR_ARCHIVE);   // Doom 3's smoke and steam puffs
-	cvar_pt_flow_d3_dust_res = Cvar_Get("pt_flow_d3_dust_res", "1", CVAR_ARCHIVE);     // Doom 3's dust clouds
+	cvar_pt_flow_d3_soul_res = Cvar_Get("pt_flow_d3_soul_res", "0.5", CVAR_ARCHIVE);   // Doom 3's lost souls' fire (Matt 12-07: "no high res")
 	/* Below 1, the samples' volumes blended between their centres, a wall's edge
 	   kept, before they go to DLSS (primary_rays.rgen MARCH RESOLUTION FILTER):
 	   1, or 0 for each sample's block of pixels as it is. A second dispatch a
 	   class, a pixel a thread, four taps each. Live. */
 	cvar_pt_flow_res_filter = Cvar_Get("pt_flow_res_filter", "1", CVAR_ARCHIVE);
-	// Past this share of the pool the puffs go back to Doom 3's particles.
+	// Past this share of the pool no new Doom 3 vent, fire jet or lost soul's
+	// fire goes to Flow: Doom 3's particles draw it (flow_d3_room).
 	cvar_pt_flow_d3_budget = Cvar_Get("pt_flow_d3_budget", "0.6", 0);
-	// Its own colour and how much of the light on it it scatters, as the
-	// fire's smoke (pt_flow_smoke_albedo x _brightness, pt_flow_smoke_scatter).
-	cvar_pt_flow_d3_brightness = Cvar_Get("pt_flow_d3_brightness", "5", 0);
-	cvar_pt_flow_d3_scatter = Cvar_Get("pt_flow_d3_scatter", "0.8", 0);
 
 	// Your own beam in first person laid a second time, from the gun your
 	// body holds, for mirrors (FLOW_LAYER_HEATBEAM_MIRROR): twice the blocks
@@ -8369,13 +8385,14 @@ void vkpt_flow_reset(void)
 		flow.layer_res_vote[l] = -1.f;
 		flow.layer_cell_vote[l] = -1.f;
 	}
+	flow.d3_soul_brightness_vote = -1.f;
+	flow_res_dynamic.halved = false;
 	// the old map's, about to be freed: flow_doom3 may be asked before the
 	// new one's first frame gives it again
 	flow.env_bsp = NULL;
 #if USE_FLOW
-	flow.num_puffs = 0;
 	flow.d3_refusing = false;
-	flow.d3_have_tint[0] = flow.d3_have_tint[1] = flow.d3_have_tint[2] = false;
+	flow.d3_have_tint = false;
 	flow.have_last_time = false;
 	flow.have_bubble_surface = false;
 	flow.have_blocks = false;
@@ -8702,32 +8719,32 @@ static void flow_layer_look(FlowLayerParams *look, int layer, float cell_size)
 	// The glow's colour balance, none but the fire's and the plasma beam's.
 	look->emission[1] = look->emission[2] = look->emission[3] = 1.f;
 
-	// Doom 3's smoke (FLOW_LAYER_D3_SMOKE): no glow; the layer's hue, as dark
-	// as each cell's shade says (FLOW_COLORMAP_SHADE); its own extinction,
-	// which flow_puff_emit worked its puffs' smoke out by; no light of
-	// Flow's own to cast a shadow from.
-	// A vent's steam (VENT STEAM): its own brightness and scatter, its vents'
-	// hue, and no shade - it is all steam, and its warmth is no colour.
+	// A vent's steam (VENT STEAM): no glow; its own brightness and scatter,
+	// its vents' hue, its own extinction - it is all steam, and its warmth is
+	// no colour; no light of Flow's own to cast a shadow from.
 	if (flow_d3_layer(layer)) {
-		const bool steam = layer == FLOW_LAYER_D3_STEAM;
-		const int d = steam ? 2 : layer == FLOW_LAYER_D3_DUST;
-		const float own = max((steam ? cvar_pt_flow_d3_steam_brightness : cvar_pt_flow_d3_brightness)->value, 0.f);
-		const float d3_scatter = max((steam ? cvar_pt_flow_d3_steam_scatter : cvar_pt_flow_d3_scatter)->value, 0.f);
-		look->info[2] = steam ? FLOW_COLORMAP_NONE : FLOW_COLORMAP_SHADE;
+		const float own = max(cvar_pt_flow_d3_steam_brightness->value, 0.f);
+		const float d3_scatter = max(cvar_pt_flow_d3_steam_scatter->value, 0.f);
+		look->info[2] = FLOW_COLORMAP_NONE;
 		look->emission[0] = 0.f;
-		VectorScale(flow.d3_tint[d], own, look->smoke);
-		VectorScale(flow.d3_tint[d], d3_scatter, look->albedo);
+		VectorScale(flow.d3_tint, own, look->smoke);
+		VectorScale(flow.d3_tint, d3_scatter, look->albedo);
 		look->albedo[3] = 0.f;
 		look->smoke[3] = flow_d3_extinction(layer);
 		look->info[3] = 0;
 		return;
 	}
 
-	// a fire jet's flame (A FIRE JET ROARS): the fire's colours, at its own
-	// brightness; a little warm grey smoke
-	if (flow_d3_fire_layer(layer)) {
+	// a fire jet's flame (A FIRE JET ROARS), and a lost soul's (LOST SOULS'
+	// FIRE): the fire's colours, at its own brightness - a soul's, flow edit's
+	// "flame brightness" for every soul on the map; a little warm grey smoke
+	if (flow_d3_fire_layer(layer) || flow_d3_soul_layer(layer)) {
+		float bright = cvar_pt_flow_d3_jet_brightness->value;
+		if (flow_d3_soul_layer(layer))
+			bright = flow.d3_soul_brightness_vote >= 0.f ? flow.d3_soul_brightness_vote
+				: cvar_pt_flow_d3_soul_brightness->value;
 		look->info[2] = 1;
-		look->emission[0] = max(cvar_pt_flow_d3_jet_brightness->value, 0.f) * per_unit;
+		look->emission[0] = max(bright, 0.f) * per_unit;
 		{
 			const float orange = Cvar_ClampValue(cvar_pt_flow_fire_orange, 0.f, 1.f);
 			look->emission[2] = 1.f - 0.4f * orange;
@@ -8941,34 +8958,32 @@ void vkpt_flow_stats(const ReadbackBuffer *readback)
 }
 
 #if USE_FLOW
-// Doom 3's layers' hue (flow_layer_look): this frame's puffs' colour together,
-// brightest channel 1, eased in over some ten frames so that a system coming
-// into view or going does not flick the whole layer's colour. White before
-// the first.
+// The vents' steam's hue (flow_layer_look): this frame's vents' colour
+// together, brightest channel 1, eased in over some ten frames so that a vent
+// coming into view or going does not flick the whole layer's colour. White
+// before the first.
 static void flow_d3_tint_update(void)
 {
-	for (int d = 0; d < 3; d++) {
-		if (flow.d3_tint_weight[d] > 0.f) {
-			vec3_t mean;
-			VectorScale(flow.d3_tint_sum[d], 1.f / flow.d3_tint_weight[d], mean);
-			const float top = max(mean[0], max(mean[1], mean[2]));
-			if (top > 1e-4f) {
-				VectorScale(mean, 1.f / top, mean);
-				if (!flow.d3_have_tint[d]) {
-					VectorCopy(mean, flow.d3_tint[d]);
-					flow.d3_have_tint[d] = true;
-				}
-				else {
-					for (int k = 0; k < 3; k++)
-						flow.d3_tint[d][k] += 0.1f * (mean[k] - flow.d3_tint[d][k]);
-				}
+	if (flow.d3_tint_weight > 0.f) {
+		vec3_t mean;
+		VectorScale(flow.d3_tint_sum, 1.f / flow.d3_tint_weight, mean);
+		const float top = max(mean[0], max(mean[1], mean[2]));
+		if (top > 1e-4f) {
+			VectorScale(mean, 1.f / top, mean);
+			if (!flow.d3_have_tint) {
+				VectorCopy(mean, flow.d3_tint);
+				flow.d3_have_tint = true;
+			}
+			else {
+				for (int k = 0; k < 3; k++)
+					flow.d3_tint[k] += 0.1f * (mean[k] - flow.d3_tint[k]);
 			}
 		}
-		if (!flow.d3_have_tint[d])
-			VectorSet(flow.d3_tint[d], 1.f, 1.f, 1.f);
-		VectorClear(flow.d3_tint_sum[d]);
-		flow.d3_tint_weight[d] = 0.f;
 	}
+	if (!flow.d3_have_tint)
+		VectorSet(flow.d3_tint, 1.f, 1.f, 1.f);
+	VectorClear(flow.d3_tint_sum);
+	flow.d3_tint_weight = 0.f;
 }
 #endif
 
@@ -8987,12 +9002,8 @@ void vkpt_flow_update(const refdef_t *fd, bool render_world)
 	flow_d3_tint_update();
 #endif
 	// the backend could not make its buffers (vkpt_flow_initialize said so)
-	if (!flow.params_mapped) {
-#if USE_FLOW
-		flow.num_puffs = 0;
-#endif
+	if (!flow.params_mapped)
 		return;
-	}
 
 	const int set = qvk.frame_counter & 1;
 	FlowParams *params = (FlowParams *)(flow.params_mapped + set * flow.params_stride);
@@ -9150,8 +9161,6 @@ void vkpt_flow_update(const refdef_t *fd, bool render_world)
 	}
 	if (profiled)
 		flow_profile(PROFILER_STOP);
-	// Doom 3's puffs are this frame's only: the client gives them again
-	flow.num_puffs = 0;
 #else
 	(void)blocks;
 	(void)backend_density;

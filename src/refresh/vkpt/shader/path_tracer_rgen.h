@@ -2723,6 +2723,40 @@ bool get_material_stage_props = true;
    glow is. */
 float get_material_emissive_lod = -1.0;
 
+/* A DOOM 3 CROSS-FADE (vkpt main.c d3_fade_instance): a mesh's material part
+   of the way to its second look - Poppy's face rotting in enpro over two
+   seconds, where Doom 3 draws both looks, each by its share. Each map below is
+   mixed toward the same map of the look by that share, where the look has one.
+   Cleared by indirect_lighting.rgen: a bounce's hit keeps the first look, for
+   the registers (12-03: that shader spills at one more held value). */
+bool get_material_fade = true;
+
+// the second look of this triangle's mesh, as its material index + 1 (0 =
+// none), and its share now
+uint material_fade(Triangle triangle, out float amount)
+{
+	amount = 0.0;
+	if (!get_material_fade || triangle.instance_index == ~0u)
+		return 0u;
+	const uint look = instance_buffer.model_instances[triangle.instance_index].fade_material;
+	if (look == 0u)
+		return 0u;
+	amount = instance_buffer.model_instances[triangle.instance_index].fade_amount;
+	return look;
+}
+
+// map `a` at the hit, mixed by `amount` toward map `b` (0: none, a alone)
+vec4 sample_faded(uint a, uint b, float amount, vec2 uv, vec2 uv_x, vec2 uv_y, float mip_level)
+{
+	vec4 v = mip_level >= 0 ? global_textureLod(a, uv, mip_level) : global_textureGrad(a, uv, uv_x, uv_y);
+	if (b != 0u)
+	{
+		const vec4 w = mip_level >= 0 ? global_textureLod(b, uv, mip_level) : global_textureGrad(b, uv, uv_x, uv_y);
+		v = mix(v, w, amount);
+	}
+	return v;
+}
+
 void
 get_material(
 	Triangle triangle,
@@ -2929,14 +2963,15 @@ get_material(
 		tex_coord = parallax_occlusion(triangle, minfo, geo_normal, ray_direction,
 		                               tex_coord, tex_coord_x, tex_coord_y, mip_level);
 
+	// a Doom 3 cross-fade's second look (material_fade): read again at each
+	// map, not held across the Quake III code between them
+	float fade;
+	uint fade_look = material_fade(triangle, fade);
+
 	vec4 image1 = vec4(1);
 	if (minfo.base_texture != 0)
-	{
-		if (mip_level >= 0)
-			image1 = global_textureLod(minfo.base_texture, tex_coord, mip_level);
-		else
-			image1 = global_textureGrad(minfo.base_texture, tex_coord, tex_coord_x, tex_coord_y);
-	}
+		image1 = sample_faded(minfo.base_texture, fade_look != 0u ? get_material_info(fade_look - 1u).base_texture : 0u,
+			fade, tex_coord, tex_coord_x, tex_coord_y, mip_level);
 
 	base_color = image1.rgb * minfo.base_factor;
 	base_color = clamp(base_color, vec3(0), vec3(1));
@@ -2981,32 +3016,26 @@ get_material(
 	bool have_roughness_tex = (minfo.roughness_texture != 0);
 	bool have_metallic_tex = (minfo.metallic_texture != 0);
 
+	fade_look = material_fade(triangle, fade);
+
 	if (have_roughness_tex)
-	{
-		if (mip_level >= 0)
-			roughness = global_textureLod(minfo.roughness_texture, tex_coord, mip_level).r;
-		else
-			roughness = global_textureGrad(minfo.roughness_texture, tex_coord, tex_coord_x, tex_coord_y).r;
-	}
+		roughness = sample_faded(minfo.roughness_texture, fade_look != 0u ? get_material_info(fade_look - 1u).roughness_texture : 0u,
+			fade, tex_coord, tex_coord_x, tex_coord_y, mip_level).r;
 
 	if (have_metallic_tex)
 	{
-		float metallic_sample;
-		if (mip_level >= 0)
-			metallic_sample = global_textureLod(minfo.metallic_texture, tex_coord, mip_level).r;
-		else
-			metallic_sample = global_textureGrad(minfo.metallic_texture, tex_coord, tex_coord_x, tex_coord_y).r;
+		const float metallic_sample = sample_faded(minfo.metallic_texture,
+			fade_look != 0u ? get_material_info(fade_look - 1u).metallic_texture : 0u,
+			fade, tex_coord, tex_coord_x, tex_coord_y, mip_level).r;
 
 		metallic = clamp(metallic_sample * minfo.metalness_factor, 0, 1);
 	}
 
 	if (minfo.normals_texture != 0)
 	{
-		vec4 image2;
-		if (mip_level >= 0)
-			image2 = global_textureLod(minfo.normals_texture, tex_coord, mip_level);
-		else
-			image2 = global_textureGrad(minfo.normals_texture, tex_coord, tex_coord_x, tex_coord_y);
+		const vec4 image2 = sample_faded(minfo.normals_texture,
+			fade_look != 0u ? get_material_info(fade_look - 1u).normals_texture : 0u,
+			fade, tex_coord, tex_coord_x, tex_coord_y, mip_level);
 
 		float normalMapLen;
 		vec3 local_normal = rgbToNormal(image2.rgb, normalMapLen);
@@ -3291,7 +3320,10 @@ get_material(
 	   but the surface round it - a frame, the wall - shaded as the REGULAR
 	   material it is, without the glow of the emissive texture the glass
 	   replaces. */
-	bool stained_texel = STAINED_GLASS_CODE && minfo.stained_glass && dot(geo_normal, geo_normal) > 0.0;
+	// (not in the primary rays' first pass of two, spec_q3_program_pass 1: it hands a
+	// stained glass pixel to the second, primary_rays.rgen - 64 -> 32 B local memory)
+	bool stained_texel = STAINED_GLASS_CODE && spec_q3_program_pass != 1u && minfo.stained_glass
+		&& dot(geo_normal, geo_normal) > 0.0;
 	if (stained_texel && minfo.stained_mask != 0u)
 	{
 		emissive = vec3(0);

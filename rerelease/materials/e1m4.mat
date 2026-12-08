@@ -80,7 +80,7 @@ id1/id1/progs/flame2_mdl_00_00#abc4e110:
 #	specular_factor 1
 #	base_factor 1
 #	emissive_factor 1
-	light_factor 8
+	light_factor 12
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1

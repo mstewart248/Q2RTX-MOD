@@ -84,6 +84,13 @@ typedef enum {
     D3D12_PASS_FLOW_LIGHTS,                 // flow_lights.comp: the glow round each light slot, for the host
     D3D12_PASS_FLOW_AMBIENT,                // flow_ambient.comp: the world's light on the smoke (flow env layout)
     D3D12_PASS_REFLECT_FLOW,                // reflect_flow.comp: pt_dlss_reflect_flow, right after the interleave
+    // THE PROGRAMS IN A PASS OF THEIR OWN (pt_q3_program_pass; global_ubo.h's spec_q3_program_pass):
+    // the primary rays with the Quake III code in as two passes - all but the programs over
+    // the grid, then the tiles with a program surface - with and without the Flow march
+    D3D12_PASS_PRIMARY_RAYS_PROGRAMS_OUT,
+    D3D12_PASS_PRIMARY_RAYS_PROGRAMS,
+    D3D12_PASS_PRIMARY_RAYS_FLOW_SPLIT_PROGRAMS_OUT,
+    D3D12_PASS_PRIMARY_RAYS_FLOW_SPLIT_PROGRAMS,
     D3D12_NUM_PASSES
 } d3d12_pass_t;
 
@@ -94,6 +101,9 @@ typedef struct {
     // out) for a frame without any (main.c, update_q3_shaders); NULL for a pass
     // that has no Quake III code - world.c's pass sets
     const char                  *q2_shader;
+    // a pass that runs only with the Quake III code in (no q2_shader): made with that
+    // set alone, and one that fails does not fail the set - the frame does without it
+    bool                        q3_only;
 } d3d12_pass_info_t;
 
 // The DXIL behind each pass: the specialization variants are cmake's
@@ -298,6 +308,9 @@ typedef struct {
     // rays (pt_flow_split_pass, on a frame with a grid), and the reflect/refract bounces
     // with the march compiled in (a grid, or pt_reflect_noflow 0)
     bool        flow_split;
+    // the primary rays as two passes, the programs in the second (pt_q3_program_pass,
+    // with the Quake III code in and the tile lists there)
+    bool        program_pass;
     uint32_t    flow_march_passes;  // ...its dispatches: bit c, MARCH RESOLUTION class c (vkpt_flow_march_passes)
     bool        flow_reflect;
 } d3d12_passes_frame_t;

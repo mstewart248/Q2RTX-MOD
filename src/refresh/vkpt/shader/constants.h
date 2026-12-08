@@ -67,6 +67,8 @@ with this program; if not, write to the Free Software Foundation, Inc.,
    constant every shader with Quake III code reads; the C side passes it with this
    id (vkpt_spec_q3_info, and the D3D12 ".spec_..._7_0" variants). */
 #define SPEC_Q3_CONSTANT_ID 7
+// spec_q3_program_pass (global_ubo.h): primary_rays' programs in a pass of their own
+#define SPEC_Q3_PROGRAM_PASS_CONSTANT_ID 6
 
 /* QUAKE III SHADER STAGES (q3stages.c, q3_stages.glsl). A Quake III shader that
    animates or draws from several images is uploaded as a PROGRAM: a header vec4
@@ -609,17 +611,21 @@ with this program; if not, write to the Free Software Foundation, Inc.,
    whose x is the tile count, then the layout below, then per list a bitmask
    that keeps a tile from being added twice, then per list the tile ids
    (field * PER_FIELD + y * TILES_X + x, all in launch-ID tiles). */
-#define PT_TILE_LISTS              4
+#define PT_TILE_LISTS              5   /* every list, for the buffer's layout */
+#define PT_TILE_REFLECT_LISTS      4   /* lists 0..3: the reflect/refract bounces' chain */
+/* List 4: the tiles holding a surface with a Quake III / Doom 3 stage program, for
+   the primary rays' second pass (spec_q3_program_pass, global_ubo.h). */
+#define PT_TILE_LIST_PROGRAMS      4
 #define PT_TILE_HDR_ARGS           0   /* list i: words 4i..4i+3 = { count, 1, 1, 0 } */
-#define PT_TILE_HDR_TILES_X        16  /* tiles per launch row */
-#define PT_TILE_HDR_PER_FIELD      17  /* tiles per field */
-#define PT_TILE_HDR_MASK           18  /* word offset of list 0's mask */
-#define PT_TILE_HDR_MASK_STRIDE    19  /* words per mask */
-#define PT_TILE_HDR_DATA           20  /* word offset of list 0's tile ids */
-#define PT_TILE_HDR_DATA_STRIDE    21  /* words per tile id list */
-#define PT_TILE_HDR_PATH_DATA      22  /* PATH LISTS (below): word offset of region 0, 0 = none this view */
-#define PT_TILE_HDR_PATH_STRIDE    23  /* words per region */
-#define PT_TILE_HDR_PATH_REGIONS   24  /* regions after PATH_DATA (1 or 2): the buffer's size, for the renderer */
+#define PT_TILE_HDR_TILES_X        20  /* tiles per launch row */
+#define PT_TILE_HDR_PER_FIELD      21  /* tiles per field */
+#define PT_TILE_HDR_MASK           22  /* word offset of list 0's mask */
+#define PT_TILE_HDR_MASK_STRIDE    23  /* words per mask */
+#define PT_TILE_HDR_DATA           24  /* word offset of list 0's tile ids */
+#define PT_TILE_HDR_DATA_STRIDE    25  /* words per tile id list */
+#define PT_TILE_HDR_PATH_DATA      26  /* PATH LISTS (below): word offset of region 0, 0 = none this view */
+#define PT_TILE_HDR_PATH_STRIDE    27  /* words per region */
+#define PT_TILE_HDR_PATH_REGIONS   28  /* regions after PATH_DATA (1 or 2): the buffer's size, for the renderer */
 #define PT_TILE_HDR_PATHS          32  /* path list j's 4 words { count, row, rows, 1 } at 32 + 4j */
 #define PT_TILE_HDR_WORDS          64
 

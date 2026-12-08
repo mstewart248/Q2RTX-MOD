@@ -104,6 +104,13 @@ const d3d12_pass_info_t d3d12_pass_info[D3D12_NUM_PASSES] = {
     [D3D12_PASS_FLOW_LIGHTS]                = { D3D12_PL_UBO_TEXTURES, "flow_lights.comp" },
     [D3D12_PASS_FLOW_AMBIENT]               = { D3D12_PL_FLOW_ENV, "flow_ambient.comp",
                                                 "flow_ambient.comp.spec_7_0" },
+    // spec 6 = spec_q3_program_pass: 1 all but the programs, 2 the program tiles alone
+    [D3D12_PASS_PRIMARY_RAYS_PROGRAMS_OUT]  = { D3D12_PL_PATH_TRACER, "primary_rays.rgen.query.spec_6_1", NULL, true },
+    [D3D12_PASS_PRIMARY_RAYS_PROGRAMS]      = { D3D12_PL_PATH_TRACER, "primary_rays.rgen.query.spec_6_2", NULL, true },
+    [D3D12_PASS_PRIMARY_RAYS_FLOW_SPLIT_PROGRAMS_OUT] = { D3D12_PL_PATH_TRACER, "primary_rays.rgen.query.spec_1_1_6_1",
+                                                          NULL, true },
+    [D3D12_PASS_PRIMARY_RAYS_FLOW_SPLIT_PROGRAMS]     = { D3D12_PL_PATH_TRACER, "primary_rays.rgen.query.spec_1_1_6_2",
+                                                          NULL, true },
 };
 
 void d3d12_barrier_all(ID3D12GraphicsCommandList4 *cmd, bool enhanced)
@@ -827,7 +834,7 @@ static void trace_tiles(recorder_t *r, d3d12_pass_t pass, int bounce)
     push.gpu_index = -1;
     push.bounce_index = bounce;
     push.tile_read_list = (uint32_t)bounce + 1;
-    push.tile_append_list = bounce + 1 < PT_TILE_LISTS ? (uint32_t)bounce + 2 : 0;
+    push.tile_append_list = bounce + 1 < PT_TILE_REFLECT_LISTS ? (uint32_t)bounce + 2 : 0;
     execute_from_lists(r, pass, &push, PT_TILE_HDR_ARGS + (uint32_t)bounce * 4 + 1);
 }
 
@@ -850,7 +857,7 @@ static void trace_paths(recorder_t *r, d3d12_pass_t pass, int bounce, uint32_t l
 // vkpt_pt_trace_reflections: over the bounce's tile list when the view has them
 static void reflect_refract(recorder_t *r, const d3d12_passes_frame_t *f, d3d12_pass_t pass, int bounce, bool tiles)
 {
-    if (tiles && bounce < PT_TILE_LISTS)
+    if (tiles && bounce < PT_TILE_REFLECT_LISTS)
         trace_tiles(r, pass, bounce);
     else
         trace(r, pass, bounce, f->field_width, f->render_height);
@@ -971,8 +978,24 @@ void d3d12_record_passes(const d3d12_passes_t *p, const d3d12_passes_frame_t *f)
     // above), the primary rays fill list 0 and the bounces walk them
     mark(&r, PROFILER_PRIMARY_RAYS, PROFILER_START);
     const bool tiles = tile_lists_reset(&r);
-    trace_grid_append(&r, f->flow_split ? D3D12_PASS_PRIMARY_RAYS_FLOW_SPLIT : D3D12_PASS_PRIMARY_RAYS, 0,
-                      f->field_width, f->render_height, 2, tiles ? 1 : 0);
+    // THE PROGRAMS IN A PASS OF THEIR OWN (pt_q3_program_pass, global_ubo.h's
+    // spec_q3_program_pass): with the Quake III code in, the grid at 128 registers with
+    // all but the programs, then the tiles it listed with a program surface, with them
+    const d3d12_pass_t first = f->flow_split ? D3D12_PASS_PRIMARY_RAYS_FLOW_SPLIT_PROGRAMS_OUT
+                                             : D3D12_PASS_PRIMARY_RAYS_PROGRAMS_OUT;
+    const d3d12_pass_t second = f->flow_split ? D3D12_PASS_PRIMARY_RAYS_FLOW_SPLIT_PROGRAMS
+                                              : D3D12_PASS_PRIMARY_RAYS_PROGRAMS;
+    if (tiles && f->program_pass && p->psos[first] && p->psos[second]) {
+        trace_grid_append(&r, first, 0, f->field_width, f->render_height, 2, 1);
+        pt_push_t push = { 0 };
+        push.gpu_index = -1;
+        push.tile_read_list = PT_TILE_LIST_PROGRAMS + 1;
+        push.tile_append_list = 1;      // its reflect/refract tiles into list 0, as the first's
+        execute_from_lists(&r, second, &push, PT_TILE_HDR_ARGS + PT_TILE_LIST_PROGRAMS * 4 + 1);
+    } else {
+        trace_grid_append(&r, f->flow_split ? D3D12_PASS_PRIMARY_RAYS_FLOW_SPLIT : D3D12_PASS_PRIMARY_RAYS, 0,
+                          f->field_width, f->render_height, 2, tiles ? 1 : 0);
+    }
     mark(&r, PROFILER_PRIMARY_RAYS, PROFILER_STOP);
     // pt_flow_split_pass: the Flow march over what the primary rays handed it (the
     // barrier after them orders the hand-off), before the fog's march writes ASVGF_COLOR

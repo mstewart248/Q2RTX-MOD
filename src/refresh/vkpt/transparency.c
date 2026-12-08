@@ -126,6 +126,7 @@ cvar_t* cvar_pt_beam_width = NULL;
 cvar_t* cvar_pt_beam_lights = NULL;
 static cvar_t* cvar_pt_spark_lights = NULL;
 static cvar_t* cvar_pt_spark_lights_max = NULL;
+static cvar_t* cvar_pt_fx_light_inside = NULL;
 static cvar_t* cvar_pt_fog_froxel_map_beams = NULL;
 extern cvar_t* cvar_pt_enable_particles;
 extern cvar_t* cvar_pt_particle_emissive;
@@ -159,6 +160,11 @@ void vkpt_transparency_init_cvars(void)
 	cvar_pt_spark_lights = Cvar_Get("pt_spark_lights", "1.0", 0);
 	// the most spark triangles that light a frame (4 a spark: both faces)
 	cvar_pt_spark_lights_max = Cvar_Get("pt_spark_lights_max", "1024", 0);
+	// how much an effect's light (a fire puff's ball, build_effect_lights)
+	// lights what is inside it - the lost soul's face sits in its fire's: 1 =
+	// the fire round it at the light's own colour, 0.5 = half that; 0 = the
+	// card-sized ball lighting nothing inside, as before 12-07. Live.
+	cvar_pt_fx_light_inside = Cvar_Get("pt_fx_light_inside", "0.5", 0);
 	// 1 = a map's lasers light the fog on the froxel grid's long history (see
 	// vkpt_build_beam_lights); 0 = every beam on the short one, as before 11-14
 	cvar_pt_fog_froxel_map_beams = Cvar_Get("pt_fog_froxel_map_beams", "1", 0);
@@ -387,6 +393,8 @@ bool vkpt_transparency_prepare(const float* view_matrix,
 	transparency.beam_num = beam_num;
 	transparency.particle_num = particle_num;
 	transparency.sprite_num = sprite_num;
+	// profiler_log's facts of this frame (profiler.c PROFILER_LOG)
+	vkpt_profiler_note_transparency((uint32_t)particle_num, sprite_num, beam_num);
 
 	const size_t particle_vertices_size = particle_num * (4 * TR_POSITION_SIZE);
 	const size_t sprite_vertices_size = sprite_num * (4 * TR_POSITION_SIZE);
@@ -1060,9 +1068,31 @@ static void build_effect_lights(light_poly_t* light_list, int* num_lights, int m
 		light->cluster = BSP_PointLeaf(bsp->nodes, p->mid)->cluster;
 		if (light->cluster < 0)
 			continue;
+		/* how much it lights what is INSIDE it (shader light_sampling.h A POINT
+		   INSIDE THE BALL): the lost soul's face sits in its fire's puffs. With
+		   that on, the ball is the size of the FLAME - a disc as big as the
+		   share of its picture that shows (pfiresmall2 0.68 of the card,
+		   boomboom3 0.5) - and as much brighter as it is smaller, so it sends
+		   out what it did: the card's ball, from the joint in the middle of the
+		   lost soul's skull, swallowed the whole head and lit the side away
+		   from the fire too. pt_fx_light_inside 0: the card's ball, nothing
+		   inside it, as before 12-07. */
+		const float inside = max(cvar_pt_fx_light_inside->value, 0.f);
+		float radius = p->half, power = 1.f;
+		if (inside > 0.f)
+		{
+			const float flame = min(1.f, sqrtf(4.f * p->cover / 3.14159265f));
+			if (flame > 0.f)
+			{
+				radius = p->half * flame;
+				power = 1.f / (flame * flame);
+			}
+		}
 		VectorCopy(p->mid, light->positions + 0);
-		light->positions[3] = p->half;
-		VectorScale(shown, k, light->color);
+		light->positions[3] = radius;
+		light->positions[4] = inside;
+		light->positions[5] = 0.f;
+		VectorScale(shown, k * power, light->color);
 		light->material = NULL;
 		light->style = 0;
 		light->type = DYNLIGHT_SPHERE;

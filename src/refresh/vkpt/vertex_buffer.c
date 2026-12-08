@@ -2478,6 +2478,10 @@ stage_mesh_primitives(uint8_t* staging_data, int* p_write_ptr, float** p_vertex_
 					{
 						dst->uv0[0] = m->d3_eye_scale[0];
 						dst->uv0[1] = m->d3_eye_scale[1];
+						// the eye mesh's first triangle (from this one) and count,
+						// for the opening's span (pt_d3_eye_keep)
+						dst->uv1[0] = (float)-m->d3_eye_origin_tri;
+						dst->uv1[1] = (float)m->numtris;
 					}
 				}
 				else

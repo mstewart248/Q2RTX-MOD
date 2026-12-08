@@ -566,6 +566,10 @@ static void d3_hold(void)
 // the frame's entities' material swaps (entity_t.material_remap)
 static int  d3_remap[D3_MAX_REMAP][2];
 static int  d3_numremap;
+// ... and their cross-fades part of the way (entity_t.material_fades)
+#define D3_MAX_FADES        256
+static material_fade_t d3_fades_now[D3_MAX_FADES];
+static int  d3_numfades;
 
 static char d3_base_path[MAX_OSPATH];
 static char d3_save_path[MAX_OSPATH];
@@ -723,6 +727,29 @@ static float d3_sound_volume_db(void)
     return 20.0f * log10f(gain) + d3_volume_dB->value;
 }
 
+/* THE DLL REALLY GOES (SHUT DOWN WHEN ANOTHER GAME PLAYS; Matt, 2026-12-07:
+   "I was playing the enpro map and switched to the admin map and the doom3
+   game stopped" - "the engine did not start: d3engine: init called twice").
+   A thread still running in the DLL keeps it loaded past FreeLibrary - the
+   C runtime holds the module of a std::thread's code while it runs - and the
+   next LoadLibrary gives that copy back, its engine already shut down. OpenAL
+   Soft's WASAPI message thread never ended (d3engine.cmake ends it now, at the
+   engine's shutdown: measured with d3host -restart, STILL LOADED on WASAPI,
+   let go of on wave and DirectSound); the GUI screens' workers end a moment
+   after the shutdown asks them to. So: wait for it to go, up to two seconds. */
+static char d3_library_path[MAX_OSPATH];
+
+static bool d3_library_gone(const char *path)
+{
+    const unsigned start = Sys_Milliseconds();
+    while (Sys_LibraryLoaded(path)) {
+        if (Sys_Milliseconds() - start > 2000)
+            return false;
+        Sys_Sleep(1);
+    }
+    return true;
+}
+
 static bool d3_start(const char *game, const char *map)
 {
     char        path[MAX_OSPATH];
@@ -734,6 +761,15 @@ static bool d3_start(const char *game, const char *map)
     if (Q_snprintf(path, sizeof(path), "%s/%s/d3engine" LIBSUFFIX, sys_basedir->string,
                    d3_engine_dir->string) >= sizeof(path))
         return false;
+
+    // the last engine's DLL not gone yet (SHUT DOWN WHEN ANOTHER GAME PLAYS):
+    // loading it now would give that copy back, its engine shut down
+    if (!d3_library_gone(path)) {
+        Com_EPrintf("Doom 3: the last engine's %s is still loaded; restart Q2RTX to play Doom 3 again\n", path);
+        d3.state = D3_DEAD;
+        return false;
+    }
+    Q_strlcpy(d3_library_path, path, sizeof(d3_library_path));
 
     entry = Sys_LoadLibrary(path, D3E_GET_API_NAME, &d3.library);
     if (!entry) {
@@ -1973,6 +2009,10 @@ static void d3_engine_stop(const char *why)
     if (d3.library) {
         Sys_FreeLibrary(d3.library);
         d3.library = NULL;
+        // gone before anything loads it again (THE DLL REALLY GOES)
+        if (!d3_library_gone(d3_library_path))
+            Com_WPrintf("Doom 3: %s is still loaded after the shutdown; playing Doom 3 again will need a "
+                        "restart of Q2RTX\n", d3_library_path);
     }
     d3.state = D3_OFF;
     d3.game[0] = 0;
@@ -2061,13 +2101,32 @@ void CL_D3_MapLoaded(void)
         d3_shards_register();
 }
 
-void CL_D3_Disconnect(void)
+void CL_D3_Disconnect(bool reconnect)
 {
     // Quake II leaving its map to follow the game: the game stays where it went
     if (d3.following) {
         d3_release_keys();
         d3.active = false;
         d3_clear_models();
+        return;
+    }
+    /* Quake II's server restarting for its next map (ERR_RECONNECT): "map
+       d3/admin" typed in enpro took the engine down here as if Doom 3 were
+       left, and then could not start it again (Matt, 2026-12-07). Which game
+       the next map is shows when it is up (CL_D3_MapLoaded): another game's
+       shuts the engine down there, a Doom 3 one is given to it as its map -
+       the same one too, which "map" restarts. Until then nothing of it runs
+       and nothing of it is heard. */
+    if (reconnect && d3.state == D3_RUNNING && d3.active && !d3.menu) {
+        d3_release_keys();
+        d3.map[0] = 0;
+        if (!d3.sound_paused) {
+            d3.api->pause(1);
+            d3.sound_paused = true;
+        }
+        d3.active = false;
+        d3_clear_models();
+        d3_loading_clear();
         return;
     }
     // its game left for anything else: the engine goes, not to its main menu
@@ -3579,18 +3638,33 @@ in enpro, her skin swapped to poppyfx1 at frame 165 of lostintro1 and faded
 over death_fade[(time + Parm4) * .5], two seconds from then (Matt, 2026-12-06:
 "this character was turning into a demon. I think the skin was supposed to
 change and I didn't see that" - only its first look was drawn, her face as it
-was, until lostintro2's poppyfx2). A surface draws one material here, so the
-second look (D3_FADED) takes over once its share is past half, for the entity
-at the scene's time with its parms. Materials of the skin's, then the model's
-own. d3_crossfade 0 (live): the first look always, as before.
+was, until lostintro2's poppyfx2). For the entity at the scene's time with
+its parms: part of the way, its share goes with it (entity_t.material_fades)
+and the renderer mixes each map of the first look toward the second's by it
+(vkpt main.c d3_fade_instance, get_material); all the way, the second look
+(D3_FADED) is swapped in. Materials of the skin's, then the model's own.
+d3_crossfade (live): 1 that fade; 2 the second look swapped in at half, no
+fade (12-06 - Matt, 2026-12-07: "The change in her skin is supposed to fade
+in but it just switches instantly"); 0 the first look always, as before.
 */
 static cvar_t *d3_crossfade;
 
 static void d3_fade_list(const d3_fades_t *f, const d3e_entity_t *ent, float time)
 {
-    for (int i = 0; i < f->num; i++)
-        if (D3Material_Fade(D3Material_Find(f->names[i]), time, ent->shader_parms) >= 0.5f)
+    for (int i = 0; i < f->num; i++) {
+        const float share = D3Material_Fade(D3Material_Find(f->names[i]), time, ent->shader_parms);
+        if (d3_crossfade->integer == 2) {
+            if (share >= 0.5f)
+                d3_add_swap(f->from[i], f->to[i]);
+        } else if (share >= 0.999f) {
             d3_add_swap(f->from[i], f->to[i]);
+        } else if (share > 0.001f && d3_numfades < D3_MAX_FADES) {
+            d3_fades_now[d3_numfades].from = f->from[i];
+            d3_fades_now[d3_numfades].to = f->to[i];
+            d3_fades_now[d3_numfades].amount = share;
+            d3_numfades++;
+        }
+    }
 }
 
 static void d3_fade_swaps(const d3e_entity_t *ent, const d3_skin_t *skin, float time)
@@ -3746,7 +3820,7 @@ static qhandle_t d3_beam_profile(const char *shader, float half)
 
 static void d3_entity_remap(const d3e_entity_t *ent, int frame, float time, entity_t *e)
 {
-    const int start = d3_numremap;
+    const int start = d3_numremap, fades_start = d3_numfades;
     const d3_skin_t *skin = NULL;
 
     if (ent->shader && ent->shader[0]) {
@@ -3787,6 +3861,10 @@ static void d3_entity_remap(const d3e_entity_t *ent, int frame, float time, enti
     if (d3_numremap > start) {
         e->material_remap = d3_remap[start];
         e->num_material_remap = d3_numremap - start;
+    }
+    if (d3_numfades > fades_start) {
+        e->material_fades = d3_fades_now + fades_start;
+        e->num_material_fades = d3_numfades - fades_start;
     }
 }
 
@@ -3988,37 +4066,22 @@ hole stays 10 s and fades for 1, as stock).
 
 d3_fx 0: none drawn.
 
-SMOKE AS GAS (d3_fx_flow, API 12). Matt, 11-28: "For these smoke effects can
-we use flow if flow particles are turned on. These old fake smoke effects
-don't look that great." Each particle of a smoke, steam or dust picture
-(d3_fx_smoky) is given to NVIDIA Flow instead, every frame, as a ball of gas
-where Doom 3 has it (R_FLOW_PUFF; vkpt flow.c FLOW_LAYER_D3_SMOKE): its size,
-how much it covers - a blended one's alpha, an added one's brightness - and
-its colour. The gas follows the effect as it was made and lingers behind it.
-Where Flow will not take it - off, not there, or its pool past
-pt_flow_d3_budget - the particle is drawn as before, that frame. Steam
-("this smoke, steam doesn't look to bad. We migth be able to leave this the
-way it is", same message) is told by its system's name (d3_fx_steam) and
-stays particles unless d3_fx_flow is 2. A steam vent named in
-d3_steam_systems is not its particles at all but Flow's own simulation of
-the vent (VENT STEAM, d3_steam).
+Doom 3's smoke and dust as NVIDIA Flow gas (SMOKE AS GAS, d3_fx_flow; 11-28)
+went on 2026-12-07 - Matt: "For flow effects in doom3 we should have
+explosions, fire jets and steam. We have another one for dust or something we
+can just get rid of that. That never looked right." Flow has Doom 3's rockets'
+blasts (D3 ROCKETS AS FLOW), its fire jets (FIRE JETS), its steam vents (VENT
+STEAM) and the lost souls' fire (LOST SOULS' FIRE); a BFG to come.
 
 ===============================================================================
 */
 
 #define D3_MAX_QUADS        6144    // the engine's D3E_MAX_QUADS
 #define D3_MAX_WEAPON_QUADS 256     // on the view weapon: flashes, the plasma gun's canister flames
-#define D3_MAX_PUFFS        768     // flow.c's FLOW_MAX_PUFFS
 #define D3_FX_IMAGES        512     // the pictures a map's effects use
 #define D3_FX_IMAGE_HASH    256
 
 static cvar_t   *d3_fx;
-static cvar_t   *d3_fx_flow;        // 0 all particles, 1 smoke and dust as Flow gas, 2 and steam
-static cvar_t   *d3_fx_flow_size;   // a puff's radius, a share of its particle's half width
-static cvar_t   *d3_fx_flow_add;    // an added particle's coverage per unit of its brightness
-static cvar_t   *d3_fx_flow_shade;  // a blended one's lightness per unit of its brightness
-static cvar_t   *d3_fx_flow_coarse; // radius past which a puff goes on the coarse dust grid
-static cvar_t   *d3_fx_flow_dust;   // 1: those big puffs and Mars's blowing dust as Flow gas (WIND-BLOWN DUST); 0 Doom 3's particles
 static cvar_t   *d3_fx_blend_bright;    // a blended particle's colour times this (d3_fx_take)
 static cvar_t   *d3_fx_blend_color;     // 1: a blended particle is a colour over the view (R_QUAD_COLOR), 0 the old glow
 static cvar_t   *d3_fx_deform;          // 1: a world gun's added flash is an effect with a material (A GUN'S FLASH IS AN EFFECT TOO)
@@ -4035,12 +4098,6 @@ static struct {
     int         num;
     int         frame;              // the scene they came from (d3e_scene_t.frame), 0 none
     int         skipped;            // without a picture, since the last d3_show line
-    // the scene's smoke for Flow (d3_fx_flow), each with the particle drawn
-    // in its place when Flow will not take it
-    r_flow_emit_t   puffs[D3_MAX_PUFFS];
-    r_quad_t        puff_quads[D3_MAX_PUFFS];
-    int             num_puffs;
-    int             as_gas;         // puffs Flow took on the last frame, for d3_show
     // the view weapon's (D3E_QUADF_WEAPON): where the game put them, moved to
     // the drawn view every frame as the gun is (d3_reframe)
     int             weapon_index[D3_MAX_WEAPON_QUADS];     // into list
@@ -4213,20 +4270,21 @@ static bool d3_fx_rocket_replaced(const d3e_quad_t *in, int now)
     return false;
 }
 
-static void d3_wind_clear(void);
 static void d3_steam_clear(void);
+static void d3_soul_clear(void);
+static void d3_soul_trail_clear(void);
 
 static void d3_fx_clear(void)
 {
     d3fx.num = 0;
-    d3fx.num_puffs = 0;
     d3fx.num_weapon = 0;
     d3fx.frame = 0;
     d3fx.numimages = 0;
     memset(d3fx.hash, 0, sizeof(d3fx.hash));
     d3_fx_rockets_clear();
-    d3_wind_clear();
     d3_steam_clear();
+    d3_soul_clear();
+    d3_soul_trail_clear();
 }
 
 // (name) is the engine's, no extension: "/doom3/<name>.tga", which the image
@@ -4272,252 +4330,6 @@ static byte d3_fx_byte(float v)
     return (byte)max(0, min(255, b));
 }
 
-/*
-A smoke, steam or dust picture (SMOKE AS GAS): every one Doom 3's particle
-systems use, base and RoE - steam vents, the hangar hose, bullet and explosion
-smoke, falling and blowing dust (mars_city1's mc_blowdust past the window) -
-and not dust2bits (falling grit), blood clouds or the bio-scanner's beam.
-*/
-static bool d3_fx_smoky(const char *image)
-{
-    static const char *const prefixes[] = {
-        "smokepuff", "barrelpoof", "dustcloud", "blacksmokepuff", "murkycloud",
-        "sludgesmokepuff", "muzzlesmokepuff", "shotgunpuff", "bumpsmoke"
-    };
-    static const char *const names[] = { "dust", "dust2", "dust_a", "dust_sort10", "pfirebig_grey" };
-    const char *name = strrchr(image, '/');
-
-    name = name ? name + 1 : image;
-    for (int i = 0; i < (int)q_countof(prefixes); i++)
-        if (!Q_strncasecmp(name, prefixes[i], strlen(prefixes[i])))
-            return true;
-    for (int i = 0; i < (int)q_countof(names); i++)
-        if (!Q_stricmp(name, names[i]))
-            return true;
-    return false;
-}
-
-// steam, by its system's name: mc1_understeam, mc1_hangar_pipe (the hose),
-// mc1_topvent, mc1_hotgrate, delta2b_fridgefog, recyc_steam, mcu_whistletit (mc_underground's
-// cooling vents)...
-static bool d3_fx_steam(const char *system)
-{
-    static const char *const words[] = { "steam", "vent", "pipe", "fog", "mist", "vapo", "breath", "grate", "whistle" };
-
-    if (!system || !*system)
-        return false;
-    for (int i = 0; i < (int)q_countof(words); i++)
-        if (Q_stristr(system, words[i]))
-            return true;
-    return false;
-}
-
-/*
-WIND-BLOWN DUST (d3_fx_flow_dust 1). Matt, 2026-11-28: "Are we able to do a
-better flow simulation for the dust outside? it should martian dust blowing in
-the wind. It looks just kind of like floating blobby balls", and "if flow is
-able to do turbulant dust like dust clouds blowing in the window lets make it
-look like that. If it can't lets just use the stock effect."
-
-The blobs were the dust's particles laid as still balls of gas: no velocity, so
-what each left behind stood where it was laid while the particle flew on, and
-nothing in the air moved to curl it. Mars's dust systems (d3_fx_windy: the
-blowdust, grounddust and tiredust ones) are particles flying one way at 150 to
-800 units/s. Each one's velocity is measured here - the same particle in the
-last scene: the nearest of its system and about its size, no further off than
-it could have flown (d3_fx_flow_wind_max) - and given to Flow with it, with an
-id it keeps while it is the same particle, so Flow can push the air along with
-it and keep its lumps the same shape (vkpt flow.c WIND-BLOWN DUST). One that
-has just appeared takes its system's mean velocity.
-
-d3_fx_flow_dust 0: all of that dust, and any other puff past d3_fx_flow_coarse,
-are Doom 3's own particles - stock.
-*/
-#define D3_WIND_PUFFS   D3_MAX_PUFFS
-
-typedef struct {
-    vec3_t      origin;
-    vec3_t      velocity;
-    float       radius;
-    unsigned    system;     // its system's name, hashed
-    unsigned    id;
-    bool        taken;      // already the same particle as one of this scene
-} d3_wind_puff_t;
-
-static struct {
-    d3_wind_puff_t  last[D3_WIND_PUFFS];    // the last scene of an earlier game time
-    d3_wind_puff_t  now[D3_WIND_PUFFS];
-    int             num_last, num_now;
-    int             last_time, now_time;    // their game time, ms
-    unsigned        next_id;
-} d3wind;
-
-static cvar_t   *d3_fx_flow_wind_max;   // the fastest a dust particle is taken to fly, units/s
-
-static bool d3_fx_windy(const char *system)
-{
-    static const char *const words[] = { "blowdust", "grounddust", "tiredust" };
-
-    if (!system || !*system)
-        return false;
-    for (int i = 0; i < (int)q_countof(words); i++)
-        if (Q_stristr(system, words[i]))
-            return true;
-    return false;
-}
-
-static void d3_wind_clear(void)
-{
-    memset(&d3wind, 0, sizeof(d3wind));
-}
-
-// a new scene: the particles of the last game time are what this one's are
-// matched to; a scene at the same game time (drawn twice) matches the same
-static void d3_wind_begin(int time)
-{
-    if (time != d3wind.now_time) {
-        memcpy(d3wind.last, d3wind.now, sizeof(d3wind.now[0]) * d3wind.num_now);
-        d3wind.num_last = d3wind.num_now;
-        d3wind.last_time = d3wind.now_time;
-        d3wind.now_time = time;
-    }
-    d3wind.num_now = 0;
-    for (int i = 0; i < d3wind.num_last; i++)
-        d3wind.last[i].taken = false;
-}
-
-// the puff's velocity and id, from the same particle in the last scene, which
-// is taken to fly no faster than `fastest` units/s
-static void d3_wind_match(const char *system, r_flow_emit_t *puff, float fastest)
-{
-    const unsigned hash = Com_HashString(system, 0x80000000u);     // all 31 low bits
-    const float dt = 0.001f * (float)(d3wind.now_time - d3wind.last_time);
-    const bool timed = dt > 0.001f && dt < 0.25f;
-    // how far it could have gone; past a long pause only a little way, to keep its id
-    const float reach = timed ? fastest * dt + 1.0f : 0.25f * puff->radius;
-    vec3_t mean = { 0, 0, 0 };
-    int best = -1, seen = 0;
-    float best_d = reach;
-
-    for (int i = 0; i < d3wind.num_last; i++) {
-        const d3_wind_puff_t *w = &d3wind.last[i];
-        if (w->system != hash)
-            continue;
-        VectorAdd(mean, w->velocity, mean);
-        seen++;
-        if (w->taken || w->radius > 1.6f * puff->radius || puff->radius > 1.6f * w->radius)
-            continue;
-        const float d = Distance(w->origin, puff->origin);
-        if (d <= best_d) {
-            best_d = d;
-            best = i;
-        }
-    }
-
-    if (best >= 0) {
-        d3_wind_puff_t *w = &d3wind.last[best];
-        w->taken = true;
-        puff->id = w->id;
-        if (timed) {
-            // half way to what it flew this step: a step's wobble smoothed out
-            vec3_t flown;
-            VectorSubtract(puff->origin, w->origin, flown);
-            VectorScale(flown, 1.0f / dt, flown);
-            VectorAdd(flown, w->velocity, puff->velocity);
-            VectorScale(puff->velocity, 0.5f, puff->velocity);
-        } else {
-            VectorCopy(w->velocity, puff->velocity);
-        }
-    } else {
-        if (!++d3wind.next_id)
-            d3wind.next_id = 1;
-        puff->id = d3wind.next_id;
-        if (seen)
-            VectorScale(mean, 1.0f / seen, puff->velocity);
-        else
-            VectorClear(puff->velocity);
-    }
-    const float speed = VectorLength(puff->velocity);
-    if (speed > fastest)
-        VectorScale(puff->velocity, fastest / speed, puff->velocity);
-
-    if (d3wind.num_now < D3_WIND_PUFFS) {
-        d3_wind_puff_t *w = &d3wind.now[d3wind.num_now++];
-        VectorCopy(puff->origin, w->origin);
-        VectorCopy(puff->velocity, w->velocity);
-        w->radius = puff->radius;
-        w->system = hash;
-        w->id = puff->id;
-        w->taken = false;
-    }
-}
-
-// A particle as a puff of Flow gas (SMOKE AS GAS); false when it is not one
-static bool d3_fx_puff(const d3e_quad_t *in, r_flow_emit_t *puff)
-{
-    if (in->kind != D3E_QUAD_PARTICLE || !d3_fx_smoky(in->image))
-        return false;
-    if (d3_fx_flow->integer < 2 && d3_fx_steam(in->system))
-        return false;
-
-    vec3_t centre = { 0, 0, 0 }, a, b;
-    for (int k = 0; k < 4; k++)
-        VectorAdd(centre, in->corner[k], centre);
-    VectorScale(centre, 0.25f, centre);
-    VectorSubtract(in->corner[1], in->corner[0], a);
-    VectorSubtract(in->corner[2], in->corner[1], b);
-    const float half = 0.25f * (VectorLength(a) + VectorLength(b));
-
-    const float brightest = max(in->color[0], max(in->color[1], in->color[2]));
-    float thickness, shade;
-    switch (in->blend) {
-    case D3E_QUAD_ADD:          // light added: its brightness is how much shows
-        thickness = brightest * max(d3_fx_flow_add->value, 0.0f);
-        shade = 1.0f;
-        break;
-    case D3E_QUAD_BLEND:        // over what is behind by its alpha, at its colour
-        thickness = in->color[3];
-        shade = brightest * max(d3_fx_flow_shade->value, 0.0f);
-        break;
-    default:                    // darkening: black smoke
-        thickness = brightest;
-        shade = 0.1f;
-        break;
-    }
-    if (half <= 0.0f || thickness <= 1.0f / 255.0f)
-        return false;
-    /* The big blowing dust - mars_city1's mc_blowdust, dustcloud_opaque 1200
-       units across, red-brown 0.31 0.19 0.14: the only puffs past the coarse
-       radius - stays Doom 3's particles (d3_fx_flow_dust 0, live). Matt,
-       2026-11-28: "Lets not use the flow simulution for this redish/browish
-       dust. It looks wrong" - the coarse grid made it one round red-brown
-       blob behind the ship. The ship's blue-green haze is not Doom 3 smoke
-       (his volumetric lights on it, and additive glows), and stays. Mars's
-       blowing dust, any size (WIND-BLOWN DUST), likewise: with
-       d3_fx_flow_dust 1 it is Flow's wind-blown dust, on the coarse grid. */
-    const bool windy = d3_fx_windy(in->system);
-    if (!d3_fx_flow_dust->integer &&
-        (windy || half * max(d3_fx_flow_size->value, 0.05f) > d3_fx_flow_coarse->value))
-        return false;
-
-    memset(puff, 0, sizeof(*puff));
-    puff->kind = R_FLOW_PUFF;
-    puff->style = R_FLOW_FIRE;
-    puff->scale = 1.0f;
-    VectorCopy(centre, puff->origin);
-    puff->radius = half * max(d3_fx_flow_size->value, 0.05f);
-    puff->thickness = min(thickness, 1.0f);
-    puff->shade = max(0.0f, min(1.0f, shade));
-    if (brightest > 1e-4f)
-        VectorScale(in->color, 1.0f / brightest, puff->tint);
-    else
-        VectorSet(puff->tint, 1, 1, 1);
-    puff->coarse = windy || puff->radius > d3_fx_flow_coarse->value;
-    puff->wind = windy;
-    if (windy)
-        d3_wind_match(in->system, puff, max(d3_fx_flow_wind_max->value, 1.0f));
-    return true;
-}
 
 /*
 VENT STEAM (d3_steam 1, live). Matt, 2026-11-30, mc_underground's catwalk vents
@@ -5248,9 +5060,312 @@ static void d3_steam_emit(void)
 }
 
 /*
+===============================================================================
+
+LOST SOULS' FIRE (vkpt flow.c, the same title). Matt, 2026-12-07: "Can we try
+to implement a flow fire effect for the lost soul fire ... I figure with last
+lights optimizations if we make it no high res and it's a small fire it could
+work. Cany you create it and make sure I can edit it with the flow editor. I
+should be able to control the cell size and resolution for this effect only."
+
+A lost soul - a .md5mesh of d3_soul_models with the joint d3_soul_joint -
+burns in Flow: each frame, an R_FLOW_SOUL a soul, by its game entity number,
+so Flow keeps its fire going while it lives and lets what is left burn out
+when it goes. It is a fire jet (Matt, 2026-12-07: "The lsot soul should be a
+flame jet just possibly with a different cell size"; vkpt flow.c LOST SOULS'
+FIRE): its nozzle d3_soul_fire_back behind its flame joint (lost_flame1, in the
+middle of the skull, where Doom 3's own come from - ktest.prt lost_flame1:
+pfiresmall2, boomboom3 and fbeam, round the joint), blowing straight out of the
+back of its head, away from its face (Matt, 2026-12-07: "it should still be
+coming out of the back of the skull or the back part of the head"; flow edit's
+"out the back"), d3_soul_fire_length long, d3_soul_fire_width across at the
+nozzle and d3_soul_fire_tip at the tip, at d3_soul_fire_speed. Its light is the
+fire's, where the fire glows, behind the head (flow_soul_light).
+While Flow has a soul's fire, Doom 3's pictures of it (d3_soul_fire_hide)
+within d3_soul_fire_reach of its joint are not drawn; its embers and its haze
+are. Neither is its smoke trail - Matt, 2026-12-07: "If the flow fire on the
+lost souls is turned on can we turn off the fake black doom3 particle smoke
+they put off". That is the def's smokeParticleSystem2, lost_flame2: dark
+barrelpoof puffs (d3_soul_smoke_hide) the game's smoke system leaves in
+the world for 2 s, so a soul on the move draws a long line of them, far past
+any reach of the joint. The smoke system's quads have no system name, so a
+puff is the soul's by where it is: within d3_soul_smoke_reach of the trail of
+points its joint left while Flow had its fire, for as long as a puff lives
+(D3_SOUL_SMOKE_MS) - a soul that dies does not leave its last smoke behind. Its
+death puff (lostsoul_pop.prt, a model of its own) stays. Refused - Flow off, or its
+pool past pt_flow_d3_budget - the soul's flames are Doom 3's, that frame. Only
+a soul the view could get to within d3_soul_fire_range (d3e_entity_t.route): one
+behind a shut door keeps Doom 3's flames, which nobody sees, and costs Flow
+nothing.
+
+Flow edit picks a soul as it picks a jet. Its settings are the map's for EVERY
+soul - souls fly about and come and go, so there is no place to keep one's own:
+"soul lost_flame1  0.0 0.0 0.0  size 0.8" - and so are its cells and the
+resolution it is drawn at, as a jet's: "every soul  res 0.5  cell 1".
+
+d3_soul_fire 0 (live): Doom 3's flames, as before, lit as pt_fx_light_inside has
+them.
+
+===============================================================================
+*/
+
+#define D3_SOUL_KEY     0x5d500000      // R_FLOW_SOUL's key: this + the entity number
+#define D3_MAX_SOULS    32
+#define D3_SOUL_QUADS   1024
+#define D3_SOUL_SYSTEM  "lost_flame1"   // flow edit's name for every soul: its flames' system
+
+typedef struct {
+    int         entity;     // the game's entity number
+    vec3_t      joint;      // its flame joint, this scene
+    vec3_t      axis[3];
+    vec3_t      back;       // out of the back of its skull, a unit long
+    bool        drawn;      // Flow has its fire this frame
+    bool        lit;        // ...and a light for it (R_FLOW_LIT): not with every kept slot taken
+} d3_soul_t;
+
+static struct {
+    d3_soul_t   soul[D3_MAX_SOULS];
+    int         num;
+    // Doom 3's flames near a soul's joint, this scene: drawn unless Flow has
+    // that soul's fire
+    r_quad_t    quads[D3_SOUL_QUADS];
+    int         quad_soul[D3_SOUL_QUADS];
+    int         num_quads;
+    int         hidden;     // the last frame's, for d3_show
+    int         smoke_hidden;   // this scene's smoke trail puffs left out, for d3_show
+    int         time;       // this scene's game time, ms
+} d3soul;
+
+/* where the souls' joints were while Flow had their fire, newest last: the
+   line their smoke trail (lost_flame2) is along */
+#define D3_SOUL_TRAIL       1024
+#define D3_SOUL_SMOKE_MS    2500        // a lost_flame2 puff lives 2 s (ktest.prt)
+#define D3_SOUL_TRAIL_STEP  8.0f        // units a soul moves between its points
+#define D3_SOUL_TRAIL_HOLD  1000        // ms a soul that does not move keeps a point
+
+static struct {
+    vec3_t      at;
+    int         time;       // the scene's game time, ms
+    int         entity;
+    bool        used;
+} d3soul_trail[D3_SOUL_TRAIL];
+static int d3soul_trail_next;
+
+static cvar_t   *d3_soul_fire;          // 1: the lost souls' fire is Flow's; 0 Doom 3's flames
+static cvar_t   *d3_soul_fire_length;   // its jet's length, units
+static cvar_t   *d3_soul_fire_width;    // ...how wide each way at the nozzle
+static cvar_t   *d3_soul_fire_tip;      // ...and at the tip
+static cvar_t   *d3_soul_fire_speed;    // ...its blow, units/s (x pt_flow_d3_jet_exit)
+static cvar_t   *d3_soul_fire_amount;   // ...how much of it (thickness; flow edit's "amount" x this)
+static cvar_t   *d3_soul_fire_back;     // how far behind the flame joint its nozzle is, units
+static cvar_t   *d3_soul_fire_hide;     // Doom 3's pictures of it, hidden while Flow has it
+static cvar_t   *d3_soul_fire_reach;    // how far from the joint those are its
+static cvar_t   *d3_soul_fire_range;    // the farthest a soul is the view's way to burn in Flow; 0 any
+static cvar_t   *d3_soul_models;        // words of a lost soul's model path
+static cvar_t   *d3_soul_joint;         // its flame joint
+static cvar_t   *d3_soul_smoke_hide;    // its smoke trail's pictures, hidden while Flow has its fire; "" kept
+static cvar_t   *d3_soul_smoke_reach;   // how far from its joint's trail those are its
+
+static const d3_jointnames_t *d3_joint_names(const char *model);
+static int d3_joint_index(const d3_jointnames_t *jn, const char *joint);
+static void d3_joint_world(const d3e_entity_t *ent, int j, vec3_t origin, vec3_t axis[3]);
+static bool d3_path_has_word(const char *path, const char *words);
+
+static void d3_soul_clear(void)
+{
+    d3soul.num = 0;
+    d3soul.num_quads = 0;
+    d3soul.hidden = 0;
+    d3soul.smoke_hidden = 0;
+}
+
+// a new map: no soul has been anywhere (d3_fx_clear)
+static void d3_soul_trail_clear(void)
+{
+    memset(d3soul_trail, 0, sizeof(d3soul_trail));
+    d3soul_trail_next = 0;
+}
+
+// the trail's point n back from the newest (1 the newest), or NULL past the
+// points a puff could still be at: unused, too old, or from before the game's
+// time went back (a map restarted, a save loaded)
+static const vec_t *d3_soul_trail_at(int n, int *entity)
+{
+    const int k = (d3soul_trail_next - n + D3_SOUL_TRAIL) % D3_SOUL_TRAIL;
+    if (n > D3_SOUL_TRAIL || !d3soul_trail[k].used)
+        return NULL;
+    const int age = d3soul.time - d3soul_trail[k].time;
+    if (age < 0 || age >= D3_SOUL_SMOKE_MS)
+        return NULL;
+    *entity = d3soul_trail[k].entity;
+    return d3soul_trail[k].at;
+}
+
+// a soul Flow has the fire of, where it is now: a point of the trail once it
+// has moved a step from its newest, or that one is old
+static void d3_soul_trail_add(const d3_soul_t *soul)
+{
+    int entity;
+    const vec_t *at;
+    for (int n = 1; (at = d3_soul_trail_at(n, &entity)) != NULL; n++) {
+        if (entity != soul->entity)
+            continue;
+        const int k = (d3soul_trail_next - n + D3_SOUL_TRAIL) % D3_SOUL_TRAIL;
+        if (DistanceSquared(at, soul->joint) < D3_SOUL_TRAIL_STEP * D3_SOUL_TRAIL_STEP &&
+            d3soul.time - d3soul_trail[k].time < D3_SOUL_TRAIL_HOLD)
+            return;
+        break;
+    }
+    const int k = d3soul_trail_next;
+    d3soul_trail_next = (d3soul_trail_next + 1) % D3_SOUL_TRAIL;
+    VectorCopy(soul->joint, d3soul_trail[k].at);
+    d3soul_trail[k].time = d3soul.time;
+    d3soul_trail[k].entity = soul->entity;
+    d3soul_trail[k].used = true;
+}
+
+// a puff of a soul's smoke trail Flow's fire stands in for: one of
+// d3_soul_smoke_hide's pictures from the game's smoke system (no system name),
+// within d3_soul_smoke_reach of where a soul's joint was while Flow had its fire
+static bool d3_soul_smoke_hidden(const d3e_quad_t *in)
+{
+    if (!d3_soul_fire->integer || !*d3_soul_smoke_hide->string || in->kind != D3E_QUAD_PARTICLE ||
+        !in->image || (in->system && *in->system))
+        return false;
+    const char *name = strrchr(in->image, '/');
+    if (!d3_fire_listed(d3_soul_smoke_hide, name ? name + 1 : in->image))
+        return false;
+    vec3_t centre = { 0, 0, 0 };
+    for (int k = 0; k < 4; k++)
+        VectorAdd(centre, in->corner[k], centre);
+    VectorScale(centre, 0.25f, centre);
+    const float reach = max(d3_soul_smoke_reach->value, 0.0f);
+    int entity;
+    const vec_t *at;
+    for (int n = 1; (at = d3_soul_trail_at(n, &entity)) != NULL; n++)
+        if (DistanceSquared(centre, at) <= reach * reach)
+            return true;
+    return false;
+}
+
+// this scene's lost souls, once a scene (d3_fx_take)
+static void d3_soul_take(const d3e_scene_t *scene)
+{
+    d3_soul_clear();
+    d3soul.time = scene->view.time;
+    if (!d3_soul_fire->integer || !R_FlowEmit)
+        return;
+    const float range = d3_soul_fire_range->value;
+    for (int i = 0; i < scene->num_entities && d3soul.num < D3_MAX_SOULS; i++) {
+        const d3e_entity_t *ent = &scene->entities[i];
+        if (ent->kind != D3E_MODEL_MD5 || !ent->joints || ent->num_joints <= 0 || !ent->model)
+            continue;
+        if (!d3_path_has_word(ent->model, d3_soul_models->string))
+            continue;
+        if (range > 0.0f && (ent->route < 0.0f || ent->route > range))
+            continue;
+        const int j = d3_joint_index(d3_joint_names(ent->model), d3_soul_joint->string);
+        if (j < 0 || j >= ent->num_joints)
+            continue;
+        d3_soul_t *soul = &d3soul.soul[d3soul.num++];
+        soul->entity = ent->entity_num;
+        d3_joint_world(ent, j, soul->joint, soul->axis);
+        /* its face is (0.911 0.413 0) in lost_flame1's own frame: the model's
+           +X (the brows are at x 8.6) at the .md5mesh's bind pose, and the
+           same in every one of its ten .md5anims, where lost_flame1 is the
+           Head's and never moves on it (flags 0) */
+        for (int k = 0; k < 3; k++)
+            soul->back[k] = -(0.911f * soul->axis[0][k] + 0.413f * soul->axis[1][k]);
+        VectorNormalize(soul->back);
+        soul->drawn = false;
+    }
+}
+
+// the soul whose flame particle `in` is, or -1: one of d3_soul_fire_hide's
+// pictures, within d3_soul_fire_reach of the nearest soul's joint
+static int d3_soul_quad(const d3e_quad_t *in)
+{
+    if (!d3soul.num || d3soul.num_quads >= D3_SOUL_QUADS || in->kind != D3E_QUAD_PARTICLE || !in->image)
+        return -1;
+    const char *name = strrchr(in->image, '/');
+    if (!d3_fire_listed(d3_soul_fire_hide, name ? name + 1 : in->image))
+        return -1;
+    vec3_t centre = { 0, 0, 0 };
+    for (int k = 0; k < 4; k++)
+        VectorAdd(centre, in->corner[k], centre);
+    VectorScale(centre, 0.25f, centre);
+    const float reach = max(d3_soul_fire_reach->value, 0.0f);
+    int best = -1;
+    float best_d = reach * reach;
+    for (int i = 0; i < d3soul.num; i++) {
+        const float d = DistanceSquared(centre, d3soul.soul[i].joint);
+        if (d <= best_d) {
+            best = i;
+            best_d = d;
+        }
+    }
+    return best;
+}
+
+// a soul's emit, before flow edit's settings: a fire jet out of the back of
+// its skull, as a FIRE JETS' one (R_FLOW_JET) - its nozzle d3_soul_fire_back
+// behind the flame joint, blowing away from the face; its light in the
+// skull's middle
+static void d3_soul_emit_of(const d3_soul_t *soul, r_flow_emit_t *emit)
+{
+    memset(emit, 0, sizeof(*emit));
+    emit->kind = R_FLOW_SOUL;
+    emit->style = R_FLOW_FIRE;
+    emit->scale = 1.0f;
+    emit->key = D3_SOUL_KEY + soul->entity;
+    VectorMA(soul->joint, d3_soul_fire_back->value, soul->back, emit->origin);
+    VectorCopy(soul->joint, emit->end);
+    // along the jet, then across it: the joint's third axis is square to
+    // both of the two the back is made of (d3_soul_take), and the last
+    VectorCopy(soul->back, emit->axis[0]);
+    VectorCopy(soul->axis[2], emit->axis[1]);
+    VectorNormalize(emit->axis[1]);
+    CrossProduct(emit->axis[0], emit->axis[1], emit->axis[2]);
+    VectorSet(emit->half, max(d3_soul_fire_length->value, 1.0f), max(d3_soul_fire_width->value, 0.5f),
+              max(d3_soul_fire_tip->value, 0.5f));
+    emit->speed = max(d3_soul_fire_speed->value, 0.0f);
+    emit->thickness = max(d3_soul_fire_amount->value, 0.0f);
+}
+
+// every soul's fire to Flow, every frame (CL_D3_RenderView)
+static void d3_soul_emit(void)
+{
+    for (int i = 0; i < d3soul.num; i++) {
+        d3_soul_t *soul = &d3soul.soul[i];
+        r_flow_emit_t emit;
+        d3_soul_emit_of(soul, &emit);
+        CL_FlowEditApply(D3_SOUL_SYSTEM, vec3_origin, &emit);
+        // flow edit's "out the back", in place of d3_soul_fire_back
+        if (emit.tune.set & (1u << R_FLOW_TUNE_SOUL_BACK))
+            VectorMA(soul->joint, emit.tune.value[R_FLOW_TUNE_SOUL_BACK], soul->back, emit.origin);
+        const int got = d3_soul_fire->integer && R_FlowEmit ? R_FlowEmit(&emit) : 0;
+        soul->drawn = (got & R_FLOW_DRAWN) != 0;
+        soul->lit = (got & R_FLOW_LIT) != 0;
+        if (soul->drawn)
+            d3_soul_trail_add(soul);    // its smoke trail is left out along it
+    }
+}
+
+// this frame's souls Flow has the fire of, or (lit) that have its light too (d3_show)
+static int d3_soul_count(bool lit)
+{
+    int n = 0;
+    for (int i = 0; i < d3soul.num; i++)
+        n += lit ? d3soul.soul[i].lit : d3soul.soul[i].drawn;
+    return n;
+}
+
+/*
 FLOW EDIT (flowedit.c): this scene's vents, fire jets and steam blasts - not a
-jet's smoke cloud or a stopped vent's tail, which are not given to Flow - as
-their emits stand before their own settings, for the editor to pick from.
+jet's smoke cloud or a stopped vent's tail, which are not given to Flow - and
+its lost souls (LOST SOULS' FIRE), as their emits stand before their own
+settings, for the editor to pick from. Every soul is the one record, at no
+place (D3_SOUL_SYSTEM at 0 0 0): what is set on one is set on all.
 */
 int CL_D3_FlowTargets(cl_flow_target_t *out, int max)
 {
@@ -5264,6 +5379,13 @@ int CL_D3_FlowTargets(cl_flow_target_t *out, int max)
         VectorCopy(v->at, t->at);
         t->emit = v->emit;
         t->drawn = v->drawn;
+    }
+    for (int i = 0; i < d3soul.num && n < max; i++) {
+        cl_flow_target_t *t = &out[n++];
+        Q_strlcpy(t->system, D3_SOUL_SYSTEM, sizeof(t->system));
+        VectorClear(t->at);
+        d3_soul_emit_of(&d3soul.soul[i], &t->emit);
+        t->drawn = d3soul.soul[i].drawn;
     }
     return n;
 }
@@ -5778,26 +5900,23 @@ static bool d3_sentry_flare_hidden(const d3e_quad_t *in, const vec3_t *lights, i
     return false;
 }
 
-// the scene's quads as the renderer's, once a scene; its smoke as puffs for
-// Flow, given every frame (CL_D3_RenderView)
+// the scene's quads as the renderer's, once a scene; its vents', fire jets'
+// and lost souls' particles kept apart, drawn only where Flow will not have
+// them (CL_D3_RenderView)
 static void d3_fx_take(const d3e_scene_t *scene)
 {
     if (scene->frame == d3fx.frame)
         return;
     d3fx.frame = scene->frame;
     d3fx.num = 0;
-    d3fx.num_puffs = 0;
     d3fx.num_weapon = 0;
     d3fx.deformed = 0;
     d3melt.fire_hidden = 0;
     d3_fx_rockets(scene);
-    d3_wind_begin(scene->view.time);
     d3_steam_take(scene);
+    d3_soul_take(scene);
     if (!scene->quads)
         return;
-
-    // only where Flow can be: not on renderers without it
-    const bool gas = d3_fx_flow->integer > 0 && R_FlowEmit;
 
     // where each sentry's flashlight is (THE SENTRY'S LENS FLARE)
     vec3_t sentry_lights[D3_SENTRY_FLARES], sentry_axes[D3_SENTRY_FLARES][3];
@@ -5812,6 +5931,10 @@ static void d3_fx_take(const d3e_scene_t *scene)
             continue;       // the sentry's lens flare (THE SENTRY'S LENS FLARE)
         if (d3_melt_hides(in, scene->view.time * 0.001f))
             continue;       // a melting body's burn smoke and embers (THE BLOODY MELT)
+        if (d3_soul_smoke_hidden(in)) {
+            d3soul.smoke_hidden++;
+            continue;       // a lost soul's smoke trail, its fire Flow's (LOST SOULS' FIRE)
+        }
         /* HEAT HAZE (API 20; Matt, 2026-11-29: "Doom3 has an effect that shows
            something is hot if the air around is kind of wavy", "I was thinking
            bending the primary rays"): not drawn - the renderer bends the eye's
@@ -5847,6 +5970,7 @@ static void d3_fx_take(const d3e_scene_t *scene)
         }
         r_quad_t *out = &d3fx.list[d3fx.num];
         const d3_steam_decl_t *steam = NULL;
+        int soul = -1;
         if (d3steam.num_quads < D3_STEAM_QUADS && (steam = d3_steam_quad(in)) != NULL) {
             // a vent's (VENT STEAM): drawn unless Flow takes the vent
             const int q = d3steam.num_quads++;
@@ -5856,9 +5980,12 @@ static void d3_fx_take(const d3e_scene_t *scene)
                 VectorAdd(d3steam.centre[q], in->corner[k], d3steam.centre[q]);
             VectorScale(d3steam.centre[q], 0.25f, d3steam.centre[q]);
             out = &d3steam.quads[q];
-        } else if (gas && d3fx.num_puffs < D3_MAX_PUFFS && d3_fx_puff(in, &d3fx.puffs[d3fx.num_puffs]))
-            out = &d3fx.puff_quads[d3fx.num_puffs++];
-        else
+        } else if ((soul = d3_soul_quad(in)) >= 0) {
+            // a lost soul's flame (LOST SOULS' FIRE): drawn unless Flow has its fire
+            const int q = d3soul.num_quads++;
+            d3soul.quad_soul[q] = soul;
+            out = &d3soul.quads[q];
+        } else
             d3fx.num++;
         memcpy(out->corner, in->corner, sizeof(out->corner));
         // nearer the view by its decl's depthHack (A PARTICLE'S DEPTH HACK):
@@ -6199,8 +6326,19 @@ static void d3_eye_lay(const float *pos, const int *tris, const int *piece_of, i
     const float cosine = max(-1.0f, min(1.0f, DotProduct(facing, dir)));
     const float off = RAD2DEG(acosf(cosine));
     const bool pupil = lo[0] <= 0.5f && hi[0] >= 0.5f && lo[1] <= 0.5f && hi[1] >= 0.5f;
-    Com_Printf("    %s: eyeball spans s %.2f..%.2f, t %.2f..%.2f - pupil %s; looks %.0f deg off its facing, focus %.1f u away\n",
-               what, lo[0], hi[0], lo[1], hi[1], pupil ? "ON it" : "OFF it", off, reach);
+    // where pt_d3_eye_keep puts the pupil in the opening (instance_geometry.comp d3_eye)
+    const float keep = Cvar_VariableValue("pt_d3_eye_keep");
+    char kept[64] = "";
+    if (keep > 0.0f) {
+        float at[2];
+        for (int j = 0; j < 2; j++) {
+            const float margin = min(keep, (hi[j] - lo[j]) * 0.5f);
+            at[j] = max(lo[j] + margin, min(hi[j] - margin, 0.5f));
+        }
+        Q_snprintf(kept, sizeof(kept), "; kept at s %.2f t %.2f", at[0], at[1]);
+    }
+    Com_Printf("    %s: eyeball spans s %.2f..%.2f, t %.2f..%.2f - pupil %s; looks %.0f deg off its facing, focus %.1f u away%s\n",
+               what, lo[0], hi[0], lo[1], hi[1], pupil ? "ON it" : "OFF it", off, reach, kept);
 }
 
 // the eyes of body e (drawn so), if it has any (THE EYES, MEASURED)
@@ -6234,10 +6372,17 @@ static void d3_eyes_measure(const entity_t *e, const d3e_entity_t *ent)
         int *piece_of = Z_Malloc(sizeof(int) * nt);
         float *bind = Z_Malloc(sizeof(float) * 3 * nv);
         float *now = Z_Malloc(sizeof(float) * 3 * nv);
-        // mesh local, winding reversed (vkpt models.c, as the renderer has them)
+        // mesh local, winding reversed, as the renderer has them: vkpt models.c
+        // rewrites iqmData->indices so IN PLACE (the loader's are global, in the
+        // file's winding) - all under the mesh's corner count = already done
+        const uint32_t *src = iqm->indices + mesh->first_triangle * 3;
+        bool rewritten = mesh->first_vertex > 0;
+        for (int t = 0; t < nt * 3 && rewritten; t++)
+            rewritten = src[t] < mesh->num_vertexes;
         for (int t = 0; t < nt; t++)
             for (int k = 0; k < 3; k++)
-                tris[t * 3 + k] = (int)iqm->indices[(mesh->first_triangle + t) * 3 + 2 - k] - (int)mesh->first_vertex;
+                tris[t * 3 + k] = rewritten ? (int)src[t * 3 + k]
+                                            : (int)src[t * 3 + 2 - k] - (int)mesh->first_vertex;
         memcpy(bind, iqm->positions + mesh->first_vertex * 3, sizeof(float) * 3 * nv);
         if (posed)
             MD5_SkinVertices(iqm, pose, mesh->first_vertex, mesh->num_vertexes, now, NULL);
@@ -7232,6 +7377,7 @@ void CL_D3_RenderView(void)
 
     r_numentities = 0;
     d3_numremap = 0;
+    d3_numfades = 0;
     if (!d3_draw_entities->integer)
         return;
 
@@ -7547,14 +7693,15 @@ void CL_D3_RenderView(void)
     }
     if (d3_fx->integer) {
         int nquads = d3fx.num;
-        d3fx.as_gas = 0;
-        for (int i = 0; i < d3fx.num_puffs; i++) {
-            if (R_FlowEmit && (R_FlowEmit(&d3fx.puffs[i]) & R_FLOW_DRAWN)) {
-                d3fx.as_gas++;
-                continue;
-            }
-            if (nquads < D3_MAX_QUADS)
-                d3fx.list[nquads++] = d3fx.puff_quads[i];
+        // the lost souls' fire (LOST SOULS' FIRE), and Doom 3's flames where
+        // Flow will not take a soul's
+        d3_soul_emit();
+        d3soul.hidden = 0;
+        for (int q = 0; q < d3soul.num_quads && nquads < D3_MAX_QUADS; q++) {
+            if (d3soul.soul[d3soul.quad_soul[q]].drawn)
+                d3soul.hidden++;
+            else
+                d3fx.list[nquads++] = d3soul.quads[q];
         }
         // the vents' steam (VENT STEAM) and the fire jets (FIRE JETS), and
         // their particles where Flow will not take them
@@ -7582,13 +7729,15 @@ void CL_D3_RenderView(void)
         d3.show_time = cls.realtime;
         Com_Printf("Doom 3 scene %d: view (%.0f %.0f %.0f), %d entities: %d drawn (%d md5), "
                    "%d baked, %d without a model, %d models; %d GUIs seen, %d screens given, %d unmatched; "
-                   "%d effect quads (%d drawn, %d without a picture, %d of %d smoke as Flow gas, "
-                   "%d deformed, %d on the gun; %d of %d steam vents and fire jets as Flow, %d of their particles hidden)\n",
+                   "%d effect quads (%d drawn, %d without a picture, "
+                   "%d deformed, %d on the gun; %d of %d steam vents and fire jets as Flow, %d of their particles hidden; "
+                   "%d lost souls (%d as Flow fire, %d with its light), %d of their flames and %d smoke trail puffs hidden)\n",
                    scene->frame, scene->view.origin[0], scene->view.origin[1], scene->view.origin[2],
                    scene->num_entities, drawn, md5, baked, undrawn, d3.nummodels,
                    scene->num_guis, d3.guis_given, d3.guis_unmatched,
-                   scene->num_quads, d3fx.num, d3fx.skipped, d3fx.as_gas, d3fx.num_puffs,
-                   d3fx.deformed, d3fx.num_weapon, d3steam.as_gas, d3steam.num_vents, d3steam.hidden);
+                   scene->num_quads, d3fx.num, d3fx.skipped,
+                   d3fx.deformed, d3fx.num_weapon, d3steam.as_gas, d3steam.num_vents, d3steam.hidden,
+                   d3soul.num, d3_soul_count(false), d3_soul_count(true), d3soul.hidden, d3soul.smoke_hidden);
         // each steam vent (VENT STEAM) and fire jet (FIRE JETS): its mouth
         // and blow, and where its own particles are this scene, drawn or not
         for (int v = 0; v < d3steam.num_vents && v < 8; v++) {
@@ -7895,23 +8044,35 @@ void CL_D3_Init(void)
     // THE SENTRY'S LENS FLARE: 0 not drawn (its light is the light editor's
     // spot), 1 Doom 3's. Live.
     d3_sentry_flare = Cvar_Get("d3_sentry_flare", "0", 0);
-    // SMOKE AS GAS: read as each scene's effects come in. Steam stays
-    // particles at 1 (Matt thought it might); 2 gives it to Flow too.
-    // Default 0 = Doom 3's own particles (Matt, 2026-11-29: "This flow smoke
-    // or whatever it is doesn't look good and costs 6ms. Just put the stock
-    // effect back") - nvidia flow 6.2 ms on mc_underground's red haze.
-    // It was 3 (steam alone) for the vents (11-29); their steam is VENT STEAM
-    // now (d3_steam), and nothing else of this was wanted.
-    d3_fx_flow = Cvar_Get("d3_fx_flow", "0", CVAR_ARCHIVE);
-    // A smoke picture's cloud is about the middle 60% of its square.
-    d3_fx_flow_size = Cvar_Get("d3_fx_flow_size", "0.6", 0);
-    // Added smoke is faint (steam's smokepuff at 0.01-0.1) and shows by
-    // piling up; a blended one's colour is what Doom 3's dark rooms show, so
-    // its gas, lit as ours is, is made lighter than that.
-    d3_fx_flow_add = Cvar_Get("d3_fx_flow_add", "4", 0);
-    d3_fx_flow_shade = Cvar_Get("d3_fx_flow_shade", "3", 0);
-    d3_fx_flow_coarse = Cvar_Get("d3_fx_flow_coarse", "150", 0);
-    d3_fx_flow_dust = Cvar_Get("d3_fx_flow_dust", "0", CVAR_ARCHIVE);
+    // LOST SOULS' FIRE, all live: on, the box its flames are in (the skull
+    // is some 19 units long, Doom 3's flames 13 across round the joint),
+    // Doom 3's pictures of it Flow's fire takes the place of and how far from
+    // the joint, how far the view's way a soul burns in Flow, and what a lost
+    // soul is.
+    d3_soul_fire = Cvar_Get("d3_soul_fire", "1", CVAR_ARCHIVE);
+    d3_soul_fire_hide = Cvar_Get("d3_soul_fire_hide", "pfiresmall2 boomboom3 fbeam", 0);
+    d3_soul_fire_reach = Cvar_Get("d3_soul_fire_reach", "64", 0);
+    // its jet (LOST SOULS' FIRE), as Matt tuned it on enpro (flow edit,
+    // 2026-12-07: "I think this should be the default this looks more or less
+    // perfect" - size 0.725 of 24 long, 3 and 8 wide, amount 0.85, out the
+    // back 6; the back of the skull is 11.5 units behind lost_flame1), 60
+    // units/s x pt_flow_d3_jet_exit 2.5 out of the nozzle. The rest of his:
+    // vkpt flow.c pt_flow_d3_soul_*.
+    d3_soul_fire_back = Cvar_Get("d3_soul_fire_back", "6", 0);
+    d3_soul_fire_length = Cvar_Get("d3_soul_fire_length", "17.4", 0);
+    d3_soul_fire_width = Cvar_Get("d3_soul_fire_width", "2.175", 0);
+    d3_soul_fire_tip = Cvar_Get("d3_soul_fire_tip", "5.8", 0);
+    d3_soul_fire_speed = Cvar_Get("d3_soul_fire_speed", "60", 0);
+    d3_soul_fire_amount = Cvar_Get("d3_soul_fire_amount", "0.85", 0);
+    // its smoke trail's puffs: the IMAGE's name - the quads carry the stage's
+    // image (textures/particles/barrelpoof), not the material's
+    // (barrelpoof_sort), which matched nothing (Matt, 12-07: "I still think I
+    // am seeing the doom3 black smoke particle textures")
+    d3_soul_smoke_hide = Cvar_Get("d3_soul_smoke_hide", "barrelpoof", 0);
+    d3_soul_smoke_reach = Cvar_Get("d3_soul_smoke_reach", "40", 0);
+    d3_soul_fire_range = Cvar_Get("d3_soul_fire_range", "3000", 0);
+    d3_soul_models = Cvar_Get("d3_soul_models", "lostsoul", 0);
+    d3_soul_joint = Cvar_Get("d3_soul_joint", "lost_flame1", 0);
     // VENT STEAM, all live: mc_underground's catwalk vents, which Matt asked
     // for (2026-11-30); "*" for every steam, vent or whistle system. Their
     // particles drift out at some 22 units/s on average (mcu_whistletit,
@@ -7983,7 +8144,11 @@ void CL_D3_Init(void)
     // its own smoke from its burning (pt_flow_d3_jet_smoke_per_burn)
     // + the lift shaft's (enpro_elev_smoke: a dark barrelpoof cloud 48-56
     // units over each comm_fire2, func_emitter_52/58/64)
-    d3_fire_smoke = Cvar_Get("d3_fire_smoke", "firejetsmoke enpro_smoke enpro_elev_smoke", 0);
+    // + enpro's burst pipes' (Matt, 2026-12-06: "Can we get rid of this doom3
+    // particle smoke here at this fire jet if flow is on"): pipeburstsmoke1,
+    // flamejetsmoke, at 3924 1044 -70 - 16 units from pipeburstfire1's
+    // firejet_small at 3920 1059 -72
+    d3_fire_smoke = Cvar_Get("d3_fire_smoke", "firejetsmoke flamejetsmoke enpro_smoke enpro_elev_smoke", 0);
     d3_fire_smoke_range = Cvar_Get("d3_fire_smoke_range", "192", 0);
     d3_fire_speed = Cvar_Get("d3_fire_speed", "1", 0);
     d3_fire_thick = Cvar_Get("d3_fire_thick", "1", 0);
@@ -8019,9 +8184,6 @@ void CL_D3_Init(void)
     // before the first Doom 3 model loads.
     Cvar_Get("d3_tess_heads", "0", CVAR_ARCHIVE);
     Cvar_Get("d3_tess_shoulders", "0", CVAR_ARCHIVE);
-    // Mars's blowing dust flies at 150-800 units/s (mc_blowdust,
-    // comm1_blowdust, monorail_blowdust_1, commo2_grounddust)
-    d3_fx_flow_wind_max = Cvar_Get("d3_fx_flow_wind_max", "1000", 0);
     // Quake II's rocket is radius 24, push 350, 0.12 s (pt_flow_radius,
     // pt_flow_expansion, pt_flow_burst): Doom 3's a bigger, harder, shorter
     // shove, and its maps' fire burns out sooner (pt_flow_d3_cooling)

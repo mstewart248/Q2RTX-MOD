@@ -894,6 +894,13 @@ IF (TARGET client)
         compile_shader_d3d12_variant(BASE_NAME indirect_lighting.rgen.query SPEC 0=1 1=1 7=0 ENTRY ser    OUTPUT_FILE_LIST d3d12_dxil)
         compile_shader_d3d12_variant(BASE_NAME indirect_lighting.rgen.query SPEC 1=2 7=0     ENTRY ser    OUTPUT_FILE_LIST d3d12_dxil)
         compile_shader_d3d12_variant(BASE_NAME indirect_lighting.rgen.query SPEC 0=1 1=2 7=0 ENTRY ser    OUTPUT_FILE_LIST d3d12_dxil)
+        # pt_q3_program_pass (global_ubo.h's spec_q3_program_pass, 6): the primary rays with the
+        # Quake III code in as two passes - all but the programs at 128 registers, then the
+        # tiles with a program surface alone (passes.c) - and the same with the Flow split
+        compile_shader_d3d12_variant(BASE_NAME primary_rays.rgen.query      SPEC 6=1             OUTPUT_FILE_LIST d3d12_dxil)
+        compile_shader_d3d12_variant(BASE_NAME primary_rays.rgen.query      SPEC 6=2             OUTPUT_FILE_LIST d3d12_dxil)
+        compile_shader_d3d12_variant(BASE_NAME primary_rays.rgen.query      SPEC 1=1 6=1         OUTPUT_FILE_LIST d3d12_dxil)
+        compile_shader_d3d12_variant(BASE_NAME primary_rays.rgen.query      SPEC 1=1 6=2         OUTPUT_FILE_LIST d3d12_dxil)
         compile_shader_d3d12_variant(BASE_NAME restir_gi.rgen.query         SPEC 7=0             OUTPUT_FILE_LIST d3d12_dxil)
         compile_shader_d3d12_variant(BASE_NAME sharc_update.rgen.query      SPEC 7=0             OUTPUT_FILE_LIST d3d12_dxil)
         compile_shader_d3d12_variant(BASE_NAME caustic_photons.rgen.query   SPEC 7=0             OUTPUT_FILE_LIST d3d12_dxil)

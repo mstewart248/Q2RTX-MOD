@@ -128,7 +128,14 @@ Converting skyboxes to local lights provides two benefits:
 // sets this first thing in main(). One dispatched over a PATH LIST (constants.h)
 // takes it from the list: pt_path_launch_init().
 uvec3 pt_tile_launch_id;
+#ifdef PT_TILE_LAUNCH_PROGRAM_PASS
+// the primary rays: only their second pass of two walks a list (spec_q3_program_pass 2,
+// global_ubo.h); the others keep the built-in ID - held in a variable it cost them 16
+// bytes of local memory (12-08)
+#define rt_LaunchID (spec_q3_program_pass == 2u ? pt_tile_launch_id : gl_GlobalInvocationID)
+#else
 #define rt_LaunchID pt_tile_launch_id
+#endif
 #if defined(VKPT_D3D12) || defined(PT_PATH_LAUNCH)
 // a group with no tile (D3D12's last row, past the list's end: constants.h), or a
 // thread past a path list's end, gets this launch ID, outside every image; main()

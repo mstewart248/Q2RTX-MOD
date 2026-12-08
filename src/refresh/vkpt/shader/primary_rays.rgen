@@ -32,6 +32,9 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 
 #pragma optionNV(unroll all)
 
+// spec_q3_program_pass 2 (global_ubo.h) walks PT_TILE_LIST_PROGRAMS: the launch ID from the tile
+#define PT_TILE_LAUNCH
+#define PT_TILE_LAUNCH_PROGRAM_PASS
 #include "path_tracer_rgen.h"
 #include "projection.glsl"
 #include "water_warp.glsl"
@@ -281,6 +284,21 @@ vec3 texture_scroll_prev_offset(Triangle triangle, vec2 tex_coord)
 #define DECAL_FLAG_NORMAL   0x02000000u   // ... and a normal of its own, in .y
 #define DECAL_FLAG_AUTHOR   0x04000000u   // 'mat author': the brush mask and cursor are a decal's here
 #define DECAL_FLAG_GLOW     0x08000000u   // a glow decal's light waits in IMG_PT_SHADING_POSITION
+
+// spec_q3_program_pass: the first pass's mark in IMG_PT_VISBUF_PRIM_A on a pixel it left
+// to the second - no surface's (instance, primitive), nor the sky's 0 or a parked decal's
+// (whose x is packUnorm4x8 with s.z * 0.5: its third byte is at most 0x80)
+#define PROGRAM_PIXEL uvec2(0xffffffffu, 0xffffffffu)
+
+// ...and the surfaces the first pass leaves to the second: a program's (q3_stages.glsl),
+// and STAINED GLASS's, whose look (get_material) is out of the first too - 64 B local
+// memory there, 32 without it. Matt's mars_city2 floodlights, 12-08.
+bool program_pass_surface(uint material_id)
+{
+	return q3_material_has_program(material_id)
+		|| (STAINED_GLASS_CODE && (light_buffer.material_table[(material_id & MATERIAL_INDEX_MASK)
+			* MATERIAL_UINTS + 10] & 0x10000u) != 0u);   // minfo.stained_glass (vertex_buffer.h)
+}
 bool decal_flag(uint tint, uint flag) { return (tint & flag) == 0u; }
 
 // the mip of a decal's map, its footprint being in map widths per pixel at 1 x 1 texel
@@ -1246,6 +1264,17 @@ author_readback(Triangle triangle, vec3 bary, vec3 position, vec3 flat_normal, v
 void
 main()
 {
+	// before anything reads rt_LaunchID: the tile's pixel under spec_q3_program_pass 2
+	// (path_tracer.h: the other passes keep the grid's built-in ID)
+	if (spec_q3_program_pass == 2u)
+	{
+		pt_tile_launch_init();
+#ifdef VKPT_D3D12
+		if (pt_tile_launch_none())   // the whole group: past the list's end
+			return;
+#endif
+	}
+
 	if (spec_flow_mode == 2u)
 	{
 		flow_pass_main();
@@ -1259,6 +1288,12 @@ main()
 		ipos.x += global_ubo.pt_field_offset;
 		secondField = 1;
 	}
+
+	// spec_q3_program_pass 2: the pixels the first pass marked, and nothing written for
+	// the rest of their tiles (the note at the first pass's hand-over, below); a pixel
+	// past the image's edge loads 0
+	if (spec_q3_program_pass == 2u && imageLoad(IMG_PT_VISBUF_PRIM_A, ipos).xy != PROGRAM_PIXEL)
+		return;
 		
 
 	bool is_odd_checkerboard = (rt_LaunchID.z != 0) || (push_constants.gpu_index == 1);
@@ -1426,6 +1461,27 @@ main()
 		// IMG_PT_RAY_LENGTH used to be read and written here for every pixel; nothing
 		// reads it (indirect_lighting.rgen's reader is commented out), so it is gone.
 	}
+
+	/* THE PROGRAMS IN A PASS OF THEIR OWN (spec_q3_program_pass, global_ubo.h). The
+	   surface is settled here (the decal walk and the beam's re-trace are done), and
+	   nothing below has been written yet: the first pass hands a pixel whose surface
+	   has a program, or is stained glass (program_pass_surface), to the second - its
+	   tile listed, the pixel marked - and stops.
+	   The second runs the marked pixels only (PROGRAM_PIXEL, main's start) and all
+	   of each: the rng is the pixel's, so its pixel is the one pass's exactly. The
+	   mark matters: the decal walk above PARKS a decal's surface in
+	   IMG_PT_VISBUF_PRIM_A and a glow in IMG_PT_SHADING_POSITION, which the code
+	   below reads and overwrites - a second pass that ran an unmarked pixel up to
+	   here would put the parked values back over the first's finished ones. */
+#ifdef KHR_RAY_QUERY   // the tile lists are ray query's
+	if (spec_q3_program_pass == 1u && found_intersection(ray_payload_geometry)
+		&& program_pass_surface(get_hit_material_id(ray_payload_geometry)))
+	{
+		pt_tile_append(PT_TILE_LIST_PROGRAMS, rt_LaunchID);
+		imageStore(IMG_PT_VISBUF_PRIM_A, ipos, uvec4(PROGRAM_PIXEL, 0, 0));
+		return;
+	}
+#endif
 
 	/* FIELD 1 OF FULL-RESOLUTION FIELDS TRACES THIS SAME CAMERA RAY, and
 	   checkerboard_interleave.comp's combine_fullres_fields reads it back only

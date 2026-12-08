@@ -1165,6 +1165,11 @@ void Sys_FreeLibrary(void *handle)
     }
 }
 
+bool Sys_LibraryLoaded(const char *path)
+{
+    return GetModuleHandleA(path) != NULL;
+}
+
 void *Sys_LoadLibrary(const char *path, const char *sym, void **handle)
 {
     HMODULE module;

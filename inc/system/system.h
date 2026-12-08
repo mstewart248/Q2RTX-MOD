@@ -33,6 +33,9 @@ typedef struct {
 void    *Sys_LoadLibrary(const char *path, const char *sym, void **handle);
 void    Sys_FreeLibrary(void *handle);
 void    *Sys_GetProcAddress(void *handle, const char *sym);
+// the library at `path` is in the process (a thread of its own can keep it
+// after Sys_FreeLibrary: client/doom3.c d3_engine_stop)
+bool    Sys_LibraryLoaded(const char *path);
 
 unsigned Sys_Milliseconds(void);
 uint64_t Sys_Microseconds(void);

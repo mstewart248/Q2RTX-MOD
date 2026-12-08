@@ -144,6 +144,12 @@ typedef struct r_quad_s {
 
 #define DLIGHT_CUTOFF       64
 
+// entity_t.material_fades: material `from` drawn `amount` of the way to `to`
+typedef struct {
+    int     from, to;
+    float   amount;
+} material_fade_t;
+
 typedef struct entity_s {
     qhandle_t           model;          // opaque type outside refresh
     vec3_t              angles;
@@ -198,6 +204,13 @@ typedef struct entity_s {
 	// each applied in turn, the first pair that fits in each. NULL = none.
 	const int *material_remap;
 	int num_material_remap;
+
+	// Doom 3 (client/doom3.c A CROSS-FADE): materials drawn part of the way to
+	// their second look - Poppy's face rotting in enpro. Each: the material as
+	// drawn (after material_remap) and the look it fades to, as R_D3Material
+	// numbers, and that look's share now, 0-1. NULL = none.
+	const material_fade_t *material_fades;
+	int num_material_fades;
 
 	// Doom 3 (client/doom3.c LIVE LIGHTS): its colour now (shaderParm0-2, which
 	// the game's setColor changes) as refdef_t.d3_lights index + 1, 0 = white:
@@ -297,6 +310,13 @@ typedef struct dlight_s {
             };
         };
     } spot;
+
+    // A sphere light that lights what is INSIDE it too, by this weight (vkpt
+    // shader light_sampling.h A POINT INSIDE THE BALL): a lost soul's Flow
+    // fire, whose face is inside its glow (vkpt flow.c LOST SOULS' FIRE). 0,
+    // as every other: nothing inside is lit. Last, so that initialisers by
+    // position leave it 0.
+    float   inside;
 } dlight_t;
 
 typedef struct particle_s {
@@ -937,20 +957,23 @@ typedef enum {
                         // `scale` - 1 burning, toward 0 going out into smoke;
                         // the same `key` every frame it burns, as a TRAIL's,
                         // and it stops the first frame it is not given
-    R_FLOW_PUFF,        // DOOM 3: one particle of its smoke, steam or dust
-                        // (client/doom3.c), given again every frame it is
-                        // there: a ball of gas at `origin`, `radius` across
-                        // the middle, `thickness` its coverage, `shade` and
-                        // `tint` its colour, on the coarse grid if `coarse`.
-                        // Only on a Doom 3 map; `style` and `scale` unused
-                        // but for the checks every emit has (R_FLOW_FIRE, 1)
+    R_FLOW_SOUL,        // DOOM 3: a lost soul's fire (client/doom3.c LOST
+                        // SOULS' FIRE), given every frame it burns, by `key`,
+                        // as a trail is: a fire jet, as R_FLOW_JET's -
+                        // `origin` its nozzle (out of the back of its skull),
+                        // `axis`, `half`, `speed` and `thickness` as a jet's -
+                        // with its light at `end` (the skull's middle, its
+                        // flame joint, so its face is lit). Only on a Doom 3
+                        // map; `style`
+                        // and `scale` unused but for the checks every emit
+                        // has (R_FLOW_FIRE, 1)
     R_FLOW_STEAM,       // DOOM 3: a vent blowing steam (client/doom3.c VENT
                         // STEAM), given every frame it blows, by `key`, as a
                         // trail is: out of the box round `origin` - `axis[0]`
                         // the way it blows, `half` its half size along each
                         // axis - at `speed` units/s, `thickness` how much
                         // steam (1 as tuned), `tint` its colour. Only on a
-                        // Doom 3 map; `style` and `scale` as R_FLOW_PUFF's
+                        // Doom 3 map; `style` and `scale` as R_FLOW_SOUL's
     R_FLOW_JET,         // DOOM 3: a fire jet (client/doom3.c FIRE JETS), given
                         // every frame it burns, by `key`: its nozzle at
                         // `origin`, burning along `axis[0]` (unit axes, as
@@ -958,7 +981,7 @@ typedef enum {
                         // way at the nozzle and half[2] at the tip, out at
                         // `speed` units/s; `thickness` how much (1 as tuned).
                         // Its fire burns into smoke. Only on a Doom 3 map;
-                        // `style` and `scale` as R_FLOW_PUFF's
+                        // `style` and `scale` as R_FLOW_SOUL's
 } r_flow_kind_t;
 
 /*
@@ -1052,6 +1075,20 @@ enum {
     R_FLOW_TUNE_BLAST_END
 };
 
+// R_FLOW_SOUL's own - one setting for every lost soul on the map (client/
+// flowedit.c: souls fly about, so there is no one place to keep one's own). A
+// soul's fire is a fire jet (vkpt flow.c LOST SOULS' FIRE): R_FLOW_JET's
+// settings first (R_FLOW_TUNE_JET_*, the same pt_flow_d3_jet_* cvars, but its
+// heat and flame core pt_flow_d3_soul_temperature and _flame) but the jet's
+// light, then these
+enum {
+    R_FLOW_TUNE_SOUL_LIGHT = R_FLOW_TUNE_JET_END,   // pt_flow_d3_soul_glow
+    R_FLOW_TUNE_SOUL_BRIGHTNESS,    // pt_flow_d3_soul_brightness: its flame's glow, every soul's layer
+    R_FLOW_TUNE_SOUL_RISE,          // pt_flow_d3_soul_rise: pushed up as it leaves, units/s
+    R_FLOW_TUNE_SOUL_BACK,          // the client's: d3_soul_fire_back, how far behind the joint its fire is
+    R_FLOW_TUNE_SOUL_END
+};
+
 typedef struct {
     r_flow_kind_t   kind;
     r_flow_style_t  style;
@@ -1091,25 +1128,16 @@ typedef struct {
     // before the world stops it, up to `distance`; called during R_FlowEmit
     // only. NULL lets it go anywhere.
     float           (*reach)(const vec3_t start, const vec3_t dir, float distance);
-    // R_FLOW_PUFF: the ball's radius in units; how much it covers what is
-    // behind it, 0 to 1, as Doom 3 drew it; how light its gas is, 0 black to
-    // 1 white; its colour, brightest channel 1; and whether it is a big dust
-    // cloud for the coarse grid (pt_flow_d3_dust_cell_size)
+    // R_FLOW_BURST of fire: its own radius (below). R_FLOW_STEAM, R_FLOW_JET,
+    // R_FLOW_SOUL: how much it gives, 1 as tuned; and a vent's steam's colour,
+    // brightest channel 1
     float           radius;
     float           thickness;
-    float           shade;
     vec3_t          tint;
-    bool            coarse;
-    // R_FLOW_PUFF of Mars's blowing dust (client/doom3.c WIND-BLOWN DUST):
-    // the particle's own velocity, units/s, measured from scene to scene, and
-    // an id that stays the same while it is the same particle - Flow makes it
-    // a few lumps by that id, each pushing the air along at about its velocity
-    bool            wind;
-    vec3_t          velocity;
-    unsigned        id;
     // R_FLOW_STEAM: the vent's frame, unit axes (axis[0] out of it), its half
     // size along each, and how fast it blows, units/s. R_FLOW_JET: the same
-    // frame; `half` its length, nozzle and tip (above); its speed
+    // frame; `half` its length, nozzle and tip (above); its speed. R_FLOW_SOUL:
+    // its flame joint's frame, and `half` the box its flames are in
     vec3_t          axis[3];
     vec3_t          half;
     float           speed;
@@ -1123,7 +1151,8 @@ typedef struct {
     // Doom 3 rocket's (client/doom3.c d3_fx_flow_rocket_*). 0 radius: theirs.
     float           expansion;
     float           life;
-    // R_FLOW_JET, R_FLOW_STEAM: this one's own settings (FLOW EDIT, above)
+    // R_FLOW_JET, R_FLOW_STEAM, R_FLOW_SOUL: this one's own settings (FLOW
+    // EDIT, above)
     r_flow_tune_t   tune;
 } r_flow_emit_t;
 

@@ -873,6 +873,27 @@ begin flow
     range -f "%.2f units" --status "cell size of the plasma beam's gas, on a grid of its own. Larger saves blocks and comes out boxier (pt_flow_heatbeam_cell_size)" \
         "plasma beam cell size" pt_flow_heatbeam_cell_size 0.5 3 0.25
     blank
+    // MARCH RESOLUTION, each effect's own (Matt, 2026-12-07: "Can we have the
+    // resolution slider by effect the flow menu for quake 1, 2 and 3?", "lets
+    // allow people to set .25 .5 .75 1.0 or dynamic", "dynamic will be if the
+    // flow march takes longer than 2 ms"). Read every frame (flow_res_value in
+    // vkpt/flow.c), no restart. "dynamic" is 0: every pixel, or half each way
+    // while the flow march takes longer than pt_flow_res_dynamic_ms, 2 - on
+    // Quake I, II and III's maps (DYNAMIC MARCH RESOLUTION); Doom 3's effects
+    // are on its own page and flow edit.
+    pairs --status "how many pixels the explosions' fire and smoke, and a grenade's smoke trail, are drawn at, each way. Less is cheaper and softer: 50% draws a quarter of the samples. 'dynamic' is full until drawing NVIDIA Flow's gas takes longer than 2 ms of the frame, then 50% until it is quick again (pt_flow_fire_res)" \
+        "explosion resolution" pt_flow_fire_res "25%" 0.25 "50%" 0.5 "75%" 0.75 "100%" 1 dynamic 0
+    pairs --status "how many pixels a flying rocket's flame and smoke trail, and burning bodies and gibs, are drawn at, each way. Less is cheaper and softer. 'dynamic' is full until drawing NVIDIA Flow's gas takes longer than 2 ms of the frame, then 50% until it is quick again (pt_flow_trail_res)" \
+        "rocket trail resolution" pt_flow_trail_res "25%" 0.25 "50%" 0.5 "75%" 0.75 "100%" 1 dynamic 0
+    pairs --status "how many pixels the BFG's ball, lasers and blast are drawn at, each way. Less is cheaper and softer. 'dynamic' is full until drawing NVIDIA Flow's gas takes longer than 2 ms of the frame, then 50% until it is quick again (pt_flow_bfg_res)" \
+        "bfg resolution" pt_flow_bfg_res "25%" 0.25 "50%" 0.5 "75%" 0.75 "100%" 1 dynamic 0
+    pairs --status "how many pixels an underwater explosion's bubbles are drawn at, each way. Less is cheaper and softer. 'dynamic' is full until drawing NVIDIA Flow's gas takes longer than 2 ms of the frame, then 50% until it is quick again (pt_flow_bubble_res)" \
+        "bubbles resolution" pt_flow_bubble_res "25%" 0.25 "50%" 0.5 "75%" 0.75 "100%" 1 dynamic 0
+    pairs --status "how many pixels the simulated railgun trail is drawn at, each way. Less is cheaper and softer. 'dynamic' is full until drawing NVIDIA Flow's gas takes longer than 2 ms of the frame, then 50% until it is quick again (pt_flow_rail_res)" \
+        "railgun trail resolution" pt_flow_rail_res "25%" 0.25 "50%" 0.5 "75%" 0.75 "100%" 1 dynamic 0
+    pairs --status "how many pixels the simulated plasma beam is drawn at, each way. Less is cheaper and softer. 'dynamic' is full until drawing NVIDIA Flow's gas takes longer than 2 ms of the frame, then 50% until it is quick again (pt_flow_heatbeam_res)" \
+        "plasma beam resolution" pt_flow_heatbeam_res "25%" 0.25 "50%" 0.5 "75%" 0.75 "100%" 1 dynamic 0
+    blank
     toggle --status "the simulated fire and plasma light the room and the smoke, in place of the classic explosion light (pt_flow_lighting)" \
         "simulated fire casts light" pt_flow_lighting
     // Only with ray query (vkpt/flow.c sets flow_env_available).
@@ -918,13 +939,9 @@ begin doom3_effects
         // client/doom3.c VENT STEAM, vkpt/flow.c
         pairs --status "the steam vents along mc_underground's catwalks. 'simulated' is NVIDIA Flow steam that starts inside the vent and floats out through its grille, in place of Doom 3's particles (d3_steam)" \
             "vent steam" d3_steam "doom 3 particles" 0 simulated 1
-        // client/doom3.c SMOKE AS GAS
-        pairs --status "the rest of Doom 3's smoke - smoke puffs, haze, burning smoke - as NVIDIA Flow gas lit by the path tracer, in place of its particles. Costly: about 6 ms in mc_underground's red haze (d3_fx_flow)" \
-            "other smoke" d3_fx_flow "doom 3 particles" 0 simulated 1
-        ifeq d3_fx_flow 1
-            toggle --status "Mars's blowing dust and the biggest dust clouds as NVIDIA Flow gas too, on a coarse grid that blows with the wind. Off keeps them Doom 3's particles (d3_fx_flow_dust)" \
-                "blowing dust" d3_fx_flow_dust
-        endif
+        // client/doom3.c LOST SOULS' FIRE, vkpt/flow.c
+        pairs --status "the fire round a lost soul's skull. 'simulated' is NVIDIA Flow fire that streams out behind it as it flies and lights its face and the room, in place of Doom 3's flame particles and their dark smoke trail; 'flow edit' at a soul tunes every soul's, and its cells and resolution (d3_soul_fire)" \
+            "lost soul fire" d3_soul_fire "doom 3 particles" 0 simulated 1
         blank
     endif
     // client/doom3.c THE BLOODY MELT, BURN DELAY, KEPT BODIES, KEPT CASINGS, KEPT GIBS, WOUNDS

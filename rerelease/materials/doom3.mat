@@ -1352,6 +1352,7 @@ doom3/textures/object/cpupanels#ff9c1d:
 # doom3/models/weapons/hands/hand had no entry: written by 'mat save' / mat author
 doom3/models/weapons/hands/hand:
 	metalness_factor 1
+	texture_metallic materialDev/doom3/models/weapons/hands/hand_df_metal.png
 
 # doom3/textures/base_floor/sflgrate2a had no entry: written by 'mat save' / mat author
 doom3/textures/base_floor/sflgrate2a:
@@ -1668,6 +1669,7 @@ doom3/models/mapobjects/doors/techdoor1/techdr1frame:
 	emissive_factor 2
 	texture_emissive materialDev/doom3/models/mapobjects/doors/techdoor1/techdr1frame_d_emit.png
 	is_light 1
+	metalness_factor 1
 
 # doom3/models/mapobjects/rover/rover_headlights had no entry: written by 'mat save' / mat author
 doom3/models/mapobjects/rover/rover_headlights:
@@ -1679,7 +1681,7 @@ doom3/particles/enpro_fire/ember_mid:
 
 # doom3/textures/enpro/encyl1 had no entry: written by 'mat save' / mat author
 doom3/textures/enpro/encyl1:
-	light_factor 0.0001
+	light_factor 0.1
 	metalness_factor 1
 	emissive_factor 0.25
 	texture_emissive materialDev/doom3/textures/enpro/encyl1_emit.png
@@ -1790,23 +1792,24 @@ doom3/models/weapons/plasmagun/plasmagun_ventglow:
 
 # doom3/textures/enpro/encyl2 had no entry: written by 'mat save' / mat author
 doom3/textures/enpro/encyl2:
-	emissive_factor 0.1
+	emissive_factor 0.25
 	light_factor 0.01
 
 # doom3/textures/enpro/encyl2#5ac5ff had no entry: written by 'mat save' / mat author
 doom3/textures/enpro/encyl2#5ac5ff:
-	emissive_factor 0.1
+	emissive_factor 0.25
 	light_factor 0.01
 
 # doom3/particles/enpro_plasma_cyl2/boomboom2 had no entry: written by 'mat save' / mat author
 doom3/particles/enpro_plasma_cyl2/boomboom2:
-	emissive_factor 2
+	emissive_factor 1
 	is_light 1
-	light_factor 4
+	light_factor 5
 
 # doom3/particles/enpro_robotarmtube/dustcloud had no entry: written by 'mat save' / mat author
 doom3/particles/enpro_robotarmtube/dustcloud:
 	is_light 1
+	emissive_factor 1.5
 
 # doom3/particles/enpro_plasma_tube_blue/dustcloud had no entry: written by 'mat save' / mat author
 doom3/particles/enpro_plasma_tube_blue/dustcloud:
@@ -1950,3 +1953,96 @@ doom3/textures/particles/ember_small:
 doom3/textures/base_wall/lfwall2glow#ffebad:
 	emissive_factor 1
 	texture_emissive materialDev/doom3/textures/base_wall/lfwall2_emit_2.png
+
+# doom3/models/mapobjects/doors/techdoor1/techdr1rt_cop had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/doors/techdoor1/techdr1rt_cop:
+	metalness_factor 1
+
+# doom3/models/weapons/shotgun/w_shotgun2 had no entry: written by 'mat save' / mat author
+doom3/models/weapons/shotgun/w_shotgun2:
+	metalness_factor 1
+
+# doom3/models/weapons/shotgun/shotgun2 had no entry: written by 'mat save' / mat author
+doom3/models/weapons/shotgun/shotgun2:
+	metalness_factor 1
+
+# doom3/textures/base_wall/lfwall27b had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/lfwall27b:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/lfwall27b_metal.png
+	base_factor 2.5
+
+# doom3/textures/enpro/enwall11 had no entry: written by 'mat save' / mat author
+doom3/textures/enpro/enwall11:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/enpro/enwall11_metal.png
+	base_factor 1.5
+
+# doom3/textures/base_door/smdoor1a had no entry: written by 'mat save' / mat author
+doom3/textures/base_door/smdoor1a:
+	metalness_factor 1
+	base_factor 2.5
+
+# doom3/models/mapobjects/elevators/elevator_green had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/elevators/elevator_green:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/models/mapobjects/elevators/elevator_green_metal.png
+
+# doom3/textures/common/entitygui2@78 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui2@78:
+	is_light 1
+
+# doom3/textures/common/entitygui@79 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@79:
+	is_light 1
+
+# doom3/textures/object/tecserver1#c7fff9 had no entry: written by 'mat save' / mat author
+doom3/textures/object/tecserver1#c7fff9:
+	emissive_factor 5
+	texture_emissive materialDev/doom3/textures/object/tecserver1_d_emit_10.png
+
+# doom3/models/mapobjects/filler/laptop had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/filler/laptop:
+	is_light 1
+
+# doom3/textures/base_wall/minwall6b had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/minwall6b:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/minwall6b_d_metal.png
+
+# doom3/textures/enpro/encyl6 had no entry: written by 'mat save' / mat author
+doom3/textures/enpro/encyl6:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/enpro/encyl6_metal.png
+
+# doom3/textures/enpro/enwall4 had no entry: written by 'mat save' / mat author
+doom3/textures/enpro/enwall4:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/enpro/enwall4_metal.png
+
+# doom3/textures/enpro/encyl5 had no entry: written by 'mat save' / mat author
+doom3/textures/enpro/encyl5:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/enpro/encyl5_metal.png
+
+# doom3/textures/enpro/encyl3 had no entry: written by 'mat save' / mat author
+doom3/textures/enpro/encyl3:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/enpro/encyl3_metal.png
+
+# doom3/particles/enpro_cyl_bluesmoke/dustcloud had no entry: written by 'mat save' / mat author
+doom3/particles/enpro_cyl_bluesmoke/dustcloud:
+	base_factor 2.5
+
+# doom3/models/monsters/lost/lost had no entry: written by 'mat save' / mat author
+doom3/models/monsters/lost/lost:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/models/monsters/lost/lost_metal.png
+
+# doom3/models/monsters/lost/lost_teeth had no entry: written by 'mat save' / mat author
+doom3/models/monsters/lost/lost_teeth:
+	metalness_factor 1
+
+# doom3/models/weapons/machinegun/m_gui@258 had no entry: written by 'mat save' / mat author
+doom3/models/weapons/machinegun/m_gui@258:
+	is_light 0

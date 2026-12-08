@@ -74,6 +74,14 @@ typedef enum {
 	// direct lighting with pt_caustics 2's grid lookup (spec_enable_caustics 2), on
 	// frames the photon pass runs - the CAUSTICS one is pt_caustics 1's
 	PIPELINE_DIRECT_LIGHTING_PHOTONS,
+	// THE PROGRAMS IN A PASS OF THEIR OWN (pt_q3_program_pass; global_ubo.h's
+	// spec_q3_program_pass): the primary rays with the Quake III code in as two passes -
+	// all but the programs over the grid, then the tiles with a program surface - with
+	// and without the Flow march. Ray query only, made only with the code in.
+	PIPELINE_PRIMARY_RAYS_PROGRAMS_OUT,
+	PIPELINE_PRIMARY_RAYS_PROGRAMS,
+	PIPELINE_PRIMARY_RAYS_FLOW_SPLIT_PROGRAMS_OUT,
+	PIPELINE_PRIMARY_RAYS_FLOW_SPLIT_PROGRAMS,
 
 	PIPELINE_COUNT
 } pipeline_index_t;
@@ -2259,6 +2267,20 @@ dispatch_rays_paths(VkCommandBuffer cmd_buf, pipeline_index_t pipeline_index, pt
 	vkCmdDispatchIndirect(cmd_buf, buf_tiles.buffer, (VkDeviceSize)(PT_PATH_HDR(list) + 1) * sizeof(uint32_t));
 }
 
+/* pt_q3_program_pass (global_ubo.h's spec_q3_program_pass): 1 (the default) = with the
+   Quake III code in, the primary rays as two passes, the programs in the second over
+   their tiles alone - the first runs at 128 registers, not 168 (12-08, d3/enpro: 1.36
+   ms against 0.91 at 3253x1701 for the code's presence). 0 = one pass, for an A/B: the
+   picture is the same. Read by the D3D12 renderer too (d3d12/world.c). */
+bool
+vkpt_q3_program_pass(void)
+{
+	static cvar_t *cvar_pt_q3_program_pass;
+	if (!cvar_pt_q3_program_pass)
+		cvar_pt_q3_program_pass = Cvar_Get("pt_q3_program_pass", "1", 0);
+	return cvar_pt_q3_program_pass->integer != 0;
+}
+
 bool
 vkpt_pt_flow_split_ran(void)
 {
@@ -2292,7 +2314,34 @@ vkpt_pt_trace_primary_rays(VkCommandBuffer cmd_buf)
 	const bool flow_split = cvar_pt_flow_split_pass->integer != 0 && qvk.device_count == 1 && vkpt_flow_marching();
 	flow_split_ran = flow_split;
 
-	for(int i = 0; i < qvk.device_count; i++)
+	/* THE PROGRAMS IN A PASS OF THEIR OWN (pt_q3_program_pass, global_ubo.h's
+	   spec_q3_program_pass): with the Quake III code in, the grid at 128 registers with
+	   all but the programs, then the tiles it listed with a program surface, with them */
+	const pipeline_index_t first = flow_split ? PIPELINE_PRIMARY_RAYS_FLOW_SPLIT_PROGRAMS_OUT
+	                                          : PIPELINE_PRIMARY_RAYS_PROGRAMS_OUT;
+	const pipeline_index_t second = flow_split ? PIPELINE_PRIMARY_RAYS_FLOW_SPLIT_PROGRAMS
+	                                           : PIPELINE_PRIMARY_RAYS_PROGRAMS;
+	if (tiles_built && qvk.device_count == 1 && vkpt_spec_q3 && vkpt_q3_program_pass()
+		&& rt_pipelines[first] && rt_pipelines[second])
+	{
+		pt_push_constants_t push = { 0 };
+		push.gpu_index = -1;
+		push.tile_append_list = 1;      // both add their reflect/refract tiles to list 0
+		push.tile_buffer = buf_tiles.address;
+		dispatch_rays(cmd_buf, first, push, vkpt_pt_field_width(), qvk.extent_render.height, 2);
+		// the lists and the images both: the second reads the first's mark on a pixel
+		// in IMG_PT_VISBUF_PRIM_A (primary_rays.rgen, PROGRAM_PIXEL)
+		VkMemoryBarrier all = {
+			.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+			.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+			.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT,
+		};
+		vkCmdPipelineBarrier(cmd_buf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+			VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT, 0, 1, &all, 0, NULL, 0, NULL);
+		push.tile_read_list = PT_TILE_LIST_PROGRAMS + 1;
+		dispatch_rays_indirect(cmd_buf, second, push, PT_TILE_LIST_PROGRAMS);
+	}
+	else for(int i = 0; i < qvk.device_count; i++)
 	{
 		set_current_gpu(cmd_buf, i);
 
@@ -2434,11 +2483,11 @@ vkpt_pt_trace_reflections(VkCommandBuffer cmd_buf, int bounce)
         push.gpu_index = qvk.device_count == 1 ? -1 : i;
         push.bounce = bounce;
 
-        if (tiles_built && bounce < PT_TILE_LISTS)
+        if (tiles_built && bounce < PT_TILE_REFLECT_LISTS)
         {
             // walk the tiles this bounce has work in; add the next bounce's
             push.tile_read_list = bounce + 1;
-            push.tile_append_list = (bounce + 1 < PT_TILE_LISTS) ? bounce + 2 : 0;
+            push.tile_append_list = (bounce + 1 < PT_TILE_REFLECT_LISTS) ? bounce + 2 : 0;
             push.tile_buffer = buf_tiles.address;
             dispatch_rays_indirect(cmd_buf, pipeline, push, bounce);
         }
@@ -2869,6 +2918,24 @@ vkpt_pt_create_pipelines()
 			.pData = numbersFlow[i],
 		};
 	}
+	// ...and constant 6 = spec_q3_program_pass (1 all but the programs, 2 their tiles),
+	// indexed [flow split][pass - 1]
+	const VkSpecializationMapEntry specEntryProg[3] = {
+		{ .constantID = 1,                                .offset = 0,                    .size = sizeof(uint32_t) },
+		{ .constantID = SPEC_Q3_PROGRAM_PASS_CONSTANT_ID, .offset = sizeof(uint32_t),     .size = sizeof(uint32_t) },
+		{ .constantID = SPEC_Q3_CONSTANT_ID,              .offset = 2 * sizeof(uint32_t), .size = sizeof(uint32_t) },
+	};
+	uint32_t numbersProg[4][3] = { { 0, 1, q3 }, { 0, 2, q3 }, { 1, 1, q3 }, { 1, 2, q3 } };
+	VkSpecializationInfo specInfoProg[4];
+	for (int i = 0; i < 4; i++)
+	{
+		specInfoProg[i] = (VkSpecializationInfo) {
+			.mapEntryCount = 3,
+			.pMapEntries = specEntryProg,
+			.dataSize = sizeof(numbersProg[i]),
+			.pData = numbersProg[i],
+		};
+	}
 	VkSpecializationInfo specInfoRR[4];
 	for (int i = 0; i < 4; i++)
 	{
@@ -2917,6 +2984,17 @@ vkpt_pt_create_pipelines()
 
 		switch (index)
 		{
+		case PIPELINE_PRIMARY_RAYS_PROGRAMS_OUT:
+		case PIPELINE_PRIMARY_RAYS_PROGRAMS:
+		case PIPELINE_PRIMARY_RAYS_FLOW_SPLIT_PROGRAMS_OUT:
+		case PIPELINE_PRIMARY_RAYS_FLOW_SPLIT_PROGRAMS:
+			// with the Quake III code in, over the tile lists (ray query) - none otherwise
+			rt_pipelines[index] = VK_NULL_HANDLE;
+			if (!qvk.use_ray_query || !q3)
+				continue;
+			shader_stages[0].module = qvk.shader_modules[QVK_MOD_PRIMARY_RAYS_RGEN];
+			shader_stages[0].pSpecializationInfo = &specInfoProg[index - PIPELINE_PRIMARY_RAYS_PROGRAMS_OUT];
+			break;
 		case PIPELINE_PRIMARY_RAYS:
 			shader_stages[0].module = qvk.shader_modules[QVK_MOD_PRIMARY_RAYS_RGEN];
 			shader_stages[0].pSpecializationInfo = &specInfoFlow[0];

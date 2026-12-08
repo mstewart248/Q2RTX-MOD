@@ -181,6 +181,7 @@ typedef struct {
     bool        no_shadows;
     bool        no_draw;                    // nothing the path tracer can draw
     bool        render_bump;                // "renderbump": Doom 3 makes its models' normals itself (d3model.c)
+    bool        unsmoothed_tangents;        // "unsmoothedTangents": frames from one triangle per corner (vkpt models.c)
     int         surface_type;               // D3SURF_*
 
     /* THE BURN AWAY ("burning corpse effect": stages under "if parm7", which

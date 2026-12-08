@@ -427,7 +427,8 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 	UBO_CVAR_DO(pt_caustics_columns, 1) /* pt_caustics 2: HOW THE CAUSTIC GRID MEASURES A SURFACE'S AREA (shader/caustics.h; Matt, 2026-12-06, enpro's plasma tube, caustic glass with a light in it, photo mode: "Are you sure caustics are working correctly" - squares in diagonal rows over the tube and the pipes). A cell is a cube, and its light is photon flux over the area of surface inside it. 0 = that area guessed as a plane's MEAN area in a cube (s^2 / (|nx|+|ny|+|nz|)): right on floors and walls, but a sloped or curved surface cuts each cube by a different amount, so every cube read its own wrong brightness - a fixed pattern of squares that photo mode never averages away, 1.2-1.5x too bright on average and +-40% cube to cube (offline model, uniform light on 30/50-degree planes and 12-40 unit cylinders). 1 = COLUMNS: a photon goes in for every axis its surface faces (|n| > 0.35 on it), weighted by that axis's share of its normal, and a lookup adds up the two cells along its main axis where its plane crosses each column - the sum is exactly the light on a plane at any slope, with no switch where a curve's main axis changes (same model: within 2-4% everywhere). Costs up to 3 deposits for a photon on a slope (1 on a floor or wall) and 2 cell reads instead of 1 in the lookup. The setting is part of each cell's key, so switching it starts a fresh grid - a clean A/B in photo mode too. Live. APPENDED AT THE END. */ \
 	UBO_CVAR_DO(pt_caustics_shadow, 1) /* pt_caustics 2: SHADOWS IN THE CAUSTIC GRID (shader/caustics.h, caustic_lookup; Matt, 2026-12-06, enpro: "there still is light leak" - pale rectangles on a cabinet the lamp cannot see, the floor round the tube flat and bright). A lookup reads the finest cell that has gathered enough photons, and one with too few - or none - used to mean "ask the wider cell round it". But a wider cell that is FULL of photons says its quarters should each have plenty: a quarter with next to none is in shadow, and reading the wide cell there painted the lit part's light over it, a cell wide (32-128 units in Doom 3's cluttered rooms; Quake III's open floors never showed it). 1 = where the wider cell has 2-4x the photons a finer one is made at, the finer cell is read whatever it holds, and one that was never made is dark. 0 = as before. Live. APPENDED AT THE END. */ \
 	UBO_CVAR_DO(pt_caustics_cell_max, 16) /* pt_caustics 2: THE WIDEST CAUSTIC CELL, world units, AND HOW FAR THE PHOTONS CARRY (shader/caustics.h caustic_top_level, caustics.c emitter_reach; Matt, 2026-12-06, enpro in play: "I am also seeing the leaking again" - the plasma tube's light in hard-edged squares on walls and in a room it cannot see). The grid read thin light in cells up to 256 units wide, and a cell is a cube: what lands on the lit side of a wall is read on its dark side. Now no cell wider than this is made or read, and each (light, glass) pair's photons count only out to the REACH where they are dense enough for such cells (from its photons a frame, pt_caustics_frames and pt_caustics_min_photons - a few hundred units for a lamp with a good share of the photons); they fade out over the reach's outer half while the shadow rays, which cannot leak, fade in with the same weight and carry the light past it (the pt_caustics 1 factor, as for any pair the photons do not take). Smaller = less leak, shorter reach; 256 = every cell size and no reach, as before. Live. APPENDED AT THE END. */ \
-	UBO_CVAR_DO(pt_caustics_photo_refine, 1) /* pt_caustics 2 IN PHOTO MODE: THE CELLS PLAY DRAWS (shader/caustics.h caustic_count_frames; Matt, 2026-12-06, enpro in photo mode: "See the glitchy pattern of light all over this metal" - small dark blocks all over the lit metal). Photo mode's mean never stops, and each cell's photon COUNT never stopped either, so every cell in view split again and again down to a pixel: millions of cells wanted of the 1M the table holds. It filled, and a cell that could not be made read as a shadow (pt_caustics_shadow) - which ones, the hash chose. 1 = the count that sizes the cells stops at pt_caustics_frames in photo mode as in play: the same cells, their light averaged without limit. 0 = the count never stops, as before. Either way a cell that could not be made no longer reads as shadow (caustic_cell_open). Live. APPENDED AT THE END. */
+	UBO_CVAR_DO(pt_caustics_photo_refine, 1) /* pt_caustics 2 IN PHOTO MODE: THE CELLS PLAY DRAWS (shader/caustics.h caustic_count_frames; Matt, 2026-12-06, enpro in photo mode: "See the glitchy pattern of light all over this metal" - small dark blocks all over the lit metal). Photo mode's mean never stops, and each cell's photon COUNT never stopped either, so every cell in view split again and again down to a pixel: millions of cells wanted of the 1M the table holds. It filled, and a cell that could not be made read as a shadow (pt_caustics_shadow) - which ones, the hash chose. 1 = the count that sizes the cells stops at pt_caustics_frames in photo mode as in play: the same cells, their light averaged without limit. 0 = the count never stops, as before. Either way a cell that could not be made no longer reads as shadow (caustic_cell_open). Live. APPENDED AT THE END. */ \
+	UBO_CVAR_DO(pt_d3_eye_keep, 0.06) /* A DOOM 3 PUPIL STAYS IN THE EYE'S OPENING (instance_geometry.comp d3_eye; Matt, 2026-12-07: "They are either all white, cross-eyed or rolling into the back of the players head"). Measured in game: your own head's scowl closes the lids to t 0.39..0.51 of the iris image and the posed gaze puts the pupil at 0.50, on the lid's edge. The iris image slides on the eyeball until its middle is at least this far (iris-image units; the iris is 0.15 round, the pupil 0.03) inside each edge of the opening, or at the opening's middle where that is narrower. 0 = Doom 3's gaze as it is. Live. APPENDED AT THE END. */
 
 /* FIELD LAYOUT of the path-tracer screen images (pt_fullres_fields / pt_field_offset).
  *
@@ -815,8 +816,11 @@ BEGIN_SHADER_STRUCT( ModelInstance )
 	// floor the melting body lies on, and its height above it
 	float melt_z0;
 	float melt_height;
-	uint melt_pad0;
-	uint melt_pad1;
+	// A DOOM 3 CROSS-FADE (vkpt main.c d3_fade_instance): the second look this
+	// mesh's material is fading to, as its material index + 1 (0 = none), and
+	// that look's share now, 0-1
+	uint fade_material;
+	float fade_amount;
 }
 END_SHADER_STRUCT( ModelInstance )
 
@@ -893,6 +897,25 @@ caustic_ripple. Not the cloak, which every map has.
 */
 layout(constant_id = SPEC_Q3_CONSTANT_ID) const uint spec_q3 = 1;
 #define Q3_SHADERS (spec_q3 != 0u)
+
+/*
+=================
+spec_q3_program_pass
+
+THE PROGRAMS IN A PASS OF THEIR OWN (primary_rays.rgen; Matt, 2026-12-08, d3/enpro:
+primary rays 2 ms at 4K "for an area that didn't seem to have alpha effects").
+Measured there: the stage programs' code alone - not their work - takes the primary
+rays from 128 registers to 168, 1.36 ms against 0.91 at 3253x1701; a Doom 3 map has
+the code in for its programs (decals/splat3 the first). So with the code in:
+  1 = the camera rays with every Quake III feature but the programs (caustic glass,
+      masks, sky, portals kept), at 128; a pixel whose surface has a program adds
+      its tile to PT_TILE_LIST_PROGRAMS (constants.h) and stops, writing nothing;
+  2 = over that list only, everything, for those pixels alone (the rest of each
+      tile was done by 1).
+0 (the default) = one pass, the programs inline. pt_q3_program_pass 0 for an A/B.
+=================
+*/
+layout(constant_id = SPEC_Q3_PROGRAM_PASS_CONSTANT_ID) const uint spec_q3_program_pass = 0;
 
 /*
 =================

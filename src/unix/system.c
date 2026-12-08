@@ -424,6 +424,14 @@ void Sys_FreeLibrary(void *handle)
     }
 }
 
+bool Sys_LibraryLoaded(const char *path)
+{
+    void *module = dlopen(path, RTLD_LAZY | RTLD_NOLOAD);
+    if (module)
+        dlclose(module);
+    return module != NULL;
+}
+
 /*
 =================
 Sys_LoadLibrary

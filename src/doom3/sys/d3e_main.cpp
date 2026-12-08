@@ -1645,6 +1645,12 @@ static const char *d3e_error( void ) {
 	return fatalText;
 }
 
+#ifdef D3E_OPENAL_END_THREADS
+// OpenAL's WASAPI message thread ends: running, it kept this DLL loaded past the
+// host's FreeLibrary (d3engine.cmake THE MESSAGE THREAD ENDS)
+extern "C" void d3e_openal_end_threads( void );
+#endif
+
 static void d3e_shutdown( void ) {
 	// the worker first: the frame it is in done (THE GAME'S OWN THREAD)
 	StopWorker();
@@ -1664,6 +1670,10 @@ static void d3e_shutdown( void ) {
 		timeEndPeriod( 1 );
 	}
 	FlushHeldText();
+#ifdef D3E_OPENAL_END_THREADS
+	// after common->Shutdown: its sound closed its OpenAL device
+	d3e_openal_end_threads();
+#endif
 }
 
 static const d3e_scene_t *d3e_scene( void ) {

@@ -268,6 +268,31 @@ sample_spherical_triangle(vec3 pt, mat3 positions, vec2 rnd, out vec3 light_norm
 	return pt + lo;
 }
 
+/* A POINT INSIDE THE BALL (positions[1].y, transparency.c build_effect_lights;
+   pt_fx_light_inside). Matt, 2026-12-07, the lost soul: its fire lights the
+   room but "isn't really lighting up the face", and a higher light_factor
+   lit the room far more than the face. The fire is lost_flame1/2 puffs from
+   a joint in the middle of the skull, each a sphere as wide as its card (6.5
+   to 30 units), so the face sits INSIDE 70-100% of them - and below, a point
+   inside a sphere sampled the half facing it, whose surface faces away from
+   it: no light at all. An effect's puff is a glowing ball of fire, not a
+   shell, so a point inside one now sees the fire round it: a direction even
+   over the whole sphere (1 / 4 in this file's measure, solid angle / pi), as
+   bright as the fire the line crosses on its way out - t of the 2 r a line
+   through the middle crosses, at the light's colour - times the weight the
+   light carries (0 = as before: nothing). Every other sphere light carries 0.
+
+   Second round, same day: the shell all round (no t / 2 r) lit the whole
+   head as bright as the flames, the side away from the fire too ("too
+   bright and other side of their face is lit up even though the fire is on
+   the other side"; "I basically just want it around the fire"). With the
+   fire along the line, a point deep in the flames is lit and one at the
+   edge of a ball hardly; and build_effect_lights now makes the ball the
+   size of the FLAME (its picture's share), not its card, which had swallowed
+   the whole head from the joint. Offline (scratchpad lsmodel4.py, lost soul
+   flying sideways): the side away from the fire 1/30 of what he saw, the
+   fire's side lit; hovering, an even glow about 1/14 of it. The shadow ray
+   goes to the middle of the line's fire. */
 vec3
 sample_projected_sphere(vec3 p, mat3 positions, vec2 rnd, out vec3 light_normal, out float pdfw)
 {
@@ -275,6 +300,25 @@ sample_projected_sphere(vec3 p, mat3 positions, vec2 rnd, out vec3 light_normal,
 	vec3 position = light_center - p;
 	float sphere_radius = positions[1].x;
 	float dist = length(position);
+
+	const float inside = positions[1].y;
+	if (inside > 0 && dist < sphere_radius)
+	{
+		float z = 1 - 2 * rnd.x;
+		float phi = 2 * M_PI * rnd.y;
+		float s = sqrt(max(0, 1 - z * z));
+		vec3 dir = vec3(s * cos(phi), s * sin(phi), z);
+		// p + t dir on the sphere: |o + t dir| = r, o = p - centre, |o| < r
+		vec3 o = -position;
+		float b = dot(o, dir);
+		float t = -b + sqrt(max(0, b * b - (dot(o, o) - sphere_radius * sphere_radius)));
+		float fire = inside * t / (2 * sphere_radius);
+		light_normal = -dir;
+		pdfw = fire > 0 ? 0.25 / fire : 0;
+		// never on p itself: the callers normalize the way there
+		return p + dir * max(0.5 * t, 1e-3);
+	}
+
 	float rdist = 1.0 / dist;
 	vec3 L = position * rdist;
 

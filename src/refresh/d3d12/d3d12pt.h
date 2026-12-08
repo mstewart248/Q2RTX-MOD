@@ -698,6 +698,7 @@ bool d3d12_world_set_q3_shaders(bool pt, bool fog);
 void d3d12_world_prepare_q3_shaders(bool pt, bool fog);
 extern uint32_t vkpt_spec_q3;       // vkpt/main.c (vkpt.h)
 extern uint32_t vkpt_spec_q3_fog;   // vkpt/main.c (vkpt.h)
+bool vkpt_q3_program_pass(void);    // vkpt/path_tracer.c (vkpt.h): pt_q3_program_pass
 
 // The fog's resources: the sun's shadow map, the bake's mask, the god rays sets (made
 // with the world; without them there is no fog)

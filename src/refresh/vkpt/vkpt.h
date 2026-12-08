@@ -1008,6 +1008,10 @@ VkResult vkpt_profiler_query_after(VkCommandBuffer cmd_buf, int idx, VKPTProfile
 VkResult vkpt_reset_query_pool(VkCommandBuffer cmd_buf);
 VkResult vkpt_profiler_next_frame(VkCommandBuffer cmd_buf, qboolean secondPass);
 // draw_profiler, vkpt_profiler_dump, vkpt_get_profiler_result: profiler.h
+// profiler_log's facts of the frame being prepared (profiler.c PROFILER_LOG), and the command
+void vkpt_profiler_note_frame(const refdef_t *fd, const EntityUploadInfo *u, const QVKUniformBuffer_t *ubo);
+void vkpt_profiler_note_transparency(uint32_t particles, uint32_t sprites, uint32_t beams);
+void vkpt_profiler_log(void);
 
 VkResult vkpt_readback(ReadbackBuffer* dst);
 
@@ -1271,6 +1275,8 @@ bool vkpt_get_window_gdi_device(char *out, size_t out_size);
 #endif
 VkResult vkpt_pt_destroy_pipelines(void);
 // pt_flow_split_pass ran the Flow march as its own pass last view (PROFILER_FLOW_MARCH)
+// pt_q3_program_pass: the primary rays' programs in a pass of their own (path_tracer.c)
+bool vkpt_q3_program_pass(void);
 bool vkpt_pt_flow_split_ran(void);
 // ...on the D3D12 renderer, which records that pass itself
 void vkpt_pt_set_flow_split_ran(bool ran);

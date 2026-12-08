@@ -7959,7 +7959,7 @@ side. Every frame notes the materials of what is drawn as the view weapon
 model), and keeps them while the same gun is up - so a flash that shows for a
 frame or two can still be picked after the shot. A new gun starts the list
 again. 'mat view_weapon [N] <command>' then runs any 'mat' command on number
-N (0, the gun's own, if left out) instead of the crosshair's. Matt,
+N (the gun's own if left out: view_weapon_default) instead of the crosshair's. Matt,
 2026-11-18: "mat view_weapon print", "mat view_weapon roughness_override 1".
 =================
 */
@@ -7968,6 +7968,7 @@ N (0, the gun's own, if left out) instead of the crosshair's. Matt,
 static struct {
 	char material[MAT_NAME_MAX];   // by name: a reload makes the materials anew
 	char model[MAX_QPATH];      // what it is on
+	int tris;                   // its biggest mesh's triangles (view_weapon_default)
 } view_weapon_materials[MAX_VIEW_WEAPON_MATERIALS];
 static int num_view_weapon_materials;
 static qhandle_t view_weapon_gun;   // the frame's first view weapon model
@@ -8022,11 +8023,17 @@ void MAT_NoteViewWeapon(const refdef_t* fd)
 			for (k = 0; k < num_view_weapon_materials; k++)
 				if (!strcmp(view_weapon_materials[k].material, mat->name))
 					break;
-			if (k < num_view_weapon_materials || k == MAX_VIEW_WEAPON_MATERIALS)
+			if (k < num_view_weapon_materials)
+			{
+				view_weapon_materials[k].tris = max(view_weapon_materials[k].tris, model->meshes[m].numtris);
+				continue;
+			}
+			if (k == MAX_VIEW_WEAPON_MATERIALS)
 				continue;
 
 			Q_strlcpy(view_weapon_materials[k].material, mat->name, sizeof(view_weapon_materials[k].material));
 			Q_strlcpy(view_weapon_materials[k].model, model->name, sizeof(view_weapon_materials[k].model));
+			view_weapon_materials[k].tris = model->meshes[m].numtris;
 			num_view_weapon_materials++;
 		}
 	}
@@ -8045,6 +8052,30 @@ bool MAT_IsViewWeaponMaterial(const pbr_material_t* mat)
 	return false;
 }
 
+/* THE GUN'S OWN, WHEN N IS LEFT OUT. Doom 3 draws your hands and arms as meshes
+   of every view gun, and often first: the shotgun's mesh 0 is the hand, 1 the
+   arm, 2 a shell, 3 the gun - so 'mat view_weapon author' painted the hand
+   (Matt, 2026-12-07: "I only get the player's skin and not the weapon"). The
+   rocket launcher starts with four shells. So: the biggest piece that is not
+   your own body; the body only when there is nothing else (the fists). */
+static bool view_weapon_is_body(const char* name)
+{
+	return Q_stristr(name, "/hands/") || Q_stristr(name, "characters/player/") ||
+		Q_stristr(name, "berserk/fist");
+}
+
+static int view_weapon_default(void)
+{
+	int best = -1, best_body = -1;
+	for (int k = 0; k < num_view_weapon_materials; k++)
+	{
+		int* pick = view_weapon_is_body(view_weapon_materials[k].material) ? &best_body : &best;
+		if (*pick < 0 || view_weapon_materials[k].tris > view_weapon_materials[*pick].tris)
+			*pick = k;
+	}
+	return best >= 0 ? best : max(best_body, 0);
+}
+
 static bool view_weapon_is_number(const char* n)
 {
 	if (!n[0])
@@ -8057,7 +8088,7 @@ static bool view_weapon_is_number(const char* n)
 
 static void material_command_view_weapon(void)
 {
-	int argi = 2, index = 0, skip = -1;
+	int argi = 2, index = -1, skip = -1;
 
 	if (mat_command_target)
 	{
@@ -8088,13 +8119,17 @@ static void material_command_view_weapon(void)
 
 	if (argi >= Cmd_Argc() || !strcmp(Cmd_Argv(argi), "list"))
 	{
-		Com_Printf("The view weapon's materials - 'mat view_weapon [N] <command>', N 0 if left out:\n");
+		const int def = view_weapon_default();
+		Com_Printf("The view weapon's materials - 'mat view_weapon [N] <command>', N %d if left out:\n", def);
 		for (int i = 0; i < num_view_weapon_materials; i++)
-			Com_Printf("  %d: %s  (%s)\n", i, view_weapon_materials[i].material, view_weapon_materials[i].model);
+			Com_Printf("  %d: %s  (%s)%s\n", i, view_weapon_materials[i].material, view_weapon_materials[i].model,
+				i == def ? "  <- the gun's own" : "");
 		Com_Printf("e.g. 'mat view_weapon print', 'mat view_weapon 1 roughness_override 0.3', 'mat save'\n");
 		return;
 	}
 
+	if (index < 0)
+		index = view_weapon_default();
 	if (index >= num_view_weapon_materials)
 	{
 		Com_Printf("The view weapon has no material %d: 'mat view_weapon' lists them\n", index);
@@ -8334,7 +8369,8 @@ static void material_command_help(void)
 	Com_Printf("    which: tell where the current material is defined\n");
 	Com_Printf("    view_weapon [N] <command>: any of these for the gun in your hands instead of\n");
 	Com_Printf("        the crosshair's material ('mat view_weapon print', 'mat view_weapon\n");
-	Com_Printf("        roughness_override 1'); alone, it lists the gun's materials and their N\n");
+	Com_Printf("        roughness_override 1'); alone, it lists the gun's materials and their N.\n");
+	Com_Printf("        No N: the gun's own (its biggest piece that isn't your hand or arm)\n");
 	Com_Printf("    decal <command>: any of these for the Doom 3 decal (blood, a stain) over the surface\n");
 	Com_Printf("        at the crosshair ('mat decal print', 'mat decal author'); a roughness, shine or\n");
 	Com_Printf("        map set on it shows on the floor where it covers it (pt_d3_decal_surface)\n");

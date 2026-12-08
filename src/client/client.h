@@ -1649,7 +1649,7 @@ bool CL_LevelshotView(vec3_t origin, vec3_t angles, float width, float height,
 void CL_D3_Init(void);
 void CL_D3_Shutdown(void);
 void CL_D3_MapLoaded(void);         // CL_PrepRefresh: start it / tell it the map
-void CL_D3_Disconnect(void);
+void CL_D3_Disconnect(bool reconnect);   // reconnect: ERR_RECONNECT, a new map
 void CL_D3_Frame(void);             // before the screen is drawn
 void CL_D3_RenderView(void);        // V_RenderView: its camera and entities
 bool CL_D3_Active(void);

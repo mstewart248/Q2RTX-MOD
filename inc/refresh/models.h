@@ -127,6 +127,9 @@ typedef struct iqm_mesh_s
 	// how far MD5_TessellateHeads moved this section off its flat triangles at
 	// most (model units; 0 untouched): Doom 3's wounds go that much further out
 	float bulge;
+	// MD5_TessellateHumans rebuilt this section's triangles: its corners are
+	// no longer the ones Doom 3's normal map was baked on
+	bool tessellated;
 } iqm_mesh_t;
 
 /* light_poly_t.style: a light style (0-255) in the low 16 bits, and above

@@ -90,6 +90,7 @@ progs/bolt2_mdl_00_00:
 #	roughness_override 0.5
 	texture_emissive materialDev/progs/bolt2_mdl_00_00_emit.png
 	emissive_factor 2.5
+	is_light 1
 
 # Remix mat_0EF50340E28CB2D6: progs/bolt3.mdl skin 0
 progs/bolt3_mdl_00_00:
@@ -109,6 +110,7 @@ progs/bolt_mdl_00_00:
 	texture_emissive materialDev/progs/bolt_mdl_00_00_emit.png
 	emissive_factor 2
 	default_radiance 2
+	is_light 1
 
 # Remix mat_B3F7D096ADC86CEC: progs/demon_00_00.lmp
 progs/demon_00_00:
@@ -169,6 +171,7 @@ progs/flame_mdl_00_00:
 	texture_emissive materialDev/remix/TextureDev/Fire_torch_emissive2_crop296x140.png
 	is_light 1
 	emissive_factor 1
+	light_factor 8
 #	the other Remix material for it, mat_FEE409EA5BC16567 (padded_skin_raw upload) - in place of the lines above:
 #	Remix's default roughness - this material did not set one
 #	texture_roughness 0
@@ -268,6 +271,7 @@ progs/laser_mdl_00_00:
 #	roughness_override 0.5
 	texture_emissive materialDev/remix/TextureDev3/LaserBeem_crop88x124.png
 	emissive_factor 2.5
+	is_light 1
 #	the other Remix material for it, mat_05418A50DBFD41B1 (padded_skin_raw upload) - in place of the lines above:
 #	Remix's default roughness - this material did not set one
 #	texture_roughness 0
@@ -367,10 +371,12 @@ progs/s_light_mdl_00_00:
 #	roughness_override 0.5
 	texture_emissive materialDev/progs/s_light_mdl_00_00_emit.png
 	emissive_factor 2.5
+	is_light 1
 
 # Remix mat_F006F67ABBA5AF77: progs/shambler_00_00.lmp
 progs/shambler_00_00:
 	texture_base materialDev/progs/shambler_00_00.png
+	texture_roughness materialDev/progs/shambler_00_00_rough.png
 #	Remix roughness constant 1 - off, Q2RTX roughness = the maps: texture_roughness 0
 #	roughness_override 1
 
@@ -574,9 +580,10 @@ textures/q1/#slime0:
 	kind SLIME
 
 # Remix mat_9119A91BE09C05CF: *teleport
+# NOTE: waterNormalSpriteSheet_10x12_fix_halfRes.png is a Remix sprite sheet, which this renderer cannot play: left out
+# (5120x6144, 160 MB with mips: Vulkan before v1.1.7 could not place it, GitHub #34/#42; portal gates never read it)
 textures/q1/#teleport:
 	texture_base materialDev/textures/q1/#teleport.png
-	texture_normals materialDev/remix/TextureDev/waterNormalSpriteSheet_10x12_fix_halfRes.png
 	metalness_factor 0
 	texture_emissive materialDev/remix/TextureDev/Teleport.png
 	is_light 1
@@ -1360,6 +1367,8 @@ textures/q1/cop1_6:
 textures/q1/cop1_7:
 	texture_base materialDev/textures/q1/cop1_7.png
 	texture_metallic materialDev/textures/q1/cop1_7_metal.png
+	texture_normals materialDev/textures/q1/cop1_7_n.png
+	texture_roughness materialDev/textures/q1/cop1_7_rough.png
 #	Remix roughness constant 0.89 - off, Q2RTX roughness = the maps: texture_roughness 0
 #	roughness_override 0.89
 #	Remix metallic constant 0.9 - off, Q2RTX shades a metal map only:
@@ -1630,6 +1639,9 @@ textures/q1/ground1_2:
 # Remix mat_15F817C9E73689B0: ground1_5
 textures/q1/ground1_5:
 	texture_base materialDev/textures/q1/ground1_5.png
+	texture_roughness materialDev/textures/q1/ground1_5_rough.png
+	texture_normals materialDev/textures/q1/ground1_5_n.png
+	specular_factor 0.1
 #	Remix roughness constant 1 - off, Q2RTX roughness = the maps: texture_roughness 0
 #	roughness_override 1
 #	Remix metallic constant 0.33 - off, Q2RTX shades a metal map only:
@@ -1753,6 +1765,7 @@ textures/q1/light1_5:
 	texture_emissive materialDev/remix/TextureDev2/MetalYellowLight_emissive.png
 	is_light 1
 	emissive_factor 5
+	specular_factor 0.5
 
 # Remix mat_8930336BBD578853: light3_6
 textures/q1/light3_6:
@@ -2016,6 +2029,10 @@ textures/q1/metal5_6:
 # Remix mat_1021A7E6CE3B3872: metal6_1
 textures/q1/metal6_1:
 	texture_base materialDev/textures/q1/metal6_1.png
+	texture_normals materialDev/textures/q1/metal6_1_n.png
+	texture_roughness materialDev/textures/q1/metal6_1_rough.png
+	texture_metallic materialDev/textures/q1/metal6_1_metal.png
+	base_factor 2.5
 #	Remix roughness constant 0.67 - off, Q2RTX roughness = the maps: texture_roughness 0
 #	roughness_override 0.67
 #	Remix metallic constant 1 - off, Q2RTX shades a metal map only:
@@ -2024,6 +2041,8 @@ textures/q1/metal6_1:
 # Remix mat_59EB610738C04317: metal6_2
 textures/q1/metal6_2:
 	texture_base materialDev/textures/q1/metal6_2.png
+	texture_roughness materialDev/textures/q1/metal6_2_rough.png
+	texture_metallic materialDev/textures/q1/metal6_2_metal.png
 #	Remix roughness constant 0.78 - off, Q2RTX roughness = the maps: texture_roughness 0
 #	roughness_override 0.78
 #	Remix metallic constant 0.91 - off, Q2RTX shades a metal map only:
@@ -2209,7 +2228,8 @@ textures/q1/quake:
 	texture_metallic materialDev/textures/q1/quake_metal_2.png
 	metalness_factor 1
 	specular_factor 0
-	base_factor 2
+	base_factor 1.25
+	texture_roughness materialDev/textures/q1/quake_rough.png
 
 # Remix mat_CC327B3979846F24: rock0sid
 textures/q1/rock0sid:
@@ -2289,6 +2309,9 @@ textures/q1/rune1_6:
 # Remix mat_78B0A989848ABF1F: rune1_7
 textures/q1/rune1_7:
 	texture_base materialDev/textures/q1/rune1_7.png
+	texture_roughness materialDev/textures/q1/rune1_7_rough.png
+	texture_metallic materialDev/textures/q1/rune1_7_metal.png
+	texture_normals materialDev/textures/q1/rune1_7_n.png
 #	Remix roughness constant 0.4 - off, Q2RTX roughness = the maps: texture_roughness 0
 #	roughness_override 0.4
 #	Remix metallic constant 1 - off, Q2RTX shades a metal map only:
@@ -2881,6 +2904,7 @@ textures/q1/vine1_2:
 # Remix mat_FF56C83FEF79E6A7: wall14_5
 textures/q1/wall14_5:
 	texture_base materialDev/textures/q1/wall14_5.png
+	specular_factor 0.25
 #	Remix roughness constant 0.915 - off, Q2RTX roughness = the maps: texture_roughness 0
 #	roughness_override 0.915
 
@@ -3121,6 +3145,7 @@ textures/q1/wizwin1_2:
 # Remix mat_32DCD834D5541E07: wizwood1_3
 textures/q1/wizwood1_3:
 	texture_base materialDev/textures/q1/wizwood1_3.png
+	specular_factor 0.1
 #	Remix roughness constant 1 - off, Q2RTX roughness = the maps: texture_roughness 0
 #	roughness_override 1
 
@@ -3141,6 +3166,7 @@ textures/q1/wizwood1_5:
 # Remix mat_4B960A0A2199FB2C: wizwood1_8
 textures/q1/wizwood1_8:
 	texture_base materialDev/textures/q1/wizwood1_8.png
+	specular_factor 0.25
 #	Remix roughness constant 1 - off, Q2RTX roughness = the maps: texture_roughness 0
 #	roughness_override 1
 #	Remix metallic constant 0.625 - off, Q2RTX shades a metal map only:
@@ -3221,6 +3247,7 @@ textures/q1/wmet4_6:
 # Remix mat_92D518AB889A5D7E: wmet4_7
 textures/q1/wmet4_7:
 	texture_base materialDev/textures/q1/wmet4_7.png
+	specular_factor 0.25
 #	Remix roughness constant 1 - off, Q2RTX roughness = the maps: texture_roughness 0
 #	roughness_override 1
 #	Remix metallic constant 0.745 - off, Q2RTX shades a metal map only:
@@ -3254,6 +3281,7 @@ textures/q1/wswamp1_2:
 # Remix mat_27A7AF248C5B419F: wswamp1_4
 textures/q1/wswamp1_4:
 	texture_base materialDev/textures/q1/wswamp1_4.png
+	specular_factor 0.5
 #	Remix roughness constant 1 - off, Q2RTX roughness = the maps: texture_roughness 0
 #	roughness_override 1
 #	Remix metallic constant 0.31 - off, Q2RTX shades a metal map only:
@@ -7571,6 +7599,7 @@ textures/q1/dr01_2:
 
 textures/q1/dr02_2:
 	texture_base materialDev/textures/q1/dr02_2.png
+	specular_factor 0
 #	texture_normals materialDev/textures/q1/dr02_2_n.png
 #	texture_roughness materialDev/textures/q1/dr02_2_rough.png
 #	texture_metallic materialDev/textures/q1/dr02_2_metal.png
@@ -9003,6 +9032,8 @@ textures/q1/light3_5:
 	texture_base materialDev/textures/q1/light3_5.png
 	emissive_factor 2
 	texture_emissive materialDev/textures/q1/light3_5_emit.png
+	is_light 1
+	volumetric_scale 0.5
 #	texture_normals materialDev/textures/q1/light3_5_n.png
 #	texture_roughness materialDev/textures/q1/light3_5_rough.png
 #	texture_metallic materialDev/textures/q1/light3_5_metal.png
@@ -9785,6 +9816,7 @@ textures/q1/metal6_22:
 
 textures/q1/metal7_1:
 	texture_base materialDev/textures/q1/metal7_1.png
+	specular_factor 0.25
 #	texture_normals materialDev/textures/q1/metal7_1_n.png
 #	texture_roughness materialDev/textures/q1/metal7_1_rough.png
 #	texture_metallic materialDev/textures/q1/metal7_1_metal.png
@@ -9823,6 +9855,7 @@ textures/q1/metal7_7:
 
 textures/q1/metal8_1:
 	texture_base materialDev/textures/q1/metal8_1.png
+	specular_factor 0.25
 #	texture_normals materialDev/textures/q1/metal8_1_n.png
 #	texture_roughness materialDev/textures/q1/metal8_1_rough.png
 #	texture_metallic materialDev/textures/q1/metal8_1_metal.png
@@ -12831,6 +12864,7 @@ textures/q1/rock3_8b:
 
 textures/q1/rock5_1:
 	texture_base materialDev/textures/q1/rock5_1.png
+	specular_factor 0.25
 #	texture_normals materialDev/textures/q1/rock5_1_n.png
 #	texture_roughness materialDev/textures/q1/rock5_1_rough.png
 #	texture_metallic materialDev/textures/q1/rock5_1_metal.png
@@ -13032,8 +13066,8 @@ textures/q1/rtile1_1:
 textures/q1/rune1_1:
 	texture_base materialDev/textures/q1/rune1_1.png
 #	texture_normals materialDev/textures/q1/rune1_1_n.png
-#	texture_roughness materialDev/textures/q1/rune1_1_rough.png
-#	texture_metallic materialDev/textures/q1/rune1_1_metal.png
+	texture_roughness materialDev/textures/q1/rune1_1_rough.png
+	texture_metallic materialDev/textures/q1/rune1_1_metal.png
 #	texture_height materialDev/textures/q1/rune1_1_height.png
 
 textures/q1/rune1_3:
@@ -13053,8 +13087,8 @@ textures/q1/rune1_4:
 textures/q1/rune1_5:
 	texture_base materialDev/textures/q1/rune1_5.png
 #	texture_normals materialDev/textures/q1/rune1_5_n.png
-#	texture_roughness materialDev/textures/q1/rune1_5_rough.png
-#	texture_metallic materialDev/textures/q1/rune1_5_metal.png
+	texture_roughness materialDev/textures/q1/rune1_5_rough.png
+	texture_metallic materialDev/textures/q1/rune1_5_metal.png
 #	texture_height materialDev/textures/q1/rune1_5_height.png
 
 textures/q1/rune1_8:
@@ -19352,6 +19386,7 @@ progs/lantern_mdl_00_00:
 #	texture_metallic materialDev/progs/lantern_mdl_00_00_metal.png
 #	texture_height materialDev/progs/lantern_mdl_00_00_height.png
 	texture_emissive materialDev/progs/lantern_mdl_00_00_light.png
+	is_light 1
 
 progs/laser_mdl_01_00:
 	texture_base materialDev/progs/laser_mdl_01_00.png
@@ -19658,8 +19693,8 @@ progs/p_shield_mdl_00_01:
 progs/pendulum_mdl_00_00:
 	texture_base materialDev/progs/pendulum_mdl_00_00.png
 #	texture_normals materialDev/progs/pendulum_mdl_00_00_n.png
-#	texture_roughness materialDev/progs/pendulum_mdl_00_00_rough.png
-#	texture_metallic materialDev/progs/pendulum_mdl_00_00_metal.png
+	texture_roughness materialDev/progs/pendulum_mdl_00_00_rough.png
+	texture_metallic materialDev/progs/pendulum_mdl_00_00_metal.png
 #	texture_height materialDev/progs/pendulum_mdl_00_00_height.png
 
 progs/plasma_mdl_00_00:
@@ -20297,8 +20332,8 @@ progs/v_laserg_mdl_00_00:
 progs/v_lava2_mdl_00_00:
 	texture_base materialDev/progs/v_lava2_mdl_00_00.png
 #	texture_normals materialDev/progs/v_lava2_mdl_00_00_n.png
-#	texture_roughness materialDev/progs/v_lava2_mdl_00_00_rough.png
-#	texture_metallic materialDev/progs/v_lava2_mdl_00_00_metal.png
+	texture_roughness materialDev/progs/v_lava2_mdl_00_00_rough.png
+	texture_metallic materialDev/progs/v_lava2_mdl_00_00_metal.png
 #	texture_height materialDev/progs/v_lava2_mdl_00_00_height.png
 	texture_emissive materialDev/progs/v_lava2_mdl_00_00_light.png
 
@@ -20353,8 +20388,8 @@ progs/v_nail_mdl_00_00:
 progs/v_plasma_mdl_00_00:
 	texture_base materialDev/progs/v_plasma_mdl_00_00.png
 #	texture_normals materialDev/progs/v_plasma_mdl_00_00_n.png
-#	texture_roughness materialDev/progs/v_plasma_mdl_00_00_rough.png
-#	texture_metallic materialDev/progs/v_plasma_mdl_00_00_metal.png
+	texture_roughness materialDev/progs/v_plasma_mdl_00_00_rough.png
+	texture_metallic materialDev/progs/v_plasma_mdl_00_00_metal.png
 #	texture_height materialDev/progs/v_plasma_mdl_00_00_height.png
 	texture_emissive materialDev/progs/v_plasma_mdl_00_00_light.png
 

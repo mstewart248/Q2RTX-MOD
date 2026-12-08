@@ -14,7 +14,7 @@ id1/rogue/progs/flame_mdl_00_00#31799c3a:
 #	specular_factor 1
 #	base_factor 1
 #	emissive_factor 1
-	light_factor 3
+	light_factor 8
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -102,7 +102,7 @@ id1/rogue/progs/flame_mdl_00_00#d451e9d5:
 #	specular_factor 1
 #	base_factor 1
 #	emissive_factor 1
-	light_factor 4
+	light_factor 8
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1

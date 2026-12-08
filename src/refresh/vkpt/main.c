@@ -4169,6 +4169,27 @@ static void d3_burn_instance(ModelInstance* instance, const entity_t* entity, ui
 	}
 }
 
+/* A CROSS-FADE (client doom3.c d3_fade_swaps; Matt, 2026-12-07, Poppy in
+   enpro: "The change in her skin is supposed to fade in but it just switches
+   instantly"). Doom 3 draws such a material as two looks at once, each by its
+   share - her face, then the rotting one over two seconds. The client names the
+   mesh's material as drawn, its second look and that one's share; the instance
+   carries the look and the share, and get_material (path_tracer_rgen.h) mixes
+   each map of the material toward the look's by it. */
+static void d3_fade_instance(ModelInstance* instance, const entity_t* entity, uint32_t material_id)
+{
+	const int id = (int)(material_id & MATERIAL_INDEX_MASK) + 1;
+	for (int i = 0; i < entity->num_material_fades; i++)
+	{
+		const material_fade_t* f = &entity->material_fades[i];
+		if (f->from != id || f->to <= 0 || f->to > MAX_PBR_MATERIALS)
+			continue;
+		instance->fade_material = (uint32_t)f->to;
+		instance->fade_amount = max(0.f, min(f->amount, 1.f));
+		return;
+	}
+}
+
 static void fill_model_instance(ModelInstance* instance, const entity_t* entity, const model_t* model, const maliasmesh_t* mesh,
 	const float* transform, uint32_t material_id, int instance_index, int iqm_matrix_index)
 {
@@ -4260,9 +4281,12 @@ static void fill_model_instance(ModelInstance* instance, const entity_t* entity,
 		instance->texture_flags |= TEXTURE_FLAG_CLOAK;
 	instance->instance_pad0 = instance->instance_pad1 = instance->instance_pad2 = 0;
 	instance->melt_z0 = instance->melt_height = 0.f;
-	instance->melt_pad0 = instance->melt_pad1 = 0;
+	instance->fade_material = 0;
+	instance->fade_amount = 0.f;
 	// a dead Doom 3 monster burning away (THE BURN AWAY), or melting (THE BLOODY MELT)
 	d3_burn_instance(instance, entity, material_id);
+	// a Doom 3 material part of the way to its second look (A CROSS-FADE)
+	d3_fade_instance(instance, entity, material_id);
 
 	// If this is a static wall light model, the renderer creates a custom set of light polys
 	// for this model. Mark the material with the light flag to avoid double contribution and noise
@@ -4345,6 +4369,12 @@ add_dlights(const dlight_t* dlights, int num_dlights, light_poly_t* light_list, 
 			switch (dlight->light_type) {
 			case DLIGHT_SPHERE:
 				light->type = DYNLIGHT_SPHERE;
+				// lights nothing inside it (positions[4]: shader light_sampling.h
+				// A POINT INSIDE THE BALL is an effect puff's) but by the light's
+				// own `inside` (a lost soul's Flow fire) - and the slot may hold
+				// a spot light's profile from an earlier frame
+				light->positions[4] = max(dlight->inside, 0.f);
+				light->positions[5] = 0.f;
 				hash.model = 0xFE;
 				break;
 			case DLIGHT_SPOT:
@@ -4816,7 +4846,8 @@ static void process_bsp_entity(const entity_t* entity, int* instance_count)
 	mi->texture_flags = d3_tint_flags(entity);    // a Doom 3 entity's colour (LIVE LIGHTS)
 	mi->instance_pad0 = mi->instance_pad1 = mi->instance_pad2 = 0;
 	mi->melt_z0 = mi->melt_height = 0.f;
-	mi->melt_pad0 = mi->melt_pad1 = 0;
+	mi->fade_material = 0;
+	mi->fade_amount = 0.f;
 
 	const int first_model_light = num_model_lights;
 	instance_model_lights(model->num_light_polys, model->light_polys, transform, hash, NULL, false);
@@ -8591,6 +8622,8 @@ vkpt_prepare_frame(refdef_t *fd, int waterLevel, vkpt_frame_prep_t *prep)
 	prep->caustics_active = vkpt_caustics_frame(&prep->caustic_photons);
 	prep->caustics_clear = caustics_clear_pending;
 	caustics_clear_pending = !prep->caustics_active;
+	// what this frame was, for profiler_log (profiler.c PROFILER_LOG)
+	vkpt_profiler_note_frame(fd, &upload_info, ubo);
 	return true;
 }
 
@@ -11266,6 +11299,7 @@ void vkpt_register_commands(void)
 {
 	Cmd_AddCommand("fog_debug", (xcommand_t)&vkpt_fog_debug);
 	Cmd_AddCommand("profiler_dump", (xcommand_t)&vkpt_profiler_dump);
+	Cmd_AddCommand("profiler_log", (xcommand_t)&vkpt_profiler_log);
 	Cmd_AddCommand("reload_textures", (xcommand_t)&vkpt_reload_textures);
 	Cmd_AddCommand("show_pvs", (xcommand_t)&vkpt_show_pvs);
 	Cmd_AddCommand("next_sun", (xcommand_t)&vkpt_next_sun_preset);
@@ -11282,6 +11316,7 @@ void vkpt_unregister_commands(void)
 	vkpt_cpu_trace_shutdown();
 	Cmd_RemoveCommand("fog_debug");
 	Cmd_RemoveCommand("profiler_dump");
+	Cmd_RemoveCommand("profiler_log");
 	Cmd_RemoveCommand("reload_textures");
 	Cmd_RemoveCommand("show_pvs");
 	Cmd_RemoveCommand("next_sun");

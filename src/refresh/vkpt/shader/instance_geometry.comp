@@ -167,10 +167,52 @@ void d3_eye(inout Triangle t, ModelInstance mi, uint idx)
 	side = normalize(side - dir * dot(side, dir));
 	const vec2 scale = o.tex_coords[0];
 
+	/* THE PUPIL STAYS IN THE OPENING (pt_d3_eye_keep). Matt, 2026-12-07: "They
+	   are either all white, cross-eyed or rolling into the back of the players
+	   head". Measured in game (d3_eyes, enpro, Doom 3's third-person camera on
+	   your own head): its scowl closes the lids to an opening t 0.39..0.51 of
+	   the iris image while the posed gaze puts the pupil (the image's middle)
+	   at 0.50 - on the upper lid's edge, the iris rolled up under it. Doom 3
+	   never showed that head. The eyeball's corners follow the lids, so its
+	   span in the image IS the opening: laid on as above, the image slides
+	   (the gaze turns that little) until its middle is at least pt_d3_eye_keep
+	   inside each edge - or at the opening's middle, if that is narrower.
+	   The eye still follows the gaze inside the opening. The origin marker
+	   carries the mesh's first triangle (from it) and count in its 2nd corner's
+	   texture coordinates (vertex_buffer.c). 0 = Doom 3's gaze as it is. */
+	vec2 shift = vec2(0.0);
+	const float keep = global_ubo.pt_d3_eye_keep;
+	const int mesh_first = int(round(o.tex_coords[1].x));
+	const int mesh_tris = int(round(o.tex_coords[1].y));
+	if (keep > 0.0 && mesh_tris > 0 && mesh_tris <= 127)
+	{
+		vec2 lo = vec2(1e9), hi = vec2(-1e9);
+		for (int k = 0; k < mesh_tris; k++)
+		{
+			const int rel = mesh_first + k;     // from the origin marker
+			if (rel == 0 || rel == to_focus - to_origin)
+				continue;
+			Triangle e = get_iqm_triangle(mi.source_buffer_idx,
+				uint(int(idx) + to_origin + rel) + mi.prim_offset_curr_pose_curr_frame, mi.iqm_matrix_offset_curr_frame);
+			for (int vtx = 0; vtx < 3; vtx++)
+			{
+				const vec3 local = e.positions[vtx] - origin;
+				const vec2 st = vec2(0.5) + scale * vec2(dot(local, up), dot(local, side));
+				lo = min(lo, st);
+				hi = max(hi, st);
+			}
+		}
+		if (lo.x <= hi.x && lo.y <= hi.y)
+		{
+			const vec2 margin = min(vec2(keep), (hi - lo) * 0.5);
+			shift = vec2(0.5) - clamp(vec2(0.5), lo + margin, hi - margin);
+		}
+	}
+
 	for (int vtx = 0; vtx < 3; vtx++)
 	{
 		const vec3 local = t.positions[vtx] - origin;
-		t.tex_coords[vtx] = vec2(0.5) + scale * vec2(dot(local, up), dot(local, side));
+		t.tex_coords[vtx] = vec2(0.5) + scale * vec2(dot(local, up), dot(local, side)) + shift;
 	}
 }
 

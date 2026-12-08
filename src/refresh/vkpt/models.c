@@ -1740,6 +1740,132 @@ static void d3_eyeball_texcoords(maliasmesh_t *mesh, const float scale[2], bool 
 	Z_Free(piece_of);
 }
 
+/*
+=================================================================
+
+  md5_d3_unsmoothed_frames
+
+  A Doom 3 material marked "unsmoothedTangents" (270 of them: nearly every
+  character, monster and weapon) did not shade its model with smoothed
+  normals. Each corner took the normal and tangents of ONE triangle, the
+  biggest that uses it (R_BuildDominantTris, DeriveUnsmoothedTangents), and
+  renderbump baked the normal map against exactly that frame
+  (renderbump.cpp: "traceNormal will differ from normal if the surface uses
+  unsmoothedTangents"). The map undoes the faceting the frame has.
+
+  model_md5.c gives every md5 welded smooth normals, which suits the
+  rerelease's models and Doom 3's smoothed-tangent heads, but on these the
+  map then tilts an already smooth normal a second time. Worst where the
+  low-poly mesh has a ridge - a mirrored face's centre line, where each half's
+  map leans toward the middle (Matt, 2026-12-06, the fat zombie: "seams
+  going down the center of their heads"). Measured offline, zfat in its bind
+  pose with fatty_local.tga: across the mirror line the shaded normal jumped
+  42 deg at the median (p90 72) with the smooth frames, 3.5 with these; over
+  the whole body the two differ by 16 deg at the median.
+
+  So such a mesh gets Doom 3's frames here, for the path tracer only: own
+  copies in the hunk, so iqmData's smooth normals stay for GL, software, the
+  wounds and the blood traces. The tangent is dP/ds of the triangle (the
+  shader flips the bitangent per triangle by its UV winding, as Doom 3's
+  normalizationScale sign does). The indices are already reversed (above),
+  which makes cross(B - A, C - A) Doom 3's own cross(c - a, b - a) in the
+  file's order: outward. Bind pose; the skinning turns them with the bones,
+  where Doom 3 rederived them from each frame's positions.
+
+=================================================================
+*/
+
+static void md5_d3_unsmoothed_frames(model_t *model, maliasmesh_t *mesh, const char *mod_name)
+{
+	const int nv = mesh->numverts;
+	vec3_t *normals = MOD_Malloc(sizeof(vec3_t) * nv);
+	vec3_t *tangents = MOD_Malloc(sizeof(vec3_t) * nv);
+	vec3_t *tsum = Z_Mallocz(sizeof(vec3_t) * nv);
+	float *best = Z_Malloc(sizeof(float) * nv);
+	int flipped = 0, no_uv = 0;
+
+	if (!normals || !tangents)
+	{
+		Z_Free(tsum);
+		Z_Free(best);
+		return;
+	}
+
+	for (int v = 0; v < nv; v++)
+	{
+		best[v] = -1.f;
+		VectorCopy(mesh->normals[v], normals[v]);
+		VectorClear(tangents[v]);
+	}
+
+	for (int tri = 0; tri < mesh->numtris; tri++)
+	{
+		const int *ix = mesh->indices + tri * 3;
+		const float *pA = mesh->positions[ix[0]], *pB = mesh->positions[ix[1]], *pC = mesh->positions[ix[2]];
+		const float *tA = mesh->tex_coords[ix[0]], *tB = mesh->tex_coords[ix[1]], *tC = mesh->tex_coords[ix[2]];
+		vec3_t dP0, dP1, n, t = { 0, 0, 0 };
+		vec2_t dt0, dt1;
+
+		VectorSubtract(pB, pA, dP0);
+		VectorSubtract(pC, pA, dP1);
+		Vector2Subtract(tB, tA, dt0);
+		Vector2Subtract(tC, tA, dt1);
+		CrossProduct(dP0, dP1, n);
+		const float area = VectorNormalize(n);
+
+		const float inv_r = dt0[0] * dt1[1] - dt1[0] * dt0[1];
+		const bool has_t = inv_r != 0.f;
+		if (has_t)
+		{
+			const float r = 1.f / inv_r;
+			for (int k = 0; k < 3; k++)
+				t[k] = (dt1[1] * dP0[k] - dt0[1] * dP1[k]) * r;
+			VectorNormalize(t);
+		}
+
+		for (int k = 0; k < 3; k++)
+		{
+			const int v = ix[k];
+			if (has_t)
+				VectorAdd(tsum[v], t, tsum[v]);
+			// as R_BuildDominantTris: the biggest triangle, a later one on a tie
+			if (area < best[v] || area <= 0.f)
+				continue;
+			best[v] = area;
+			VectorCopy(n, normals[v]);
+			VectorCopy(t, tangents[v]);    // zero if this one has no texture area
+		}
+	}
+
+	for (int v = 0; v < nv; v++)
+	{
+		if (best[v] > 0.f && DotProduct(normals[v], mesh->normals[v]) < 0.f)
+			flipped++;
+		if (VectorLength(tangents[v]) > 0.5f)
+			continue;
+		// its biggest triangle has no texture area: the others' tangents, as
+		// compute_missing_model_tangents, or anything along the surface
+		no_uv++;
+		VectorCopy(tsum[v], tangents[v]);
+		if (VectorNormalize(tangents[v]) == 0.f)
+		{
+			vec3_t up = { 0, 0, 1 };
+			if (fabsf(normals[v][2]) > 0.9f)
+				VectorSet(up, 1, 0, 0);
+			CrossProduct(up, normals[v], tangents[v]);
+			VectorNormalize(tangents[v]);
+		}
+	}
+
+	Com_DPrintf("%s: unsmoothedTangents frames, %d corners (%d facing in, %d without texture area)\n",
+				mod_name, nv, flipped, no_uv);
+
+	mesh->normals = normals;
+	mesh->tangents = tangents;
+	Z_Free(tsum);
+	Z_Free(best);
+}
+
 int MOD_LoadMD5_RTX(model_t *model, const void *rawdata, size_t length, const char *mod_name)
 {
 	int ret;
@@ -1827,6 +1953,10 @@ int MOD_LoadMD5_RTX(model_t *model, const void *rawdata, size_t length, const ch
 			const d3material_t *d3 = D3Material_Find(name);
 			if (d3 && d3->eyeball)
 				d3_eyeball_texcoords(mesh, d3->eye_scale, model->iqmData->blend_indices != NULL, mod_name);
+			// Doom 3 takes the flag from the mesh's own material, whatever skin it wears
+			else if (d3 && d3->unsmoothed_tangents && !iqm_mesh->tessellated &&
+					 Cvar_Get("d3_unsmoothed_tangents", "1", 0)->integer)    // 0: the smooth frames, as before (vid_restart)
+				md5_d3_unsmoothed_frames(model, mesh, mod_name);
 		}
 		else if (!Q_strncasecmp(iqm_mesh->material, "doom3/", 6) || !Q_strncasecmp(iqm_mesh->material, "d3xp/", 5))
 		{
