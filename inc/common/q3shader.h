@@ -277,6 +277,9 @@ void Q3Shader_Init(void);
 // call: it only indexes the text, and a shader is parsed when it is looked up.
 // Does nothing - and Q3Shader_Find always fails - if there are no scripts.
 void Q3Shader_Load(void);
+// scripts on the path since Q3Shader_Load (a downloaded map's): their new
+// shaders indexed, none replaced
+void Q3Shader_AddNewScripts(void);
 
 // Drops everything read, so the next Q3Shader_Load reads the scripts again.
 void Q3Shader_Shutdown(void);

@@ -67,6 +67,20 @@ void CL_RestartFilesystem(bool total);
 void CL_Activate(active_t active);
 void CL_UpdateUserinfo(cvar_t *var, from_t from);
 void CL_SendStatusRequest(const netadr_t *address);
+// A QUAKE III SERVER JOINED (client/q3live.c): its messages for the game,
+// our moves and commands to it, our slot there; leaving it
+struct q3live_cmd_s;
+int CL_Q3Live_ReadMessage(int *seq, void *buffer, int size);
+void CL_Q3Live_SendCmd(const struct q3live_cmd_s *cmd);
+void CL_Q3Live_Command(const char *text);
+int CL_Q3Live_ClientNum(void);
+void CL_Q3Live_Disconnect(void);
+bool CL_Q3Live_Active(void);
+// a Quake III server's getstatus (QUAKE III SERVERS, main.c): its answer
+// goes to UI_StatusEvent as a Quake II server's would
+void CL_SendQ3StatusRequest(const netadr_t *address);
+// a packet read off the client's socket by someone else, handled as usual
+void CL_ForwardPacket(void);
 demoInfo_t *CL_GetDemoInfo(const char *path, demoInfo_t *info);
 bool CL_CheatsOK(void);
 

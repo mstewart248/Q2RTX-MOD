@@ -54,10 +54,11 @@ typedef struct q3entry_s {
 typedef struct {
     char    path[MAX_QPATH];
     char    *text;
+    bool    downloaded;     // from a pak a Quake III server sent: adds, never replaces
 } q3file_t;
 
 static q3file_t     *q3_files;
-static int          q3_num_files;
+static int          q3_num_files, q3_max_files;
 static q3entry_t    *q3_hash[Q3S_HASH_SIZE];
 static int          q3_num_shaders;
 static bool         q3_loaded;
@@ -291,6 +292,11 @@ static void index_file(int file_index)
         skip_braced_section(&p, 1);
 
         q3entry_t *e = find_entry(name);
+        // a downloaded map's script (files.c FS_SEARCH_DOWNLOADED): its own
+        // shaders only - its copy of one defined already would change how
+        // every other map looks
+        if (e && q3_files[file_index].downloaded)
+            continue;
         if (!e) {
             unsigned hash = Com_HashString(name, Q3S_HASH_SIZE);
             e = Z_TagMallocz(sizeof(*e), TAG_GENERAL);
@@ -331,7 +337,8 @@ void Q3Shader_Load(void)
        lookup found, and indexed FIRST: a shader both define stays Quake III's
        (a later script replaces an earlier definition, index_file), and the
        ones only Team Arena's copy has are there for its maps and models. */
-    q3_files = Z_TagMallocz(sizeof(q3file_t) * num_files * 2, TAG_GENERAL);
+    q3_max_files = num_files * 2;
+    q3_files = Z_TagMallocz(sizeof(q3file_t) * q3_max_files, TAG_GENERAL);
 
     char **ta_text = Z_TagMallocz(sizeof(char *) * num_files, TAG_GENERAL);
     int *ta_len = Z_TagMallocz(sizeof(int) * num_files, TAG_GENERAL);
@@ -361,6 +368,7 @@ void Q3Shader_Load(void)
         }
         // FS_LoadFile terminates the buffer
         plain[i].text = buf;
+        plain[i].downloaded = FS_FromDownloadedPak(plain[i].path);
         plain_len[i] = len;
     }
 
@@ -378,8 +386,12 @@ void Q3Shader_Load(void)
         f->text = ta_text[i];
         ta_kept++;
     }
+    // the downloaded maps' scripts last (index_file: they only add)
     for (int i = 0; i < num_files; i++)
-        if (plain[i].text)
+        if (plain[i].text && !plain[i].downloaded)
+            q3_files[q3_num_files++] = plain[i];
+    for (int i = 0; i < num_files; i++)
+        if (plain[i].text && plain[i].downloaded)
             q3_files[q3_num_files++] = plain[i];
 
     Z_Free(plain);
@@ -394,6 +406,60 @@ void Q3Shader_Load(void)
         Com_DPrintf("Quake III shaders: %d Team Arena copies of shared scripts read first\n", ta_kept);
 
     Com_DPrintf("Indexed %d Quake III shaders from %d scripts\n", q3_num_shaders, q3_num_files);
+}
+
+/*
+=================
+Q3Shader_AddNewScripts
+
+Scripts that came on the path after the list was read (a map a Quake III
+server sent, client/q3live.c): each one not read yet is indexed, for the
+shaders no script defined before. Nothing indexed changes - a shader already
+looked up stays as it is.
+=================
+*/
+void Q3Shader_AddNewScripts(void)
+{
+    int num_files = 0, first = q3_num_files;
+    void **list;
+
+    if (!q3_loaded) {
+        Q3Shader_Load();
+        return;
+    }
+    list = FS_ListFiles("scripts", ".shader", 0, &num_files);
+    if (!list)
+        return;
+    for (int i = 0; i < num_files; i++) {
+        char path[MAX_QPATH], *buf = NULL;
+        bool known = false;
+        int len;
+
+        Q_concat(path, sizeof(path), "scripts/", (const char *)list[i]);
+        for (int j = 0; j < q3_num_files && !known; j++)
+            known = !Q_stricmp(q3_files[j].path, path);
+        if (known)
+            continue;
+        len = FS_LoadFile(path, (void **)&buf);
+        if (!buf || len <= 0) {
+            if (buf)
+                FS_FreeFile(buf);
+            continue;
+        }
+        if (q3_num_files == q3_max_files) {
+            q3_max_files = q3_max_files ? q3_max_files * 2 : 64;
+            q3_files = Z_Realloc(q3_files, sizeof(q3file_t) * q3_max_files);
+        }
+        Q_strlcpy(q3_files[q3_num_files].path, path, sizeof(q3_files[0].path));
+        q3_files[q3_num_files].text = buf;
+        q3_files[q3_num_files].downloaded = true;     // added after the start: adds only
+        q3_num_files++;
+    }
+    FS_FreeList(list);
+    for (int i = first; i < q3_num_files; i++)
+        index_file(i);
+    if (q3_num_files > first)
+        Com_Printf("Quake III shaders: %d new script(s), %d shaders in all\n", q3_num_files - first, q3_num_shaders);
 }
 
 static void free_shader(q3shader_t *s)
@@ -425,6 +491,7 @@ void Q3Shader_Shutdown(void)
         Z_Free(q3_files);
 
     q3_files = NULL;
+    q3_max_files = 0;
     q3_num_files = 0;
     q3_num_shaders = 0;
     q3_loaded = false;

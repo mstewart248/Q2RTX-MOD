@@ -170,6 +170,13 @@ static cvar_t *fs_quake3_ta;
 // in the Quake 1 paths only, and written under <basedir>/id1.
 #define FS_SEARCH_QUAKE1    0x00020000
 
+// A pak downloaded from a Quake III server (<basedir>/baseq3/downloads,
+// client/q3live.c; Matt, 2026-12-08): its maps, textures, models and sounds
+// are found, below everything else - never a script that runs (a .cfg, a
+// .menu: fs_runnable_name), which any server could otherwise slip in
+#define FS_SEARCH_DOWNLOADED 0x00080000
+static bool fs_runnable_name(const char *name);
+
 // Which Quake 1 episode a pak belongs to: its index in q1_episodes + 1, in
 // these searchpath_t mode bits. 0 is the loose <basedir>/id1 directory.
 //
@@ -1512,6 +1519,8 @@ int FS_RealPath(const char *path, unsigned flags, char *out, size_t size)
     for (search = fs_searchpaths; search; search = search->next) {
         if ((flags & FS_PATH_MASK) && !(flags & search->mode & FS_PATH_MASK))
             continue;
+        if ((search->mode & FS_SEARCH_DOWNLOADED) && fs_runnable_name(name))
+            continue;
         if (quake3_only && !(search->mode & FS_SEARCH_QUAKE3))
             continue;
         if (teamarena_only && !(search->mode & FS_SEARCH_TEAMARENA))
@@ -1624,6 +1633,9 @@ static int64_t open_file_read_in(file_t *file, const char *normalized, size_t na
         }
         if (quake3_only && !(search->mode & FS_SEARCH_QUAKE3)) {
             continue;
+        }
+        if ((search->mode & FS_SEARCH_DOWNLOADED) && fs_runnable_name(normalized)) {
+            continue;   // a downloaded pak's script: never (FS_SEARCH_DOWNLOADED)
         }
         if (teamarena_only && !(search->mode & FS_SEARCH_TEAMARENA)) {
             continue;
@@ -4291,6 +4303,94 @@ static int add_quake3_packs(const char *dir, unsigned mode)
     return count;
 }
 
+// a file that is run as commands (FS_SEARCH_DOWNLOADED): a script, a menu
+static bool fs_runnable_name(const char *name)
+{
+    const char *ext = COM_FileExtension(name);
+
+    return !Q_stricmp(ext, ".cfg") || !Q_stricmp(ext, ".menu");
+}
+
+// a downloaded pak on the path, at its very end (FS_SEARCH_DOWNLOADED)
+static bool add_downloaded_pack(const char *path)
+{
+#if USE_ZLIB
+    searchpath_t *search, **tail;
+    pack_t *pack = load_pack_file(path);
+
+    if (!pack) {
+        Com_EPrintf("Couldn't load %s: %s\n", path, Com_GetLastError());
+        return false;
+    }
+    search = FS_Malloc(sizeof(searchpath_t));
+    search->mode = FS_PATH_BASE | FS_PATH_GAME | FS_SEARCH_QUAKE3 | FS_SEARCH_DOWNLOADED;
+    search->filename[0] = 0;
+    search->pack = pack_get(pack);
+    search->next = NULL;
+    for (tail = &fs_searchpaths; *tail; tail = &(*tail)->next)
+        ;
+    *tail = search;
+    return true;
+#else
+    return false;
+#endif
+}
+
+// the paks downloaded before (<basedir>/baseq3/downloads)
+static int add_downloaded_packs(const char *dir)
+{
+    int count = 0;
+    char path[MAX_OSPATH];
+    listfiles_t list;
+
+    if (!Sys_IsDir(dir))
+        return 0;
+    memset(&list, 0, sizeof(list));
+    list.filter = ".pk3";
+    Sys_ListFiles_r(&list, dir, 0);
+    qsort(list.files, list.count, sizeof(list.files[0]), pakcmp);
+    for (int i = 0; i < list.count; i++) {
+        if (Q_concat(path, sizeof(path), dir, "/", list.files[i]) < sizeof(path) && add_downloaded_pack(path))
+            count++;
+        Z_Free(list.files[i]);
+    }
+    Z_Free(list.files);
+    return count;
+}
+
+/*
+=================
+FS_AddDownloadedPak
+
+A pak a Quake III server sent (client/q3live.c), now in <basedir>/baseq3/
+downloads: on the path at once, for the map it is for (FS_SEARCH_DOWNLOADED).
+=================
+*/
+bool FS_AddDownloadedPak(const char *path)
+{
+    return add_downloaded_pack(path);
+}
+
+/*
+=================
+FS_FromDownloadedPak
+
+Whether the copy of (path) a read finds is in a downloaded pak (common/
+q3shader.c: such a script's shaders only add to the stock ones).
+=================
+*/
+bool FS_FromDownloadedPak(const char *path)
+{
+    char pakname[MAX_OSPATH];
+
+    if (FS_RealPath(path, 0, pakname, sizeof(pakname)) != FS_REALPATH_PACK)
+        return false;
+    for (searchpath_t *search = fs_searchpaths; search; search = search->next)
+        if (search->pack && (search->mode & FS_SEARCH_DOWNLOADED) && !strcmp(search->pack->filename, pakname))
+            return true;
+    return false;
+}
+
 static void add_quake3_paths(void)
 {
     char            dir[MAX_OSPATH], tadir[MAX_OSPATH];
@@ -4312,6 +4412,15 @@ static void add_quake3_paths(void)
 
     if (count)
         Com_Printf("Quake III Arena data: %d pk3 file(s) in %s\n", count, dir);
+    // what Quake III servers sent before (FS_SEARCH_DOWNLOADED), below all
+    if (count) {
+        char dldir[MAX_OSPATH];
+        int downloaded = 0;
+        if (Q_concat(dldir, sizeof(dldir), dir, "/downloads") < sizeof(dldir))
+            downloaded = add_downloaded_packs(dldir);
+        if (downloaded)
+            Com_Printf("Quake III downloads: %d pk3 file(s) in %s/downloads\n", downloaded, dir);
+    }
     if (count && ta_count)
         Com_Printf("Quake III Team Arena data: %d pk3 file(s) in %s\n", ta_count, tadir);
     Cvar_SetByVar(fs_quake3, count ? "1" : "0", FROM_CODE);

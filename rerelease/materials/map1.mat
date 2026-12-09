@@ -1,0 +1,65 @@
+
+# instance of textures/q1/twall5_1
+# map1, created at (-166 1650 -87)
+# Inherits everything from textures/q1/twall5_1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/twall5_1#b06eb281:
+#	texture_base textures/q1/twall5_1.wal
+#	texture_emissive materialDev/remix/TextureDev/MetalWall_RedDotLights_emissive.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 0
+#	base_factor 1
+#	emissive_factor 1.25
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/mg_comp1
+# map1, created at (709 -1658 -98)
+# Inherits everything from textures/q1/mg_comp1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_comp1#cdfeaa08:
+#	texture_base materialDev/textures/q1/mg_comp1.png
+#	texture_roughness materialDev/textures/q1/mg_comp1_rough.png
+#	texture_metallic materialDev/textures/q1/mg_comp1_metal.png
+#	texture_emissive materialDev/textures/q1/mg_comp1_emit.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/mg_tech04_8f
+# map1, created at (462 -1635 -98)
+# Inherits everything from textures/q1/mg_tech04_8f; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_tech04_8f#27a546e7:
+#	texture_base materialDev/textures/q1/mg_tech04_8f.png
+#	texture_emissive materialDev/textures/q1/mg_tech04_8f_emit.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 2
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1

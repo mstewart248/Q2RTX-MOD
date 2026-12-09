@@ -8386,7 +8386,10 @@ void vkpt_flow_reset(void)
 		flow.layer_cell_vote[l] = -1.f;
 	}
 	flow.d3_soul_brightness_vote = -1.f;
+#if USE_FLOW
+	// (only with Flow, which Linux builds without: flow_res_dynamic is in its block)
 	flow_res_dynamic.halved = false;
+#endif
 	// the old map's, about to be freed: flow_doom3 may be asked before the
 	// new one's first frame gives it again
 	flow.env_bsp = NULL;

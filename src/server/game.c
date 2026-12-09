@@ -917,6 +917,14 @@ void SV_InitGameProgs(void)
     import.LoadFile = PF_LoadFile;
     import.FreeFile = PF_FreeFile;
 
+#if USE_CLIENT
+    // a Quake III server joined (client/q3live.c)
+    import.Q3Live_ReadMessage = CL_Q3Live_ReadMessage;
+    import.Q3Live_SendCmd = CL_Q3Live_SendCmd;
+    import.Q3Live_Command = CL_Q3Live_Command;
+    import.Q3Live_ClientNum = CL_Q3Live_ClientNum;
+#endif
+
     import.TagMalloc = PF_TagMalloc;
     import.TagFree = Z_Free;
     import.FreeTags = PF_FreeTags;

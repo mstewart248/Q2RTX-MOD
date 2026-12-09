@@ -118,6 +118,7 @@ static inline void Q3Huff_Build(q3huff_tree_t *t)
 #define Q3HUFF_PROTOCOL     66
 #define Q3HUFF_DM3_PROTOCOL 43
 
+#ifndef Q3HUFF_CODE_ONLY    // (common/q3client.c: the code alone, no engine)
 static inline int Q3Huff_DemoProtocol(const char *path)
 {
     const char *ext = COM_FileExtension(path);
@@ -128,6 +129,7 @@ static inline int Q3Huff_DemoProtocol(const char *path)
         return 0;
     return atoi(ext + 4);
 }
+#endif
 
 /*
 One symbol from 'data' (size bytes) at bit *bit, moved past it; -1 past the

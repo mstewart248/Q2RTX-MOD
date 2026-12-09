@@ -19,6 +19,8 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "ui.h"
 #include "common/files.h"
 #include "common/net/net.h"
+#include "common/net/chan.h" // OOB_PRINT
+#include "common/msg.h"      // msg_read: a Quake III master's answer (Q3 MASTERS)
 #include "client/video.h"
 #include "system/system.h"
 
@@ -31,7 +33,7 @@ SERVERS MENU
 */
 
 #define MAX_STATUS_RULES    64
-#define MAX_STATUS_SERVERS  1024
+#define MAX_STATUS_SERVERS  2048    // Quake III's masters list ~1500 (q3master://)
 
 #define SLOT_EXTRASIZE  q_offsetof(serverslot_t, name)
 
@@ -60,6 +62,9 @@ typedef struct {
     char        *players[MAX_STATUS_PLAYERS];
     unsigned    timestamp;
     uint32_t    color;
+    bool        q3;         // a Quake III server (q3master://): asked getstatus
+    bool        q3_nomap;   // ...on a map that isn't here: it can't be joined
+    bool        q3_download;    // ...unless it sends it (client/q3live.c)
     char        name[1];
 } serverslot_t;
 
@@ -77,6 +82,7 @@ typedef struct {
     int             pingextra;
     char            *status_c;
     char            status_r[32];
+    bool            q3list;     // Quake III's masters were asked (Q3 MASTERS)
 } m_servers_t;
 
 static m_servers_t  m_servers;
@@ -85,6 +91,15 @@ static cvar_t   *ui_sortservers;
 static cvar_t   *ui_colorservers;
 static cvar_t   *ui_pingrate;
 
+// a Quake III server's status is asked for in its own words (main.c)
+static void SendStatus(const serverslot_t *slot)
+{
+    if (slot->q3)
+        CL_SendQ3StatusRequest(&slot->address);
+    else
+        CL_SendStatusRequest(&slot->address);
+}
+
 static void UpdateSelection(void)
 {
     serverslot_t *s = NULL;
@@ -92,7 +107,13 @@ static void UpdateSelection(void)
     if (m_servers.list.numItems) {
         if (m_servers.list.curvalue >= 0) {
             s = m_servers.list.items[m_servers.list.curvalue];
-            if (s->status == SLOT_VALID) {
+            if (s->status == SLOT_VALID && s->q3 && s->q3_nomap && s->q3_download) {
+                m_servers.status_c = "Quake III server, map not installed: Enter downloads it, then joins";
+            } else if (s->status == SLOT_VALID && s->q3 && s->q3_nomap) {
+                m_servers.status_c = "Quake III server on a map that isn't installed, and it doesn't send it";
+            } else if (s->status == SLOT_VALID && s->q3) {
+                m_servers.status_c = "Quake III server: press Enter to join; Space to refresh";
+            } else if (s->status == SLOT_VALID) {
                 m_servers.status_c = "Press Enter to connect; Space to refresh";
             } else {
                 m_servers.status_c = "Press Space to refresh; Alt+Space to refresh all";
@@ -218,6 +239,7 @@ void UI_StatusEvent(const serverStatus_t *status)
     const char *info = status->infostring;
     char key[MAX_INFO_STRING];
     char value[MAX_INFO_STRING];
+    bool q3 = false;
     int i;
 
     // ignore unless menu is up
@@ -239,6 +261,7 @@ void UI_StatusEvent(const serverStatus_t *status)
         // free previous data
         hostname = slot->hostname;
         timestamp = slot->timestamp;
+        q3 = slot->q3;
         FreeSlot(slot);
     }
 
@@ -277,6 +300,20 @@ void UI_StatusEvent(const serverStatus_t *status)
     slot->address = net_from;
     slot->hostname = hostname;
     slot->color = ColorForStatus(status, ping);
+    slot->q3 = q3;
+    // a Quake III server on a map that isn't here: joinable when it sends
+    // it (over the connection, sv_allowDownload 1, or from its web address,
+    // sv_dlURL) and cl_q3_allow_download is on; greyed, not joinable, if not
+    slot->q3_nomap = q3 && !FS_FileExists(va("maps/%s.bsp", map));
+    slot->q3_download = false;
+    if (slot->q3_nomap && Cvar_VariableInteger("cl_q3_allow_download")) {
+        if (atoi(Info_ValueForKey(info, "allowdownload")) & 1)
+            slot->q3_download = true;
+        else if (!Q_strncasecmp(Info_ValueForKey(info, "dlurl"), "http", 4))
+            slot->q3_download = true;
+    }
+    if (slot->q3_nomap && !slot->q3_download)
+        slot->color = uis.color.disabled.u32;
 
     m_servers.list.items[i] = slot;
 
@@ -405,6 +442,7 @@ static menuSound_t PingSelected(void)
     serverslot_t *slot;
     netadr_t address;
     char *hostname;
+    bool q3;
 
     if (!m_servers.list.numItems)
         return QMS_BEEP;
@@ -414,6 +452,7 @@ static menuSound_t PingSelected(void)
     slot = m_servers.list.items[m_servers.list.curvalue];
     address = slot->address;
     hostname = slot->hostname;
+    q3 = slot->q3;
     FreeSlot(slot);
 
     slot = UI_FormatColumns(SLOT_EXTRASIZE, hostname,
@@ -421,6 +460,8 @@ static menuSound_t PingSelected(void)
     slot->status = SLOT_PENDING;
     slot->address = address;
     slot->hostname = hostname;
+    slot->q3 = q3;
+    slot->q3_nomap = slot->q3_download = false;
     slot->color = U32_WHITE;
     slot->numRules = 0;
     slot->numPlayers = 0;
@@ -431,11 +472,11 @@ static menuSound_t PingSelected(void)
     UpdateStatus();
     UpdateSelection();
 
-    CL_SendStatusRequest(&slot->address);
+    SendStatus(slot);
     return QMS_SILENT;
 }
 
-static void AddServer(const netadr_t *address, const char *hostname)
+static void AddServer(const netadr_t *address, const char *hostname, bool q3)
 {
     netadr_t tmp;
     serverslot_t *slot;
@@ -478,6 +519,8 @@ static void AddServer(const netadr_t *address, const char *hostname)
     slot->numRules = 0;
     slot->numPlayers = 0;
     slot->timestamp = com_eventTime;
+    slot->q3 = q3;
+    slot->q3_nomap = slot->q3_download = false;
 
     m_servers.list.items[m_servers.list.numItems++] = slot;
 }
@@ -499,7 +542,7 @@ static void ParsePlain(void *data, size_t len, size_t chunk)
         }
 
         if (*list)
-            AddServer(NULL, list);
+            AddServer(NULL, list, false);
 
         if (!p)
             break;
@@ -525,7 +568,7 @@ static void ParseBinary(void *data, size_t len, size_t chunk)
         ptr += chunk;
         len -= chunk;
 
-        AddServer(&address, NULL);
+        AddServer(&address, NULL, false);
     }
 }
 
@@ -540,8 +583,86 @@ static void ParseAddressBook(void)
             break;
 
         if (var->string[0])
-            AddServer(NULL, var->string);
+            AddServer(NULL, var->string, false);
     }
+}
+
+/*
+Q3 MASTERS (Matt, 2026-12-08: "Just bring over the server browser ... I think
+there must be a public server endpoint somewhere"). Quake III's master
+servers - id's, ioquake3's, dpmaster and the like, q3master://host[:port] in
+the menu's list - each answer "getservers 68 empty full" (every server on
+Quake III 1.32's protocol, empty and full ones too) with "getserversResponse"
+packets: "\" then each server's 4 address and 2 port bytes, "\EOT" at the
+end. Asked here, while the list is made ("Resolving servers"), on the
+client's socket for up to a second and a half or until each has said EOT;
+then the browser pings them as any (SendStatus: getstatus). A server several
+masters list is listed once (AddServer).
+*/
+#define MAX_Q3_MASTERS      8
+#define PORT_Q3_MASTER      27950
+#define Q3_MASTER_WAIT      1500
+
+static netadr_t     q3masters[MAX_Q3_MASTERS];
+static bool         q3master_done[MAX_Q3_MASTERS];
+static int          num_q3masters;
+
+static void Q3MasterPacket(void)
+{
+    static const char head[] = "\xff\xff\xff\xffgetserversResponse";
+    const byte *p, *end;
+    netadr_t address;
+    int m;
+
+    for (m = 0; m < num_q3masters; m++)
+        if (NET_IsEqualAdr(&net_from, &q3masters[m]))
+            break;
+    // not a master's list: the game's own traffic, if one is being played
+    if (m == num_q3masters || msg_read.cursize < sizeof(head) - 1 ||
+        memcmp(msg_read.data, head, sizeof(head) - 1)) {
+        CL_ForwardPacket();
+        return;
+    }
+
+    memset(&address, 0, sizeof(address));
+    address.type = NA_IP;
+    p = msg_read.data + sizeof(head) - 1;
+    end = msg_read.data + msg_read.cursize;
+    while (p < end) {
+        if (*p != '\\') {
+            p++;
+            continue;
+        }
+        if (end - p >= 4 && !memcmp(p + 1, "EOT", 3)) {
+            q3master_done[m] = true;
+            break;
+        }
+        if (end - p < 7)
+            break;
+        memcpy(address.ip.u8, p + 1, 4);
+        memcpy(&address.port, p + 5, 2);
+        if (address.ip.u32[0] && address.port)
+            AddServer(&address, NULL, true);
+        p += 7;
+    }
+}
+
+static void QueryQ3Masters(void)
+{
+    unsigned start = Sys_Milliseconds();
+    int i, done;
+
+    NET_Config(NET_CLIENT);
+    for (i = 0; i < num_q3masters; i++) {
+        q3master_done[i] = false;
+        OOB_PRINT(NS_CLIENT, &q3masters[i], "getservers 68 empty full");
+    }
+    do {
+        NET_Sleep(20);
+        NET_GetPackets(NS_CLIENT, Q3MasterPacket);
+        for (i = done = 0; i < num_q3masters; i++)
+            done += q3master_done[i];
+    } while (done < num_q3masters && Sys_Milliseconds() - start < Q3_MASTER_WAIT);
 }
 
 static void ParseMasterArgs(netadr_t *broadcast)
@@ -553,6 +674,7 @@ static void ParseMasterArgs(netadr_t *broadcast)
     char *s, *p;
     int i, argc;
 
+    num_q3masters = 0;
     Cmd_TokenizeString(m_servers.args, false);
 
     argc = Cmd_Argc();
@@ -619,13 +741,27 @@ static void ParseMasterArgs(netadr_t *broadcast)
         }
 
         if (!strncmp(s, "quake2://", 9)) {
-            AddServer(NULL, s + 9);
+            AddServer(NULL, s + 9, false);
+            continue;
+        }
+
+        // a Quake III master server (Q3 MASTERS above), asked after the rest
+        if (!strncmp(s, "q3master://", 11)) {
+            if (num_q3masters < MAX_Q3_MASTERS &&
+                NET_StringToAdr(s + 11, &q3masters[num_q3masters], PORT_Q3_MASTER))
+                num_q3masters++;
+            else
+                Com_Printf("Bad Quake III master server: %s\n", s + 11);
             continue;
         }
 
 ignore:
         Com_Printf("Ignoring invalid master URL: %s\n", s);
     }
+
+    m_servers.q3list = num_q3masters > 0;
+    if (num_q3masters)
+        QueryQ3Masters();
 }
 
 static void ClearServers(void)
@@ -666,14 +802,17 @@ static void FinishPingStage(void)
 static void CalcPingRate(void)
 {
     extern cvar_t *info_rate;
-    int rate = Cvar_ClampInteger(ui_pingrate, 0, 100);
+    // Quake III's masters list ~1500 servers: at the rate's 11 a second that
+    // was minutes; Quake III's own browser keeps dozens of pings out at once
+    const int most = m_servers.q3list ? 250 : 100;
+    int rate = Cvar_ClampInteger(ui_pingrate, 0, most);
 
     // assume average 450 bytes per reply packet
     if (!rate)
-        rate = info_rate->integer / 450;
+        rate = m_servers.q3list ? most : info_rate->integer / 450;
 
-    // don't allow more than 100 packets/sec
-    clamp(rate, 1, 100);
+    // don't allow more than 100 packets/sec (250 for Quake III's list)
+    clamp(rate, 1, most);
 
     // drop rate by stage
     m_servers.pingtime = (1000 * PING_STAGES) / (rate * m_servers.pingstage);
@@ -696,29 +835,35 @@ void UI_Frame(int msec)
         return;
 
     m_servers.pingextra += msec;
-    if (m_servers.pingextra < m_servers.pingtime)
-        return;
 
-    m_servers.pingextra -= m_servers.pingtime;
+    // as many status packets as the rate allows this frame - more than one
+    // when it is faster than the frame rate (Quake III's list), at most 16
+    for (int sent = 0; m_servers.pingstage && sent < 16 &&
+         m_servers.pingextra >= m_servers.pingtime; sent++) {
+        m_servers.pingextra -= m_servers.pingtime;
 
-    // send out next status packet
-    while (m_servers.pingindex < m_servers.list.numItems) {
-        slot = m_servers.list.items[m_servers.pingindex++];
-        if (slot->status > SLOT_PENDING)
-            continue;
-        slot->status = SLOT_PENDING;
-        slot->timestamp = com_eventTime;
-        CL_SendStatusRequest(&slot->address);
-        break;
+        // send out next status packet
+        while (m_servers.pingindex < m_servers.list.numItems) {
+            slot = m_servers.list.items[m_servers.pingindex++];
+            if (slot->status > SLOT_PENDING)
+                continue;
+            slot->status = SLOT_PENDING;
+            slot->timestamp = com_eventTime;
+            SendStatus(slot);
+            break;
+        }
+
+        if (m_servers.pingindex == m_servers.list.numItems) {
+            m_servers.pingindex = 0;
+            if (--m_servers.pingstage == 0)
+                FinishPingStage();
+            else
+                CalcPingRate();
+        }
     }
-
-    if (m_servers.pingindex == m_servers.list.numItems) {
-        m_servers.pingindex = 0;
-        if (--m_servers.pingstage == 0)
-            FinishPingStage();
-        else
-            CalcPingRate();
-    }
+    // a frame too long ago does not send a burst later
+    if (m_servers.pingextra > m_servers.pingtime * 16)
+        m_servers.pingextra = m_servers.pingtime * 16;
 }
 
 static void PingServers(void)
@@ -882,6 +1027,14 @@ static menuSound_t Connect(menuCommon_t *self)
     slot = m_servers.list.items[m_servers.list.curvalue];
     if (slot->status == SLOT_ERROR)
         return QMS_BEEP;
+    // a Quake III server: joined in its own words (client/q3live.c) - not
+    // one on a map that isn't here and that it doesn't send (UpdateSelection)
+    if (slot->q3 && slot->q3_nomap && !slot->q3_download)
+        return QMS_BEEP;
+    if (slot->q3) {
+        Cbuf_AddText(&cmd_buffer, va("forcemenuoff; q3connect %s\n", slot->hostname));
+        return QMS_SILENT;
+    }
 
     Cbuf_AddText(&cmd_buffer, va("connect %s\n", slot->hostname));
     return QMS_SILENT;
@@ -1088,6 +1241,8 @@ void M_Menu_Servers(void)
     ui_colorservers = Cvar_Get("ui_colorservers", "0", 0);
     ui_colorservers->changed = ui_colorservers_changed;
     ui_pingrate = Cvar_Get("ui_pingrate", "0", 0);
+    // the Join Server page's address, kept (q2rtx.menu JOIN SERVER)
+    Cvar_Get("ui_join_address", "", CVAR_ARCHIVE);
 
     m_servers.menu.name     = "servers";
     m_servers.menu.title    = "Server Browser";

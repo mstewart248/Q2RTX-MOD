@@ -86,6 +86,8 @@ float   Q3_Q_crandom(int *seed);
 #define Q3D_PACKET_MASK         (Q3D_PACKET_BACKUP - 1)
 #define Q3D_MAX_PARSE_ENTITIES  2048
 #define Q3D_MAX_MSGLEN          16384
+#define Q3D_LIVE                "live"  // g_q3_demo for a Quake III server joined (LIVE)
+#define Q3D_LIVE_LEAD           50      // ms the others are shown ahead (LIVE LEAD)
 #define Q3D_BIG_STRING          8192
 #define Q3D_FLOAT_INT_BITS      13
 #define Q3D_FLOAT_INT_BIAS      (1 << (Q3D_FLOAT_INT_BITS - 1))
@@ -541,6 +543,10 @@ typedef struct {
 
 static struct {
     bool        active;         // this level plays a demo
+    bool        live;           // ...a Quake III server's, as it plays (LIVE below)
+    int         live_weapon;    // the gun our player asked for (Q3D_WP_*), 0 none yet
+    int         live_score_ask; // when to ask for the scores again (LIVE SCOREBOARD)
+    bool        live_intermission;  // the scoreboard is up for the intermission
     bool        broken;         // it couldn't be read: over at the first frame
     bool        started;        // the player is in: the clock runs
     bool        finished;       // the next thing has been asked for
@@ -609,6 +615,11 @@ static cvar_t *g_q3_demo;
 bool Q3Demo_Active(void)
 {
     return q3d.active;
+}
+
+bool Q3Demo_Live(void)
+{
+    return q3d.active && q3d.live;
 }
 
 /*
@@ -971,6 +982,7 @@ static void q3d_parse_gamestate(void)
 }
 
 static void q3d_server_command(const char *text);
+static void Q3Demo_LiveScores(const char *args);
 
 static void q3d_parse_command(void)
 {
@@ -1091,20 +1103,28 @@ static bool q3d_next_message(void)
 {
     int seq, len;
 
-    if (q3d.pos + 8 > q3d.size)
-        return false;
-    seq = LittleLong(*(const int32_t *)(q3d.data + q3d.pos));
-    len = LittleLong(*(const int32_t *)(q3d.data + q3d.pos + 4));
-    q3d.pos += 8;
-    if (len < 0 || len > Q3D_MAX_MSGLEN || q3d.pos + len > q3d.size)
-        return false;   // -1: the end
+    if (q3d.live) {
+        // LIVE: the server's next message, from the engine (client/q3live.c)
+        len = gi.Q3Live_ReadMessage ? gi.Q3Live_ReadMessage(&seq, q3d.data, Q3D_MAX_MSGLEN) : 0;
+        if (len <= 0)
+            return false;
+        q3d.msg = q3d.data;
+    } else {
+        if (q3d.pos + 8 > q3d.size)
+            return false;
+        seq = LittleLong(*(const int32_t *)(q3d.data + q3d.pos));
+        len = LittleLong(*(const int32_t *)(q3d.data + q3d.pos + 4));
+        q3d.pos += 8;
+        if (len < 0 || len > Q3D_MAX_MSGLEN || q3d.pos + len > q3d.size)
+            return false;   // -1: the end
+        q3d.msg = q3d.data + q3d.pos;
+        q3d.pos += len;
+    }
 
-    q3d.msg = q3d.data + q3d.pos;
     q3d.msglen = len;
     q3d.bit = 0;
     q3d.bad = false;
     q3d.message_num = seq;
-    q3d.pos += len;
 
     if (!q3d.proto43)
         q3d_long();     // the reliable acknowledge (1.09: in the snapshot)
@@ -1508,7 +1528,10 @@ static void q3d_server_command(const char *text)
     if (q3d.loading)
         return;
 
-    if (!strcmp(cmd, "print")) {
+    if (!strcmp(cmd, "scores")) {
+        if (q3d.live)
+            Q3Demo_LiveScores(args);
+    } else if (!strcmp(cmd, "print")) {
         q3d_strip(out, sizeof(out), COM_Parse(&args));
         gi.cprintf(&g_edicts[1], PRINT_HIGH, "%s", out);
     } else if (!strcmp(cmd, "cp")) {
@@ -1644,19 +1667,26 @@ static bool q3d_load(const char *mapname)
     void    *buf;
     int     len;
 
-    len = gi.LoadFile(q3d.path, &buf);
-    if (len <= 0 || !buf) {
-        gi.dprintf("Quake III demo %s: not found\n", q3d.path);
-        return false;
+    if (q3d.live) {
+        // LIVE: no file - each message, as it comes, read into this
+        q3d.data = gi.TagMalloc(Q3D_MAX_MSGLEN, TAG_LEVEL);
+        q3d.size = 0;
+    } else {
+        len = gi.LoadFile(q3d.path, &buf);
+        if (len <= 0 || !buf) {
+            gi.dprintf("Quake III demo %s: not found\n", q3d.path);
+            return false;
+        }
+        q3d.data = gi.TagMalloc(len, TAG_LEVEL);
+        memcpy(q3d.data, buf, len);
+        gi.FreeFile(buf);
+        q3d.size = len;
     }
-    q3d.data = gi.TagMalloc(len, TAG_LEVEL);
-    memcpy(q3d.data, buf, len);
-    gi.FreeFile(buf);
-    q3d.size = len;
 
-    // the format, as Quake III tells them apart: by the extension
-    q3d.huff = Q3Huff_DemoProtocol(q3d.path) >= Q3HUFF_PROTOCOL;
-    q3d.proto43 = Q3Huff_DemoProtocol(q3d.path) == Q3HUFF_DM3_PROTOCOL;
+    // the format, as Quake III tells them apart: by the extension (a live
+    // server: 1.32's, protocol 68)
+    q3d.huff = q3d.live || Q3Huff_DemoProtocol(q3d.path) >= Q3HUFF_PROTOCOL;
+    q3d.proto43 = !q3d.live && Q3Huff_DemoProtocol(q3d.path) == Q3HUFF_DM3_PROTOCOL;
     q3d.es_table = q3d_es_fields;
     q3d.es_count = (int)q_countof(q3d_es_fields);
     q3d.ps_table = q3d_ps_fields;
@@ -1682,12 +1712,24 @@ static bool q3d_load(const char *mapname)
     q3d.ents = gi.TagMalloc(sizeof(q3d_ent_t) * Q3D_MAX_GENTITIES, TAG_LEVEL);
     memset(q3d.ents, 0, sizeof(q3d_ent_t) * Q3D_MAX_GENTITIES);
 
-    // the gamestate, up to the first snapshot
+    // the gamestate, up to the first snapshot - live, the gamestate alone:
+    // the server sends snapshots once our player is in (its first move)
     q3d.loading = true;
-    while (!q3d.cur) {
-        if (!q3d_next_message()) {
-            gi.dprintf("Quake III demo %s: ends before it begins\n", q3d.path);
+    if (q3d.live) {
+        for (int i = 0; i < 64 && !q3d_cs(Q3D_CS_SERVERINFO)[0]; i++)
+            if (!q3d_next_message() && !q3d.bad)
+                break;
+        if (!q3d_cs(Q3D_CS_SERVERINFO)[0]) {
+            gi.dprintf("Quake III server: no gamestate\n");
+            q3d.loading = false;
             return false;
+        }
+    } else {
+        while (!q3d.cur) {
+            if (!q3d_next_message()) {
+                gi.dprintf("Quake III demo %s: ends before it begins\n", q3d.path);
+                return false;
+            }
         }
     }
     q3d.loading = false;
@@ -1697,10 +1739,10 @@ static bool q3d_load(const char *mapname)
         gi.dprintf("Quake III demo %s: recorded on %s, not %s\n", q3d.path, q3d.mapname, mapname);
         return false;
     }
-    q3d.client = q3d.cur->ps.clientNum;
+    q3d.client = q3d.live ? (gi.Q3Live_ClientNum ? gi.Q3Live_ClientNum() : -1) : q3d.cur->ps.clientNum;
     if (q3d.client < 0 || q3d.client >= Q3D_MAX_CLIENTS)
         q3d.client = 0;
-    q3d.time = q3d.cur->server_time;
+    q3d.time = q3d.cur ? q3d.cur->server_time : 0;
     return true;
 }
 
@@ -1725,6 +1767,7 @@ void Q3Demo_SpawnEntities(const char *mapname)
     gi.cvar_forceset("g_q3_demo", "");
 
     q3d.active = true;
+    q3d.live = !strcmp(q3d.path, Q3D_LIVE);
     level.q3_weapons = 1;
     level.q1_weapons = false;
     level.q1_by_model = false;
@@ -2014,10 +2057,16 @@ static void q3d_entity_place(const q3d_es_t *es, const q3d_es_t *old, float frac
             VectorCopy(es->pos.trBase, origin);
             VectorCopy(es->apos.trBase, angles);
         }
+        // LIVE LEAD: another player half a frame ahead along their own
+        // velocity (a player's trDelta) - what the client's interpolation
+        // between this game's frames keeps them behind
+        if (q3d.live && es->number < Q3D_MAX_CLIENTS && !(es->eFlags & Q3D_EF_DEAD))
+            VectorMA(origin, Q3D_LIVE_LEAD * 0.001f, es->pos.trDelta, origin);
         return;
     }
-    q3d_eval(&es->pos, q3d.time, origin);
-    q3d_eval(&es->apos, q3d.time, angles);
+    // (live: the same half frame ahead along its path - a rocket, a grenade)
+    q3d_eval(&es->pos, q3d.time + (q3d.live ? Q3D_LIVE_LEAD : 0), origin);
+    q3d_eval(&es->apos, q3d.time + (q3d.live ? Q3D_LIVE_LEAD : 0), angles);
 }
 
 /*
@@ -2741,6 +2790,12 @@ static void q3d_fire_event(const q3d_event_t *ev)
             break;
         if (ev->ps)
             q3d.shots++;
+        // LIVE: our own shot was shown as we fired it (client/q3live.c
+        // OUR SHOTS AT ONCE) - not the gauntlet's, which only the server
+        // knows hit, nor while watching someone else
+        if (ev->ps && q3d.live && es->weapon != 1 && q3d.cur && !(q3d.cur->ps.pm_flags & 4096) &&
+            gi.cvar("cl_q3_predict_shots", "1", 0)->integer && gi.cvar("cl_predict", "1", 0)->integer)
+            break;
         // the Lightning Gun's sounds only as the trigger goes down (CG_FireWeapon)
         if (es->weapon != Q3D_WP_LIGHTNING || !held) {
             if (shot)
@@ -2976,6 +3031,14 @@ static void q3d_view(float frac)
         ps->pmove.velocity[i] = 0;
         ps->pmove.delta_angles[i] = 0;
     }
+    // LIVE: our player - the mouse turns the view at once (the client's own
+    // angles, offset as the server offsets them: delta_angles), where the
+    // server says we are (no prediction of the move yet)
+    if (q3d.live && normal && health > 0) {
+        ps->pmove.pm_type = qp->pm_type == Q3D_PM_NORMAL ? PM_NORMAL : PM_SPECTATOR;
+        for (i = 0; i < 3; i++)
+            ps->pmove.delta_angles[i] = (short)qp->delta_angles[i];
+    }
     VectorCopy(origin, ent->s.origin);
     VectorCopy(origin, ent->s.old_origin);
     ent->s.modelindex = 0;
@@ -3022,6 +3085,13 @@ static void q3d_view(float frac)
         VectorSet(ps->viewoffset, 0, 0, qp->viewheight + bob);
     }
 
+    // LIVE: the eye height in the origin, the view offset only the bob - as
+    // the client's prediction of our move gives the eye (client/q3live.c)
+    if (q3d.live) {
+        ps->pmove.origin[2] = COORD2SHORT(origin[2] + qp->viewheight);
+        ps->viewoffset[2] -= qp->viewheight;
+    }
+
     // the gun in hand, and its hum
     gun = Q3W_DemoGun(qp->weapon, NULL, NULL, &ready, &firing);
     if (alive && gun && gun->view_model) {
@@ -3055,6 +3125,8 @@ static void q3d_view(float frac)
 
     // the HUD
     memset(ps->stats, 0, sizeof(ps->stats));
+    if (q3d.live && client->showscores)
+        ps->stats[STAT_LAYOUTS] = 1;   // LIVE SCOREBOARD
     if (!normal)
         return;     // the intermission: none
     ps->stats[STAT_HEALTH] = (short)clamp(health, -999, 999);
@@ -3162,6 +3234,289 @@ static void q3d_finish(void)
     }
 }
 
+/*
+==============================================================================
+
+LIVE (client/q3live.c, Matt 2026-12-08: "lets make joining work"): a Quake
+III server joined, shown the way its demos are. Its messages come from the
+engine as they arrive; each frame takes them all and shows the newest
+snapshot - our player's own as the view (q3d_view: the mouse turns it at
+once). Our player's moves and commands go back to the server.
+
+==============================================================================
+*/
+
+#define Q3D_STAT_WEAPONS_Q3     2   // Quake III Arena's STAT_WEAPONS (Team Arena's 3)
+
+/*
+LIVE SCOREBOARD (cg_scoreboard.c). The score key ("score", "help", "inven",
+"+scores") shows it; while it is up the server is asked for the scores every
+two seconds ("score"), as Quake III's client asks, and its answer -
+"scores <count> <red> <blue>" then fourteen numbers a player, in the order
+the server ranks them - is laid out as Quake II's deathmatch scoreboard is
+(p_hud.c): score, ping and name, in two columns - a team game's the teams',
+under their totals. Spectators aren't listed. Up for the intermission too.
+*/
+static void Q3Demo_LiveScores(const char *args)
+{
+    edict_t     *ent = &g_edicts[1];
+    char        string[1024], entry[160], name[64];
+    const char  *p = args;
+    const bool  teams = q3d.gametype >= Q3D_GT_TEAM;
+    int         count, red, blue, i, k, rows[2] = { 0, 0 }, players = 0, len;
+
+    if (!ent->inuse || !ent->client || !ent->client->showscores)
+        return;
+    count = atoi(COM_Parse(&p));
+    red = atoi(COM_Parse(&p));
+    blue = atoi(COM_Parse(&p));
+    if (count < 0 || count > Q3D_MAX_CLIENTS)
+        return;
+
+    // the players, not the spectators: how many to the left
+    {
+        const char *q = p;
+        for (i = 0; i < count; i++) {
+            int client = atoi(COM_Parse(&q));
+            for (k = 0; k < 13; k++)
+                COM_Parse(&q);
+            if (client >= 0 && client < Q3D_MAX_CLIENTS &&
+                atoi(Info_ValueForKey(q3d_cs(Q3D_CS_PLAYERS + client), "t")) != 3)
+                players++;
+        }
+    }
+
+    if (teams)
+        Q_snprintf(string, sizeof(string),
+                   "xv 0 yv 0 string2 \"Red  %d\" xv 160 yv 0 string2 \"Blue %d\" "
+                   "xv 0 yv 12 string \"Scr Png Name\" xv 160 yv 12 string \"Scr Png Name\" ", red, blue);
+    else
+        Q_snprintf(string, sizeof(string), "xv 0 yv 12 string \"Scr Png Name\" xv 160 yv 12 string \"Scr Png Name\" ");
+    len = (int)strlen(string);
+
+    for (i = 0; i < count; i++) {
+        const char  *info;
+        int         client, score, ping, team, col, y;
+
+        client = atoi(COM_Parse(&p));
+        score = atoi(COM_Parse(&p));
+        ping = atoi(COM_Parse(&p));
+        for (k = 0; k < 11; k++)
+            COM_Parse(&p);      // time, its flags, powerups, accuracy and the medals
+        if (client < 0 || client >= Q3D_MAX_CLIENTS)
+            continue;
+        info = q3d_cs(Q3D_CS_PLAYERS + client);
+        team = atoi(Info_ValueForKey(info, "t"));
+        if (team == 3)
+            continue;   // a spectator
+        q3d_strip(name, sizeof(name), Info_ValueForKey(info, "n"));
+        if (teams)
+            col = team == 2;
+        else
+            col = rows[0] < (players + 1) / 2 ? 0 : 1;
+        y = 24 + rows[col] * 8;
+        if (y > 220)
+            continue;   // no more room
+        rows[col]++;
+        Q_snprintf(entry, sizeof(entry), "xv %d yv %d %s \"%3d %3d %.13s\" ", col * 160, y,
+                   client == q3d.client ? "string2" : "string", score, min(ping, 999), name);
+        if (len + (int)strlen(entry) >= (int)sizeof(string) - 1)
+            break;
+        Q_strlcat(string, entry, sizeof(string));
+        len += (int)strlen(entry);
+    }
+
+    gi.WriteByte(svc_layout);
+    gi.WriteString(string);
+    gi.unicast(ent, true);
+}
+
+// the score key: up and down, asking for the scores as it goes up
+static void Q3Demo_LiveScoreKey(edict_t *ent, int show)
+{
+    if (!ent->client)
+        return;
+    if (show < 0)
+        show = !ent->client->showscores;
+    ent->client->showscores = show != 0;
+    ent->client->showinventory = false;
+    ent->client->showhelp = false;
+    if (show && gi.Q3Live_Command) {
+        gi.Q3Live_Command("score");
+        q3d.live_score_ask = q3d.time + 2000;
+    }
+}
+
+static void Q3Demo_LiveFrame(void)
+{
+    int n;
+
+    // everything that came (a bad one is skipped: the next is whole)
+    for (n = 0; n < 256; n++) {
+        if (!q3d_next_message() && !q3d.bad)
+            break;
+    }
+    if (!q3d.cur)
+        return;     // not in the game yet: our first move brings the snapshots
+    q3d.time = q3d.cur->server_time;
+    q3d.frame++;
+
+    // the scoreboard: up for the intermission, and asked for while up
+    {
+        edict_t *ent = &g_edicts[1];
+        const bool inter = q3d.cur->ps.pm_type == Q3D_PM_INTERMISSION;
+
+        if (ent->inuse && ent->client) {
+            if (inter != q3d.live_intermission) {
+                q3d.live_intermission = inter;
+                Q3Demo_LiveScoreKey(ent, inter);
+            }
+            if (ent->client->showscores && q3d.time >= q3d.live_score_ask && gi.Q3Live_Command) {
+                gi.Q3Live_Command("score");
+                q3d.live_score_ask = q3d.time + 2000;
+            }
+        }
+    }
+    if (!q3d.live_weapon)
+        q3d.live_weapon = q3d.cur->ps.weapon;
+
+    q3d_present_entities(1);
+    q3d_view(1);
+    q3d_run_events();
+    if (g_edicts[1].inuse && g_edicts[1].client && g_edicts[1].client->ps.gunindex)
+        g_edicts[1].client->ps.gunframe = (g_edicts[1].client->ps.gunframe & Q3_GUNFRAME_STATE) |
+                                          (q3d.shots & Q3_GUNFRAME_SHOTS);
+}
+
+static int q3d_live_weapons(void)
+{
+    if (!q3d.cur)
+        return 0;
+    return q3d.cur->ps.stats[level.ta_map ? Q3D_STAT_WEAPONS_Q3 + 1 : Q3D_STAT_WEAPONS_Q3];
+}
+
+static bool q3d_live_has(int w)
+{
+    if (w <= 0 || w >= 16 || !(q3d_live_weapons() & (1 << w)))
+        return false;
+    // the gauntlet and the hook need nothing; the rest, ammo
+    return w == 1 || w == 10 || !q3d.cur || q3d.cur->ps.ammo[w] != 0;
+}
+
+// a Quake II or Quake III gun's name ("use Rocket Launcher") as Quake III's
+// weapon number
+static int q3d_live_weapon_named(const char *name)
+{
+    static const struct { const char *name; int w; } names[] = {
+        { "gauntlet", 1 }, { "chainfist", 1 }, { "blaster", 1 }, { "machinegun", 2 },
+        { "machine gun", 2 }, { "super shotgun", 3 }, { "shotgun", 3 }, { "grenade launcher", 4 },
+        { "grenades", 4 }, { "rocket", 5 }, { "lightning", 6 }, { "railgun", 7 }, { "plasma", 8 },
+        { "hyperblaster", 8 }, { "bfg", 9 }, { "grappl", 10 }, { "nailgun", 11 }, { "prox", 12 },
+        { "chaingun", 13 },
+    };
+    char lower[MAX_QPATH];
+    int i;
+
+    Q_strlcpy(lower, name, sizeof(lower));
+    Q_strlwr(lower);
+    for (i = 0; i < (int)q_countof(names); i++)
+        if (strstr(lower, names[i].name))
+            return names[i].w;
+    return 0;
+}
+
+// weapnext / weapprev: the next gun held, with ammo
+static void q3d_live_cycle(int dir)
+{
+    int w = q3d.live_weapon, i;
+
+    for (i = 0; i < 15; i++) {
+        w = ((w - 1 + dir + 15) % 15) + 1;
+        if (q3d_live_has(w)) {
+            q3d.live_weapon = w;
+            return;
+        }
+    }
+}
+
+static int q3d_move127(int move)
+{
+    move = move * 127 / 400;
+    return move < -127 ? -127 : move > 127 ? 127 : move;
+}
+
+// our player's move, in Quake III's terms (CL_CreateCmd): Quake II's speeds
+// (400 running) to its -127..127, its buttons
+void Q3Demo_ClientThink(edict_t *ent, usercmd_t *ucmd)
+{
+    q3live_cmd_t cmd;
+    int i;
+
+    if (ent != &g_edicts[1] || !gi.Q3Live_SendCmd)
+        return;
+    memset(&cmd, 0, sizeof(cmd));
+    for (i = 0; i < 3; i++)
+        cmd.angles[i] = ucmd->angles[i];
+    cmd.forwardmove = q3d_move127(ucmd->forwardmove);
+    cmd.rightmove = q3d_move127(ucmd->sidemove);
+    cmd.upmove = ucmd->upmove > 0 ? 127 : ucmd->upmove < 0 ? -127 : 0;
+    if (ucmd->buttons & BUTTON_ATTACK)
+        cmd.buttons |= 1;       // BUTTON_ATTACK
+    if (ucmd->buttons & BUTTON_USE)
+        cmd.buttons |= 4;       // BUTTON_USE_HOLDABLE
+    if (ucmd->buttons & BUTTON_ANY)
+        cmd.buttons |= 2048;    // BUTTON_ANY
+    cmd.weapon = q3d.live_weapon ? q3d.live_weapon : (q3d.cur ? q3d.cur->ps.weapon : 0);
+    cmd.msec = ucmd->msec;
+    gi.Q3Live_SendCmd(&cmd);
+}
+
+// our player's commands: the guns here, the rest to the server as typed
+// ("say hi", "team red", "callvote map q3dm17", "kill", "follow 3")
+void Q3Demo_ClientCommand(edict_t *ent)
+{
+    const char *cmd = gi.argv(0);
+    char text[MAX_STRING_CHARS];
+
+    if (!gi.Q3Live_Command)
+        return;
+    if (!Q_stricmp(cmd, "use")) {
+        int w = q3d_live_weapon_named(gi.args());
+        if (w == 13 && !q3d_live_has(13))
+            w = 2;      // Quake II's chaingun: the machinegun without Team Arena's
+        if (w && q3d_live_has(w))
+            q3d.live_weapon = w;
+        return;
+    }
+    if (!Q_stricmp(cmd, "weapnext")) {
+        q3d_live_cycle(1);
+        return;
+    }
+    // the scoreboard (LIVE SCOREBOARD)
+    if (!Q_stricmp(cmd, "score") || !Q_stricmp(cmd, "help") || !Q_stricmp(cmd, "inven")) {
+        Q3Demo_LiveScoreKey(ent, -1);
+        return;
+    }
+    if (!Q_stricmp(cmd, "+scores") || !Q_stricmp(cmd, "-scores")) {
+        Q3Demo_LiveScoreKey(ent, cmd[0] == '+');
+        return;
+    }
+    if (!Q_stricmp(cmd, "weapprev")) {
+        q3d_live_cycle(-1);
+        return;
+    }
+    // Quake II's own: nothing on a Quake III server
+    if (!Q_stricmp(cmd, "invnext") || !Q_stricmp(cmd, "invprev") ||
+        !Q_stricmp(cmd, "invuse") || !Q_stricmp(cmd, "invdrop") || !Q_stricmp(cmd, "weaplast") ||
+        !Q_stricmp(cmd, "putaway") || !Q_stricmp(cmd, "wave"))
+        return;
+    if (gi.argc() > 1)
+        Q_snprintf(text, sizeof(text), "%s %s", cmd, gi.args());
+    else
+        Q_strlcpy(text, cmd, sizeof(text));
+    gi.Q3Live_Command(text);
+}
+
 void Q3Demo_RunFrame(void)
 {
     bool    more = true;
@@ -3169,6 +3524,10 @@ void Q3Demo_RunFrame(void)
 
     if (!q3d.started || q3d.finished)
         return;
+    if (q3d.live && !q3d.broken) {
+        Q3Demo_LiveFrame();
+        return;
+    }
     if (q3d.broken || !q3d.cur) {
         q3d_finish();   // it couldn't be read
         return;

@@ -1794,8 +1794,14 @@ collect_surfaces(uint32_t *prim_ctr, bsp_mesh_t *wm, bsp_t *bsp, int model_idx, 
 				// Doom 3 sinks its models' frames, monitors and clamps into the
 				// walls: a triangle whose middle is in the wall can still show
 				// near a corner (424 such on mars_city1). Probe near each corner,
-				// one unit off the face, for an open cluster.
-				if (cluster < 0 && bsp->d3) {
+				// one unit off the face, for an open cluster. Every map, not only
+				// Doom 3's (Matt, 2026-12-08, Quake's mg3/map1: "These dark
+				// triangles are the same wall texture as the one next to them
+				// ... but they are being lit differently"): a wall panel's fan
+				// triangle whose middle is inside a lamp housing in front of it
+				// (faces 21929 and 21932) had no cluster, so no light but the
+				// bounces - 494 such triangles on that map show somewhere.
+				if (cluster < 0) {
 					vec3_t tri_center, off;
 					VectorAdd(positions + 0, positions + 3, tri_center);
 					VectorAdd(tri_center, positions + 6, tri_center);

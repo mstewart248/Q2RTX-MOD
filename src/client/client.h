@@ -962,6 +962,12 @@ void CL_UpdateCmd(int msec);
 // GAMEPAD RUMBLE (input.c): a shake of the pad (low and high motors 0..1);
 // our own gun's shot (effects.c), what a new frame says we lost (entities.c)
 void IN_Rumble(float low, float high, int msec);
+
+// q3live.c: a Quake III server joined
+void CL_Q3Live_Init(void);
+void CL_Q3Live_Frame(void);
+bool CL_Q3Live_Packet(void);
+bool CL_Q3Live_PredictView(vec3_t eye);   // our move, predicted: the eye
 void CL_RumbleShot(int weapon);
 void CL_RumbleFrame(const player_state_t *from, const player_state_t *to);
 void CL_FinalizeCmd(void);
@@ -1577,6 +1583,7 @@ cdlight_t *CL_AllocDlight(int key);
 void CL_Q3W_MuzzleFlash(int entnum, int mz, cdlight_t *dl);     // q3weapons.c
 // q3weapons.c PREDICTED SHOTS: our own Quake III gun fired per command
 void CL_Q3W_PredictCmd(int number);
+void CL_Q3W_LiveShot(int weapon, bool held);    // a Quake III server joined: our shot, predicted (q3live.c)
 void CL_Q3W_FrameParsed(void);
 bool CL_Q3W_SkipServerFlash(int entity, int weapon);
 bool CL_Q3W_SkipServerSound(int entity, int channel);
@@ -1845,6 +1852,22 @@ void CL_InitAscii(void);
 //
 // http.c
 //
+// a fetch that doesn't block, kept in memory (HTTP_Fetch*): run each frame,
+// 0 while it runs, 1 done, -1 failed (HTTP_FetchError)
+typedef struct http_fetch_s http_fetch_t;
+#if USE_CURL
+http_fetch_t *HTTP_FetchStart(const char *url, size_t max);
+int HTTP_FetchRun(http_fetch_t *f, size_t *have, size_t *total);
+void *HTTP_FetchData(http_fetch_t *f, size_t *size);
+const char *HTTP_FetchError(http_fetch_t *f);
+void HTTP_FetchFree(http_fetch_t *f);
+#else
+#define HTTP_FetchStart(url, max)           NULL
+#define HTTP_FetchRun(f, have, total)       (-1)
+#define HTTP_FetchData(f, size)             (*(size) = 0, NULL)
+#define HTTP_FetchError(f)                  "no HTTP in this build"
+#define HTTP_FetchFree(f)                   (void)0
+#endif
 #if USE_CURL
 void HTTP_Init(void);
 void HTTP_Shutdown(void);

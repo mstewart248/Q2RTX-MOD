@@ -2086,6 +2086,9 @@ void Q1Demo_ClientDisconnect(edict_t *ent);
 // (the engine's q3demo command: Team Arena's, for the attract loop)
 //
 bool Q3Demo_Active(void);
+bool Q3Demo_Live(void);         // ...a Quake III server joined (client/q3live.c)
+void Q3Demo_ClientThink(edict_t *ent, usercmd_t *ucmd);
+void Q3Demo_ClientCommand(edict_t *ent);
 void Q3Demo_SpawnEntities(const char *mapname);
 void Q3Demo_LevelStart(void);
 void Q3Demo_RunFrame(void);

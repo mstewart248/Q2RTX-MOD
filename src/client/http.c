@@ -380,6 +380,152 @@ int HTTP_FetchFile(const char *url, void **data)
 
 /*
 ===============
+HTTP_Fetch*
+
+A fetch that doesn't block (client/q3live.c: a Quake III server's map from
+its sv_dlURL), kept in memory: started, run each frame until it is done. Its
+own multi handle, apart from the download queue's.
+===============
+*/
+struct http_fetch_s {
+    CURLM           *multi;
+    CURL            *curl;
+    unsigned char   *data;
+    size_t          size, cap, max;
+    int             result;         // 0 running, 1 done, -1 failed
+    char            error[128];
+};
+
+static size_t fetch_recv(void *ptr, size_t size, size_t nmemb, void *stream)
+{
+    http_fetch_t *f = stream;
+    size_t bytes;
+
+    if (!nmemb || size > SIZE_MAX / nmemb)
+        return 0;
+    bytes = size * nmemb;
+    if (bytes > f->max - f->size) {
+        Q_snprintf(f->error, sizeof(f->error), "over %zu MB", f->max >> 20);
+        return 0;
+    }
+    if (f->size + bytes > f->cap) {
+        size_t cap = f->cap ? f->cap : 1 << 20;
+        unsigned char *grown;
+        while (cap < f->size + bytes)
+            cap *= 2;
+        if (!(grown = realloc(f->data, cap))) {
+            Q_strlcpy(f->error, "out of memory", sizeof(f->error));
+            return 0;
+        }
+        f->data = grown;
+        f->cap = cap;
+    }
+    memcpy(f->data + f->size, ptr, bytes);
+    f->size += bytes;
+    return bytes;
+}
+
+http_fetch_t *HTTP_FetchStart(const char *url, size_t max)
+{
+    http_fetch_t *f = calloc(1, sizeof(*f));
+
+    if (!f)
+        return NULL;
+    f->max = max;
+    f->multi = curl_multi_init();
+    f->curl = curl_easy_init();
+    if (!f->multi || !f->curl) {
+        HTTP_FetchFree(f);
+        return NULL;
+    }
+    curl_easy_setopt(f->curl, CURLOPT_NOPROGRESS, 1L);
+    curl_easy_setopt(f->curl, CURLOPT_WRITEDATA, f);
+    curl_easy_setopt(f->curl, CURLOPT_WRITEFUNCTION, fetch_recv);
+    curl_easy_setopt(f->curl, CURLOPT_FAILONERROR, 1L);
+    curl_easy_setopt(f->curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(f->curl, CURLOPT_MAXREDIRS, 5L);
+#if LIBCURL_VERSION_NUM >= 0x075500
+    curl_easy_setopt(f->curl, CURLOPT_PROTOCOLS_STR, "http,https");
+    curl_easy_setopt(f->curl, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+#else
+    curl_easy_setopt(f->curl, CURLOPT_PROTOCOLS, (long)(CURLPROTO_HTTP | CURLPROTO_HTTPS));
+    curl_easy_setopt(f->curl, CURLOPT_REDIR_PROTOCOLS, (long)(CURLPROTO_HTTP | CURLPROTO_HTTPS));
+#endif
+    curl_easy_setopt(f->curl, CURLOPT_CONNECTTIMEOUT, 15L);
+    curl_easy_setopt(f->curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
+    curl_easy_setopt(f->curl, CURLOPT_LOW_SPEED_TIME, 30L);
+    if (*cl_http_proxy->string)
+        curl_easy_setopt(f->curl, CURLOPT_PROXY, cl_http_proxy->string);
+    curl_easy_setopt(f->curl, CURLOPT_USERAGENT, com_version->string);
+    curl_easy_setopt(f->curl, CURLOPT_URL, url);
+    curl_multi_add_handle(f->multi, f->curl);
+    return f;
+}
+
+int HTTP_FetchRun(http_fetch_t *f, size_t *have, size_t *total)
+{
+    int running = 0, left;
+    CURLMsg *msg;
+
+    if (f->result == 0) {
+        curl_multi_perform(f->multi, &running);
+        while ((msg = curl_multi_info_read(f->multi, &left)) != NULL) {
+            long response = 0;
+            if (msg->msg != CURLMSG_DONE)
+                continue;
+            if (msg->data.result == CURLE_OK) {
+                f->result = 1;
+                continue;
+            }
+            f->result = -1;
+            if (f->error[0])
+                continue;
+            if (msg->data.result == CURLE_HTTP_RETURNED_ERROR) {
+                curl_easy_getinfo(f->curl, CURLINFO_RESPONSE_CODE, &response);
+                Q_strlcpy(f->error, http_strerror(response), sizeof(f->error));
+            } else {
+                Q_strlcpy(f->error, curl_easy_strerror(msg->data.result), sizeof(f->error));
+            }
+        }
+    }
+    if (have)
+        *have = f->size;
+    if (total) {
+        curl_off_t length = -1;
+        curl_easy_getinfo(f->curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &length);
+        *total = length > 0 ? (size_t)length : 0;
+    }
+    return f->result;
+}
+
+void *HTTP_FetchData(http_fetch_t *f, size_t *size)
+{
+    *size = f->size;
+    return f->data;
+}
+
+const char *HTTP_FetchError(http_fetch_t *f)
+{
+    return f->error[0] ? f->error : "failed";
+}
+
+void HTTP_FetchFree(http_fetch_t *f)
+{
+    if (!f)
+        return;
+    if (f->curl) {
+        if (f->multi)
+            curl_multi_remove_handle(f->multi, f->curl);
+        curl_easy_cleanup(f->curl);
+    }
+    if (f->multi)
+        curl_multi_cleanup(f->multi);
+    free(f->data);
+    free(f);
+}
+
+/*
+===============
 HTTP_CleanupDownloads
 
 Disconnected from server, or fatal HTTP error occured. Clean up.

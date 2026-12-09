@@ -202,8 +202,11 @@ SET(SRC_CLIENT
 	client/precache.c
 	client/predict.c
 	client/q1player.c
+	client/q3live.c
+	client/q3predict.c
 	client/q3player.c
 	client/q3weapons.c
+	common/q3client.c
 	client/refresh.c
 	client/roq.c
 	client/sbar_q1.c

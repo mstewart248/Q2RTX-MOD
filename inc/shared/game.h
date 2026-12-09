@@ -111,6 +111,17 @@ struct edict_s {
 //
 // functions provided by the main engine
 //
+// a move for a Quake III server (game_import_t Q3Live_SendCmd): its
+// usercmd_t - angles as Quake II's shorts, moves -127..127, its buttons
+// (1 attack, 4 use item, 2048 any) and its weapon number
+typedef struct q3live_cmd_s {
+    int         angles[3];
+    int         buttons;
+    int         weapon;
+    int         forwardmove, rightmove, upmove;
+    int         msec;       // the frame it covers (Quake II's usercmd_t msec)
+} q3live_cmd_t;
+
 typedef struct {
     // special messages
     void (* q_printf(2, 3) bprintf)(int printlevel, const char *fmt, ...);
@@ -197,6 +208,17 @@ typedef struct {
     // keeps its offset.
     int (*LoadFile)(const char *path, void **buffer);
     void (*FreeFile)(void *buffer);
+
+    // [Q2RTX] A QUAKE III SERVER JOINED LIVE (client/q3live.c; baseq2
+    // g_q3demo.c LIVE): the game shows it the way it plays a Quake III demo.
+    // Q3Live_ReadMessage hands over the server's next message as a demo
+    // stores it (0: none waiting), Q3Live_SendCmd our player's move in
+    // Quake III's terms, Q3Live_Command a client command ("say hi"), and
+    // Q3Live_ClientNum our slot on that server (-1: not joined). Appended.
+    int (*Q3Live_ReadMessage)(int *seq, void *buffer, int size);
+    void (*Q3Live_SendCmd)(const q3live_cmd_t *cmd);
+    void (*Q3Live_Command)(const char *text);
+    int (*Q3Live_ClientNum)(void);
 } game_import_t;
 
 //

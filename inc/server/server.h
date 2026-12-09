@@ -56,6 +56,7 @@ bool SV_HasRemoteClients(void);
 // attract loop's, which goes on to another demo then (common.c)
 bool SV_PlayQ1Demo(const char *path);
 bool SV_PlayQ3Demo(const char *path);
+bool SV_PlayQ3Live(const char *map);    // a Quake III server's map (client/q3live.c)
 #endif
 
 #endif // SERVER_H

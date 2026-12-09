@@ -270,6 +270,7 @@ static bool SV_SinglePlayerMode(void)
 // the map SV_Q1Demo_f / SV_Q3Demo_f is starting is for a demo
 static bool sv_q1demo_next;
 static bool sv_q3demo_next;
+static bool sv_q3live_next;     // ...a Quake III server's (SV_PlayQ3Live)
 
 static void SV_Map(bool restart)
 {
@@ -290,6 +291,12 @@ static void SV_Map(bool restart)
         if (demo && demo->string[0])
             Cvar_Set("g_q3_demo", "");
     }
+#if USE_CLIENT
+    // another game than a Quake III server's map: we leave that server
+    if (!sv_q3live_next)
+        CL_Q3Live_Disconnect();
+    sv_q3live_next = false;
+#endif
 
     memset(&cmd, 0, sizeof(cmd));
 
@@ -725,6 +732,25 @@ bool SV_PlayQ3Demo(const char *name)
     Com_Printf("Quake III demo %s on %s\n", path, map);
     Cvar_Set("g_q3_demo", path);
     sv_q3demo_next = true;
+    Cmd_TokenizeString(va("map %s force", map), false);
+    SV_Map(true);
+    return true;
+}
+
+/*
+A QUAKE III SERVER JOINED (client/q3live.c): its map, as a game here that
+the Quake III demo player runs live (baseq2 g_q3demo.c LIVE) - one player,
+the world only from the server. False when the map isn't here.
+*/
+bool SV_PlayQ3Live(const char *map)
+{
+    if (!map[0] || strchr(map, '/') || strchr(map, '\\') || strstr(map, "..") ||
+        !FS_FileExistsEx(va("maps/%s.bsp", map), 0))
+        return false;
+
+    Cvar_Set("g_q3_demo", "live");
+    sv_q3demo_next = true;
+    sv_q3live_next = true;
     Cmd_TokenizeString(va("map %s force", map), false);
     SV_Map(true);
     return true;

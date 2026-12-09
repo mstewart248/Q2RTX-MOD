@@ -163,7 +163,10 @@ typedef struct {
     unsigned time;
 } request_t;
 
-#define MAX_REQUESTS    64
+// 512: two seconds of the browser's pings to Quake III's ~1500 servers at
+// 250 a second (ui/servers.c CalcPingRate) - a far server's answer still
+// finds its request
+#define MAX_REQUESTS    512
 #define REQUEST_MASK    (MAX_REQUESTS - 1)
 
 static request_t    clientRequests[MAX_REQUESTS];
@@ -838,6 +841,12 @@ This is also called on Com_Error, so it shouldn't cause any errors
 */
 void CL_Disconnect(error_type_t type)
 {
+    // leaving the game leaves a Quake III server joined too - not the local
+    // game restarting on its new map (ERR_RECONNECT, q3live.c)
+    if (type != ERR_RECONNECT) {
+        CL_Q3Live_Disconnect();
+    }
+
     if (!cls.state) {
         return;
     }
@@ -909,6 +918,9 @@ CL_Disconnect_f
 */
 static void CL_Disconnect_f(void)
 {
+    // still joining a Quake III server, with no game here yet (q3live.c)
+    CL_Q3Live_Disconnect();
+
     if (cls.state > ca_disconnected) {
         Com_Error(ERR_DISCONNECT, "Disconnected from server");
     }
@@ -1031,6 +1043,115 @@ static void CL_DumpStatusResponse(const serverStatus_t *status)
                    status->players[i].name);
     }
 }
+
+#if USE_UI
+// a Quake III name or value without its colour codes ("^1Red" is "Red")
+static void CL_StripQ3Colors(char *s)
+{
+    char *d = s;
+
+    while (*s) {
+        if (s[0] == '^' && s[1] && s[1] != '^' && Q_isalnum(s[1])) {
+            s += 2;
+            continue;
+        }
+        *d++ = *s++;
+    }
+    *d = 0;
+}
+
+// a key of a Quake III serverinfo, which can run to 1024 characters - past
+// Info_ValueForKey's (MAX_INFO_STRING)
+static void CL_Q3InfoValue(const char *info, const char *key, char *out, size_t size)
+{
+    const size_t keylen = strlen(key);
+    const char *p = info;
+
+    *out = 0;
+    while (*p == '\\') {
+        const char *k = p + 1, *v = strchr(k, '\\'), *e;
+
+        if (!v)
+            return;
+        e = strchr(v + 1, '\\');
+        if (!e)
+            e = v + 1 + strlen(v + 1);
+        if ((size_t)(v - k) == keylen && !Q_strncasecmp(k, key, keylen)) {
+            size_t n = min((size_t)(e - (v + 1)), size - 1);
+
+            memcpy(out, v + 1, n);
+            out[n] = 0;
+            return;
+        }
+        p = e;
+    }
+}
+
+/*
+====================
+CL_ParseQ3StatusMessage
+
+A Quake III server's "statusResponse" (QUAKE III SERVERS above): put into a
+Quake II server's terms for the browser - its name (sv_hostname, without its
+colours), game (gamename: baseq3, osp, cpma...), map, player limit
+(sv_maxclients), whether it wants a password - then as many of its other
+keys as fit, for the browser's rules list.
+====================
+*/
+static void CL_ParseQ3StatusMessage(void)
+{
+    static const char *const keys[][2] = {
+        { "hostname", "sv_hostname" }, { "game", "gamename" }, { "mapname", "mapname" },
+        { "maxclients", "sv_maxclients" }, { "needpass", "g_needpass" }, { "gametype", "g_gametype" },
+        { "version", "version" }, { "protocol", "protocol" }, { "fraglimit", "fraglimit" },
+        { "timelimit", "timelimit" }, { "capturelimit", "capturelimit" },
+        // whether it sends a map that isn't here (ui/servers.c q3_download)
+        { "allowdownload", "sv_allowDownload" }, { "dlurl", "sv_dlURL" }
+    };
+    char string[MAX_NET_STRING], q3info[MAX_NET_STRING], value[MAX_INFO_STRING];
+    char out[MAX_NET_STRING];
+    serverStatus_t status;
+    const char *players;
+    request_t *r;
+    size_t len;
+    int i;
+
+    MSG_ReadString(string, sizeof(string));
+
+    r = CL_FindRequest();
+    if (!r || r->type != REQ_STATUS_UI)
+        return;
+
+    // the serverinfo line, and the players' after it
+    players = Q_strchrnul(string, '\n');
+    len = min((size_t)(players - string), sizeof(q3info) - 1);
+    memcpy(q3info, string, len);
+    q3info[len] = 0;
+
+    out[0] = 0;
+    for (i = 0; i < (int)q_countof(keys); i++) {
+        CL_Q3InfoValue(q3info, keys[i][1], value, sizeof(value));
+        if (!value[0] && i == 1)
+            Q_strlcpy(value, "baseq3", sizeof(value));
+        if (!value[0])
+            continue;
+        CL_StripQ3Colors(value);
+        if (strchr(value, '\\') || strchr(value, '"') || strchr(value, ';'))
+            continue;
+        if (strlen(out) + strlen(keys[i][0]) + strlen(value) + 2 >= MAX_INFO_STRING)
+            break;
+        Q_strlcat(out, va("\\%s\\%s", keys[i][0], value), sizeof(out));
+    }
+    Q_strlcat(out, *players ? players : "\n", sizeof(out));
+
+    CL_ParseStatusResponse(&status, out);
+    for (i = 0; i < status.numPlayers; i++)
+        CL_StripQ3Colors(status.players[i].name);
+    UI_StatusEvent(&status);
+
+    r->type = REQ_FREE;
+}
+#endif
 
 /*
 ====================
@@ -1233,6 +1354,25 @@ void CL_SendStatusRequest(const netadr_t *address)
     CL_AddRequest(address, REQ_STATUS_UI);
 
     OOB_PRINT(NS_CLIENT, address, "status");
+}
+
+/*
+=================
+CL_SendQ3StatusRequest
+
+QUAKE III SERVERS (the server browser's, ui/servers.c q3master://): a Quake
+III server asked for its status - "getstatus", answered "statusResponse",
+its serverinfo on a line and a line per player ("score ping "name""), as a
+Quake II server's "status" is answered (CL_ParseQ3StatusMessage).
+=================
+*/
+void CL_SendQ3StatusRequest(const netadr_t *address)
+{
+    NET_Config(NET_CLIENT);
+
+    CL_AddRequest(address, REQ_STATUS_UI);
+
+    OOB_PRINT(NS_CLIENT, address, "getstatus");
 }
 #endif
 
@@ -1604,6 +1744,14 @@ static void CL_ConnectionlessPacket(void)
         return;
     }
 
+#if USE_UI
+    // a Quake III server answering the browser (CL_SendQ3StatusRequest)
+    if (!strcmp(c, "statusResponse")) {
+        CL_ParseQ3StatusMessage();
+        return;
+    }
+#endif
+
     // server responding to a status broadcast
     if (!strcmp(c, "info")) {
         CL_ParseInfoMessage();
@@ -1621,6 +1769,11 @@ CL_PacketEvent
 static void CL_PacketEvent(void)
 {
     if (msg_read.cursize < 4) {
+        return;
+    }
+
+    // a Quake III server's, joined (q3live.c)
+    if (CL_Q3Live_Packet()) {
         return;
     }
 
@@ -1675,6 +1828,13 @@ static void CL_PacketEvent(void)
         return;     // might have disconnected
 
     SCR_LagSample();
+}
+
+// a packet the server browser read while it waited on Quake III's masters
+// (ui/servers.c QueryQ3Masters) that was not theirs: handled as any
+void CL_ForwardPacket(void)
+{
+    CL_PacketEvent();
 }
 
 #if USE_ICMP
@@ -2985,6 +3145,7 @@ CL_InitLocal
 */
 static void CL_InitLocal(void)
 {
+    CL_Q3Live_Init();   // q3connect (q3live.c)
     cvar_t *var;
     int i;
 
@@ -3785,6 +3946,9 @@ unsigned CL_Frame(unsigned msec, int waterLevel)
 
     // resend a connection request if necessary
     CL_CheckForResend();
+
+    // a Quake III server joined: its handshake, its map, our packets (q3live.c)
+    CL_Q3Live_Frame();
 
     // read user intentions
     CL_UpdateCmd(main_extra);

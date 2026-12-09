@@ -2992,7 +2992,10 @@ void CL_CalcViewValues(void)
     lerp = cl.lerpfrac;
 
     // calculate the origin
-    if (!cls.demo.playback && cl_predict->integer && !(ps->pmove.pm_flags & PMF_NO_PREDICTION)) {
+    if (!cls.demo.playback && CL_Q3Live_PredictView(cl.refdef.vieworg)) {
+        // a Quake III server joined: our move, predicted with its own
+        // movement code (q3live.c); the game's view offset is the bob alone
+    } else if (!cls.demo.playback && cl_predict->integer && !(ps->pmove.pm_flags & PMF_NO_PREDICTION)) {
         // use predicted values
         unsigned delta = cls.realtime - cl.predicted_step_time;
         float backlerp = lerp - 1.0f;

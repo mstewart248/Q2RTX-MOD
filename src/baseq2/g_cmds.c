@@ -1354,6 +1354,12 @@ void ClientCommand(edict_t *ent)
 
     cmd = gi.argv(0);
 
+    // a Quake III server joined: its commands (g_q3demo.c LIVE)
+    if (Q3Demo_Live()) {
+        Q3Demo_ClientCommand(ent);
+        return;
+    }
+
     // a Quake 1 or Quake III demo playing back takes nothing (g_q1demo.c, g_q3demo.c)
     if (Q1Demo_Active() || Q3Demo_Active())
         return;

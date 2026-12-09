@@ -941,10 +941,11 @@ textures/q1/mg_cwall1_3b#05e7dda4:
 #	metalness_factor 1
 #	specular_factor 1
 #	base_factor 1
-	emissive_factor 10
-	light_factor 4
+	emissive_factor 2.5
+	light_factor 8
 #	kind REGULAR
 	is_light 1
 #	light_styles 1
 	bsp_radiance 0
 	default_radiance 10
+	volumetric_scale 1

@@ -2086,6 +2086,12 @@ void ClientThink(edict_t *ent, usercmd_t *ucmd)
     level.current_entity = ent;
     client = ent->client;
 
+    // a Quake III server joined: our move goes to it (g_q3demo.c LIVE)
+    if (Q3Demo_Live()) {
+        Q3Demo_ClientThink(ent, ucmd);
+        return;
+    }
+
     // a Quake 1 or Quake III demo: nothing to move (g_q1demo.c, g_q3demo.c)
     if (Q1Demo_Active() || Q3Demo_Active())
         return;

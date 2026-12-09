@@ -2931,6 +2931,20 @@ static void q3p_shot(int w, bool was_firing)
 
 /*
 =================
+CL_Q3W_LiveShot
+
+A Quake III server joined (q3live.c): our shot, predicted - its flash, its
+sound, its brass - as soon as the move fires it.
+=================
+*/
+void CL_Q3W_LiveShot(int weapon, bool held)
+{
+    if (cl_q3_predict_shots->integer && weapon > 0 && weapon < Q3W_NUM)
+        q3p_shot(weapon, held);
+}
+
+/*
+=================
 CL_Q3W_PredictCmd
 
 CL_FinalizeCmd, as command (number) is stored: Q3W_Think on it, once.

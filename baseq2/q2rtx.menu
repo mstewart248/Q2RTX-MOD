@@ -1579,19 +1579,9 @@ begin startserver
     style --compact
     //title "Start Server"
     banner m_banner_start_server
-    ifeq fs_quake3 1
-    ifge fs_quake1 1
-        pairs --live --status "quake iii arena or quake: their maps, with the weapons and movement chosen below" "map set" bot_mapset "quake ii" 0 "quake iii arena" 1 quake 2
-    endif
-    ifle fs_quake1 0
-        pairs --live --status "quake iii arena: its arenas and ctf maps, with its items and the weapons and movement chosen below" "map set" bot_mapset "quake ii" 0 "quake iii arena" 1
-    endif
-    endif
-    ifneq fs_quake3 1
-    ifge fs_quake1 1
-        pairs --live --status "quake: its deathmatch and ctf maps and its levels, with quake ii's items in its items' places" "map set" bot_mapset "quake ii" 0 quake 2
-    endif
-    endif
+    // the map set (bot_mapset) is the game picked under Multiplayer
+    // (MULTIPLAYER BY GAME, below), with its weapons, movement and items
+    // as the start: they can still be changed here
     ifeq bot_mapset 0
         pairs --live --status "deathmatch, or the campaign's maps played together (coop)" "rules" _ui_server_coop deathmatch 0 cooperative 1
     endif
@@ -1742,19 +1732,55 @@ begin startserver
     endif
 end
 
+/*
+MULTIPLAYER BY GAME (Matt, 2026-12-08: "When someone selects multiplayer from
+the main menu it should have you choose between Quake2 and Quake3 ... Quake 1
+multiplayer too"). With Quake III Arena or Quake installed, Multiplayer is a
+choice of game - only those installed, in the single player menu's order -
+and each game has its own page: its servers, a server of its own (Start
+Server with its maps - bot_mapset - and its weapons, movement and items
+picked to start with, changeable there), and the player setup (one page for
+every game: it shows Quake III's models and Quake's Ranger too). With Quake
+II alone, Multiplayer is its page, as it always was. Quake III's and Quake's
+servers are this mod's own (protocol 3600): only its players can join them.
+The bot match shares the weapons, movement and items settings, so the last
+game picked here is what it starts with too.
+*/
 begin multiplayer
     background #212F3CD0
     style --compact
     banner m_banner_multiplayer
     ifeq fs_shareware 0
+    ifeq fs_quake3 1
+        ifge fs_quake1 1
+            action "quake" pushmenu multiplayer_q1
+        endif
+        action "quake ii" pushmenu multiplayer_q2
+        action "quake iii arena" pushmenu multiplayer_q3
+        blank
+        action "player setup" pushmenu players
+        action "disconnect" disconnect
+    endif
+    ifneq fs_quake3 1
+    ifge fs_quake1 1
+        action "quake" pushmenu multiplayer_q1
+        action "quake ii" pushmenu multiplayer_q2
+        blank
+        action "player setup" pushmenu players
+        action "disconnect" disconnect
+    endif
+    ifle fs_quake1 0
         action "browse q2servers.com" pushmenu servers "+http://q2servers.com/?raw=2"
         action "browse address book" pushmenu servers "favorites://" "file:///servers.lst" "broadcast://"
         action "browse demos" pushmenu demos
-        action "start server" "bot_lineup; pushmenu startserver"
+        action "join server" pushmenu joinserver
+        action "start server" "set bot_mapset 0; set g_q3_weapons 0; set g_q3_physics 0; set g_q3_items 0; set bot_models 0; bot_lineup; pushmenu startserver"
         action "player setup" pushmenu players
         action "disconnect" disconnect
         blank
         pairs --status "which servers you can join. Auto: Overdrive servers with everything this mod adds, and original Quake II servers (vanilla, R1Q2, Q2PRO) as stock Quake II, the way Quake II RTX always could. Classic Quake II: original servers only. Overdrive only: Overdrive servers only (cl_protocol)" "server protocol" cl_protocol auto 0 "Overdrive only" 3600 "classic Quake II" 36
+    endif
+    endif
     endif
     ifneq fs_shareware 0
         action "multiplayer can only be enabled" _ignore
@@ -1765,6 +1791,77 @@ begin multiplayer
         action "Purchase Quake II on GOG" "openurl https://www.gog.com/game/quake_ii_quad_damage"
         blank
     endif
+end
+
+/*
+JOIN SERVER (Matt, 2026-12-08: "There should be a join server UI as well as
+start server so people can join each other's games"). A friend's game - one
+started with Start Server, any game's - joined by its address: the host's
+internet (or, at home, local network) address and, if it is not the usual
+27910, the port after a colon. The host's router must let that UDP port
+through to the host's PC. Games on the same local network turn up under
+"browse address book" by themselves. The address is kept (ui_join_address).
+*/
+begin joinserver
+    background #212F3CD0
+    style --compact
+    banner m_banner_multiplayer
+    field --width 32 --status "the host's address: an ip address or a name, with :port after it if the game isn't on 27910 (ui_join_address)" "address" ui_join_address
+    action --status "join the game at that address" "join" "connect $ui_join_address"
+    blank
+    action --status "games on this computer's local network, and the addresses saved in the address book" "browse local games" pushmenu servers "favorites://" "file:///servers.lst" "broadcast://"
+    action --status "addresses to keep, listed under browse local games" "edit address book" pushmenu addressbook
+end
+
+// MULTIPLAYER BY GAME: Quake II's servers - original Quake II servers too
+// (cl_protocol) - and a server on its maps
+begin multiplayer_q2
+    background #212F3CD0
+    style --compact
+    banner m_banner_multiplayer
+    action "browse q2servers.com" pushmenu servers "+http://q2servers.com/?raw=2"
+    action "browse address book" pushmenu servers "favorites://" "file:///servers.lst" "broadcast://"
+    action "browse demos" pushmenu demos
+    action "join server" pushmenu joinserver
+    action "start server" "set bot_mapset 0; set g_q3_weapons 0; set g_q3_physics 0; set g_q3_items 0; set bot_models 0; bot_lineup; pushmenu startserver"
+    action "player setup" pushmenu players
+    blank
+    pairs --status "which servers you can join. Auto: Overdrive servers with everything this mod adds, and original Quake II servers (vanilla, R1Q2, Q2PRO) as stock Quake II, the way Quake II RTX always could. Classic Quake II: original servers only. Overdrive only: Overdrive servers only (cl_protocol)" "server protocol" cl_protocol auto 0 "Overdrive only" 3600 "classic Quake II" 36
+end
+
+// MULTIPLAYER BY GAME: a Quake III Arena server - its arenas and CTF maps
+// (Team Arena's too when installed) with its weapons, movement and items -
+// and this mod's servers to join, from the address book and the local
+// network. And Quake III's own servers on the internet, as its master
+// servers list them (ui/servers.c Q3 MASTERS: listed and pinged; joining
+// one needs a client of Quake III's protocol, which is next)
+begin multiplayer_q3
+    background #212F3CD0
+    style --compact
+    banner m_banner_multiplayer
+    action "browse quake iii servers" pushmenu servers "q3master://master.quake3arena.com" "q3master://master.ioquake3.org" "q3master://dpmaster.deathmask.net" "q3master://master.maverickservers.com" "q3master://master0.excessiveplus.net"
+    action "browse address book" pushmenu servers "favorites://" "file:///servers.lst" "broadcast://"
+    action "join server" pushmenu joinserver
+    action "start server" "set bot_mapset 1; set g_q3_weapons 1; set g_q3_physics 1; set g_q3_items 1; set bot_models 1; bot_lineup; pushmenu startserver"
+    action "player setup" pushmenu players
+end
+
+// MULTIPLAYER BY GAME: a Quake server - its deathmatch and CTF maps and its
+// levels with its own guns (g_q3_weapons 3, which needs Quake's id1 data) -
+// and this mod's servers to join
+begin multiplayer_q1
+    background #212F3CD0
+    style --compact
+    banner m_banner_multiplayer
+    action "browse address book" pushmenu servers "favorites://" "file:///servers.lst" "broadcast://"
+    action "join server" pushmenu joinserver
+    ifeq fs_quake1_id1 1
+        action "start server" "set bot_mapset 2; set g_q3_weapons 3; set g_q3_physics 0; set g_q3_items 0; set bot_models 0; bot_lineup; pushmenu startserver"
+    endif
+    ifneq fs_quake1_id1 1
+        action "start server" "set bot_mapset 2; set g_q3_weapons 0; set g_q3_physics 0; set g_q3_items 0; set bot_models 0; bot_lineup; pushmenu startserver"
+    endif
+    action "player setup" pushmenu players
 end
 
 // The GAME menu, by game (Matt, 11-20: "Quake, Quake2, Quake 3 Arena, Bot

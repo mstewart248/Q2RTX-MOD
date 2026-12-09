@@ -121,6 +121,11 @@ int     FS_CloseFile(qhandle_t f);
 qhandle_t FS_EasyOpenFile(char *buf, size_t size, unsigned mode,
                           const char *dir, const char *name, const char *ext);
 
+// a pak a Quake III server sent (client/q3live.c): on the path, last, for
+// its maps and textures - never its scripts (files.c FS_SEARCH_DOWNLOADED)
+bool    FS_AddDownloadedPak(const char *path);
+bool    FS_FromDownloadedPak(const char *path);
+
 #define FS_FileExistsEx(path, flags) \
     (FS_LoadFileEx(path, NULL, flags, TAG_FREE) != Q_ERR(ENOENT))
 #define FS_FileExists(path) \

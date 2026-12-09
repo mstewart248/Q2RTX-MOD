@@ -228,6 +228,7 @@ progs/grenade_00_00:
 	emissive_factor 1.25
 	texture_metallic materialDev/progs/grenade_00_00_metal.png
 	base_factor 2
+	is_light 1
 
 # Remix mat_CEC5FBF193ABD6A5: progs/h_zombie.mdl skin 0
 progs/h_zombie_mdl_00_00:
@@ -753,6 +754,7 @@ textures/q1/+1basebtn:
 	texture_roughness materialDev/remix/TextureDev/RedDiamondButton_roughness2.png
 	texture_normals materialDev/textures/q1/+0basebtn_n.png
 	texture_metallic materialDev/textures/q1/+0basebtn_metal.png
+	is_light 1
 #	Remix metallic constant 0.75 - off, Q2RTX shades a metal map only:
 #	texture_metallic materialDev/remix/solid*M1.wal + metalness_factor 0.75
 
@@ -2473,7 +2475,7 @@ textures/q1/sliplite:
 #	roughness_override 0.5
 	texture_emissive materialDev/remix/TextureDev/Red_SlipgateLight_emissive.png
 	is_light 1
-	emissive_factor 0.125
+	emissive_factor 0.25
 
 # Remix mat_1386923CF2485625: slipside
 textures/q1/slipside:
@@ -10266,13 +10268,14 @@ textures/q1/mg_cliff2_3:
 textures/q1/mg_comp1:
 	texture_base materialDev/textures/q1/mg_comp1.png
 #	texture_normals materialDev/textures/q1/mg_comp1_n.png
-#	texture_roughness materialDev/textures/q1/mg_comp1_rough.png
-#	texture_metallic materialDev/textures/q1/mg_comp1_metal.png
+	texture_roughness materialDev/textures/q1/mg_comp1_rough.png
+	texture_metallic materialDev/textures/q1/mg_comp1_metal.png
 #	texture_height materialDev/textures/q1/mg_comp1_height.png
 	texture_emissive materialDev/textures/q1/mg_comp1_emit.png
 #	6.2% of it glows (Quake's fullbright colours)
 	is_light 1
-	emissive_factor 2
+	emissive_factor 1
+	light_factor 2
 
 textures/q1/mg_comp1_3:
 	texture_base materialDev/textures/q1/mg_comp1_3.png
@@ -10328,9 +10331,9 @@ textures/q1/mg_crate1_4:
 
 textures/q1/mg_crate2_1:
 	texture_base materialDev/textures/q1/mg_crate2_1.png
-#	texture_normals materialDev/textures/q1/mg_crate2_1_n.png
-#	texture_roughness materialDev/textures/q1/mg_crate2_1_rough.png
-#	texture_metallic materialDev/textures/q1/mg_crate2_1_metal.png
+	texture_normals materialDev/textures/q1/mg_crate2_1_n.png
+	texture_roughness materialDev/textures/q1/mg_crate2_1_rough.png
+	texture_metallic materialDev/textures/q1/mg_crate2_1_metal.png
 #	texture_height materialDev/textures/q1/mg_crate2_1_height.png
 
 textures/q1/mg_crate2_2:
@@ -11091,8 +11094,8 @@ textures/q1/mg_qlogo01:
 textures/q1/mg_qlogo01_1:
 	texture_base materialDev/textures/q1/mg_qlogo01_1.png
 #	texture_normals materialDev/textures/q1/mg_qlogo01_1_n.png
-#	texture_roughness materialDev/textures/q1/mg_qlogo01_1_rough.png
-#	texture_metallic materialDev/textures/q1/mg_qlogo01_1_metal.png
+	texture_roughness materialDev/textures/q1/mg_qlogo01_1_rough.png
+	texture_metallic materialDev/textures/q1/mg_qlogo01_1_metal.png
 #	texture_height materialDev/textures/q1/mg_qlogo01_1_height.png
 
 textures/q1/mg_roof1:
@@ -11143,7 +11146,7 @@ textures/q1/mg_sfloor4_v1:
 	texture_base materialDev/textures/q1/mg_sfloor4_v1.png
 #	texture_normals materialDev/textures/q1/mg_sfloor4_v1_n.png
 #	texture_roughness materialDev/textures/q1/mg_sfloor4_v1_rough.png
-#	texture_metallic materialDev/textures/q1/mg_sfloor4_v1_metal.png
+	texture_metallic materialDev/textures/q1/mg_sfloor4_v1_metal.png
 #	texture_height materialDev/textures/q1/mg_sfloor4_v1_height.png
 
 textures/q1/mg_sfloor4_v2:
@@ -11204,6 +11207,9 @@ textures/q1/mg_tech04_8d:
 
 textures/q1/mg_tech04_8e:
 	texture_base materialDev/textures/q1/mg_tech04_8e.png
+	emissive_factor 2
+	texture_emissive materialDev/textures/q1/mg_tech04_8e_emit.png
+	is_light 1
 #	texture_normals materialDev/textures/q1/mg_tech04_8e_n.png
 #	texture_roughness materialDev/textures/q1/mg_tech04_8e_rough.png
 #	texture_metallic materialDev/textures/q1/mg_tech04_8e_metal.png
@@ -11213,6 +11219,7 @@ textures/q1/mg_tech04_8f:
 	texture_base materialDev/textures/q1/mg_tech04_8f.png
 	emissive_factor 2
 	texture_emissive materialDev/textures/q1/mg_tech04_8f_emit.png
+	is_light 1
 #	texture_normals materialDev/textures/q1/mg_tech04_8f_n.png
 #	texture_roughness materialDev/textures/q1/mg_tech04_8f_rough.png
 #	texture_metallic materialDev/textures/q1/mg_tech04_8f_metal.png
@@ -11222,6 +11229,7 @@ textures/q1/mg_tech04_8g:
 	texture_base materialDev/textures/q1/mg_tech04_8g.png
 	emissive_factor 2
 	texture_emissive materialDev/textures/q1/mg_tech04_8g_emit.png
+	is_light 1
 #	texture_normals materialDev/textures/q1/mg_tech04_8g_n.png
 #	texture_roughness materialDev/textures/q1/mg_tech04_8g_rough.png
 #	texture_metallic materialDev/textures/q1/mg_tech04_8g_metal.png
@@ -18512,10 +18520,11 @@ progs/armor_mdl_02_00:
 progs/armorshard_mdl_00_00:
 	texture_base materialDev/progs/armorshard_mdl_00_00.png
 #	texture_normals materialDev/progs/armorshard_mdl_00_00_n.png
-#	texture_roughness materialDev/progs/armorshard_mdl_00_00_rough.png
-#	texture_metallic materialDev/progs/armorshard_mdl_00_00_metal.png
+	texture_roughness materialDev/progs/armorshard_mdl_00_00_rough.png
+	texture_metallic materialDev/progs/armorshard_mdl_00_00_metal.png
 #	texture_height materialDev/progs/armorshard_mdl_00_00_height.png
 	texture_emissive materialDev/progs/armorshard_mdl_00_00_light.png
+	emissive_factor 0
 
 progs/b_g_key_00_00:
 	texture_base materialDev/progs/b_g_key_00_00.png
