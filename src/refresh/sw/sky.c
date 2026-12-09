@@ -153,6 +153,151 @@ void R_EmitSkyBox(void)
 }
 
 /*
+===============================================================================
+
+QUAKE 1'S SKY (the arcade machine's Quake: client/arcade.c, Matt 2026-12-09:
+"lets implement Quake1 on the arcade machine"). A Quake map's sky is one
+texture of two layers of cloud - 256x128 in id's maps: its right half the
+back one, solid; its left half the front one, colour 0 see-through - which
+Quake's software renderer drew on every sky pixel by the pixel's direction, as
+if on a flattened dome (d_sky.c D_Sky_uv_To_st: the direction's height
+tripled, 6 x 63 texels across the unit circle), the back one drifting 8
+texels a second and the front 16 (GLQuake's EmitSkyPolys the same).
+precache.c CL_Q1Sky names it "%<texture>"; the box's faces are drawn so, in
+its own colours (Quake's palette). A map naming a skybox of its own gives
+its path ("id1/gfx/env/<sky>"): six faces, found where it says.
+
+===============================================================================
+*/
+
+#define Q1SKY_SIZE      128     // a layer's side, as Quake's (SKYSIZE)
+#define Q1SKY_MASK      (Q1SKY_SIZE - 1)
+#define Q1SKY_STEP      16      // pixels between two directions worked out
+
+static struct {
+    bool        active;
+    uint32_t    back[Q1SKY_SIZE * Q1SKY_SIZE];      // 0x00RRGGBB, as the 32-bit view's
+    uint32_t    front[Q1SKY_SIZE * Q1SKY_SIZE];
+    byte        back8[Q1SKY_SIZE * Q1SKY_SIZE];     // the 8-bit view's (R_Quantize)
+    byte        front8[Q1SKY_SIZE * Q1SKY_SIZE];
+    byte        clear[Q1SKY_SIZE * Q1SKY_SIZE];     // the front layer's see-through texels
+    // this frame's (R_Q1SkyFrame): the threads drawing spans read them
+    int         frame;
+    vec3_t      vpn, vright, vup;
+    float       xcenter, ycenter, xscaleinv, yscaleinv;
+    float       back_scroll, front_scroll;
+} q1sky;
+
+// the texture's two layers, each resampled to Q1SKY_SIZE square
+static bool R_Q1SkyLoad(const char *texture)
+{
+    int w, h;
+    const byte *pix = BSP_Q1FindMiptex(texture, &w, &h);
+    if (!pix || h < 1 || w < 2 * h) {
+        Com_WPrintf("Quake 1 sky texture %s not found in the map\n", texture);
+        return false;
+    }
+
+    byte *pal;
+    const int len = FS_LoadFile("id1/gfx/palette.lmp", (void **)&pal);
+    if (!pal)
+        return false;
+    if (len < 768) {
+        FS_FreeFile(pal);
+        return false;
+    }
+
+    const int half = w / 2;
+    for (int y = 0; y < Q1SKY_SIZE; y++) {
+        const int sy = y * h / Q1SKY_SIZE;
+        for (int x = 0; x < Q1SKY_SIZE; x++) {
+            const int sx = x * half / Q1SKY_SIZE, i = y * Q1SKY_SIZE + x;
+            const byte b = pix[sy * w + half + sx], f = pix[sy * w + sx];
+            q1sky.back[i] = (pal[b * 3] << 16) | (pal[b * 3 + 1] << 8) | pal[b * 3 + 2];
+            q1sky.front[i] = (pal[f * 3] << 16) | (pal[f * 3 + 1] << 8) | pal[f * 3 + 2];
+            q1sky.back8[i] = R_Quantize(pal[b * 3], pal[b * 3 + 1], pal[b * 3 + 2]);
+            q1sky.front8[i] = R_Quantize(pal[f * 3], pal[f * 3 + 1], pal[f * 3 + 2]);
+            q1sky.clear[i] = f == 0;
+        }
+    }
+    FS_FreeFile(pal);
+    return true;
+}
+
+bool R_Q1SkyActive(void)
+{
+    return q1sky.active;
+}
+
+// main thread, before this frame's sky spans are drawn
+void R_Q1SkyFrame(void)
+{
+    if (q1sky.frame == r_framecount)
+        return;
+    q1sky.frame = r_framecount;
+    VectorCopy(base_vpn, q1sky.vpn);
+    VectorCopy(base_vright, q1sky.vright);
+    VectorCopy(base_vup, q1sky.vup);
+    q1sky.xcenter = r_refdef.xcenter;
+    q1sky.ycenter = r_refdef.ycenter;
+    q1sky.xscaleinv = r_refdef.xscaleinv;
+    q1sky.yscaleinv = r_refdef.yscaleinv;
+    // whole turns of both, so the drift stays small numbers
+    const float t = fmodf(r_newrefdef.time, Q1SKY_SIZE);
+    q1sky.back_scroll = t * 8.0f;
+    q1sky.front_scroll = t * 16.0f;
+}
+
+// where the pixel at (u, v) looks, on the dome, in texels (before the drift)
+static void R_Q1SkyAt(float u, float v, float *s, float *t)
+{
+    const float a = (u - q1sky.xcenter) * q1sky.xscaleinv;
+    const float b = (q1sky.ycenter - v) * q1sky.yscaleinv;
+    vec3_t d;
+    for (int j = 0; j < 3; j++)
+        d[j] = q1sky.vpn[j] + a * q1sky.vright[j] + b * q1sky.vup[j];
+    d[2] *= 3.0f;
+    const float len = sqrtf(DotProduct(d, d));
+    const float k = 6.0f * (Q1SKY_SIZE / 2 - 1) / max(len, 1e-6f);
+    *s = d[0] * k;
+    *t = d[1] * k;
+}
+
+// any thread: spans of the sky
+void D_DrawQ1SkySpans(espan_t *span)
+{
+    for (; span; span = span->pnext) {
+        int u = span->u, count = span->count;
+        const int v = span->v;
+        byte *row = d_spantable[v];
+        float s0, t0;
+        R_Q1SkyAt(u, v, &s0, &t0);
+        while (count > 0) {
+            const int n = min(count, Q1SKY_STEP);
+            float s1, t1;
+            R_Q1SkyAt(u + n, v, &s1, &t1);
+            // 16.16, the two layers' drift on
+            int bs = (int)((s0 + q1sky.back_scroll) * 65536.0f), bt = (int)((t0 + q1sky.back_scroll) * 65536.0f);
+            int fs = (int)((s0 + q1sky.front_scroll) * 65536.0f), ft = (int)((t0 + q1sky.front_scroll) * 65536.0f);
+            const int ds = (int)((s1 - s0) * 65536.0f / n), dt = (int)((t1 - t0) * 65536.0f / n);
+            for (int i = 0; i < n; i++, u++) {
+                const int fi = ((ft >> 16) & Q1SKY_MASK) * Q1SKY_SIZE + ((fs >> 16) & Q1SKY_MASK);
+                const int bi = ((bt >> 16) & Q1SKY_MASK) * Q1SKY_SIZE + ((bs >> 16) & Q1SKY_MASK);
+                if (r_8bit)
+                    row[u] = q1sky.clear[fi] ? q1sky.back8[bi] : q1sky.front8[fi];
+                else
+                    ((uint32_t *)row)[u] = q1sky.clear[fi] ? q1sky.back[bi] : q1sky.front[fi];
+                bs += ds; bt += dt;
+                fs += ds; ft += dt;
+            }
+            count -= n;
+            s0 = s1;
+            t0 = t1;
+        }
+    }
+}
+
+/*
 ============
 R_SetSky
 ============
@@ -165,9 +310,21 @@ void R_SetSky_SW(const char *name, float rotate, int autorotate, const vec3_t ax
 //    sky_rotate = rotate;
 //    VectorCopy(axis, sky_axis);
 
+    q1sky.active = false;
+    q1sky.frame = -1;
+    if (name[0] == '%') {
+        q1sky.active = R_Q1SkyLoad(name + 1);
+        for (i = 0; i < 6; i++)
+            r_skytexinfo[i].image = NULL;
+        return;
+    }
+
     for (i = 0; i < 6; i++) {
-        Q_concat(path, sizeof(path), "env/", name,
-                 r_skysidenames[r_skysideimage[i]], ".tga");
+        // a path of its own (a Quake 1 map's skybox): the faces where it says
+        if (strchr(name, '/'))
+            Q_concat(path, sizeof(path), name, r_skysidenames[r_skysideimage[i]], ".tga");
+        else
+            Q_concat(path, sizeof(path), "env/", name, r_skysidenames[r_skysideimage[i]], ".tga");
         FS_NormalizePath(path);
         r_skytexinfo[i].image = IMG_Find(path, IT_SKY, IF_NONE);
     }

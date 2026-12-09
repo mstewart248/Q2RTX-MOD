@@ -755,6 +755,15 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 	GLOBAL_UBO_VAR_LIST_DO(int,             froxel_grid_z) \
 	GLOBAL_UBO_VAR_LIST_DO(int,             froxel_grid_pad) \
 	\
+	/* THE ARCADE MACHINE'S TUBE (client d3_arcade_crt; material.c          */ \
+	/* vkpt_d3_gui_crt_ubo, crt_screen.glsl): the cabinet screen's picture  */ \
+	/* texture, as a material's emissive_texture names it, and its tube -   */ \
+	/* 0 none, 1 a TV (240 lines), 2 a VGA monitor (480). One std140 slot.  */ \
+	GLOBAL_UBO_VAR_LIST_DO(int,             crt_screen_texture) \
+	GLOBAL_UBO_VAR_LIST_DO(int,             crt_screen_mode) \
+	GLOBAL_UBO_VAR_LIST_DO(int,             crt_screen_pad1) \
+	GLOBAL_UBO_VAR_LIST_DO(int,             crt_screen_pad2) \
+	\
 	/* HEAT HAZE (Doom 3's heatHaze programs; transparency.c vkpt_haze_fill_ubo, */ \
 	/* primary_rays.rgen bend_through_haze): how many quads, then each one as   */ \
 	/* HAZE_QUAD_VEC4S vec4s - its (0, 0) corner and plane, its normal and      */ \

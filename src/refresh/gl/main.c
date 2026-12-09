@@ -1019,6 +1019,7 @@ void R_RegisterFunctionsGL()
 	R_SoundTrace = NULL;
 	R_FlowEmit = NULL;
 	R_D3GuiUpdate = NULL;
+	R_D3GuiCrt = NULL;
 	R_D3Material = NULL;
 	R_UpdateRawImage = NULL;
 	IMG_Load = IMG_Load_GL;

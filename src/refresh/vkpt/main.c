@@ -8663,6 +8663,9 @@ vkpt_prepare_frame(refdef_t *fd, int waterLevel, vkpt_frame_prep_t *prep)
 	ubo->fog_filter_active = god_rays_enabled ? 1 : 0;
 	// the path tracer counts its rays while photo mode's stats panel is up (RAY COUNT)
 	ubo->count_rays = ray_count_wanted() ? 1 : 0;
+	// the arcade machine's screen through its tube (material.c THE ARCADE MACHINE'S TUBE)
+	vkpt_d3_gui_crt_ubo(&ubo->crt_screen_texture, &ubo->crt_screen_mode);
+	ubo->crt_screen_pad1 = ubo->crt_screen_pad2 = 0;
 
 	// Photo mode fog (fog_accum_march in global_ubo.h): the march runs at
 	// full resolution and the filter reads it per pixel, so the froxel grid
@@ -13560,6 +13563,7 @@ void R_RegisterFunctionsRTX()
 	R_IsHDR = R_IsHDR_RTX;
 	R_LatencySleep = Reflex_SleepAndBeginFrame;
 	R_D3GuiUpdate = vkpt_d3_gui_update;
+	R_D3GuiCrt = vkpt_d3_gui_crt;
 	R_D3Material = vkpt_d3_material;
 	R_UpdateRawImage = vkpt_update_raw_image;
 	vkpt_sound_register();

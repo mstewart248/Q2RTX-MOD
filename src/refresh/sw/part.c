@@ -167,7 +167,7 @@ void R_DrawParticles(void)
             if (p->color == -1)
                 partparms.index = R_Quantize(p->rgba.u8[0], p->rgba.u8[1], p->rgba.u8[2]);
             else
-                partparms.index = p->color & 0xff;
+                partparms.index = r_q2index[p->color & 0xff];
 
             R_DrawParticle();
             continue;

@@ -263,7 +263,7 @@ typedef struct maliasmesh_s {
  *
  */
 #define LIGHT_STYLE(surf, i) \
-    &glr.fd.lightstyles[gl_static.lightstylemap[(surf)->styles[i]]]
+    &glr.fd.lightstyles[gl_static.lightstylemap[(surf)->lmstyles[i]]]
 
 // 512, not 256: the rerelease's decoupled lightmaps are a luxel per 8 units
 // instead of 16, and sewer64 needs 1.6x what 32 pages of 256 hold

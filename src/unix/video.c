@@ -194,6 +194,12 @@ static void VID_SDL_DestroyRenderer(void)
 
 void VID_PresentSoftware(const void *pixels, int pitch, int width, int height)
 {
+    // the arcade machine's Quake II (client/arcade.c): to its host, no window
+    if (CL_ArcadeChild()) {
+        CL_ArcadeChildPresent(pixels, pitch, width, height);
+        return;
+    }
+
     if (!sdl_renderer)
         return;
 
@@ -283,6 +289,9 @@ static void VID_SDL_SetMode(void)
 
 void VID_SetMode(void)
 {
+    // no window (the arcade machine's Quake II): no mode to set
+    if (!sdl_window)
+        return;
     VID_SDL_SetMode();
     VID_SDL_ModeChanged();
 }
@@ -443,6 +452,12 @@ char *VID_GetDefaultModeList(void)
 
 bool VID_Init(graphics_api_t api)
 {
+    // THE ARCADE MACHINE'S QUAKE II (client/arcade.c): no window. The software
+    // renderer draws at the machine's screen's size, and its frames go to the
+    // memory its host shares (VID_PresentSoftware)
+    if (CL_ArcadeChild())
+        return api == GAPI_SOFTWARE && VID_SDL_InitSubSystem() == 0 && CL_ArcadeChildVideo();
+
 #ifdef _WINDOWS
 	// Load the DLL and function dynamically to avoid exe file incompatibility with Windows 7
 
@@ -895,6 +910,13 @@ void VID_PumpEvents(void)
 {
     SDL_Event    event;
 
+    // the arcade machine's Quake II (client/arcade.c): its keys, mouse and
+    // orders come from its host, not a window
+    if (CL_ArcadeChild()) {
+        CL_ArcadeChildEvents();
+        return;
+    }
+
     // the pads already plugged in arrive as SDL_CONTROLLERDEVICEADDED
     if (!pad_init) {
         pad_init = true;
@@ -994,8 +1016,24 @@ static void GrabMouse(bool grab)
 VID_FillInputAPI
 ============
 */
+// the arcade machine's Quake II: a mouse that is its host's, nothing to grab
+static bool ArcadeInitMouse(void) { return true; }
+static void ArcadeShutdownMouse(void) {}
+static void ArcadeGrabMouse(bool grab) {}
+static void ArcadeWarpMouse(int x, int y) {}
+
 void VID_FillInputAPI(inputAPI_t *api)
 {
+    if (CL_ArcadeChild()) {
+        api->Init = ArcadeInitMouse;
+        api->Shutdown = ArcadeShutdownMouse;
+        api->Grab = ArcadeGrabMouse;
+        api->Warp = ArcadeWarpMouse;
+        api->GetEvents = NULL;
+        api->GetMotion = CL_ArcadeChildMotion;
+        return;
+    }
+
     api->Init = InitMouse;
     api->Shutdown = ShutdownMouse;
     api->Grab = GrabMouse;

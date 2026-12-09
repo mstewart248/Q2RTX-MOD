@@ -118,6 +118,10 @@ typedef struct mface_s {
     byte            *lightmap;
     byte            styles[MAX_LIGHTMAPS];
     int             numstyles;
+    // the lightmap's layers' styles, which the GL and software renderers
+    // light it by: = styles, but a Quake 1 face's styles are the path
+    // tracer's (bsp_q1.c q1_own_styles), its own lamps only
+    byte            lmstyles[MAX_LIGHTMAPS];
 
     // a Doom 3 map's (bsp_d3.c light_pass): the light this face is the fixture
     // of, as bsp_t.d3lights index + 1 (0 none); it glows as that light is lit
@@ -415,6 +419,7 @@ typedef struct bsp_s {
     bool            q1;             // transcoded from a Quake 1 BSP 29 / BSP2 (bsp_q1.c)
     q1bsp_t         *q1d;           // its clip hulls and textures
     bool            d3;             // a Doom 3 map's .proc, for drawing (bsp_d3.c)
+    bool            d3_arcade_quake;    // baked without the arcade move list (BSP_D3ArcadeQuake)
     // Doom 3's flickers, as light styles on the faces that glow with them
     // (bsp_d3.c): the client sets each style every frame from the material
     // (client effects.c, common/d3material.c D3Material_Level / full)
@@ -553,17 +558,23 @@ typedef struct bspd3gui_s {
     char        model[MAX_QPATH * 2];
     char        material[MAX_QPATH * 2];    // "textures/common/entitygui", lower case
     vec3_t      center;                     // the middle of its bounds
+    // the plane it lies in (its first triangle's, either way up) and half its
+    // bounds' diagonal, in the same space as the centre: the arcade machine's
+    // screen is clicked by aiming at it (client/arcade.c, doom3.c)
+    vec3_t      normal;
+    float       radius;
 } bspd3gui_t;
 
 // bsp_d3.c: a Doom 3 map - the .proc files.c gives for "maps/d3/<map>.bsp"
 // ("maps/d3xp/..." for Resurrection of Evil), with the entities from its .map.
 bool BSP_IsD3Header(const byte *buf, size_t filelen);
 int BSP_LoadD3(bsp_t *bsp, const byte *buf, size_t filelen);
+bool BSP_D3ArcadeQuake(const char *name);
 
 // bsp_q1.c: the same for a Quake 1 map. BSP_IsQ1Header says whether the
 // file's first four bytes name one (version 29, "BSP2" or "2PSB").
 bool BSP_IsQ1Header(const byte *buf, size_t filelen);
-int BSP_LoadQ1(bsp_t *bsp, const byte *buf, size_t filelen);
+int BSP_LoadQ1(bsp_t *bsp, const byte *buf, size_t filelen, const byte *lit, size_t litlen);
 
 // The Quake 1 map whose model `headnode` heads, and which model - so the
 // trace functions can use its clip hulls. NULL for everything else, which is

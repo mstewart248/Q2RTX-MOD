@@ -394,6 +394,13 @@ void CL_InitRefresh(void)
 
     Com_SetLastError(NULL);
 
+#if REF_SOFT
+    // the arcade machine's Quake II (client/arcade.c) draws in software, as
+    // the original did, whatever the player's config says
+    if (CL_ArcadeChild() && vid_rtx->integer != 2)
+        Cvar_Set("vid_rtx", "2");
+#endif
+
 	// the renderer menu's Direct3D 12 choice (q2rtx.menu)
 #if REF_D3D12
 	Cvar_FullSet("vid_d3d12_available", d3d12_start_failed ? "0" : "1", CVAR_ROM, FROM_CODE);
@@ -535,6 +542,7 @@ void(*R_LatencySleep)(void) = NULL;
 bool(*R_SoundTrace)(const r_sound_trace_t *trace, const char **why) = NULL;
 int(*R_FlowEmit)(const r_flow_emit_t *emit) = NULL;
 void(*R_D3GuiUpdate)(int slot, const byte *rgba, int width, int height) = NULL;
+void(*R_D3GuiCrt)(int slot, int mode) = NULL;
 int(*R_D3Material)(const char *name) = NULL;
 bool(*R_UpdateRawImage)(qhandle_t pic, const char *name, const byte *rgba, int width, int height) = NULL;
 

@@ -244,6 +244,7 @@ typedef struct {
 
     // Doom 3's own game runs (d3_game 1): it draws what moves (engine_draws)
     bool        game_mode;
+    bool        arcade_quake;   // THE ARCADE MACHINE's move list left out (arcade_sticker)
 
     // what is drawn
     d3array_t   tris;           // d3tri_t
@@ -980,11 +981,31 @@ static int moded_material(d3load_t *L, const char *game, int material, int mode)
     return material_index(L, moded);
 }
 
+/*
+THE ARCADE MACHINE (client/arcade.c, d3_arcade). With a Quake game chosen for
+Mars City's cabinet, its move list - arcade_decal1, the Turkey Puncher's
+fighters (JOE, MIKE, BOB...) on a sticker over the bottom of its screen - is
+left out of the world: it covered the game's status bar (Matt, 2026-12-09:
+"can we remove this decal covering the bottom of the screen which looks like
+it's supposed to be a move lists"). Baked, it goes or comes back with the
+next map load. The cabinet is a model file (.lwo), so add_file_models is the
+one that meets it; the model's own material name is asked, before any skin.
+*/
+static bool arcade_sticker(const d3load_t *L, const char *model, const char *material)
+{
+    return L->arcade_quake && model && material &&
+           !Q_stricmp(material, "models/mapobjects/arcade_machine/arcade_decal1") &&
+           !Q_stricmp(model, "models/mapobjects/arcade_machine/arcade_machine.lwo");
+}
+
 static void add_model_tris(d3load_t *L, const char *game, const d3model_t *m, const d3ent_t *ent)
 {
     const int mode = ent ? (int)ent->parms[7] : 0;
     for (int s = 0; s < m->numsurfs; s++) {
         const d3surf_t *surf = &ARRAY_AT(L->surfs, d3surf_t, m->firstsurf + s);
+        if (ent && surf->material >= 0 && surf->material < L->nummaterials &&
+            arcade_sticker(L, ent->model, L->materials[surf->material]))
+            continue;
         const d3vert_t *verts = &ARRAY_AT(L->verts, d3vert_t, surf->firstvert);
         const int *idx = &ARRAY_AT(L->indexes, int, surf->firstindex);
         const int material = moded_material(L, game, surf->material, mode);
@@ -1416,6 +1437,10 @@ static int add_file_models(d3load_t *L, const char *game)
         int *matmap = Z_Malloc(sizeof(int) * max(mesh->nummaterials, 1));
         for (int m = 0; m < mesh->nummaterials; m++) {
             const char *name = mesh->materials[m];
+            if (arcade_sticker(L, file, name)) {
+                matmap[m] = -1;     // left out (THE ARCADE MACHINE)
+                continue;
+            }
             for (int p = 0; p < numpairs; p++) {
                 if (!strcmp(pairs[p].from, "*") || !strcmp(pairs[p].from, name)) {
                     name = pairs[p].to;
@@ -1438,6 +1463,8 @@ static int add_file_models(d3load_t *L, const char *game)
         for (int t = 0; t < mesh->numtris; t++) {
             const d3mtri_t *in = &mesh->tris[t];
             d3tri_t tri;
+            if (matmap[in->material] < 0)
+                continue;
             for (int k = 0; k < 3; k++) {
                 vec3_t xyz;
                 VectorAdd(in->v[k].xyz, offset, xyz);
@@ -3291,6 +3318,7 @@ typedef struct {
     int     sub, ent, surf, material;
     vec3_t  mins, maxs;         // in the surface's model's space
     int     slotmaterial;
+    vec3_t  normal;             // its first whole triangle's, as the triangles lie (0 0 0 none yet)
 } d3guigroup_t;
 
 // into its entity's space (its origin and axis rows: place_vert, backwards)
@@ -3359,7 +3387,19 @@ static void gui_pass(d3load_t *L, const char *game)
             char name[MAX_QPATH * 2];
             Q_snprintf(name, sizeof(name), "%s%c%d", L->materials[tri->material], D3_GUI_SLOT, numgroups);
             g->slotmaterial = material_index(L, name);
+            VectorClear(g->normal);
             numgroups++;
+        }
+
+        // its plane: the first triangle that has one (the centre goes out in
+        // the space the triangles are in, so the normal is taken there too)
+        if (VectorEmpty(g->normal)) {
+            vec3_t e1, e2, n;
+            VectorSubtract(tri->v[1].xyz, tri->v[0].xyz, e1);
+            VectorSubtract(tri->v[2].xyz, tri->v[0].xyz, e2);
+            CrossProduct(e1, e2, n);
+            if (VectorNormalize(n) > 0.0001f)
+                VectorCopy(n, g->normal);
         }
 
         // its bounds where the engine measures them: in its model's space
@@ -3380,6 +3420,8 @@ static void gui_pass(d3load_t *L, const char *game)
         bspd3gui_t *out = array_push(&L->guis);
         memset(out, 0, sizeof(*out));
         Q_strlcpy(out->material, L->materials[g->material], sizeof(out->material));
+        VectorCopy(g->normal, out->normal);
+        out->radius = 0.5f * Distance(g->mins, g->maxs);
         vec3_t c;
         VectorAvg(g->mins, g->maxs, c);
         if (g->sub >= 0) {
@@ -4210,6 +4252,24 @@ static bool split_name(const char *name, char *game, size_t gamesize, char *map,
     return map[0] != 0;
 }
 
+/* Whether this Doom 3 map, loaded now, leaves THE ARCADE MACHINE's move list
+   out (arcade_sticker): mars_city1 in Doom 3's own game with a Quake game
+   chosen for its cabinet. BSP_Find asks it too, so a menu change takes at the
+   next load of the same map, not the cached bake. */
+bool BSP_D3ArcadeQuake(const char *name)
+{
+    char game[16], map[MAX_QPATH];
+
+    if (!split_name(name, game, sizeof(game), map, sizeof(map)))
+        return false;
+    if (!Cvar_Get("d3_game", "1", CVAR_ARCHIVE)->integer || strcmp(game, "doom3") || Q_stricmp(map, "mars_city1"))
+        return false;
+    if (!Cvar_VariableInteger("d3_arcade_available"))
+        return false;
+    const int arcade = Cvar_VariableInteger("d3_arcade");
+    return arcade == 2 || (arcade == 1 && Cvar_VariableInteger("fs_quake1_id1"));
+}
+
 /* THE MAP'S SCRIPT. Doom 3 keeps a single-player map's script in script/, not
    beside the map. Worldspawn names it by namespace ("call"
    "map_mc_underground::main" -> script/map_mc_underground.script; mars_city1's
@@ -4362,6 +4422,9 @@ int BSP_LoadD3(bsp_t *bsp, const byte *buf, size_t filelen)
         ret = Q_ERR_UNKNOWN_FORMAT;
         goto fail;
     }
+    // THE ARCADE MACHINE (arcade_sticker): mars_city1's, a Quake game chosen
+    L.arcade_quake = BSP_D3ArcadeQuake(bsp->name);
+    bsp->d3_arcade_quake = L.arcade_quake;
 
     L.text = (const char *)buf;
     L.end = L.text + filelen;
@@ -4718,7 +4781,7 @@ int BSP_LoadD3(bsp_t *bsp, const byte *buf, size_t filelen)
         out->drawflags = 0;
         out->lightmap = NULL;
         for (int k = 0; k < MAX_LIGHTMAPS; k++)
-            out->styles[k] = 255;
+            out->styles[k] = out->lmstyles[k] = 255;
         out->numstyles = 0;
         // its flicker (light_pass): a light style, as a Quake II light face's
         if (L.tristyle && L.tristyle[i]) {

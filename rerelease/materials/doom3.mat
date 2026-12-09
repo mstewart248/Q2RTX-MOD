@@ -2046,3 +2046,10 @@ doom3/models/monsters/lost/lost_teeth:
 # doom3/models/weapons/machinegun/m_gui@258 had no entry: written by 'mat save' / mat author
 doom3/models/weapons/machinegun/m_gui@258:
 	is_light 0
+
+# doom3/textures/common/entitygui@82 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@82:
+	emissive_factor 0.1
+	is_light 1
+	default_radiance 1
+	light_factor 10

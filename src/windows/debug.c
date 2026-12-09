@@ -243,7 +243,9 @@ LONG WINAPI Sys_ExceptionFilter(LPEXCEPTION_POINTERS exceptionInfo)
     VID_Shutdown();
 #endif
 
-    ret = MessageBox(NULL,
+    // no dialogs (the arcade machine's Quake II): the report, unasked
+    ret = sys_no_dialogs ? IDYES :
+          MessageBox(NULL,
                      PRODUCT " has encountered an unhandled "
                      "exception and needs to be terminated.\n"
                      "Would you like to generate a crash report?",
@@ -328,6 +330,7 @@ LONG WINAPI Sys_ExceptionFilter(LPEXCEPTION_POINTERS exceptionInfo)
         }
 
         if (GetLastError() != ERROR_FILE_EXISTS) {
+            if (!sys_no_dialogs)
             MessageBox(NULL,
                        "Couldn't create crash report. "
                        "Base directory is not writable.",
@@ -339,6 +342,7 @@ LONG WINAPI Sys_ExceptionFilter(LPEXCEPTION_POINTERS exceptionInfo)
     }
 
     if (i == 100) {
+        if (!sys_no_dialogs)
         MessageBox(NULL,
                    "Couldn't create crash report. "
                    "All report slots are full.\n"
@@ -538,7 +542,10 @@ LONG WINAPI Sys_ExceptionFilter(LPEXCEPTION_POINTERS exceptionInfo)
 
     pSymCleanup(processHandle);
 
-    pShellExecuteA(NULL, "open", path, NULL, execdir, SW_SHOW);
+    // (the report opened for the player - not over the game they are playing,
+    // from a process they never started)
+    if (!sys_no_dialogs)
+        pShellExecuteA(NULL, "open", path, NULL, execdir, SW_SHOW);
 
 finalize:
     // Try to quit nicely, most importantly, try to flush and close the console log.

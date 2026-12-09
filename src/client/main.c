@@ -2774,6 +2774,11 @@ void CL_WriteConfig(void)
     qhandle_t f;
     int ret;
 
+    // the arcade machine's Quake II (arcade.c) runs on the player's config
+    // with its own + commands over it: never written back
+    if (CL_ArcadeChild())
+        return;
+
     ret = FS_OpenFile(COM_CONFIG_CFG, &f, FS_MODE_WRITE | FS_FLAG_TEXT);
     if (!f) {
         Com_EPrintf("Couldn't open %s for writing: %s\n",
@@ -3984,6 +3989,10 @@ unsigned CL_Frame(unsigned msec, int waterLevel)
         if (host_speeds->integer)
             time_before_ref = Sys_Milliseconds();
 
+        // its arcade machine's Quake II (arcade.c): started or stopped, and
+        // its newest frame taken for the machine's screen
+        CL_Arcade_Frame();
+
         // Doom 3's game (doom3.c) runs its frame: the scene drawn below
         CL_D3_Frame();
 
@@ -4219,6 +4228,7 @@ void CL_Init(void)
 
     CL_InitLocal();
     CL_D3_Init();
+    CL_Arcade_Init();
     IN_Init();
 
 #if USE_ZLIB
@@ -4273,7 +4283,9 @@ void CL_Shutdown(void)
 
     CL_Disconnect(ERR_FATAL);
 
-    // Doom 3's engine (doom3.c): it writes its config and stops for good
+    // the arcade machine's Quake II (arcade.c), and Doom 3's engine
+    // (doom3.c): it writes its config and stops for good
+    CL_Arcade_Shutdown();
     CL_D3_Shutdown();
 
 #if USE_ZLIB

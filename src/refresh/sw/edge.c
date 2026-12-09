@@ -695,6 +695,7 @@ typedef enum {
     SD_SOLID,       // from its surface cache block
     SD_TURB,        // warping water, slime and lava
     SD_SKY,
+    SD_Q1SKY,       // a Quake 1 map's cloud layers, by direction (sky.c)
     SD_FLAT         // one colour: background, drawflat, a face too big to cache
 } surfkind_t;
 
@@ -873,6 +874,12 @@ static void D_PrepareSurface(surf_t *s, surfdraw_t *sd, surfbuild_t *b)
         sd->zistepv = 0;
         sd->ziorigin = -0.9f;
 
+        if ((s->flags & DSURF_SKY) && R_Q1SkyActive()) {
+            R_Q1SkyFrame();
+            sd->kind = SD_Q1SKY;
+            return;
+        }
+
         if (s->flags & DSURF_SKY)
             image = pface->texinfo->image;
         else
@@ -975,6 +982,9 @@ static void D_DrawSurfaceSpans(const surfdraw_t *sd, espan_t *spans)
             D_DrawTurbulent16_8(spans, &sd->grad, sd->warptable);
         else
             D_DrawTurbulent16(spans, &sd->grad, sd->warptable);
+        break;
+    case SD_Q1SKY:
+        D_DrawQ1SkySpans(spans);
         break;
     case SD_FLAT:
         D_FlatFillSpans(spans, sd->color);

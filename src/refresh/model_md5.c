@@ -1179,6 +1179,87 @@ static bool md5_tess_humanoid(const iqm_model_t *iqm, byte *region)
     return l && r && any;
 }
 
+/*
+THE EYES STAY IN FRONT (Matt, 2026-12-09, his own face in photo mode with
+d3_tess_heads 1: "this character's eyes are messed up. It could be head
+tesselation"). A Doom 3 eye is a decal: its eyeball (deform eyeBall, the iris)
+floats 0.002 to 0.03 units in front of a face that is closed under it, the
+whites painted on that. Smoothed, the face rose up to 0.013 units in front of
+it - 10 of 98 points of each iris of the player's head hidden, at rest
+(offline, scratchpad eyes/tesscover.py: none hidden flat). The face's
+triangles within MD5_TESS_EYE_KEEP of an eye's stay flat (fanned at their
+border, as THE SHOULDERS' are): none hidden. Heads and bodies alike (the
+shoulders region takes in a body's head).
+*/
+#define MD5_TESS_EYE_KEEP   0.1f
+
+// whether triangle tri comes within MD5_TESS_EYE_KEEP of eye mesh's surface
+static bool md5_tess_near_eye(const iqm_model_t *iqm, const iqm_mesh_t *eye, const uint32_t *tri)
+{
+    const float *a = iqm->positions + tri[0] * 3, *b = iqm->positions + tri[1] * 3, *c = iqm->positions + tri[2] * 3;
+    vec3_t lo, hi;
+    ClearBounds(lo, hi);
+    AddPointToBounds(a, lo, hi);
+    AddPointToBounds(b, lo, hi);
+    AddPointToBounds(c, lo, hi);
+    for (uint32_t t = 0; t < eye->num_triangles; t++) {
+        const uint32_t *et = iqm->indices + (eye->first_triangle + t) * 3;
+        const float *e[3] = { iqm->positions + et[0] * 3, iqm->positions + et[1] * 3, iqm->positions + et[2] * 3 };
+        bool apart = false;
+        for (int j = 0; j < 3 && !apart; j++) {
+            const float emin = min(min(e[0][j], e[1][j]), e[2][j]), emax = max(max(e[0][j], e[1][j]), e[2][j]);
+            apart = emin > hi[j] + MD5_TESS_EYE_KEEP || emax < lo[j] - MD5_TESS_EYE_KEEP;
+        }
+        if (apart)
+            continue;
+        // its points, 4 steps a side
+        for (int i = 0; i <= 4; i++) {
+            for (int k = 0; k <= 4 - i; k++) {
+                const float u = i * 0.25f, v = k * 0.25f, w = 1.0f - u - v;
+                vec3_t p, q;
+                float bary[3];
+                for (int j = 0; j < 3; j++)
+                    p[j] = e[0][j] * w + e[1][j] * u + e[2][j] * v;
+                md5_closest_on_tri(p, a, b, c, bary);
+                for (int j = 0; j < 3; j++)
+                    q[j] = a[j] * bary[0] + b[j] * bary[1] + c[j] * bary[2];
+                if (Distance(p, q) < MD5_TESS_EYE_KEEP)
+                    return true;
+            }
+        }
+    }
+    return false;
+}
+
+// the smoothed sections' triangles near an eye unchosen; how many
+static uint32_t md5_tess_keep_eyes(const iqm_model_t *iqm, const char *mod_name, const int *role, byte **sel)
+{
+    uint32_t kept = 0;
+    for (uint32_t e = 0; e < iqm->num_meshes; e++) {
+        const iqm_mesh_t *eye = &iqm->meshes[e];
+        if (!md5_tess_d3_eye(mod_name, eye->material))
+            continue;
+        for (uint32_t m = 0; m < iqm->num_meshes; m++) {
+            if (role[m] != 1)
+                continue;
+            const iqm_mesh_t *mesh = &iqm->meshes[m];
+            for (uint32_t t = 0; t < mesh->num_triangles; t++) {
+                if (sel[m] && !sel[m][t])
+                    continue;
+                if (!md5_tess_near_eye(iqm, eye, iqm->indices + (mesh->first_triangle + t) * 3))
+                    continue;
+                if (!sel[m]) {
+                    sel[m] = Z_Malloc(max(mesh->num_triangles, 1));
+                    memset(sel[m], 1, max(mesh->num_triangles, 1));
+                }
+                sel[m][t] = 0;
+                kept++;
+            }
+        }
+    }
+    return kept;
+}
+
 static void MD5_TessellateHumans(model_t *model, iqm_model_t *iqm, const char *mod_name)
 {
     if (Q_strncasecmp(mod_name, "doom3/", 6) && Q_strncasecmp(mod_name, "d3xp/", 5))
@@ -1242,8 +1323,12 @@ static void MD5_TessellateHumans(model_t *model, iqm_model_t *iqm, const char *m
         sel[m] = s;
         smooth_tris += count;
     }
-    if (!smooth_tris)
+    smooth_tris -= md5_tess_keep_eyes(iqm, mod_name, role, sel);
+    if (!smooth_tris) {
+        for (uint32_t m = 0; m < iqm->num_meshes; m++)
+            Z_Free(sel[m]);
         return;
+    }
     for (uint32_t m = 0; m < iqm->num_meshes; m++) {
         if (!role[m] && md5_tess_follows(iqm->meshes[m].material, head))
             role[m] = 2;

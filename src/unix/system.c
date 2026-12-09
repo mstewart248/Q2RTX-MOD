@@ -52,6 +52,8 @@ static char baseDirectory[PATH_MAX];
 cvar_t  *sys_basedir;
 cvar_t  *sys_libdir;
 cvar_t  *sys_homedir;
+
+bool    sys_no_dialogs;     // system.h: the arcade machine's Quake II (Windows only so far)
 cvar_t  *sys_forcegamelib;
 
 static bool terminate;

@@ -228,3 +228,36 @@ void D3E_AnchorHud( void ) {
 		}
 	}
 }
+
+/*
+THE ARCADE MACHINE (d3e_main.cpp d3e_arcadePlay; the host's client/arcade.c):
+while the player has the cabinet - its game has the keyboard and mouse - Doom
+3's crosshair is off over its screen (Matt, 2026-12-09: "Can we hide the doom
+cross hair while playing the arcade"). The crosshair GUI's desktop window is
+hidden (idWindow::Redraw draws nothing of a hidden window) and shown again
+when the player leaves; it is touched only then, so whatever else shows or
+hides it is left alone. A level load makes the GUI again, shown: looked for
+every half second while playing, as D3E_AnchorHud does.
+*/
+void D3E_ArcadeCrosshair( bool playing ) {
+	static bool hidden;
+	static int last;
+	const int now = Sys_Milliseconds();
+	if ( !playing && !hidden ) {
+		return;
+	}
+	if ( playing && hidden && last && now - last < 500 && now >= last ) {
+		return;
+	}
+	last = now;
+	hidden = playing;
+	idUserInterface *ui = uiManager->FindGui( "guis/cursor.gui", false, false, true );
+	if ( !ui ) {
+		return;
+	}
+	idWindow *desktop = static_cast<idUserInterfaceLocal *>( ui )->GetDesktop();
+	idWinBool *visible = desktop ? dynamic_cast<idWinBool *>( desktop->GetWinVarByName( "visible" ) ) : NULL;
+	if ( visible ) {
+		*visible = !playing;
+	}
+}

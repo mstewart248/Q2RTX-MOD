@@ -1799,6 +1799,7 @@ void d3d12_frontend_register_functions(void)
     MOD_BloodSkinSplat = vkpt_blood_skin_splat;   // vkpt/blood_skin.c, shared
     // Doom 3's GUI screens: material.c's, shared
     R_D3GuiUpdate = vkpt_d3_gui_update;
+    R_D3GuiCrt = vkpt_d3_gui_crt;
     R_D3Material = vkpt_d3_material;
     R_UpdateRawImage = vkpt_update_raw_image;   // vkpt/textures.c, shared
     // R_FlowEmit: explosions, rockets, the BFG and the railgun into Flow (nothing

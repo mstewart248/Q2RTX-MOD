@@ -172,6 +172,7 @@ SET(HEADERS_BASEQ2
 
 
 SET(SRC_CLIENT
+	client/arcade.c
 	client/ascii.c
 	client/console.c
 	client/cin.c

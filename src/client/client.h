@@ -1696,6 +1696,24 @@ void CL_D3_MenuClosed(void);                    // its pop
 bool CL_D3_MenuKey(unsigned key, bool down);    // false = not the engine's: the page is left
 void CL_D3_MenuChar(int ch);
 bool CL_D3_MenuDraw(float width, float height, float mx, float my, bool our_pointer);  // false = done, close it
+// THE ARCADE MACHINE (arcade.c): mars_city1's, its screen the cabinet's game
+bool CL_D3_ArcadeMap(void);         // mars_city1 is up in Doom 3's game: the machine is there
+bool CL_D3_ArcadeAimed(void);       // the view aims at its screen, within Doom 3's reach for a GUI
+float CL_D3_ArcadeDistance(void);  // how far the view is from its screen, -1 not known (not seen on this map)
+bool CL_D3_HasInput(void);          // the game has the keys and the mouse now
+void CL_D3_ReleaseKeys(void);       // let go of every key passed down to it
+
+//
+// arcade.c - Doom 3's arcade machine running Quake II (d3_arcade)
+//
+void CL_Arcade_Init(void);
+void CL_Arcade_Shutdown(void);
+void CL_Arcade_Frame(void);         // before CL_D3_Frame: its child started or stopped, its newest frame taken
+bool CL_Arcade_Picture(const byte **rgba, int *serial);    // doom3.c: the machine's screen, in place of the engine's
+bool CL_Arcade_KeyEvent(unsigned key, bool down);       // Key_Event: true = the cabinet took it
+bool CL_Arcade_MouseMove(int dx, int dy);               // CL_MouseMove: true = the cabinet took it
+bool CL_Arcade_Quiet(void);         // doom3.c: Doom 3's own music and voice for the machine off (a Quake game chosen)
+bool CL_Arcade_Playing(void);       // doom3.c: the cabinet has the keyboard and mouse, Doom 3's crosshair off
 // lightedit.c "attach": joint (joint) of every .md5mesh (model) in the scene,
 // in the world - origin and axes (rows) - at most max; how many. (skin): only
 // the copies wearing that skin decl ("skins/models/monsters/sentrybeam"); NULL

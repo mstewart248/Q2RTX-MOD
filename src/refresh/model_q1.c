@@ -1079,6 +1079,23 @@ static int q1_bsp_to_md3(const char *name, const byte *data, size_t length, void
             if (ret)
                 break;
 
+            // Each face moved by whole tiles to start at 0. Quake's texture
+            // axes put a box's faces at t -1..0, and the software renderer
+            // clamps model skin coordinates instead of wrapping them (sw
+            // alias.c R_AliasSetST): every row of the face drew the skin's
+            // top row, a pale flat block (Matt, 2026-12-09: "the explosive
+            // barrels aren't skinned right in quake 1 software"). Nothing
+            // changes for the renderers that wrap.
+            for (int k = 0; k < 2; k++) {
+                float lo = LittleFloat(tc[first].st[k]);
+                for (int c = first + 1; c < nv; c++)
+                    lo = min(lo, LittleFloat(tc[c].st[k]));
+                const float shift = floorf(lo + 0.001f);
+                if (shift != 0.0f)
+                    for (int c = first; c < nv; c++)
+                        tc[c].st[k] = LittleFloat(LittleFloat(tc[c].st[k]) - shift);
+            }
+
             // a fan from the face's first corner
             for (int k = 2; k < ne; k++) {
                 *idx++ = LittleLong(first);

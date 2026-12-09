@@ -2201,7 +2201,7 @@ int BSP_LoadQ3(bsp_t *bsp, const byte *buf, size_t filelen)
         out->drawflags = 0;
         out->lightmap = NULL;
         for (int k = 0; k < MAX_LIGHTMAPS; k++)
-            out->styles[k] = 255;
+            out->styles[k] = out->lmstyles[k] = 255;
         out->numstyles = 0;
         out->texinfo = bsp->texinfo + tri->shader;
         out->uv_mapped = true;

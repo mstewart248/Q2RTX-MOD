@@ -504,10 +504,10 @@ surfcache_t *D_CacheSurfaceBegin(mface_t *surface, int miplevel, surfbuild_t *b)
 // if the surface is animating or flashing, flush the cache
 //
     ds->image = R_TextureAnimation(surface->texinfo);
-    ds->lightadj[0] = r_newrefdef.lightstyles[surface->styles[0]].white * sw_modulate->value * 256;
-    ds->lightadj[1] = r_newrefdef.lightstyles[surface->styles[1]].white * sw_modulate->value * 256;
-    ds->lightadj[2] = r_newrefdef.lightstyles[surface->styles[2]].white * sw_modulate->value * 256;
-    ds->lightadj[3] = r_newrefdef.lightstyles[surface->styles[3]].white * sw_modulate->value * 256;
+    ds->lightadj[0] = r_newrefdef.lightstyles[surface->lmstyles[0]].white * sw_modulate->value * 256;
+    ds->lightadj[1] = r_newrefdef.lightstyles[surface->lmstyles[1]].white * sw_modulate->value * 256;
+    ds->lightadj[2] = r_newrefdef.lightstyles[surface->lmstyles[2]].white * sw_modulate->value * 256;
+    ds->lightadj[3] = r_newrefdef.lightstyles[surface->lmstyles[3]].white * sw_modulate->value * 256;
 
 //
 // see if the cache holds apropriate data

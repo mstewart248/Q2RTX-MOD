@@ -87,6 +87,7 @@ the Q2RTX exe.
 void D3E_BeginScene( void );            // d3e_scene.cpp
 void D3E_GuiShutdown( void );           // d3e_gui.cpp
 void D3E_AnchorHud( void );             // d3e_hud.cpp: the HUD at d3e_hudScale
+void D3E_ArcadeCrosshair( bool playing );   // d3e_hud.cpp: the crosshair off while the arcade has the player
 void D3E_GuiSizeScrollbars( void );     // d3e_gui.cpp: GUI scrollbars' sizes (no renderer loads them)
 void D3E_MenuTrim( void );              // d3e_menu.cpp: the main menu's extra buttons hidden
 void D3E_MenuOpen( bool open );
@@ -1421,6 +1422,70 @@ static void DrainCommands( void ) {
 	}
 }
 
+/*
+===============================================================================
+THE ARCADE MACHINE (d3e_arcade; the host's d3_arcade, client/arcade.c). Matt,
+2026-12-09: "the arcade machine is still making super turbo turkey puncher
+music during play and while not playing. Can we not play the super turbo
+turkey puncher music if a quake game is selected". With a Quake game chosen
+for Mars City's cabinet - mars_city1's func_static_4311, arcade_machine.lwo
+with guis/marscity/sttp.gui - Doom 3's own sounds for it are off:
+  - the speaker at it, speaker_95 looping turkey_music_loop, stopped, after
+    every tic (a game loaded brings its sound back with the sound world);
+  - its screen never taken by the player's focus, as a pickup's is not
+    ("inv_item", game/Player.cpp UpdateFocus), so its GUI never activates:
+    no "Super Turbo Turkey Puncher" voice (its onActivate), no punches (its
+    clicks, which the host takes anyway), and no Doom 3 pointer drawn over
+    the Quake picture on it.
+Back to 0, both as they were: "inv_item" 0, and the speaker started again (a
+speaker's UpdateChangeableSpawnArgs starts it when it is not playing). Each
+is checked by its keys before it is touched: another map's entity of that
+name is left alone. Spawn args are set by the game's own code
+(EntityChangeSpawnArgs): an idDict's strings live in its module's pool.
+===============================================================================
+*/
+static idCVar d3e_arcade( "d3e_arcade", "0", CVAR_SYSTEM | CVAR_BOOL,
+	"Mars City's arcade machine plays a game of the host's: its own music, voice and pointer off" );
+static idCVar d3e_arcadePlay( "d3e_arcadePlay", "0", CVAR_SYSTEM | CVAR_BOOL,
+	"the player has the arcade machine (its game has the keyboard and mouse): Doom 3's crosshair off" );
+
+static void ArcadeAfterTic( void ) {
+	if ( !gameEdit || !gameEdit->PlayerIsValid() ) {
+		return;
+	}
+	idEntity *cabinet = gameEdit->FindEntity( "func_static_4311" );
+	const idDict *cabinetArgs = cabinet ? gameEdit->EntityGetSpawnArgs( cabinet ) : NULL;
+	if ( !cabinetArgs || idStr::Icmp( cabinetArgs->GetString( "gui" ), "guis/marscity/sttp.gui" ) != 0 ) {
+		return;
+	}
+	idEntity *speaker = gameEdit->FindEntity( "speaker_95" );
+	const idDict *speakerArgs = speaker ? gameEdit->EntityGetSpawnArgs( speaker ) : NULL;
+	if ( !speakerArgs || idStr::FindText( speakerArgs->GetString( "s_shader" ), "turkey_music_loop", false ) < 0 ) {
+		speaker = NULL;
+	}
+
+	const bool quiet = d3e_arcade.GetBool();
+	const bool isQuiet = cabinetArgs->GetBool( "inv_item" );
+	if ( quiet ) {
+		if ( !isQuiet ) {
+			idDict args;
+			args.Set( "inv_item", "1" );
+			gameEdit->EntityChangeSpawnArgs( cabinet, &args );
+		}
+		if ( speaker ) {
+			gameEdit->EntityStopSound( speaker );
+		}
+	} else if ( isQuiet ) {
+		idDict args;
+		args.Set( "inv_item", "0" );
+		gameEdit->EntityChangeSpawnArgs( cabinet, &args );
+		if ( speaker ) {
+			idDict speakerCopy( *speakerArgs );		// (the game copies from it: not its own)
+			gameEdit->EntityUpdateChangeableSpawnArgs( speaker, &speakerCopy );
+		}
+	}
+}
+
 // one pass of the engine's main loop: a tic, when one has come (the last
 // scene stands otherwise: Sys_SleepUntilPrecise)
 static void RunEngineFrame( void ) {
@@ -1449,11 +1514,13 @@ static void RunEngineFrame( void ) {
 			}
 			D3E_BeginScene();
 			D3E_AnchorHud();
+			D3E_ArcadeCrosshair( d3e_arcadePlay.GetBool() );
 			const double ticStart = nextTicMS == 0.0 ? Sys_MillisecondsPrecise() : EngineNextTic() - TicLengthMS();
 			noTicWait = true;
 			common->Frame();
 			noTicWait = false;
 			LookAfterTic();
+			ArcadeAfterTic();
 			// how late after its tic the scene is done: the host draws that much
 			// behind (THE GAME'S OWN THREAD)
 			D3E_SetSceneLate( (float)( Sys_MillisecondsPrecise() - ticStart ) );

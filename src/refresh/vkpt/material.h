@@ -321,6 +321,11 @@ pbr_material_t* MAT_FindInstance(const pbr_material_t* base, uint32_t instance_h
 // R_D3GuiUpdate: a Doom 3 GUI screen's new pixels (apply_d3_gui)
 void vkpt_d3_gui_update(int slot, const byte* rgba, int width, int height);
 
+// R_D3GuiCrt: the arcade machine's screen and its tube; the UBO's crt_screen_*
+// from them (THE ARCADE MACHINE'S TUBE, path_tracer_rgen.h crt_screen)
+void vkpt_d3_gui_crt(int slot, int mode);
+void vkpt_d3_gui_crt_ubo(int* texture, int* mode);
+
 // a Doom 3 screen's light now: the mean of its picture, linear, plus
 // EMISSIVE_TRANSFORM_BIAS as an emissive map's light_color (0 0 0 when black)
 const float* vkpt_d3_gui_light(int slot);

@@ -53,6 +53,8 @@ cvar_t  *sys_libdir;
 cvar_t  *sys_homedir;
 cvar_t  *sys_forcegamelib;
 
+bool    sys_no_dialogs;     // system.h: the arcade machine's Quake II
+
 // Enable Windows visual styles for message boxes
 #pragma comment(linker,"\"/manifestdependency:type='win32' \
 name='Microsoft.Windows.Common-Controls' version='6.0.0.0' \
@@ -1012,7 +1014,8 @@ void Sys_Error(const char *error, ...)
             Sleep(INFINITE);
         }
 #endif
-        MessageBoxA(NULL, text, PRODUCT " Fatal Error", MB_ICONERROR | MB_OK);
+        if (!sys_no_dialogs)
+            MessageBoxA(NULL, text, PRODUCT " Fatal Error", MB_ICONERROR | MB_OK);
     }
 
     exit(1);
@@ -1522,6 +1525,14 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPTSTR lpCmdLin
     // TODO: wince support
     Sys_ParseCommandLine(lpCmdLine);
 #endif
+    // the arcade machine's Quake II (client/arcade.c "+set arcade_child"): no
+    // dialog of ours may ever stop it, from the first moment
+    for (int i = 1; i < sys_argc; i++) {
+        if (!strcmp(sys_argv[i], "arcade_child")) {
+            sys_no_dialogs = true;
+            break;
+        }
+    }
     return Sys_Main(sys_argc, sys_argv);
 }
 

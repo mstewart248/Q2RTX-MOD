@@ -1188,6 +1188,12 @@ extern int     (*R_FlowEmit)(const r_flow_emit_t *emit);
 #define D3_GUI_HEIGHT   480
 extern void    (*R_D3GuiUpdate)(int slot, const byte *rgba, int width, int height);
 
+// THE ARCADE MACHINE'S TUBE (client/doom3.c d3_arcade_crt): GUI screen <slot>
+// is Mars City's arcade cabinet, drawn through a CRT's tube - <mode> 1 a TV
+// (240 lines), 2 a VGA monitor (480) - or none is (-1, 0). NULL on renderers
+// without GUI screens.
+extern void    (*R_D3GuiCrt)(int slot, int mode);
+
 // The slots: the map's screens (bsp_t.d3guis) first, then those on models the
 // game moves (a door's panel, a soda machine's), given out by client/doom3.c.
 #define D3_GUI_MAP_SLOTS    256

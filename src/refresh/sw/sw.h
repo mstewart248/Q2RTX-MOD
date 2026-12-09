@@ -677,6 +677,9 @@ void R_BuildGammaTable(void);
 void R_InitSkyBox(void);
 void R_EmitSkyBox(void);
 void R_SetSky_SW(const char *name, float rotate, int autorotate, const vec3_t axis);
+bool R_Q1SkyActive(void);           // sky.c: a Quake 1 map's sky texture, drawn by direction
+void R_Q1SkyFrame(void);
+void D_DrawQ1SkySpans(espan_t *span);
 
 void R_IMFlatShadedQuad(const vec3_t a, const vec3_t b, const vec3_t c, const vec3_t d, color_t color, float alpha);
 
@@ -710,6 +713,7 @@ extern int      r_pixbytes;     // view buffer bytes a pixel: 1 or VID_BYTES
 extern int      r_texbytes;     // texture and surface cache bytes a texel: 1 or TEX_BYTES
 
 extern byte     r_colormap[VID_GRADES * 256];   // (light row << 8) + index
+extern byte     r_q2index[256];                 // a Quake II palette index in the view's palette (image.c)
 extern byte     r_alphamap[256 * 256];          // 66% of the row + 33% of the column
 extern uint32_t r_palette[256];                 // this frame's output colours, BGRX
 

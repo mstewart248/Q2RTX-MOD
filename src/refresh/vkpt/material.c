@@ -4209,6 +4209,27 @@ void vkpt_d3_gui_update(int slot, const byte* rgba, int width, int height)
 	}
 }
 
+/* THE ARCADE MACHINE'S TUBE (client/doom3.c d3_arcade_crt; path_tracer_rgen.h
+   crt_screen): the cabinet's screen slot and its tube (0 none, 1 a TV, 2 a VGA
+   monitor), as the client last said - every frame it shows Mars City, -1 and 0
+   when it does not. The path tracer knows the screen by its picture's texture,
+   so only while that image is the slot's live one: a map's registration that
+   let it go turns the tube off. */
+static int d3_crt_slot = -1, d3_crt_mode;
+
+void vkpt_d3_gui_crt(int slot, int mode)
+{
+	d3_crt_slot = slot;
+	d3_crt_mode = mode >= 1 && mode <= 2 ? mode : 0;
+}
+
+void vkpt_d3_gui_crt_ubo(int* texture, int* mode)
+{
+	image_t* image = d3_crt_mode ? d3_gui_image_live(d3_crt_slot, false) : NULL;
+	*texture = image ? (int)(image - r_images) : 0;
+	*mode = image ? d3_crt_mode : 0;
+}
+
 static bool apply_d3_gui(pbr_material_t* mat, const d3material_t* d3)
 {
 	const int slot = D3Material_GuiSlot(mat->name);

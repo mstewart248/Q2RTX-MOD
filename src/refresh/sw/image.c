@@ -36,6 +36,7 @@ PALETTE (8-bit mode)
 byte        r_colormap[VID_GRADES * 256];
 byte        r_alphamap[256 * 256];
 uint32_t    r_palette[256];
+byte        r_q2index[256];     // a Quake II palette index in the view's palette (QUAKE'S OWN PALETTE)
 
 // exact palette colours, so an 8-bit source keeps its own indices
 #define PAL_HASH    1024
@@ -127,10 +128,26 @@ static void R_Quantize8(byte *out, const byte *in, int count, bool transparent)
     }
 }
 
+// the translucency table: two thirds of one colour over a third of another
+static void R_BuildAlphamap(void)
+{
+    int     i, j;
+
+    for (i = 0; i < 256; i++) {
+        for (j = 0; j < 256; j++) {
+            int k;
+            byte c[3];
+            for (k = 0; k < 3; k++)
+                c[k] = (((pal_rgb[i] >> (k * 8)) & 255) * 2 + ((pal_rgb[j] >> (k * 8)) & 255)) / 3;
+            r_alphamap[i * 256 + j] = R_Quantize(c[0], c[1], c[2]);
+        }
+    }
+}
+
 // what id's colormap holds, for when the file can't be had
 static void R_BuildColormap(void)
 {
-    int     row, i, j;
+    int     row, i;
 
     for (row = 0; row < VID_GRADES; row++) {
         float f = (float)(VID_GRADES - row) / (VID_GRADES / 2);
@@ -146,15 +163,49 @@ static void R_BuildColormap(void)
         }
     }
 
-    for (i = 0; i < 256; i++) {
-        for (j = 0; j < 256; j++) {
-            int k;
-            byte c[3];
-            for (k = 0; k < 3; k++)
-                c[k] = (((pal_rgb[i] >> (k * 8)) & 255) * 2 + ((pal_rgb[j] >> (k * 8)) & 255)) / 3;
-            r_alphamap[i * 256 + j] = R_Quantize(c[0], c[1], c[2]);
-        }
+    R_BuildAlphamap();
+}
+
+/*
+QUAKE'S OWN PALETTE (sw_quake1_palette, the arcade machine's Quake: client/
+arcade.c. Matt, 2026-12-09: "Quake2 on the arcade is using the 8 bit software
+renderer and Quake 1 is using the 32 ... Can we just make it an option"). The
+8-bit view draws in Quake II's palette with colormap.pcx's light rows, so
+Quake's textures - in Quake's own palette - came out remapped. With this set,
+the view's palette is Quake's (id1/gfx/palette.lmp) and its light rows
+Quake's colormap.lmp, the same 64 rows of 256 as colormap.pcx: Quake's
+textures keep their own indices (R_Quantize matches them exactly), and its
+fullbright colours, 224 to 255, stay bright in every row as in Quake. Its
+translucency table is made from its palette. Quake II's palette indices that
+reach the view - particles, shells - are mapped into it (r_q2index). Read at
+the renderer's start: the arcade machine's Quake starts with it.
+*/
+static bool R_LoadQuake1Palette(void)
+{
+    byte    *pal, *cmap;
+    int     plen, clen, i;
+
+    if (!Cvar_VariableInteger("sw_quake1_palette"))
+        return false;
+    plen = FS_LoadFile("id1/gfx/palette.lmp", (void **)&pal);
+    if (!pal) {
+        Com_WPrintf("sw_quake1_palette: no id1/gfx/palette.lmp\n");
+        return false;
     }
+    clen = FS_LoadFile("id1/gfx/colormap.lmp", (void **)&cmap);
+    if (!cmap || plen < 768 || clen < VID_GRADES * 256) {
+        Com_WPrintf("sw_quake1_palette: no usable id1/gfx/colormap.lmp\n");
+        FS_FreeFile(pal);
+        if (cmap)
+            FS_FreeFile(cmap);
+        return false;
+    }
+    for (i = 0; i < 256; i++)
+        pal_rgb[i] = pal[i * 3] | (pal[i * 3 + 1] << 8) | (pal[i * 3 + 2] << 16);
+    memcpy(r_colormap, cmap, sizeof(r_colormap));
+    FS_FreeFile(pal);
+    FS_FreeFile(cmap);
+    return true;
 }
 
 /*
@@ -172,14 +223,33 @@ void R_InitPalette8(void)
     memset(pal_hash, 0, sizeof(pal_hash));
     memset(pal_nearest_valid, 0, sizeof(pal_nearest_valid));
 
+    const bool quake1 = R_LoadQuake1Palette();
     for (i = 0; i < 256; i++) {
-        pal_rgb[i] = d_8to24table[i] & U32_RGB;
+        if (!quake1)
+            pal_rgb[i] = d_8to24table[i] & U32_RGB;
         if (i != 255 && R_ExactIndex(pal_rgb[i]) < 0) {
             unsigned h = PalHash(pal_rgb[i]);
             while (pal_hash[h])
                 h = (h + 1) & (PAL_HASH - 1);
             pal_hash[h] = i + 1;
         }
+    }
+
+    // Quake II's indices: its own, or the nearest of Quake's (QUAKE'S OWN PALETTE)
+    for (i = 0; i < 256; i++) {
+        uint32_t c = d_8to24table[i];
+        r_q2index[i] = !quake1 || i == 255 ? i
+                     : R_Quantize(c & 255, (c >> 8) & 255, (c >> 16) & 255);
+    }
+
+    if (quake1) {
+        // index 255 stays the see-through marker in every row
+        for (i = 0; i < VID_GRADES; i++)
+            r_colormap[i * 256 + 255] = 255;
+        R_BuildAlphamap();
+        Com_Printf("Software renderer: Quake's own palette\n");
+        R_SetPalette8(NULL);
+        return;
     }
 
     pixels = R_Malloc(256 * 320);

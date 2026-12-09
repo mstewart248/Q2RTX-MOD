@@ -972,6 +972,13 @@ void Key_Event(unsigned key, bool down, unsigned time)
         return;
     }
 
+    // Doom 3's arcade machine (arcade.c): while its Quake II is played every
+    // key is that game's - the pad's as they are - but Escape, which leaves
+    // it; and the attack button aimed at its screen starts it
+    if (CL_Arcade_KeyEvent(key, down)) {
+        return;
+    }
+
     if (key >= K_PAD_FIRST && key <= K_PAD_LAST) {
         const int i = key - K_PAD_FIRST;
 

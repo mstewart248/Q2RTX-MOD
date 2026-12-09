@@ -155,6 +155,18 @@ float V_CalcFov(float fov_x, float width, float height);
 char *CL_D3_SaveInfo(const char *game, const char *slot);
 bool CL_D3_SaveGame(const char *game, const char *slot, bool load);
 
+// THE ARCADE MACHINE'S CHILD (client/arcade.c): a Quake II this exe started
+// for Doom 3's arcade machine ("+set arcade_child <name>"), drawing into the
+// memory it shares with that host - no window. CL_ArcadeChild: 0 not one,
+// else its game (1 Quake, 2 Quake II). The rest is its side of unix/video.c:
+// its view's size (in place of a window), a finished frame, the host's
+// events (each frame), and the mouse the host sent.
+int CL_ArcadeChild(void);
+bool CL_ArcadeChildVideo(void);
+void CL_ArcadeChildPresent(const void *pixels, int pitch, int width, int height);
+void CL_ArcadeChildEvents(void);
+bool CL_ArcadeChildMotion(int *dx, int *dy);
+
 #else // USE_CLIENT
 
 #define CL_Init()                       (void)0
@@ -178,6 +190,7 @@ bool CL_D3_SaveGame(const char *game, const char *slot, bool load);
 
 #define CL_D3_SaveInfo(game, slot)      NULL
 #define CL_D3_SaveGame(game, slot, load) false
+#define CL_ArcadeChild()                0
 
 #endif // !USE_CLIENT
 

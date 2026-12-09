@@ -2300,6 +2300,151 @@ sample_emissive_texture(uint material_id, MaterialInfo minfo, vec2 tex_coord, ve
 	return vec3(0);
 }
 
+/* ============================================================================
+   THE ARCADE MACHINE'S TUBE (client d3_arcade_crt; Matt, 2026-12-09: "Would
+   it be possible to add the CRT filter just on the arcade machine screen?").
+   Mars City's arcade cabinet shows its picture - Quake on the cabinet, or
+   Doom 3's own game - through the CRT filter's tube (crt.frag, pt_crt), here
+   in the screen's own texture space instead of the frame's pixels: the same
+   barrel bulge, rounded corners and vignette, the same Gaussian scanline
+   beams (wider when bright, unit area so the picture keeps its brightness),
+   the same signal softness along the line, glow and aperture grille, with
+   the per-tube numbers of draw.c's crt_params - mode 1 its TV (240 lines,
+   the picture's 320 x 240 mip), 2 its VGA monitor (480 lines, the picture).
+
+   On a surface in the world the tube is seen at every size, so each detail
+   fades out as it gets too small for the ray's footprint, as a mip would
+   take it out: the beams never narrower than half a pixel (crt.frag's own
+   limit), the lines handed over to the plain mip-filtered picture as they
+   close in on a pixel apart, the grille's stripes the same nearer two
+   pixels, the tube's edge about a pixel soft. A bounce's mip gives the
+   footprint where there is no pixel (mip_level >= 0).
+   ============================================================================ */
+#define CRT_SCREEN_W        640.0   // D3_GUI_WIDTH x D3_GUI_HEIGHT (refresh.h): a GUI screen's picture
+#define CRT_SCREEN_H        480.0
+#define CRT_SCREEN_ASPECT   (CRT_SCREEN_W / CRT_SCREEN_H)
+
+vec3
+crt_screen_fetch(uint tex, int x, int y, ivec2 grid, float lod)
+{
+	ivec2 p = clamp(ivec2(x, y), ivec2(0), grid - 1);
+	return global_textureLod(tex, (vec2(p) + 0.5) / vec2(grid), lod).rgb;
+}
+
+/* One line at x, in grid pixels: crt.frag's crt_line. */
+vec3
+crt_screen_line(uint tex, int line, float x, ivec2 grid, float lod, float hard_pix)
+{
+	float cx = x - 0.5;
+	float i0 = floor(cx);
+	float f = cx - i0;
+	vec3 sum = vec3(0);
+	float weight_sum = 0.0;
+	for (int t = -1; t <= 2; t++)
+	{
+		float d = float(t) - f;
+		float w = exp2(hard_pix * d * d);
+		sum += crt_screen_fetch(tex, int(i0) + t, line, grid, lod) * w;
+		weight_sum += w;
+	}
+	return sum / weight_sum;
+}
+
+/* The tube's light at the screen's (uv): linear, before correct_emissive.
+   (dx, dy): uv per pixel; (mip_level) >= 0 instead: a bounce's mip. */
+vec3
+crt_screen(uint tex, int mode, vec2 uv, vec2 dx, vec2 dy, float mip_level)
+{
+	bool tv = mode == 1;
+	ivec2 grid = tv ? ivec2(320, 240) : ivec2(640, 480);
+	float grid_lod = tv ? 1.0 : 0.0;
+	float hard_pix = tv ? -2.5 : -4.0;
+	float scan_dark = tv ? -12.0 : -10.0;
+	float scan_bright = tv ? -6.0 : -5.0;
+	float mask_strength = tv ? 0.4 : 0.3;
+	float glow = tv ? 0.15 : 0.08;
+	float vignette = tv ? 0.15 : 0.12;
+	// crt_params at pt_crt_curvature's 0.5: Lottes' warp, corners 3% of the height
+	const vec2 warp = vec2(0.5 / 16.0, 0.5 / 12.0);
+	const float corner = 0.03;
+
+	// the footprint: how much of the screen one pixel covers, across and down
+	vec2 per_px;
+	if (mip_level >= 0.0)
+		per_px = vec2(exp2(mip_level)) / vec2(CRT_SCREEN_W, CRT_SCREEN_H);
+	else
+		per_px = vec2(length(vec2(dx.x, dy.x)), length(vec2(dx.y, dy.y)));
+	per_px = max(per_px, vec2(1e-6));
+
+	// the bulge: crt.frag's crt_warp
+	vec2 p = uv * 2.0 - 1.0;
+	p *= vec2(1.0 + p.y * p.y * warp.x, 1.0 + p.x * p.x * warp.y);
+	vec2 picture_uv = p * 0.5 + 0.5;
+
+	// the tube face, in screen heights: crt.frag's crt_face, its soft edge a pixel
+	vec2 size = vec2(CRT_SCREEN_ASPECT, 1.0);
+	vec2 q = abs((picture_uv - 0.5) * size) - 0.5 * size + corner;
+	float outside = length(max(q, vec2(0))) + min(max(q.x, q.y), 0.0) - corner;
+	float face = clamp(0.5 - outside / max(per_px.y, 1e-4), 0.0, 1.0);
+	if (face <= 0.0)
+		return vec3(0);
+
+	// pixels to a grid pixel (the worse way), and to a grille stripe
+	vec2 px_per_cell = 1.0 / (per_px * vec2(grid));
+	float px_per_line = min(px_per_cell.x, px_per_cell.y);
+	float stripes = float(grid.x) * 3.0;
+	float px_per_stripe = 1.0 / (per_px.x * stripes);
+
+	// the plain picture where the lines are too small to draw (1 pixel a line), the
+	// beams where they are not (2), the two blended between
+	float scan_amount = clamp(px_per_line - 1.0, 0.0, 1.0);
+	vec3 color = vec3(0);
+	if (scan_amount < 1.0)
+	{
+		vec4 plain = mip_level >= 0.0
+			? global_textureLod(tex, picture_uv, mip_level)
+			: global_textureGrad(tex, picture_uv, dx, dy);
+		color = plain.rgb * (1.0 - scan_amount);
+	}
+	if (scan_amount > 0.0)
+	{
+		vec2 pos = picture_uv * vec2(grid);
+		int line = int(floor(pos.y));
+		float dy_line = pos.y - (float(line) + 0.5);
+		// crt.frag's beam: never narrower than half a pixel
+		float h_limit = -2.885 * px_per_line * px_per_line;
+		vec3 beams = vec3(0);
+		for (int k = -1; k <= 1; k++)
+		{
+			int l = line + k;
+			if (l < 0 || l >= grid.y)
+				continue;
+			vec3 c = crt_screen_line(tex, l, pos.x, grid, grid_lod, hard_pix);
+			float lum = clamp(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+			float h = max(mix(scan_dark, scan_bright, lum), h_limit);
+			float d = dy_line - float(k);
+			beams += c * (exp2(h * d * d) * sqrt(-h * 0.693147 / 3.14159265));
+		}
+		// the glow: a soft copy, from a mip about three grid pixels across
+		vec3 soft = global_textureLod(tex, picture_uv, grid_lod + 1.6).rgb;
+		color += mix(beams, soft, glow) * scan_amount;
+	}
+
+	// the aperture grille: crt.frag's crt_mask, on the glass (not bent), one
+	// triad a grid pixel, gone as its stripes close in on a pixel
+	float mask_amount = mask_strength * clamp(px_per_stripe - 1.0, 0.0, 1.0);
+	if (mask_amount > 0.0)
+	{
+		int stripe = int(uint(max(floor(uv.x * stripes), 0.0)) % 3u);
+		vec3 lit = vec3(equal(ivec3(0, 1, 2), ivec3(stripe)));
+		color *= mix(vec3(1.0 - 0.5 * mask_amount), vec3(1.0 + mask_amount), lit);
+	}
+
+	vec2 edge = picture_uv * (1.0 - picture_uv);
+	color *= pow(clamp(16.0 * edge.x * edge.y, 0.0, 1.0), vignette);
+	return color * face;
+}
+
 vec3 get_emissive_shell(uint material_id)
 {
 	vec3 c = vec3(0);
@@ -3211,7 +3356,14 @@ get_material(
 			// (get_material_emissive_lod)
 			const float emissive_mip = (mip_level >= 0.0 && get_material_emissive_lod >= 0.0)
 				? min(mip_level, get_material_emissive_lod) : mip_level;
-			emissive = sample_emissive_texture(triangle.material_id, minfo, tex_coord, tex_coord_x, tex_coord_y, emissive_mip);
+			// the arcade machine's screen, through its tube (THE ARCADE MACHINE'S TUBE)
+			if (global_ubo.crt_screen_mode != 0 && minfo.emissive_texture != 0
+				&& minfo.emissive_texture == uint(global_ubo.crt_screen_texture))
+				emissive = correct_emissive(triangle.material_id,
+					crt_screen(minfo.emissive_texture, global_ubo.crt_screen_mode, tex_coord, tex_coord_x, tex_coord_y, emissive_mip))
+					* minfo.emissive_factor;
+			else
+				emissive = sample_emissive_texture(triangle.material_id, minfo, tex_coord, tex_coord_x, tex_coord_y, emissive_mip);
 		}
 		// and a Doom 3 light's fixture as its light is lit now (LIVE LIGHTS)
 		emissive *= triangle.emissive_factor * d3_light_level(triangle.texture_flags, triangle.material_id);

@@ -87,4 +87,10 @@ extern cvar_t   *sys_libdir;
 extern cvar_t   *sys_homedir;
 extern cvar_t   *sys_forcegamelib;
 
+// no message boxes: a fatal error or a crash only ends the process (and
+// writes its report). The arcade machine's Quake II (client/arcade.c), which
+// has no window of its own and must never stop on a dialog on the player's
+// screen; set from its command line before anything runs.
+extern bool     sys_no_dialogs;
+
 #endif // SYSTEM_H

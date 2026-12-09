@@ -787,6 +787,11 @@ static void CL_MouseMove(void)
         return;
     }
 
+    // Doom 3's arcade machine (arcade.c): its Quake II's, while it is played
+    if (CL_Arcade_MouseMove(dx, dy)) {
+        return;
+    }
+
     // 'flow edit' (flowedit.c): the mouse moves its panel's cursor, and looks
     // round only while the right button is held
     if (CL_FlowEditMouse(dx, dy)) {

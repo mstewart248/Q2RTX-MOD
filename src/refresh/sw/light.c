@@ -168,7 +168,7 @@ static bool _R_LightPoint(const vec3_t start, vec3_t color)
         temp[1] = (w1 * b1[1] + w2 * b2[1] + w3 * b3[1] + w4 * b4[1]) >> 8;
         temp[2] = (w1 * b1[2] + w2 * b2[2] + w3 * b3[2] + w4 * b4[2]) >> 8;
 
-        scale = r_newrefdef.lightstyles[surf->styles[maps]].white * (1.0f / 255);
+        scale = r_newrefdef.lightstyles[surf->lmstyles[maps]].white * (1.0f / 255);
         color[0] += temp[0] * scale;
         color[1] += temp[1] * scale;
         color[2] += temp[2] * scale;

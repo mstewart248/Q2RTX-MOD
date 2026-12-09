@@ -92,6 +92,7 @@ static cvar_t   *d3_melt;           // 1: a dead monster melts away bloodily ins
 static cvar_t   *d3_melt_drips;     // the blood dripping off a melting body: drops a second, times 60
 static cvar_t   *d3_melt_pool_time; // seconds its pool stays once the body is gone (then fades over 5)
 static cvar_t   *d3_gui;            // 1: the GUI screens show what the engine draws (0: they keep the last)
+static cvar_t   *d3_arcade_crt;     // the arcade machine's screen through a CRT: 0 off, 1 a TV, 2 a VGA monitor
 static cvar_t   *d3_shots;          // 1: the pictures the game wants of views are drawn (0: left black)
 static cvar_t   *d3_shot_settle;    // seconds a picture's view is held before it is taken
 
@@ -224,6 +225,8 @@ static struct {
     int                 mouse_pace;     // d3_mouse_pace as given (-1 not yet)
     int                 gl_front_end;   // d3_gl_front_end as given (-1 not yet)
     float               burn_delay;     // d3_burn_delay as given
+    int                 arcade_quiet;   // CL_Arcade_Quiet as given (d3e_arcade)
+    int                 arcade_play;    // CL_Arcade_Playing as given (d3e_arcadePlay)
     float               volume_db;      // the s_volume_dB last given the game (d3_sound_volume_db)
     bool                sound_paused;   // api->pause(1) given: no frames are being run
 
@@ -265,6 +268,10 @@ static struct {
     }                   guis[D3_GUI_SLOTS];
     int                 numguis;        // the map's
     int                 guis_given, guis_unmatched;    // since the last d3_show line
+    // THE ARCADE MACHINE (arcade.c): its screen's slot + 1 (0 not seen on
+    // this map yet), and its middle as the engine last gave it
+    int                 arcade_gui;
+    vec3_t              arcade_center;
 
     // GUIs on models the game moves (a door's panel): slot D3_GUI_MAP_SLOTS + i
     struct {
@@ -318,6 +325,12 @@ static struct {
     // game held, and how many frames so far
     bool                warming;
     int                 warm_frames;
+    // ITS OWN SCREEN (CL_D3_DrawLoading): scenes read after the engine's frame
+    // (d3_frame_scene) - one since its loading screen's last picture means its
+    // load is done - and whether its own screen (a new game's story) has shown
+    // since: black after it, not the picture
+    unsigned            scene_reads, loading_reads;
+    bool                loading_own;
 
     // the picture of a view being drawn (d3e_shot_t, CL_D3_RenderView), 0 none
     struct {
@@ -624,6 +637,7 @@ static void d3_loading_clear(void)
     d3.loading = false;
     d3.warming = false;
     d3.warm_frames = 0;
+    d3.loading_own = false;
 }
 
 /* Its image, from the kept picture: made OUTSIDE a frame - the renderer takes
@@ -672,6 +686,8 @@ static void d3_loading(const unsigned char *rgba, int width, int height)
     d3.warming = false;
     d3.warm_frames = 0;
     d3.loading_frame = d3_scene()->frame;
+    d3.loading_reads = d3.scene_reads;
+    d3.loading_own = false;
     d3_loading_register();
     SCR_UpdateScreen();
 
@@ -815,6 +831,9 @@ static bool d3_start(const char *game, const char *map)
     // are patched with it before the first map spawns its monsters
     d3.burn_delay = max(d3_burn_delay->value, 0.0f);
     Q_snprintf(burn, sizeof(burn), "%g", d3.burn_delay);
+    // THE ARCADE MACHINE (arcade.c): its own music and voice off from the start
+    d3.arcade_quiet = CL_Arcade_Quiet();
+    d3.arcade_play = 0;     // the engine's default; d3_frame sends a change
     d3.sensitivity = sensitivity->value;
     d3.m_pitch = m_pitch->value * (m_invert->integer ? -1.f : 1.f);
     Q_snprintf(pitch, sizeof(pitch), "%g", d3.m_pitch);
@@ -833,6 +852,7 @@ static bool d3_start(const char *game, const char *map)
     ARG3("+set", "sensitivity", sens);
     ARG3("+set", "m_pitch", pitch);
     ARG3("+set", "d3e_burnDelay", burn);
+    ARG3("+set", "d3e_arcade", d3.arcade_quiet ? "1" : "0");
     ARG3("+set", "r_singleLight", d3.gl_front_end ? "-1" : D3_NO_LIGHT);
     ARG3("+set", "r_skipSubviews", d3.gl_front_end ? "0" : "1");
     // its menus fill its 640 x 480 screen, which our page shows at 4:3
@@ -974,6 +994,9 @@ static void d3_clear_models(void)
     d3.numjointnames = d3.allocjointnames = 0;
     memset(d3.guis, 0, sizeof(d3.guis));
     d3.numguis = 0;
+    d3.arcade_gui = 0;
+    if (R_D3GuiCrt)
+        R_D3GuiCrt(-1, 0);      // THE ARCADE MACHINE'S TUBE: no screen of this map's yet
     // the screen's image goes with the registration; given again
     d3_fx_clear();
     d3.screen_pic = 0;
@@ -2349,6 +2372,97 @@ static bool d3_gui_moves_alone(const d3e_scene_t *scene, const d3e_gui_t *g)
     return false;
 }
 
+/*
+THE ARCADE MACHINE (arcade.c, d3_arcade). Mars City's cafeteria's, in
+mars_city1 only: func_static_4311, arcade_machine.lwo with the GUI
+guis/marscity/sttp.gui (Super Turbo Turkey Puncher 3). The same model stands
+broken in mars_city2 (sttpcracked.gui, not interactive) and alphalabs2. Its
+screen is a map screen of ours (the model is baked into the world), so its
+plane and size are the map loader's (bspd3gui_t normal, radius).
+*/
+#define D3_ARCADE_MAP       "mars_city1"
+#define D3_ARCADE_MODEL     "models/mapobjects/arcade_machine/arcade_machine.lwo"
+#define D3_ARCADE_REACH     80.0f   // how far off Doom 3 lets a GUI take the pointer (game/Player.cpp UpdateFocus)
+#define D3_ARCADE_RADIUS    12.0f   // its screen's half size, were it no map screen
+
+bool CL_D3_ArcadeMap(void)
+{
+    return d3.state == D3_RUNNING && d3.active && !d3.loading && d3.numviews > 0 &&
+           !strcmp(d3.game, "doom3") && !Q_stricmp(d3.map, D3_ARCADE_MAP);
+}
+
+static bool d3_is_arcade_gui(const d3e_gui_t *g)
+{
+    char model[MAX_QPATH * 2];
+    if (!g->model || !CL_D3_ArcadeMap())
+        return false;
+    d3_model_name(model, sizeof(model), g->model);
+    return !strcmp(model, D3_ARCADE_MODEL);
+}
+
+/*
+The player's view aims at the machine's screen within Doom 3's reach for a
+GUI: the line from the eye meets the screen's plane no further than that, within its
+radius of its middle (without a plane: passes that near its middle).
+*/
+bool CL_D3_ArcadeAimed(void)
+{
+    if (!d3.arcade_gui || !CL_D3_ArcadeMap())
+        return false;
+    const d3e_scene_t *scene = d3_scene();
+    if (!scene || !scene->has_view)
+        return false;
+
+    const float *eye = scene->view.origin, *fwd = scene->view.axis[0];
+    vec3_t normal = { 0, 0, 0 };
+    float radius = D3_ARCADE_RADIUS;
+    const int k = d3.arcade_gui - 1;
+    if (cl.bsp && k < d3.numguis && k < cl.bsp->numd3guis && !cl.bsp->d3guis[k].model[0]) {
+        VectorCopy(cl.bsp->d3guis[k].normal, normal);
+        if (cl.bsp->d3guis[k].radius > 0)
+            radius = cl.bsp->d3guis[k].radius;
+    }
+
+    vec3_t to;
+    VectorSubtract(d3.arcade_center, eye, to);
+    float t;
+    if (!VectorEmpty(normal)) {
+        const float facing = DotProduct(normal, fwd);
+        if (fabsf(facing) < 0.05f)
+            return false;       // along it, edge on
+        t = DotProduct(normal, to) / facing;
+    } else {
+        t = DotProduct(to, fwd);
+    }
+    if (t <= 0 || t > D3_ARCADE_REACH)
+        return false;
+    vec3_t at;
+    VectorMA(eye, t, fwd, at);
+    return DistanceSquared(at, d3.arcade_center) <= radius * radius;
+}
+
+// how far the view is from the machine's screen, -1 not known: its screen not
+// seen on this map yet (the engine gives a GUI only when it draws it)
+float CL_D3_ArcadeDistance(void)
+{
+    if (!d3.arcade_gui || !CL_D3_ArcadeMap())
+        return -1;
+    const d3e_scene_t *scene = d3_scene();
+    if (!scene || !scene->has_view)
+        return -1;
+    return Distance(scene->view.origin, d3.arcade_center);
+}
+
+bool CL_D3_HasInput(void)
+{
+    return d3_has_input();
+}
+
+void CL_D3_ReleaseKeys(void)
+{
+    d3_release_keys();
+}
+
 static void d3_update_guis(const d3e_scene_t *scene)
 {
     if (!R_D3GuiUpdate || !scene->has_view || !d3_gui->integer)
@@ -2367,17 +2481,32 @@ static void d3_update_guis(const d3e_scene_t *scene)
                            g->material, g->model, g->center[0], g->center[1], g->center[2]);
             continue;
         }
+        // THE ARCADE MACHINE: its screen is the cabinet's Quake II's while that
+        // is up (arcade.c), and where it is, for clicking it
+        const byte *rgba = g->rgba;
+        int serial = g->serial;
+        if (d3_is_arcade_gui(g)) {
+            d3.arcade_gui = k + 1;
+            VectorCopy(g->center, d3.arcade_center);
+            CL_Arcade_Picture(&rgba, &serial);
+        }
         // two of the engine's surfaces on one of ours: once a frame
-        if (d3.guis[k].from == g->rgba && d3.guis[k].serial == g->serial)
+        if (d3.guis[k].from == rgba && d3.guis[k].serial == serial)
             continue;
-        if (d3.guis[k].frame == scene->frame && d3.guis[k].from != g->rgba)
+        if (d3.guis[k].frame == scene->frame && d3.guis[k].from != rgba)
             continue;
-        d3.guis[k].from = g->rgba;
-        d3.guis[k].serial = g->serial;
+        d3.guis[k].from = rgba;
+        d3.guis[k].serial = serial;
         d3.guis[k].frame = scene->frame;
-        R_D3GuiUpdate(k, g->rgba, g->width, g->height);
+        R_D3GuiUpdate(k, rgba, g->width, g->height);
         d3.guis_given++;
     }
+    // THE ARCADE MACHINE'S TUBE: its screen, once seen on this map, through a CRT
+    // (d3_arcade_crt) - told every frame, so the renderer is never left with a
+    // slot of another map's
+    if (R_D3GuiCrt)
+        R_D3GuiCrt(d3.arcade_gui && CL_D3_ArcadeMap() ? d3.arcade_gui - 1 : -1,
+                   Cvar_ClampInteger(d3_arcade_crt, 0, 2));
 }
 
 /*
@@ -2590,6 +2719,17 @@ static void d3_frame(void)
         Q_snprintf(cmd, sizeof(cmd), "set d3e_burnDelay %g\n", d3.burn_delay);
         d3.api->command(cmd);
     }
+    // THE ARCADE MACHINE (arcade.c): a Quake game chosen for it, Doom 3's own
+    // music and voice for it off (d3e_main.cpp d3e_arcade)
+    if (CL_Arcade_Quiet() != d3.arcade_quiet) {
+        d3.arcade_quiet = CL_Arcade_Quiet();
+        d3.api->command(d3.arcade_quiet ? "set d3e_arcade 1\n" : "set d3e_arcade 0\n");
+    }
+    // ...and the player at it: Doom 3's crosshair off (d3e_hud.cpp D3E_ArcadeCrosshair)
+    if (CL_Arcade_Playing() != d3.arcade_play) {
+        d3.arcade_play = CL_Arcade_Playing();
+        d3.api->command(d3.arcade_play ? "set d3e_arcadePlay 1\n" : "set d3e_arcadePlay 0\n");
+    }
 
     const d3e_scene_t *before = d3_scene();
     const int frame_before = before ? before->frame : -1;
@@ -2638,6 +2778,7 @@ static void d3_frame_scene(bool active, int frame_before)
     /* A new view (d3_view_smooth): its tic was due a tic before the next
        one, which the engine's tic clock says. */
     const d3e_scene_t *scene = d3.api->scene();
+    d3.scene_reads++;   // (ITS OWN SCREEN, CL_D3_DrawLoading)
     CPUPROF_COUNT_SET(D3_TIC, scene->frame != frame_before);
     // a way out of its main menu taken (A WAY OUT OF ITS MENU)
     if (scene->menu_exits != d3.menu_exits) {
@@ -3023,8 +3164,29 @@ bool CL_D3_DrawLoading(int width, int height)
     if (!d3.loading)
         return false;
     const bool stopped = d3.state != D3_RUNNING || !d3.loading_rgba;
-    const bool ready = !stopped && d3_scene()->frame != d3.loading_frame && !d3.following &&
-                       CL_D3_Active() && cls.state == ca_active && !CL_D3_Waiting();
+    const bool followed = !stopped && !d3.following && CL_D3_Active() && cls.state == ca_active;
+
+    /* ITS OWN SCREEN (Matt, 2026-12-09: "if you start a new game you can hear
+       the intro cinematic playing but you just see a loading screen"). A new
+       game's load ends with the engine's story screen over the game
+       (Session_menu.cpp "startGame": guis/intro.gui, its voice on the menu's
+       sound world) - some 35 s of it, the game waiting under it and making no
+       view, so the loading screen, waiting for one, covered all of it. Once
+       the load is done (a scene read since the loading screen's last picture)
+       and Quake II has followed, a screen of the engine's own on our page of
+       its menus is drawn there instead (CL_D3_MenuDraw, given false here).
+       The loading stays up behind it: the game's first view after is warmed
+       as any (below), under black - the story ends on black and the game
+       fades in from it - not the picture. */
+    if (followed && d3.menu && d3.scene_reads != d3.loading_reads && d3_scene()->menu == D3E_MENU_OTHER) {
+        if (!d3.loading_own)
+            Com_Printf("Doom 3: its own screen over the loading screen after %.1f s\n",
+                       (Sys_Milliseconds() - d3.loading_start) * 0.001f);
+        d3.loading_own = true;
+        return false;
+    }
+
+    const bool ready = followed && d3_scene()->frame != d3.loading_frame && !CL_D3_Waiting();
 
     /* LOADING WARM-UP (Matt, 2026-12-04: "you start hearing sound effects
        before the renderer starts. The first couple rendered frames are
@@ -3053,7 +3215,7 @@ bool CL_D3_DrawLoading(int width, int height)
     // (no image this frame - a map's registration let it go - black: it is
     // made again before the next, d3_loading_register)
     R_DrawFill8(0, 0, width, height, 0);
-    if (d3.loading_pic) {
+    if (d3.loading_pic && !d3.loading_own) {
         float r[4];
         d3_menu_rect(width, height, r);
         R_ClearColor();
@@ -3189,8 +3351,12 @@ bool CL_D3_MenuDraw(float width, float height, float mx, float my, bool our_poin
 {
     if (!d3.menu || d3.state != D3_RUNNING)
         return false;
-    // a map loading: its loading screen, the page up until the game has it
-    if (CL_D3_DrawLoading(Q_rint(width), Q_rint(height)))
+    // a map loading: its loading screen, the page up until the game has it -
+    // but past its own screen (a new game's story, ITS OWN SCREEN), back to
+    // the game: the world warms under the loading screen's black there
+    // (SCR_DrawActive), which the page would hide
+    const bool past_own = d3.loading && d3.loading_own && d3_scene()->menu == D3E_MENU_NONE;
+    if (!past_own && CL_D3_DrawLoading(Q_rint(width), Q_rint(height)))
         return true;
     const d3e_scene_t *scene = d3_scene();
     R_DrawFill8(0, 0, Q_rint(width), Q_rint(height), 0);
@@ -8066,6 +8232,13 @@ void CL_D3_Init(void)
     d3_melt_drips = Cvar_Get("d3_melt_drips", "1", 0);
     d3_melt_pool_time = Cvar_Get("d3_melt_pool_time", "90", 0);
     d3_gui = Cvar_Get("d3_gui", "1", 0);
+    // THE ARCADE MACHINE'S TUBE (Matt, 2026-12-09: "Would it be possible to add
+    // the CRT filter just on the arcade machine screen?" ... "lets make that an
+    // option under the arcade game selection"): pt_crt's tube on the cabinet's
+    // screen alone, in the path tracer (path_tracer_rgen.h crt_screen) - 1 its
+    // TV (240 lines), 2 its VGA monitor (480). Whatever the cabinet shows:
+    // Quake, Quake II or Doom 3's own game. Live.
+    d3_arcade_crt = Cvar_Get("d3_arcade_crt", "0", CVAR_ARCHIVE);
     d3_shots = Cvar_Get("d3_shots", "1", 0);
     d3_shot_settle = Cvar_Get("d3_shot_settle", "0.5", 0);
     d3_fx = Cvar_Get("d3_fx", "1", 0);

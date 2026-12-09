@@ -787,6 +787,8 @@ static void R_AliasSetupBlend(void)
                 r_aliasblendcolor8 = SHELL_HALF_DAM_COLOR;
             else
                 r_aliasblendcolor8 = SHELL_WHITE_COLOR;
+            // in the view's palette (image.c QUAKE'S OWN PALETTE)
+            r_aliasblendcolor8 = r_q2index[r_aliasblendcolor8 & 255];
 
             if (currententity->alpha > 0.33f)
                 d_pdrawspans = R_PolysetDrawSpansPalConstant_66;

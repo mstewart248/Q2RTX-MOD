@@ -1492,6 +1492,31 @@ static void Com_AttractBuildList(void)
     char path[MAX_QPATH];
     int i, first;
 
+    /* THE ARCADE MACHINE'S LOOP (client/arcade.c): its one game's own demos,
+       no add-on's - Quake II's demo1 and demo2, Quake's id1 three (Matt,
+       2026-12-08: "Quake1 and Quake2 (no expansion) stock demos") */
+    const int arcade = CL_ArcadeChild();
+    if (arcade) {
+        attract_count = 0;
+        attract_num_openers = 0;
+        attract_all_built = cl_attract_all->integer;
+        if (arcade == 2) {
+            for (i = 0; i < (int)q_countof(base_demos); i++) {
+                Q_snprintf(path, sizeof(path), "demos/%s.dm2", base_demos[i]);
+                if (FS_FileExists(path))
+                    Com_AttractAdd(base_demos[i]);
+            }
+        } else {
+            for (i = 0; i < 3; i++) {
+                if (Cvar_VariableInteger("fs_quake1_id1") && FS_FileExists(quake1_demos[i]))
+                    Com_AttractAdd(quake1_demos[i]);
+            }
+        }
+        if (attract_count)
+            attract_openers[attract_num_openers++] = 0;
+        return;
+    }
+
     if (Cvar_VariableInteger("fs_rerelease")) {
         demos = rerelease_demos;
         num_demos = q_countof(rerelease_demos);
@@ -1558,6 +1583,17 @@ static bool Com_StartAttractLoop(bool now)
     if (!attract_count) {
         Com_DPrintf("No demos installed, skipping the attract loop\n");
         return false;
+    }
+
+    // the arcade machine's (client/arcade.c): straight to its demos, no logo
+    if (CL_ArcadeChild()) {
+        if (!now) {
+            Cbuf_InsertText(&cmd_buffer, "attract_next\n");
+            return true;
+        }
+        Cbuf_AddText(&cmd_buffer, "attract_next\n");
+        Cbuf_Execute(&cmd_buffer);
+        return true;
     }
 
     /* THE LOGO: one of the id logos installed, at random - Quake II's
@@ -1816,6 +1852,13 @@ void Qcommon_Init(int argc, char **argv)
     // then sit at the menu - "+exec" a settings file, say - and treating that
     // as "the user asked for a map" suppresses the attract loop for no good
     // reason. ("+game rerelease" was the obvious one; it is early now.)
+#if USE_CLIENT
+    // the arcade machine's Quake II (client/arcade.c): its demos, whatever a
+    // client_start of the player's says
+    if (CL_ArcadeChild()) {
+        Com_StartAttractLoop(true);
+    } else
+#endif
     if (COM_DEDICATED ? !late_commands : CL_StartupActionPending()) {
         char *cmd = COM_DEDICATED ? "dedicated_start" : "client_start";
 

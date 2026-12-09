@@ -1199,7 +1199,7 @@ textures/q1/city4_7:
 #	texture_metallic materialDev/remix/solid*M1.wal + metalness_factor 0.56
 	texture_height materialDev/remix/TextureDev/StonerFloor2_height.png
 	displace_in 0.025
-	specular_factor 1
+	specular_factor 0
 
 # Remix mat_2C8093FDD40ABF3A: city5_1
 textures/q1/city5_1:

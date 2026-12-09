@@ -58,7 +58,10 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 //
 //  * Areas: one, as Quake has no area portals.
 //
-// Lightmaps are not kept: the path tracer lights everything itself.
+// Lightmaps are kept for the GL and software renderers (the path tracer lights
+// everything itself): RGB as Quake II's, from the rerelease's .lit beside the
+// map when it has one, else Quake's white. Their layers' styles are the
+// face's lmstyles; its styles are the path tracer's (q1_own_styles).
 //
 #include "shared/shared.h"
 #include "common/bsp.h"
@@ -73,6 +76,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 extern mtexinfo_t nulltexinfo;
 
 #define Q1_BSPVERSION       29
+#define Q1_LIGHTMAP_PAD     4096    // bytes past the last lightmap (BSP_LoadQ1)
 #define Q1_BSP2_IDENT       (('2'<<24)+('P'<<16)+('S'<<8)+'B')  // "BSP2"
 #define Q1_2PSB_IDENT       (('B'<<24)+('S'<<16)+('P'<<8)+'2')  // "2PSB"
 
@@ -180,7 +184,10 @@ typedef struct {
 
 static inline int32_t rl(const byte *p)   { int32_t v; memcpy(&v, p, 4); return LittleLong(v); }
 static inline uint32_t rul(const byte *p) { uint32_t v; memcpy(&v, p, 4); return LittleLong(v); }
-static inline int rs(const byte *p)       { int16_t v; memcpy(&v, p, 2); return LittleShort(v); }
+// signed: LittleShort hands back a uint16_t, which lost the sign of every
+// negative node and leaf box corner - the software and GL renderers cull
+// with those, and drew no Quake 1 world (the head node's box was off the map)
+static inline int rs(const byte *p)       { int16_t v; memcpy(&v, p, 2); return (int16_t)LittleShort(v); }
 static inline int rus(const byte *p)      { uint16_t v; memcpy(&v, p, 2); return (uint16_t)LittleShort(v); }
 static inline float rf(const byte *p)     { float v; memcpy(&v, p, 4); return LittleFloat(v); }
 
@@ -288,10 +295,10 @@ static int read_lumps(q1load_t *L)
                 f->lightofs = rl(p + 24);
             } else {
                 f->planenum = rus(p);
-                f->side = rs(p + 2);
+                f->side = rus(p + 2);
                 f->firstedge = rl(p + 4);
-                f->numedges = rs(p + 8);
-                f->texinfo = rs(p + 10);
+                f->numedges = rus(p + 8);
+                f->texinfo = rus(p + 10);
                 memcpy(f->styles, p + 12, 4);
                 f->lightofs = rl(p + 16);
             }
@@ -965,7 +972,7 @@ static void q1_own_styles(mface_t *out, const q1face_t *in, const q1load_t *L,
 }
 #endif
 
-int BSP_LoadQ1(bsp_t *bsp, const byte *buf, size_t filelen)
+int BSP_LoadQ1(bsp_t *bsp, const byte *buf, size_t filelen, const byte *lit, size_t litlen)
 {
     q1load_t L;
     int ret;
@@ -1062,6 +1069,7 @@ int BSP_LoadQ1(bsp_t *bsp, const byte *buf, size_t filelen)
     memsize += HUNK_SIZE(L.numfaces, mface_t);
     memsize += HUNK_SIZE(L.nummarks, mface_t *);
     memsize += HUNK_SIZE(1, mfogvolume_t);
+    memsize += ALIGN((size_t)L.lumplen[Q1_LUMP_LIGHTING] * 3 + Q1_LIGHTMAP_PAD, 64);
 #endif
 
     Hunk_Begin(&bsp->hunk, memsize);
@@ -1341,6 +1349,32 @@ int BSP_LoadQ1(bsp_t *bsp, const byte *buf, size_t filelen)
         bsp->surfedges[i].vert = e < 0;
     }
 
+    //
+    // lightmaps: Quake's one byte a luxel, white, or the .lit's RGB ("QLIT",
+    // version 1, then three bytes for each of the map's) when it is the map's;
+    // stored as Quake II's, three bytes a luxel. Padded: the software renderer
+    // takes a face at least 16 texels wide (CalcSurfaceExtents), a luxel
+    // column more than a sliver's lightmap has.
+    //
+    {
+        const size_t len = L.lumplen[Q1_LUMP_LIGHTING];
+        const byte *white = L.lump[Q1_LUMP_LIGHTING];
+        const bool colored = lit && litlen == 8 + len * 3 && !memcmp(lit, "QLIT", 4) && rl(lit + 4) == 1;
+
+        bsp->numlightmapbytes = (int)(len * 3);
+        bsp->lightmap = ALLOC(len * 3 + Q1_LIGHTMAP_PAD);
+        if (colored) {
+            memcpy(bsp->lightmap, lit + 8, len * 3);
+        } else {
+            for (size_t i = 0; i < len; i++)
+                bsp->lightmap[i * 3 + 0] = bsp->lightmap[i * 3 + 1] = bsp->lightmap[i * 3 + 2] = white[i];
+        }
+        memset(bsp->lightmap + len * 3, 0, Q1_LIGHTMAP_PAD);
+        if (lit && !colored)
+            Com_WPrintf("%s: its .lit is not its own (%zu bytes for %zu luxels); white light\n", bsp->name,
+                        litlen, len);
+    }
+
     bsp->numfaces = L.numfaces;
     bsp->faces = ALLOC(sizeof(mface_t) * max(L.numfaces, 1));
     int numlights;
@@ -1355,18 +1389,22 @@ int BSP_LoadQ1(bsp_t *bsp, const byte *buf, size_t filelen)
         out->drawflags = in->side ? DSURF_PLANEBACK : 0;
         out->texinfo = bsp->texinfo + in->texinfo;
         out->lightmap = NULL;
-        /* No lightmap, so numstyles stays 0 (the GL and software renderers walk
-           that many lightmaps) - but the STYLES are kept: they are what the path
-           tracer's lamps follow (bsp_mesh.c get_surf_light_style), a lamp face
-           carrying its light's style. Without them every Quake lamp glowed and
-           cast light from the start, e1m1's rising lamps (style 33-36, START_OFF
-           until the trigger) and the buttons beside them included (Matt,
-           2026-11-21), and no fluorescent flickered. */
+        /* The STYLES are what the path tracer's lamps follow (bsp_mesh.c
+           get_surf_light_style), a lamp face carrying its light's style.
+           Without them every Quake lamp glowed and cast light from the start,
+           e1m1's rising lamps (style 33-36, START_OFF until the trigger) and
+           the buttons beside them included (Matt, 2026-11-21), and no
+           fluorescent flickered. q1_own_styles below trims them to the face's
+           own; lmstyles keep the lightmap's layers, all of them, for the GL
+           and software renderers (numstyles is how many). */
         out->numstyles = 0;
+        int numlayers = 0;
         for (int k = 0; k < MAX_LIGHTMAPS; k++)
-            out->styles[k] = 255;
-        for (int k = 0; k < MAX_LIGHTMAPS && in->styles[k] != 255; k++)
-            out->styles[k] = in->styles[k];
+            out->styles[k] = out->lmstyles[k] = 255;
+        for (int k = 0; k < MAX_LIGHTMAPS && in->styles[k] != 255; k++) {
+            out->styles[k] = out->lmstyles[k] = in->styles[k];
+            numlayers++;
+        }
         out->firstbasis = 0;
 
         // texture extents, as Quake's CalcSurfaceExtents
@@ -1387,6 +1425,14 @@ int BSP_LoadQ1(bsp_t *bsp, const byte *buf, size_t filelen)
             int bmax = (int)ceilf(maxs[j] / 16);
             out->texturemins[j] = bmin * 16;
             out->extents[j] = (bmax - bmin) * 16;
+        }
+
+        // its lightmap, a layer a style, where the map has all of it
+        const int64_t layer = (int64_t)(out->extents[0] / 16 + 1) * (out->extents[1] / 16 + 1);
+        if (numlayers && in->lightofs >= 0 &&
+            in->lightofs + numlayers * layer <= (int64_t)L.lumplen[Q1_LUMP_LIGHTING]) {
+            out->lightmap = bsp->lightmap + (size_t)in->lightofs * 3;
+            out->numstyles = numlayers;
         }
 
         // only the styles that are the face's own (see q1_own_styles)

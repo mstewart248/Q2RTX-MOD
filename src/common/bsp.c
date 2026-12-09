@@ -507,11 +507,11 @@ LOAD(Faces)
         out->texinfo = bsp->texinfo + texinfo;
 
         for (j = 0; j < MAX_LIGHTMAPS && in->styles[j] != 255; j++) {
-            out->styles[j] = in->styles[j];
+            out->styles[j] = out->lmstyles[j] = in->styles[j];
         }
         out->numstyles = j;
         for (; j < MAX_LIGHTMAPS; j++) {
-            out->styles[j] = 255;
+            out->styles[j] = out->lmstyles[j] = 255;
         }
 
         lightofs = LittleLong(in->lightofs);
@@ -580,11 +580,11 @@ LOAD_EXT(Faces)
         out->texinfo = bsp->texinfo + texinfo;
 
         for (j = 0; j < MAX_LIGHTMAPS && in->styles[j] != 255; j++) {
-            out->styles[j] = in->styles[j];
+            out->styles[j] = out->lmstyles[j] = in->styles[j];
         }
         out->numstyles = j;
         for (; j < MAX_LIGHTMAPS; j++) {
-            out->styles[j] = 255;
+            out->styles[j] = out->lmstyles[j] = 255;
         }
 
         lightofs = LittleLong(in->lightofs);
@@ -1202,6 +1202,10 @@ static bsp_t *BSP_Find(const char *name)
 
     LIST_FOR_EACH(bsp_t, bsp, &bsp_cache, entry) {
         if (!FS_pathcmp(bsp->name, name)) {
+            // mars_city1 baked for the other arcade choice: load it afresh
+            // (the stale one goes when its last user lets it go)
+            if (bsp->d3 && bsp->d3_arcade_quake != BSP_D3ArcadeQuake(bsp->name))
+                continue;
             return bsp;
         }
     }
@@ -1709,7 +1713,21 @@ int BSP_Load(const char *name, bsp_t **bsp_p)
         bsp->refcount = 1;
         bsp->checksum = Com_BlockChecksum(buf, filelen);
 
-        ret = BSP_LoadQ1(bsp, buf, filelen);
+        // the rerelease's coloured light, beside the map: maps/q1/<map>.lit
+        void *lit = NULL;
+        int litlen = 0;
+#if USE_REF
+        char litname[MAX_QPATH];
+        if (COM_StripExtension(litname, name, sizeof(litname)) + 4 < sizeof(litname)) {
+            Q_strlcat(litname, ".lit", sizeof(litname));
+            litlen = FS_LoadFile(litname, &lit);
+            if (!lit)
+                litlen = 0;
+        }
+#endif
+        ret = BSP_LoadQ1(bsp, buf, filelen, lit, litlen);
+        if (lit)
+            FS_FreeFile(lit);
         if (ret)
             goto fail1;
 
