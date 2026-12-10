@@ -303,6 +303,9 @@ void CL_RegisterBspModels(void)
     // Quake III map: Haste and Flight ride in the player's gravity - the same
     // flag SV_SpawnServer sets from its load of the map (pmove.c)
     cl.pmp.q3 = cl.bsp->q3;
+    // Quake 1 map: heights snap up, off the clip hull's floor (pmove.c), as
+    // SV_SpawnServer sets it - prediction must move the player the same way
+    cl.pmp.q1 = cl.bsp->q1;
 
     CL_SetVoidFloor();
 

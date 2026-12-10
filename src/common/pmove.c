@@ -1135,6 +1135,25 @@ static void PM_SnapPosition(void)
         if (pm->s.origin[i] * 0.125f == pml.origin[i])
             sign[i] = 0;
     }
+
+    /* PLAYERS ON QUAKE 1 FLOORS (pmoveParams_t q1). Cutting to the eighth put a
+       player standing on a floor EXACTLY on it: a trace ends 1/32 over the
+       floor (24.031), the cut makes it 24.000. Quake 2's brush collision does
+       not mind; a Quake 1 map's clip hull does - Quake's own players stood
+       1/32 up, always. Where a flat floor meets a ramp going down, the ramp's
+       plane passes within a float's width of 24.000 at the seam, so the box
+       counted as a hair inside it: walking down off the flat stopped dead on
+       the seam, and the step-up could not help (its push-down only comes back
+       to the height it started from, so it finds no floor on a ramp that goes
+       down, and is thrown away). Jumping got past. Matt, 2026-12-10, mg3/map5
+       at -1062 1328: "invisible geometry ... blocking me from going through
+       this door. I can jump over it." So on a Quake 1 map the height is taken
+       to the eighth ABOVE, never under where the move left it; the one under
+       is still tried when the one above is not free. */
+    if (pmp->q1 && pm->s.origin[2] * 0.125f < pml.origin[2]) {
+        pm->s.origin[2] += 1;
+        sign[2] = -1;
+    }
     VectorCopy(pm->s.origin, base);
 
     // try all combinations

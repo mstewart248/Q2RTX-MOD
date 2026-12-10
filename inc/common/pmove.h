@@ -59,6 +59,11 @@ typedef struct {
     // PMF_TIME_LAND is Quake III's PMF_TIME_KNOCKBACK: no ground friction
     // while pm_time runs (the game sets it on a hit), and no landing delay.
     bool        q3move;
+    // A Quake 1 map (common/bsp_q1.c): its player collision is the map's own
+    // clip hull, which Quake only ever met from 1/32 of a unit above the floor,
+    // so PM_SnapPosition rounds the height UP there (PLAYERS ON QUAKE 1 FLOORS).
+    // Set from the map like q3: SV_SpawnServer and CL_RegisterBspModels.
+    bool        q1;
     float       speedmult;
     float       watermult;
     float       maxspeed;

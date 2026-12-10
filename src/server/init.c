@@ -253,9 +253,13 @@ void SV_SpawnServer(mapcmd_t *cmd, qboolean isMguMap)
     // player's gravity (see pmove.c). The client sets the same flag from its
     // own load of the map, in CL_RegisterBspModels.
     sv_pmp.q3 = cmd->state == ss_game && cmd->cm.cache && cmd->cm.cache->q3;
+    // Quake 1 map: heights snap up, off the clip hull's floor (pmove.c PLAYERS
+    // ON QUAKE 1 FLOORS); the client sets it from its own load of the map too
+    sv_pmp.q1 = cmd->state == ss_game && cmd->cm.cache && cmd->cm.cache->q1;
     FOR_EACH_CLIENT(client) {
         client->pmp.n64 = sv_pmp.n64;
         client->pmp.q3 = sv_pmp.q3;
+        client->pmp.q1 = sv_pmp.q1;
     }
 
     // Publish the spawnpoint so a per-map cfg can vary by which entrance the

@@ -6468,6 +6468,7 @@ textures/q1/cix238:
 #	texture_emissive materialDev/textures/q1/cix238_light.png
 #	100.0% of it glows (Quake's fullbright colours)
 	is_light 1
+	kind SKY
 
 textures/q1/cix239:
 	texture_base materialDev/textures/q1/cix239.png
@@ -6478,6 +6479,7 @@ textures/q1/cix239:
 #	texture_emissive materialDev/textures/q1/cix239_light.png
 #	100.0% of it glows (Quake's fullbright colours)
 	is_light 1
+	kind SKY
 
 textures/q1/cix244:
 	texture_base materialDev/textures/q1/cix244.png
@@ -9341,8 +9343,8 @@ textures/q1/metal14_12:
 textures/q1/metal1_1_pix:
 	texture_base materialDev/textures/q1/metal1_1_pix.png
 #	texture_normals materialDev/textures/q1/metal1_1_pix_n.png
-#	texture_roughness materialDev/textures/q1/metal1_1_pix_rough.png
-#	texture_metallic materialDev/textures/q1/metal1_1_pix_metal.png
+	texture_roughness materialDev/textures/q1/metal1_1_pix_rough.png
+	texture_metallic materialDev/textures/q1/metal1_1_pix_metal.png
 #	texture_height materialDev/textures/q1/metal1_1_pix_height.png
 
 textures/q1/metal1_1_pox:

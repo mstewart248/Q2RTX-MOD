@@ -4220,6 +4220,36 @@ static void d3_fade_instance(ModelInstance* instance, const entity_t* entity, ui
 	}
 }
 
+/* The cluster an entity's model is drawn in: its origin's, or - an origin sunk
+   into the floor or a wall - the first of a few points nearby in open space. -1
+   when none is. fill_model_instance's rule, and the flame lights' fallback (A
+   FLAME'S LIGHTS STAY IN THEIR CLUSTERS AS IT FLICKERS). */
+static int entity_origin_cluster(const entity_t* entity)
+{
+	if (!bsp_world_model || !entity)
+		return -1;
+
+	int cluster = BSP_PointLeaf(bsp_world_model->nodes, entity->origin)->cluster;
+
+	// Some mappers sink an entity's origin into the floor or a wall (base1 has a
+	// misc_deadsoldier at -1964 1968 -164 whose origin is in solid). A cluster of -1
+	// means no light list, so the whole model gets no direct lighting and renders
+	// nearly black. Like the brush-model fallback in process_bsp_entity, probe a few
+	// points nearby - upward first, since that is the usual case - until one is in
+	// open space.
+	static const float probe_offsets[][3] = {
+		{ 0, 0, 4 }, { 0, 0, 8 }, { 0, 0, 16 }, { 0, 0, 24 }, { 0, 0, 32 },
+		{ 8, 0, 8 }, { -8, 0, 8 }, { 0, 8, 8 }, { 0, -8, 8 }, { 0, 0, -8 },
+	};
+	for (int i = 0; cluster < 0 && i < (int)q_countof(probe_offsets); i++)
+	{
+		vec3_t probe;
+		VectorAdd(entity->origin, probe_offsets[i], probe);
+		cluster = BSP_PointLeaf(bsp_world_model->nodes, probe)->cluster;
+	}
+	return cluster;
+}
+
 static void fill_model_instance(ModelInstance* instance, const entity_t* entity, const model_t* model, const maliasmesh_t* mesh,
 	const float* transform, uint32_t material_id, int instance_index, int iqm_matrix_index)
 {
@@ -4238,24 +4268,7 @@ static void fill_model_instance(ModelInstance* instance, const entity_t* entity,
 	}
 	else if (bsp_world_model)
 	{
-		cluster = BSP_PointLeaf(bsp_world_model->nodes, entity->origin)->cluster;
-
-		// Some mappers sink an entity's origin into the floor or a wall (base1 has a
-		// misc_deadsoldier at -1964 1968 -164 whose origin is in solid). A cluster of -1
-		// means no light list, so the whole model gets no direct lighting and renders
-		// nearly black. Like the brush-model fallback in process_bsp_entity, probe a few
-		// points nearby - upward first, since that is the usual case - until one is in
-		// open space.
-		static const float probe_offsets[][3] = {
-			{ 0, 0, 4 }, { 0, 0, 8 }, { 0, 0, 16 }, { 0, 0, 24 }, { 0, 0, 32 },
-			{ 8, 0, 8 }, { -8, 0, 8 }, { 0, 8, 8 }, { 0, -8, 8 }, { 0, 0, -8 },
-		};
-		for (int i = 0; cluster < 0 && i < (int)q_countof(probe_offsets); i++)
-		{
-			vec3_t probe;
-			VectorAdd(entity->origin, probe_offsets[i], probe);
-			cluster = BSP_PointLeaf(bsp_world_model->nodes, probe)->cluster;
-		}
+		cluster = entity_origin_cluster(entity);
 	}
 
 	int frame = entity->frame;
@@ -4542,7 +4555,10 @@ static cvar_t* cvar_pt_light_d3_remap;
    frames. (cluster_polys): the same triangles in the model's first frame; the
    cluster comes from where that one's centre is, moved with the entity - the
    same while a torch stands, and with a monster as it walks. Where that is in
-   the solid, the drawn frame's as before. 0 = the drawn frame's always. */
+   the solid, the cluster the entity is drawn in (entity_origin_cluster) - not
+   the drawn frame's, which went in and out of the wall (round 2, the same day:
+   13,420 -> 13,414 model lights frame to frame, built 15 of 64, each build
+   11.4 ms). Frame 0 too. 0 = the drawn frame's always, as before. */
 static cvar_t* cvar_pt_light_frame0_cluster;
 
 static void instance_model_lights(int num_light_polys, const light_poly_t* light_polys, const float* transform, entity_hash_t hash,
@@ -4556,6 +4572,7 @@ static void instance_model_lights(int num_light_polys, const light_poly_t* light
 	// its light polys mostly share one material, so one lookup does them all
 	const pbr_material_t* last_base = NULL;
 	const pbr_material_t* last_material = NULL;
+	int entity_cluster = -2;	// not looked up yet (cluster_polys' fallback)
 
 	for (int nlight = 0; nlight < num_light_polys; nlight++)
 	{
@@ -4583,14 +4600,22 @@ static void instance_model_lights(int num_light_polys, const light_poly_t* light
 
 		// Find the cluster based on the center. Maybe it's OK to use the model's cluster, need to test.
 		// (A FLAME'S LIGHTS STAY IN THEIR CLUSTERS AS IT FLICKERS: the first frame's centre first)
-		dst_light->cluster = -1;
 		if (cluster_polys)
 		{
 			vec3_t first_center;
 			transform_point(cluster_polys[nlight].off_center, transform, first_center);
 			dst_light->cluster = BSP_PointLeaf(bsp_world_model->nodes, first_center)->cluster;
+			// in the solid there: the entity's own cluster, which does not flicker
+			// either (the drawn frame's centre went in and out of the wall: map5's
+			// model lights 13,420 -> 13,414 frame to frame, each a rebuild)
+			if (dst_light->cluster < 0)
+			{
+				if (entity_cluster == -2)
+					entity_cluster = entity_origin_cluster(entity);
+				dst_light->cluster = entity_cluster;
+			}
 		}
-		if (dst_light->cluster < 0)
+		else
 			dst_light->cluster = BSP_PointLeaf(bsp_world_model->nodes, dst_light->off_center)->cluster;
 
 		// We really need to map these lights to a cluster
@@ -5622,7 +5647,7 @@ prepare_entities(EntityUploadInfo* upload_info)
 					// first frame (A FLAME'S LIGHTS STAY IN THEIR CLUSTERS AS IT FLICKERS)
 					if (!cvar_pt_light_frame0_cluster)
 						cvar_pt_light_frame0_cluster = Cvar_Get("pt_light_frame0_cluster", "1", 0);
-					const light_poly_t *cluster_polys = (!model->light_poly_verts && polys != model->light_polys &&
+					const light_poly_t *cluster_polys = (!model->light_poly_verts && !model->iqmData && model->numframes > 1 &&
 						cvar_pt_light_frame0_cluster->integer) ? model->light_polys : NULL;
 					const int first_model_light = num_model_lights;
 					instance_model_lights(model->num_light_polys, polys, transform, hash, entity, true, cluster_polys);
