@@ -1190,11 +1190,32 @@ static void d3_scene_map(const d3e_scene_t *scene, char *out, size_t size)
    d3_spectrum. All live: d3_spectrum 0 never shows them. d3_show 5 prints the
    levels. */
 #define D3_SPECTRA  8
+
+/* SPECTRUM LIGHTS' REACH (d3_spectrum_reach, live). A spectrum's glow showed
+   wherever it was, as lit as the brightest of its lights - and Doom 3 shows it
+   only where one of them reaches. commoutside's hell hallway (Matt,
+   2026-12-09: "the glowing pentagrams are just on. I think they should only fade
+   in and out... when you go into the hall the regular lights shut off then these
+   pentagrams are supposed to light up every couple seconds but not the whole
+   thing like a little chunk of it lights up and it looks like it travels down the
+   hall"): its one spectrum light (light_5229, lights/roundfire_spectrumLight,
+   200 x 200 x 300) rides spectrumlight_mover down the hall, and every symbol
+   along it showed at once. Now each light of a spectrum is eased on its own
+   (d3_spectrum_fade), and the renderer gets where each is, how far it reaches and
+   how lit it is against its spectrum (refdef_t.d3_spectrum_lights): a glow shows
+   by the falloff of the nearest one (vkpt vertex_buffer.h d3_spectrum_reach,
+   roundfire's: about (1 - r^2)^2 across, and the same up and down).
+   d3_spectrum_reach 0: everywhere, as before. */
+#define D3_SPECTRUM_LIGHTS  32      // vkpt shader constants.h MAX_D3_SPECTRUM_LIGHTS
+static float d3_spectrum_light_eased[D3_SPECTRUM_LIGHTS];
+static float d3_spectrum_eased[D3_SPECTRA];     // CL_D3_SpectrumLevel's, before d3_spectrum
+
 float CL_D3_SpectrumLevel(int n)
 {
     static cvar_t *d3_spectrum, *d3_spectrum_floor, *d3_spectrum_fade;
-    static float eased[D3_SPECTRA];
+    float *const eased = d3_spectrum_eased;
     static unsigned eased_time;
+    static int light_count;
     if (!d3_spectrum) {
         d3_spectrum = Cvar_Get("d3_spectrum", "0.6", 0);
         d3_spectrum_floor = Cvar_Get("d3_spectrum_floor", "0.2", 0);
@@ -1211,6 +1232,7 @@ float CL_D3_SpectrumLevel(int n)
         const float dt = eased_time && cls.realtime > eased_time ? (cls.realtime - eased_time) * 0.001f : 0.0f;
         eased_time = cls.realtime;
         float target[D3_SPECTRA] = { 0 };
+        float light_target[D3_SPECTRUM_LIGHTS] = { 0 };
         for (int i = 0; i < scene->num_spectrum_lights; i++) {
             const d3e_spectrum_light_t *l = &scene->spectrum_lights[i];
             if (l->spectrum <= 0 || l->spectrum >= D3_SPECTRA)
@@ -1221,9 +1243,22 @@ float CL_D3_SpectrumLevel(int n)
             float v = max(l->shade[0], max(l->shade[1], l->shade[2])) / own;
             v = max(v, d3_spectrum_floor->value);
             target[l->spectrum] = max(target[l->spectrum], v);
+            if (i < D3_SPECTRUM_LIGHTS)
+                light_target[i] = min(v, 2.0f);
         }
         const float tau = max(d3_spectrum_fade->value, 0.0f);
         const float k = tau > 0.001f ? 1.0f - expf(-dt / tau) : 1.0f;
+        // each light on its own (SPECTRUM LIGHTS' REACH): from 0 when the
+        // list is another one (a map change)
+        if (light_count != scene->num_spectrum_lights) {
+            light_count = scene->num_spectrum_lights;
+            memset(d3_spectrum_light_eased, 0, sizeof(d3_spectrum_light_eased));
+        }
+        for (int i = 0; i < D3_SPECTRUM_LIGHTS; i++) {
+            d3_spectrum_light_eased[i] += (light_target[i] - d3_spectrum_light_eased[i]) * k;
+            if (d3_spectrum_light_eased[i] < 0.002f && light_target[i] <= 0)
+                d3_spectrum_light_eased[i] = 0;
+        }
         for (int s = 1; s < D3_SPECTRA; s++) {
             clamp(target[s], 0.0f, 2.0f);
             eased[s] += (target[s] - eased[s]) * k;
@@ -1234,6 +1269,36 @@ float CL_D3_SpectrumLevel(int n)
             Com_Printf("D3SPECTRUM %u target %.3f eased %.3f\n", cls.realtime, target[1], eased[1]);
     }
     return eased[n] * max(d3_spectrum->value, 0.0f);
+}
+
+// SPECTRUM LIGHTS' REACH for the renderer this frame (refdef_t.d3_spectrum_lights)
+static void d3_spectrum_give_renderer(void)
+{
+    static cvar_t *d3_spectrum_reach;
+    static float out[D3_SPECTRUM_LIGHTS * 8];
+    if (!d3_spectrum_reach)
+        d3_spectrum_reach = Cvar_Get("d3_spectrum_reach", "1", 0);
+    if (!d3_spectrum_reach->integer)
+        return;
+    const d3e_scene_t *scene = d3_scene();
+    if (!scene || !scene->has_view || scene->num_spectrum_lights <= 0)
+        return;
+    CL_D3_SpectrumLevel(1);     // this frame's levels, eased
+    int n = 0;
+    for (int i = 0; i < scene->num_spectrum_lights && i < D3_SPECTRUM_LIGHTS; i++) {
+        const d3e_spectrum_light_t *l = &scene->spectrum_lights[i];
+        if (l->spectrum <= 0 || l->spectrum >= D3_SPECTRA)
+            continue;
+        const float all = d3_spectrum_eased[l->spectrum];
+        float *o = out + n * 8;
+        VectorCopy(l->origin, o);
+        o[3] = (float)l->spectrum;
+        VectorCopy(l->radius, o + 4);
+        o[7] = all > 0.0001f ? min(d3_spectrum_light_eased[i] / all, 1.0f) : 0.0f;
+        n++;
+    }
+    cl.refdef.num_d3_spectrum_lights = n;
+    cl.refdef.d3_spectrum_lights = out;
 }
 
 /*
@@ -8037,6 +8102,7 @@ void CL_D3_RenderView(void)
     // LIGHTS), and the lights that ride things
     d3sl_update(scene);
     d3sl_give_renderer();
+    d3_spectrum_give_renderer();    // and where the spectra show (SPECTRUM LIGHTS' REACH)
     d3sl_add_bound(scene);
 
     // the particles and decals (EFFECTS above): world-space, as the game left

@@ -307,6 +307,8 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #define TEXTURE_FLAG_D3_TINT         0x40000000
 #define TEXTURE_FLAG_D3_LIGHT_BITS   (TEXTURE_FLAG_D3_LIGHT | TEXTURE_FLAG_D3_TINT | ((MAX_D3_LIGHTS - 1) << TEXTURE_FLAG_D3_LIGHT_SHIFT))
 #define MAX_D3_LIGHTS                2048       // bsp.h BSP_D3_MAX_LIVE_LIGHTS
+// the lights that show Doom 3's spectrum glows (client doom3.c D3_SPECTRUM_LIGHTS)
+#define MAX_D3_SPECTRUM_LIGHTS       32
 
 // Scroll rate in texture widths per second, for the N64 scroll flags above.
 // Matches GL_ScrollSpeed() in the rerelease-derived q2repro renderer, which

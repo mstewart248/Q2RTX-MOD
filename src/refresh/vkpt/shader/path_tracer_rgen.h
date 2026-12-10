@@ -3365,8 +3365,10 @@ get_material(
 			else
 				emissive = sample_emissive_texture(triangle.material_id, minfo, tex_coord, tex_coord_x, tex_coord_y, emissive_mip);
 		}
-		// and a Doom 3 light's fixture as its light is lit now (LIVE LIGHTS)
-		emissive *= triangle.emissive_factor * d3_light_level(triangle.texture_flags, triangle.material_id);
+		// and a Doom 3 light's fixture as its light is lit now (LIVE LIGHTS), a
+		// spectrum's glow where its lights reach (SPECTRUM LIGHTS' REACH)
+		emissive *= triangle.emissive_factor * d3_light_level(triangle.texture_flags, triangle.material_id)
+			* d3_spectrum_reach(triangle.material_id, triangle.positions * bary);
 	}
 	else
 		emissive = vec3(0);

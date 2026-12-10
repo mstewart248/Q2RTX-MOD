@@ -696,6 +696,14 @@ typedef struct refdef_s {
     int                 num_d3_lights;
     const float         *d3_lights;     // [num_d3_lights * 3]
 
+    // [Q2RTX] the lights that show Doom 3's spectrum glows (client/doom3.c
+    // SPECTRUM LIGHTS' REACH), [num_d3_spectrum_lights * 8]: origin xyz, the
+    // spectrum, half-size xyz, its level against its spectrum's (0..1). A glow
+    // of the spectrum shows only within their reach. 0: everywhere, as its
+    // style says.
+    int                 num_d3_spectrum_lights;
+    const float         *d3_spectrum_lights;
+
     // [Q2RTX] Doom 3's flashlight as a glowing lens (client/doom3.c
     // d3_flashlight_emissive, GitHub #46): the view weapon's lens
     // (models/items/flashlight/bulb) is a light, its two triangles shining

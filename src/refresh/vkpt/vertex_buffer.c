@@ -931,6 +931,163 @@ void vkpt_light_buffer_reset_counts()
 	max_model_lights = 0;
 }
 
+/* MODEL LIGHTS PAST THE LISTS' ROOM: THE NEAREST KEPT (pt_light_list_trim, live).
+   Every model light goes into the list of every cluster that sees its own - no
+   facing test, no distance - and a Quake 1 map's clusters are runs of up to ten
+   of its leaves (bsp_q1.c Q1_MAX_CLUSTERS), each seeing whatever any of them sees:
+   a quarter of Call of the Machine's map5 from most places. Its 156 wall torches
+   are 86 glowing triangles each (flame.mdl under quake1.mat's painted glow), and
+   from 43% of the places a player can stand, the flames the server sends needed
+   more entries than the lists hold - map5 up to 15.3 million of 8.4, map6 10.5;
+   map7 7.5 before its monsters' and items' glows; map8 and the boss map 2.3 and
+   4.7 (counted offline from the maps). Past the room, inject_model_lights and the
+   kept lists left out EVERY model light, so the flashlight, the flares and 'mat
+   author''s light went dark along with the torches: GitHub #42, Alfmaron
+   2026-12-09, "On map5 Requiem Flashlight doesn't work. Also don't work on 6,7.
+   Works on 8 and boss. Also doesn't work: mat author light on."
+   Now, past the room, the model lights go in until it is full: the sphere and spot
+   lights first (the flashlight, flares, muzzle flashes, placed lights), then the
+   rest nearest the eye first; the farthest are left out. While it trims, the kept
+   lists are built again when the eye changes cluster. Room is kept for the light
+   pins. pt_light_list_trim 0: every model light left out, as before. */
+static cvar_t* cvar_pt_light_list_trim;
+
+static struct {
+	const bsp_t* bsp;           // the map pvs_size is for
+	unsigned     checksum;
+	int          nc;
+	int*         pvs_size;      // each cluster's PVS, in clusters; -1 = not counted yet
+	int          pvs_allocated;
+	uint8_t*     keep;          // each model light: 1 = in the lists
+	int*         order;
+	float*       key;           // what order sorts by
+	int          allocated;
+	bool         said;
+} trim;
+
+static int trim_mode(void)
+{
+	return cvar_pt_light_list_trim ? cvar_pt_light_list_trim->integer : 1;
+}
+
+static int trim_pvs_size(bsp_t* bsp, int nc, int c)
+{
+	if (trim.bsp != bsp || trim.checksum != bsp->checksum || trim.nc != nc)
+	{
+		if (nc > trim.pvs_allocated)
+		{
+			trim.pvs_allocated = nc;
+			trim.pvs_size = Z_Realloc(trim.pvs_size, sizeof(int) * nc);
+		}
+		for (int i = 0; i < nc; i++)
+			trim.pvs_size[i] = -1;
+		trim.bsp = bsp;
+		trim.checksum = bsp->checksum;
+		trim.nc = nc;
+	}
+	if (trim.pvs_size[c] < 0)
+	{
+		const byte* mask = BSP_GetPvs(bsp, c);
+		int n = 0;
+		for (int j = 0; mask && j < bsp->visrowsize; j++)
+		{
+			if (!mask[j])
+				continue;
+			for (int k = 0; k < 8; k++)
+				if ((mask[j] & (1 << k)) && j * 8 + k < nc)
+					n++;
+		}
+		trim.pvs_size[c] = n;
+	}
+	return trim.pvs_size[c];
+}
+
+static int trim_compare(const void* a, const void* b)
+{
+	const int ia = *(const int*)a, ib = *(const int*)b;
+	const float ka = trim.key[ia], kb = trim.key[ib];
+	return ka < kb ? -1 : ka > kb ? 1 : ia - ib;
+}
+
+// the eye's cluster, which a trimmed build depends on; -1 when not known
+static int trim_eye_cluster(bsp_t* bsp)
+{
+	if (!bsp || !bsp->nodes || !vkpt_refdef.fd)
+		return -1;
+	const mleaf_t* leaf = BSP_PointLeaf(bsp->nodes, vkpt_refdef.fd->vieworg);
+	return leaf ? leaf->cluster : -1;
+}
+
+// Which model lights go in the lists (keep[n] = 1), given (room) entries for all of
+// them; NULL when they all fit, or with pt_light_list_trim 0
+static const uint8_t*
+trim_model_lights(bsp_t* bsp, int nc, uint32_t room, int num_model_lights, const light_poly_t* lights)
+{
+	if (!trim_mode() || !bsp || num_model_lights <= 0 || nc <= 0)
+		return NULL;
+
+	uint64_t need = 0;
+	for (int n = 0; n < num_model_lights; n++)
+	{
+		const int c = lights[n].cluster;
+		if (c >= 0 && c < nc)
+			need += (uint64_t)trim_pvs_size(bsp, nc, c);
+	}
+	if (need <= room)
+	{
+		trim.said = false;
+		return NULL;
+	}
+
+	if (num_model_lights > trim.allocated)
+	{
+		trim.allocated = max(num_model_lights, trim.allocated * 2);
+		trim.keep = Z_Realloc(trim.keep, trim.allocated);
+		trim.order = Z_Realloc(trim.order, sizeof(int) * trim.allocated);
+		trim.key = Z_Realloc(trim.key, sizeof(float) * trim.allocated);
+	}
+
+	// the sphere and spot lights first (key below 0), nearest first; then the rest
+	vec3_t eye = { 0.f, 0.f, 0.f };
+	if (vkpt_refdef.fd)
+		VectorCopy(vkpt_refdef.fd->vieworg, eye);
+	int m = 0;
+	for (int n = 0; n < num_model_lights; n++)
+	{
+		trim.keep[n] = 0;
+		const int c = lights[n].cluster;
+		if (c < 0 || c >= nc)
+			continue;
+		vec3_t d;
+		VectorSubtract(lights[n].positions, eye, d);
+		const float d2 = DotProduct(d, d);
+		const bool placed = lights[n].type == DYNLIGHT_SPHERE || lights[n].type == DYNLIGHT_SPOT;
+		trim.key[n] = placed ? -1.f / (1.f + d2) : d2;
+		trim.order[m++] = n;
+	}
+	qsort(trim.order, m, sizeof(int), trim_compare);
+
+	uint64_t used = 0;
+	int kept = 0;
+	for (int i = 0; i < m; i++)
+	{
+		const int n = trim.order[i];
+		const uint64_t cost = (uint64_t)trim_pvs_size(bsp, nc, lights[n].cluster);
+		if (used + cost > room)
+			continue;
+		used += cost;
+		trim.keep[n] = 1;
+		kept++;
+	}
+
+	if (!trim.said)
+		Com_WPrintf("The model lights need %llu light list entries and %u are left: the %d farthest of %d "
+		            "model lights are left out (pt_light_list_trim).\n",
+		            (unsigned long long)need, room, m - kept, m);
+	trim.said = true;
+	return trim.keep;
+}
+
 // Both list builders return how many light_list_lights entries they wrote, for
 // the upload's high-water mark.
 static uint32_t copy_bsp_lights(bsp_mesh_t* bsp_mesh, LightBuffer *lbo)
@@ -958,10 +1115,18 @@ inject_model_lights(bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, ligh
 	memset(local_light_counts, 0, bsp_mesh->num_clusters * sizeof(int));
 	memset(cluster_light_counts, 0, bsp_mesh->num_clusters * sizeof(int));
 
+	// past the lists' room, the nearest (MODEL LIGHTS PAST THE LISTS' ROOM)
+	const uint32_t static_entries = (uint32_t)bsp_mesh->cluster_light_offsets[bsp_mesh->num_clusters];
+	const uint8_t* keep = trim_model_lights(bsp, bsp_mesh->num_clusters,
+	                                        static_entries < MAX_LIGHT_LIST_NODES ? MAX_LIGHT_LIST_NODES - static_entries : 0,
+	                                        num_model_lights, transformed_model_lights);
+
 	// Count the number of model lights per cluster
 
 	for (int nlight = 0; nlight < num_model_lights; nlight++)
 	{
+		if (keep && !keep[nlight])
+			continue;
 		local_light_counts[transformed_model_lights[nlight].cluster]++;
 	}
 
@@ -1030,6 +1195,8 @@ inject_model_lights(bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, ligh
 
 	for (int nlight = 0; nlight < num_model_lights; nlight++)
 	{
+		if (keep && !keep[nlight])
+			continue;
 		const byte* mask = BSP_GetPvs(bsp, transformed_model_lights[nlight].cluster);
 
 		for (int j = 0; j < bsp->visrowsize; j++) {
@@ -1128,6 +1295,10 @@ static struct {
 	int       model_light_offset;
 	int*      key_clusters;     // each model light's cluster
 	int       key_count, key_allocated;
+	// MODEL LIGHTS PAST THE LISTS' ROOM: the pt_light_list_trim it was built with,
+	// and the eye's cluster when it trimmed (-1: it did not)
+	int       trim_mode;
+	int       trim_cluster;
 
 	uint32_t  generation;                   // bumped by every build, never 0
 	uint32_t  slot_generation[LCACHE_SLOTS]; // the build each frame slot's staging holds; 0 = not known
@@ -1224,18 +1395,22 @@ static void* lcache_grow(void* p, size_t* allocated, size_t needed, size_t elem)
 
 // whether the kept lists are this frame's
 static bool
-lcache_current(const bsp_mesh_t* bsp_mesh, int num_model_lights, const light_poly_t* lights, int model_light_offset,
-               bool inject)
+lcache_current(const bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, const light_poly_t* lights,
+               int model_light_offset, bool inject)
 {
 	const int nc = bsp_mesh->num_clusters;
 	if (!lcache.built || lcache.injected != inject || lcache.num_clusters != nc ||
 		lcache.static_lists != bsp_mesh->cluster_lights ||
 		lcache.static_total != (uint32_t)bsp_mesh->cluster_light_offsets[nc] ||
 		lcache.model_light_offset != model_light_offset ||
-		lcache.pin_want != light_pins_wanted())
+		lcache.pin_want != light_pins_wanted() ||
+		lcache.trim_mode != trim_mode())
 		return false;
 	if (!inject)
 		return true;
+	// trimmed: the nearest lights, as seen from the cluster the eye was in
+	if (lcache.trim_cluster >= 0 && trim_eye_cluster(bsp) != lcache.trim_cluster)
+		return false;
 	if (lcache.key_count != num_model_lights)
 		return false;
 	for (int n = 0; n < num_model_lights; n++)
@@ -1355,6 +1530,14 @@ lcache_build(const bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, const
 	lcache.num_clusters = nc;
 	lcache.model_light_offset = model_light_offset;
 
+	// past the lists' room, the nearest, with room left for the light pins
+	// (MODEL LIGHTS PAST THE LISTS' ROOM)
+	const uint32_t reserved = static_total + (uint32_t)light_pins_wanted() * (uint32_t)nc;
+	const uint8_t* keep = inject ? trim_model_lights(bsp, nc, reserved < MAX_LIGHT_LIST_NODES ? MAX_LIGHT_LIST_NODES - reserved : 0,
+	                                                 num_model_lights, lights) : NULL;
+	lcache.trim_mode = trim_mode();
+	lcache.trim_cluster = keep ? trim_eye_cluster(bsp) : -1;
+
 	// the runs, and how many entries and runs each cluster gets
 	memset(cluster_light_counts, 0, nc * sizeof(int));
 	memset(lcache_dest_fill, 0, nc * sizeof(int));
@@ -1375,6 +1558,8 @@ lcache_build(const bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, const
 			const int c = lights[n].cluster;
 			if (c < 0 || c >= nc)
 				continue;   // main.c drops these; never in a list
+			if (keep && !keep[n])
+				continue;   // trimmed: a light that follows starts a run of its own
 			if (num_runs > 0 && lcache.run_cluster[num_runs - 1] == c &&
 				lcache.run_first[num_runs - 1] + lcache.run_count[num_runs - 1] == n)
 			{
@@ -1503,7 +1688,7 @@ lcache_lists(const bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, const
              int model_light_offset, bool inject, LightBuffer* lbo)
 {
 	const int nc = bsp_mesh->num_clusters;
-	const bool build = !lcache_current(bsp_mesh, num_model_lights, lights, model_light_offset, inject);
+	const bool build = !lcache_current(bsp_mesh, bsp, num_model_lights, lights, model_light_offset, inject);
 	if (build)
 		lcache_build(bsp_mesh, bsp, num_model_lights, lights, model_light_offset, inject);
 
@@ -1625,6 +1810,43 @@ d3_levels_frame(LightBuffer *lbo)
 			out[0] = out[1] = out[2] = 1.f;
 		out[3] = 0.f;
 	}
+}
+
+/* SPECTRUM LIGHTS' REACH (client doom3.c, refdef_t.d3_spectrum_lights): each
+   light that shows a spectrum's glows - where it is, how far it reaches, how lit
+   against its spectrum - under the light style those glows wear (bsp_d3.c
+   spectrum_style), for vertex_buffer.h d3_spectrum_reach. None: every glow as its
+   style says. */
+static void
+d3_spectrum_frame(LightBuffer *lbo, const bsp_t *bsp)
+{
+	const refdef_t *fd = vkpt_refdef.fd;
+	uint32_t n = 0;
+	if (bsp && bsp->d3 && fd && fd->d3_spectrum_lights)
+	{
+		for (int i = 0; i < fd->num_d3_spectrum_lights && n < MAX_D3_SPECTRUM_LIGHTS; i++)
+		{
+			const float *l = fd->d3_spectrum_lights + i * 8;
+			int style = -1;
+			for (int s = 0; s < bsp->numd3styles; s++)
+				if (bsp->d3styles[s].spectrum == (int)l[3])
+				{
+					style = bsp->d3styles[s].style;
+					break;
+				}
+			if (style <= 0)
+				continue;   // the map has no glow of that spectrum
+			float *o = lbo->d3_spectrum_lights[n * 2];
+			float *r = lbo->d3_spectrum_lights[n * 2 + 1];
+			VectorCopy(l, o);
+			o[3] = (float)style;
+			VectorCopy(l + 4, r);
+			r[3] = l[7];
+			n++;
+		}
+	}
+	lbo->d3_spectrum_header[0] = n;
+	lbo->d3_spectrum_header[1] = lbo->d3_spectrum_header[2] = lbo->d3_spectrum_header[3] = 0;
 }
 
 // light (bsp_t.d3lights index) now: how lit (scaled into *level) and in what hue,
@@ -1971,6 +2193,7 @@ vkpt_light_buffer_upload_to_staging(bool render_world, bsp_mesh_t *bsp_mesh, bsp
 
 	// Doom 3's lights as the game has them now (LIVE LIGHTS), before copy_light
 	d3_levels_frame(lbo);
+	d3_spectrum_frame(lbo, render_world ? bsp : NULL);    // and where its spectra show
 
 	// the clock vkpt_q3_upload draws the programs at, below
 	light_time = vkpt_refdef.fd ? vkpt_refdef.fd->time : 0.f;
@@ -3045,6 +3268,8 @@ vkpt_vertex_buffer_init_cvars(void)
 	// THE LIGHT LISTS ARE KEPT; 0 = written whole every frame, as before (issue #31)
 	cvar_pt_light_list_cache   = Cvar_Get("pt_light_list_cache",   "1", 0);
 	cvar_pt_light_pin          = Cvar_Get("pt_light_pin",          "4", 0);   // LIGHT PINS
+	// MODEL LIGHTS PAST THE LISTS' ROOM; 0 = all left out, as before (GitHub #42)
+	cvar_pt_light_list_trim    = Cvar_Get("pt_light_list_trim",    "1", 0);
 }
 
 VkResult

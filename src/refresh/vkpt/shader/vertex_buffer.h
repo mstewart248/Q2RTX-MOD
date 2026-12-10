@@ -187,6 +187,12 @@ BEGIN_SHADER_STRUCT( LightBuffer )
 	// one's _color, for the faces that stand for them (TEXTURE_FLAG_D3_LIGHT).
 	// In the light upload's always-copied tail, after light_styles.
 	vec4 d3_lights[MAX_D3_LIGHTS];
+	// SPECTRUM LIGHTS' REACH (client doom3.c, vertex_buffer.c d3_spectrum_frame):
+	// header x = how many; each light two vec4s - origin and the light style its
+	// spectrum's glows wear, half-size and its level against its spectrum's.
+	// Also in the always-copied tail.
+	uvec4 d3_spectrum_header;
+	vec4 d3_spectrum_lights[MAX_D3_SPECTRUM_LIGHTS * 2];
 	uint cluster_debug_mask[MAX_LIGHT_LISTS / 32];
 	uint sky_visibility[MAX_LIGHT_LISTS / 32];
 	uint sky_cluster_mask[MAX_LIGHT_LISTS / 32];
@@ -886,6 +892,36 @@ get_material_info(uint material_id)
 	}
 
 	return minfo;
+}
+
+/* SPECTRUM LIGHTS' REACH (client doom3.c): a Doom 3 glow seen only in its
+   spectrum's light shows where one of that spectrum's lights reaches - by the
+   falloff of the nearest, roundfire's ((1 - r^2)^2 across its half-size, the
+   same up and down), times how lit that one is against its spectrum's style,
+   which get_material_info has applied already. 1 for any other face, and for a
+   spectrum's glows when none of its lights is listed (d3_spectrum_reach 0). */
+float
+d3_spectrum_reach(uint material_id, vec3 p)
+{
+	const uint n = min(light_buffer.d3_spectrum_header.x, uint(MAX_D3_SPECTRUM_LIGHTS));
+	if (n == 0u || (material_id & MATERIAL_KIND_MASK) == MATERIAL_KIND_CAMERA)
+		return 1.0;
+	const uint style = (material_id & MATERIAL_LIGHT_STYLE_MASK) >> MATERIAL_LIGHT_STYLE_SHIFT;
+	if (style == 0u)
+		return 1.0;
+	float reach = -1.0;
+	for (uint i = 0u; i < n; i++)
+	{
+		const vec4 o = light_buffer.d3_spectrum_lights[i * 2u];
+		if (uint(o.w + 0.5) != style)
+			continue;
+		const vec4 r = light_buffer.d3_spectrum_lights[i * 2u + 1u];
+		const vec3 d = (p - o.xyz) / max(r.xyz, vec3(1.0));
+		const float across = max(1.0 - dot(d.xy, d.xy), 0.0);
+		const float along = max(1.0 - d.z * d.z, 0.0);
+		reach = max(reach, across * across * along * along * r.w);
+	}
+	return reach < 0.0 ? 1.0 : reach;
 }
 
 /* LIVE LIGHTS (client/doom3.c, bsp_d3.c light_pass): a Doom 3 light's fixture

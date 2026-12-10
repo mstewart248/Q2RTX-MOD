@@ -396,7 +396,8 @@ uint skip_multiply_decals(Ray ray, int cull_mask, ivec2 ipos, bool readback_pixe
 				if (gi.emissive_texture != 0u)
 					g = sample_emissive_texture(t.material_id, gi, uv, vec2(0), vec2(0),
 						decal_lod(gi.emissive_texture, footprint))
-						* t.emissive_factor * d3_light_level(t.texture_flags, t.material_id);
+						* t.emissive_factor * d3_light_level(t.texture_flags, t.material_id)
+						* d3_spectrum_reach(t.material_id, t.positions * bary);
 			}
 			const float glow_t_min = ray.t_min;
 			ray.t_min = dist + 0.01;

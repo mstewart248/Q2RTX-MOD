@@ -243,7 +243,8 @@ vec3 bounce_transparent_glow(Ray ray, float cone_base, float cone_spread, out fl
 				n, ray.direction, minfo.base_texture, false, q3_albedo, glow, q3_alpha))
 				glow = sample_emissive_texture(t.material_id, minfo, tex_coord, vec2(0), vec2(0), lod);
 
-			glow *= t.emissive_factor * sqrt(abs(dot(ray.direction, n)));
+			glow *= t.emissive_factor * sqrt(abs(dot(ray.direction, n)))
+				* d3_spectrum_reach(t.material_id, t.positions * bary);   // SPECTRUM LIGHTS' REACH
 		}
 	}
 
@@ -1014,7 +1015,8 @@ indirect_lighting(
 			bounce_base_color = clamp(bounce_base_color, vec3(0), vec3(1));
 
 			emissive = sample_emissive_texture(triangle.material_id, bounce_minfo, tex_coord, vec2(0), vec2(0), is_specular_ray ? 2 : 3);
-			emissive *= triangle.emissive_factor * d3_light_level(triangle.texture_flags, triangle.material_id);
+			emissive *= triangle.emissive_factor * d3_light_level(triangle.texture_flags, triangle.material_id)
+				* d3_spectrum_reach(triangle.material_id, bounce_position);
 			emissive += get_emissive_shell(triangle.material_id) * bounce_base_color;
 			emissive += get_emissive_q3_quad(triangle.material_id, triangle.texture_flags, bounce_geo_normal, bounce_direction);
 		}
