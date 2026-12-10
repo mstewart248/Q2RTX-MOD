@@ -252,7 +252,8 @@ progs/invulner_00_00:
 #	Remix metallic constant 1 - off, Q2RTX shades a metal map only:
 #	texture_metallic materialDev/remix/solid*M1.wal + metalness_factor 1
 	texture_emissive materialDev/remix/solid/emissive_ff3f1a.png
-	emissive_factor 1.25
+	emissive_factor 0.5
+	is_light 1
 
 # Remix mat_F26D9AD9258FEF09: progs/knight_00_00.lmp
 progs/knight_00_00:
@@ -694,6 +695,8 @@ textures/q1/+0slip:
 # Remix mat_F7F3559A994FA47B: +0slipbot
 textures/q1/+0slipbot:
 	texture_base materialDev/textures/q1/+0slipbot.png
+	texture_metallic materialDev/textures/q1/+0slipbot_metal.png
+	texture_roughness materialDev/textures/q1/+0slipbot_rough.png
 #	Remix roughness constant 0.74 - off, Q2RTX roughness = the maps: texture_roughness 0
 #	roughness_override 0.74
 #	Remix metallic constant 0.82 - off, Q2RTX shades a metal map only:
@@ -922,10 +925,11 @@ textures/q1/+3button:
 #	roughness_override 0.5
 #	Remix metallic constant 0.815 - off, Q2RTX shades a metal map only:
 #	texture_metallic materialDev/remix/solid*M1.wal + metalness_factor 0.815
-	texture_emissive materialDev/remix/TextureDev4/PentSwitch.png
+	texture_emissive materialDev/textures/q1/+3button_emit.png
 	is_light 1
-	emissive_factor 0.1
+	emissive_factor 0.2
 	default_radiance 1
+	light_factor 2
 
 # Remix mat_29D05D97AA10DB94: +3planet
 textures/q1/+3planet:
@@ -1081,6 +1085,7 @@ textures/q1/basebutn3:
 # Remix mat_71A530B2F65342AD: bricka2_1
 textures/q1/bricka2_1:
 	texture_base materialDev/textures/q1/bricka2_1.png
+	specular_factor 0.25
 #	Remix's default roughness 0.5 - off (this material did not set one):
 #	texture_roughness 0
 #	roughness_override 0.5
@@ -1131,12 +1136,14 @@ textures/q1/ceil1_1:
 # Remix mat_A3E1E7E948E5B066: church1_2
 textures/q1/church1_2:
 	texture_base materialDev/textures/q1/church1_2.png
+	specular_factor 0.5
 #	Remix roughness constant 1 - off, Q2RTX roughness = the maps: texture_roughness 0
 #	roughness_override 1
 
 # Remix mat_F00ECB124530942C: city1_4
 textures/q1/city1_4:
 	texture_base materialDev/textures/q1/city1_4.png
+	specular_factor 0.25
 #	Remix roughness constant 1 - off, Q2RTX roughness = the maps: texture_roughness 0
 #	roughness_override 1
 
@@ -2461,6 +2468,7 @@ textures/q1/slip1:
 # Remix mat_06DD4162C20D1236: slipbotsd
 textures/q1/slipbotsd:
 	texture_base materialDev/textures/q1/slipbotsd.png
+	texture_metallic materialDev/textures/q1/slipbotsd_metal.png
 #	Remix's default roughness 0.5 - off (this material did not set one):
 #	texture_roughness 0
 #	roughness_override 0.5
@@ -5874,6 +5882,7 @@ textures/q1/church2:
 
 textures/q1/church7:
 	texture_base materialDev/textures/q1/church7.png
+	specular_factor 0.25
 #	texture_normals materialDev/textures/q1/church7_n.png
 #	texture_roughness materialDev/textures/q1/church7_rough.png
 #	texture_metallic materialDev/textures/q1/church7_metal.png
@@ -8206,6 +8215,7 @@ textures/q1/grave01_1:
 
 textures/q1/grave01_3:
 	texture_base materialDev/textures/q1/grave01_3.png
+	specular_factor 0.25
 #	texture_normals materialDev/textures/q1/grave01_3_n.png
 #	texture_roughness materialDev/textures/q1/grave01_3_rough.png
 #	texture_metallic materialDev/textures/q1/grave01_3_metal.png
@@ -16078,6 +16088,9 @@ textures/q1/tlight04:
 
 textures/q1/tlight05:
 	texture_base materialDev/textures/q1/tlight05.png
+	emissive_factor 2
+	texture_emissive materialDev/textures/q1/tlight05_emit.png
+	is_light 1
 #	texture_normals materialDev/textures/q1/tlight05_n.png
 #	texture_roughness materialDev/textures/q1/tlight05_rough.png
 #	texture_metallic materialDev/textures/q1/tlight05_metal.png
@@ -17120,6 +17133,12 @@ textures/q1/window0_1:
 
 textures/q1/window1_2:
 	texture_base materialDev/textures/q1/window1_2.png
+	kind REGULAR
+	is_light 1
+	stained_glass 1
+	texture_stained_mask materialDev/textures/q1/window1_2_glassmask.png
+	stained_light_height 1
+	stained_light_sun 1
 #	texture_normals materialDev/textures/q1/window1_2_n.png
 #	texture_roughness materialDev/textures/q1/window1_2_rough.png
 #	texture_metallic materialDev/textures/q1/window1_2_metal.png
@@ -19236,6 +19255,7 @@ progs/health100_00_00:
 	texture_emissive materialDev/progs/health100_00_00_emit.png
 	emissive_factor 2
 	base_factor 2.5
+	is_light 1
 
 progs/health100_00_01:
 	texture_base materialDev/progs/health100_00_01.png
@@ -19269,6 +19289,7 @@ progs/health15_00_00:
 #	texture_height materialDev/progs/health15_00_00_height.png
 	texture_emissive materialDev/progs/health15_00_00_emit.png
 	emissive_factor 2
+	is_light 1
 
 progs/health25_00_00:
 	texture_base materialDev/progs/health25_00_00.png
@@ -20156,7 +20177,7 @@ progs/sword_mdl_00_00:
 progs/tarbaby_00_00:
 	texture_base materialDev/progs/tarbaby_00_00.png
 #	texture_normals materialDev/progs/tarbaby_00_00_n.png
-#	texture_roughness materialDev/progs/tarbaby_00_00_rough.png
+	texture_roughness materialDev/progs/tarbaby_00_00_rough.png
 #	texture_metallic materialDev/progs/tarbaby_00_00_metal.png
 #	texture_height materialDev/progs/tarbaby_00_00_height.png
 
@@ -20440,16 +20461,17 @@ progs/v_spike_mdl_00_00:
 	texture_base materialDev/progs/v_spike_mdl_00_00.png
 #	texture_normals materialDev/progs/v_spike_mdl_00_00_n.png
 	texture_roughness materialDev/progs/v_spike_mdl_00_00_rough.png
-	emissive_factor 8
-	texture_emissive 0
+	emissive_factor 2
+	texture_emissive materialDev/progs/v_spike_mdl_00_00_emit_2.png
 	is_light 1
 	kind REGULAR
 	volumetric_scale 2
-	stained_glass 1
-	stained_light_distance 0.1
+	stained_glass 0
+	stained_light_distance 1
 	stained_light_sun 1
-	stained_light_size 4
+	stained_light_size 10
 	default_radiance 4
+	light_factor 20
 #	texture_metallic materialDev/progs/v_spike_mdl_00_00_metal.png
 #	texture_height materialDev/progs/v_spike_mdl_00_00_height.png
 

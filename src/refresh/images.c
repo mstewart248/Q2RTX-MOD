@@ -1439,6 +1439,18 @@ static void q1_finish_image(image_t *image, imagetype_t type, imageflags_t flags
     image->last_modified = 0;
 }
 
+// which picture a Quake 1 texture was made from (Q1 TEXTURES SHARE NAMES): FNV-1a
+// of its size and palette indices, never 0
+static uint32_t q1_source_hash(const byte *src, int w, int h)
+{
+    uint32_t hash = 2166136261u;
+    hash = (hash ^ (uint32_t)w) * 16777619u;
+    hash = (hash ^ (uint32_t)h) * 16777619u;
+    for (size_t i = 0, n = (size_t)w * h; i < n; i++)
+        hash = (hash ^ src[i]) * 16777619u;
+    return hash ? hash : 1;
+}
+
 // find_or_load_image's last resort for a Quake 1 wall, or a box's wall
 // texture on its model (model_q1.c): (image)'s name is set
 static int load_q1_texture(image_t *image, imagetype_t type, imageflags_t flags, byte **pic)
@@ -1453,6 +1465,7 @@ static int load_q1_texture(image_t *image, imagetype_t type, imageflags_t flags,
     src = q1_find_texture(image->name, image->baselen, &w, &h, &light, &fence, &sky_layer);
     if (!src || !q1_load_palette())
         return Q_ERR(ENOENT);
+    const uint32_t source_hash = q1_source_hash(src, w, h);
 
     if (sky_layer >= 0) {
         // GLQuake's R_InitSky: the back layer is the right half; the front one
@@ -1492,8 +1505,54 @@ static int load_q1_texture(image_t *image, imagetype_t type, imageflags_t flags,
     }
 
     q1_finish_image(image, type, flags, w, h, alpha);
+    image->q1_source_hash = source_hash;
     *pic = (byte *)out;
     return Q_ERR_SUCCESS;
+}
+
+/*
+Q1 TEXTURES SHARE NAMES. Matt, 2026-12-10: "e4m2 in quake should have a purple
+sky but I think I am seeing the blue sky with a different tint". A Quake 1 map
+carries its own textures, and id gave one name to different pictures: 'sky4'
+is the blue sky in e1m1, e2m1, e3m1, e4m1 and dm3, and the purple-maroon one in
+e1m5-7, e2m3, e3m2-7, e4m2-8 and five dm maps (the others call that one
+'sky1'). Images are found by name, so the next map's textures/q1/sky4 was the
+last map's picture - e4m1's blue sky in e4m2 - and its two cloud layers with
+it. So each keeps a hash of the pixels it was made from, and one found again
+at a later map is made again, in the same slot (the materials keep pointing
+at it), when that map's pixels of the name are other ones.
+*/
+static void q1_texture_refresh(image_t *image)
+{
+    bool light, fence;
+    int w, h, sky_layer;
+    const byte *src = q1_find_texture(image->name, image->baselen, &w, &h, &light, &fence, &sky_layer);
+    if (!src || q1_source_hash(src, w, h) == image->q1_source_hash)
+        return;     // the same picture, or no map has the name now: kept
+
+    const image_t old = *image;
+    IMG_Unload(image);
+    memset(image, 0, sizeof(*image));
+    image->entry = old.entry;           // its place in the hash table
+    memcpy(image->name, old.name, sizeof(image->name));
+    image->baselen = old.baselen;
+    image->is_srgb = old.is_srgb;
+#if REF_VKPT
+    image->upload_scale = old.upload_scale;
+#endif
+
+    const imageflags_t flags = old.flags & ~(IF_PALETTED | IF_TRANSPARENT | IF_OPAQUE);
+    byte *pic = NULL;
+    if (load_q1_texture(image, old.type, flags, &pic) < 0) {
+        // a _light one whose picture here has nothing that glows: black
+        pic = IMG_AllocPixels((size_t)w * h * 4);
+        for (int i = 0; i < w * h; i++)
+            ((uint32_t *)pic)[i] = MakeColor(0, 0, 0, 255);
+        q1_finish_image(image, old.type, flags, w, h, false);
+        image->q1_source_hash = q1_source_hash(src, w, h);
+    }
+    IMG_Load(image, pic);
+    Com_DPrintf("%s: another picture of that name in this map, made again\n", image->name);
 }
 
 /*
@@ -2778,6 +2837,10 @@ static int find_or_load_image(const char *name, size_t len,
     image = exact_file ? lookup_image_file(name, type, hash, len - 4)
                        : lookup_image(name, type, hash, len - 4);
     if (image != NULL) {
+        // a Quake 1 map's texture, first asked for at this map: the map may have
+        // another picture of that name (Q1 TEXTURES SHARE NAMES)
+        if (image->q1_source_hash && image->registration_sequence != registration_sequence)
+            q1_texture_refresh(image);
         image->registration_sequence = registration_sequence;
         if (image->upload_width && image->upload_height) {
             image->flags |= flags & IF_PERMANENT;

@@ -3283,6 +3283,28 @@ bool CL_D3_DrawLoading(int width, int height)
 
     const bool ready = followed && d3_scene()->frame != d3.loading_frame && !CL_D3_Waiting();
 
+    /* WHAT HOLDS IT (Matt, 2026-12-10: Load Game on Vulkan, the loading page
+       black for 111.7 s until he opened the menu). Once up 8 s, every 5 s: each
+       part of `followed` and `ready` above, and whether there is a picture to
+       show (0 = the black). Only a page that is held prints. */
+    {
+        static unsigned last_report;
+        const unsigned up = Sys_Milliseconds() - d3.loading_start;
+        if (up > 8000 && Sys_Milliseconds() - last_report > 5000) {
+            const d3e_scene_t *s = d3_scene();
+            char smap[MAX_QPATH];
+            d3_scene_map(s, smap, sizeof(smap));
+            last_report = Sys_Milliseconds();
+            Com_Printf("Doom 3: loading screen held %.0f s - state %d rgba %d following %d active %d cls.state %d menu %d;"
+                       " scene frame %d (loading %d) has_view %d map '%s' (ours '%s') screen_frame %d first %d;"
+                       " waiting %d warming %d (%d frames) own %d pic %d\n",
+                       up * 0.001f, (int)d3.state, d3.loading_rgba != NULL, d3.following, CL_D3_Active(),
+                       (int)cls.state, d3.menu, s->frame, d3.loading_frame, s->has_view, smap, d3.map,
+                       s->screen_frame, d3.first_frame, CL_D3_Waiting(), d3.warming, d3.warm_frames,
+                       d3.loading_own, d3.loading_pic);
+        }
+    }
+
     /* LOADING WARM-UP (Matt, 2026-12-04: "you start hearing sound effects
        before the renderer starts. The first couple rendered frames are
        rendered before the map is even fully loaded (doors are missing holes

@@ -116,6 +116,11 @@ cvar_t *cvar_profiler = NULL;
 cvar_t *cvar_profiler_samples = NULL;
 cvar_t *cvar_profiler_scale = NULL;
 cvar_t *cvar_hdr = NULL;
+/* vid_hdr_format: which swapchain HDR goes out through (hdr10_present.c). 0 scRGB
+   when the driver offers it, else HDR10; 1 scRGB only; 2 HDR10 first. Live. */
+static cvar_t *cvar_hdr_format = NULL;
+// vid_hdr_format as it was when the current swapchain was made, -1 for SDR
+static int swapchain_hdr_format = -1;
 cvar_t *cvar_vsync = NULL;
 cvar_t *cvar_swapchain_images = NULL;
 cvar_t *cvar_vsync_mailbox = NULL;
@@ -375,6 +380,8 @@ VkptInit_t vkpt_initialization[] = {
 	{ "chroma|",  vkpt_chromatic_aberration_create_pipelines, vkpt_chromatic_aberration_destroy_pipelines, VKPT_INIT_RELOAD_SHADER, 0 },
 	{ "fghdr",    vkpt_dlssg_hdr_initialize,           vkpt_dlssg_hdr_destroy,               VKPT_INIT_DEFAULT,            0 },
 	{ "fghdr|",   vkpt_dlssg_hdr_create_pipelines,     vkpt_dlssg_hdr_destroy_pipelines,     VKPT_INIT_RELOAD_SHADER,      0 },
+	{ "hdr10",    vkpt_hdr10_initialize,               vkpt_hdr10_destroy,                   VKPT_INIT_DEFAULT,            0 },
+	{ "hdr10|",   vkpt_hdr10_create_pipelines,         vkpt_hdr10_destroy_pipelines,         VKPT_INIT_RELOAD_SHADER,      0 },
 	{ "dlss5",    vkpt_dlss5_initialize,               vkpt_dlss5_destroy,                   VKPT_INIT_DEFAULT,            0 },
 	{ "dlss5|",   vkpt_dlss5_create_pipelines,         vkpt_dlss5_destroy_pipelines,         VKPT_INIT_RELOAD_SHADER,      0 },
 	{ "tonemap",  vkpt_tone_mapping_initialize,        vkpt_tone_mapping_destroy,            VKPT_INIT_DEFAULT,            0 },
@@ -430,6 +437,8 @@ typedef struct picked_surface_format_s {
 	VkSurfaceFormatKHR surface_fmt;
 	// Swapchain image view format. This will always be an *_SRGB format, while the surface format may not.
 	VkFormat swapchain_view_fmt;
+	// HDR10 swapchain: the renderer draws scRGB into images of its own (hdr10_present.c)
+	bool hdr10;
 } picked_surface_format_t;
 
 void debug_output(const char* format, ...);
@@ -1162,26 +1171,49 @@ static void log_surface_formats(const VkSurfaceFormatKHR fmts[], uint32_t num)
 		else
 			Com_Printf("  %s / color space %d\n", qvk_format_to_string(fmts[i].format), (int)fmts[i].colorSpace);
 	}
-	Com_Printf("HDR needs R16G16B16A16_SFLOAT / EXTENDED_SRGB_LINEAR. vid_rtx 3 (D3D12) presents HDR through DXGI instead.\n");
+	Com_Printf("HDR needs R16G16B16A16_SFLOAT / EXTENDED_SRGB_LINEAR (scRGB), or a 10-bit format in HDR10_ST2084"
+		"%s. vid_rtx 3 (D3D12) presents HDR through DXGI instead.\n",
+		(cvar_hdr_format && cvar_hdr_format->integer == 1) ? " (off: vid_hdr_format 1)" : "");
+}
+
+static bool pick_surface_format_scrgb(picked_surface_format_t* picked_fmt, const VkSurfaceFormatKHR avail_surface_formats[], size_t num_avail_surface_formats)
+{
+	for(int j = 0; j < num_avail_surface_formats; j++) {
+		if(avail_surface_formats[j].format == VK_FORMAT_R16G16B16A16_SFLOAT
+			&& avail_surface_formats[j].colorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT) {
+			picked_fmt->surface_fmt = avail_surface_formats[j];
+			picked_fmt->swapchain_view_fmt = avail_surface_formats[j].format;
+			picked_fmt->hdr10 = false;
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Issue #33: a driver that stops offering scRGB still offers HDR10, so that is the
+   fallback (vid_hdr_format 0). The renderer keeps drawing scRGB either way; under
+   HDR10 it draws into FP16 images of its own, which is what the view format and
+   qvk.surf_format describe (create_swapchain). */
+static bool pick_surface_format_hdr10(picked_surface_format_t* picked_fmt, const VkSurfaceFormatKHR avail_surface_formats[], size_t num_avail_surface_formats)
+{
+	if (!vkpt_hdr10_pick_format(avail_surface_formats, (uint32_t)num_avail_surface_formats, &picked_fmt->surface_fmt))
+		return false;
+	picked_fmt->swapchain_view_fmt = VK_FORMAT_R16G16B16A16_SFLOAT;
+	picked_fmt->hdr10 = true;
+	return true;
 }
 
 static bool pick_surface_format_hdr(picked_surface_format_t* picked_fmt, const VkSurfaceFormatKHR avail_surface_formats[], size_t num_avail_surface_formats)
 {
-	VkSurfaceFormatKHR acceptable_formats[] = {
-		{ VK_FORMAT_R16G16B16A16_SFLOAT, VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT }
-	};
+	const int mode = cvar_hdr_format ? cvar_hdr_format->integer : 0;
 
-	for(int i = 0; i < LENGTH(acceptable_formats); i++) {
-		for(int j = 0; j < num_avail_surface_formats; j++) {
-			if((acceptable_formats[i].format == avail_surface_formats[j].format)
-				&& (acceptable_formats[i].colorSpace == avail_surface_formats[j].colorSpace)){
-				picked_fmt->surface_fmt = avail_surface_formats[j];
-				picked_fmt->swapchain_view_fmt = avail_surface_formats[j].format;
-				return true;
-			}
-		}
-	}
-	return false;
+	if (mode == 2)
+		return pick_surface_format_hdr10(picked_fmt, avail_surface_formats, num_avail_surface_formats)
+		    || pick_surface_format_scrgb(picked_fmt, avail_surface_formats, num_avail_surface_formats);
+	if (mode == 1)
+		return pick_surface_format_scrgb(picked_fmt, avail_surface_formats, num_avail_surface_formats);
+	return pick_surface_format_scrgb(picked_fmt, avail_surface_formats, num_avail_surface_formats)
+	    || pick_surface_format_hdr10(picked_fmt, avail_surface_formats, num_avail_surface_formats);
 }
 
 static bool pick_surface_format_sdr(picked_surface_format_t* picked_fmt, const VkSurfaceFormatKHR avail_surface_formats[], size_t num_avail_surface_formats)
@@ -1201,6 +1233,7 @@ static bool pick_surface_format_sdr(picked_surface_format_t* picked_fmt, const V
 			if(acceptable_formats[i].format == avail_surface_formats[j].format) {
 				picked_fmt->surface_fmt = avail_surface_formats[j];
 				picked_fmt->swapchain_view_fmt = acceptable_formats[i].swapchain_view_fmt;
+				picked_fmt->hdr10 = false;
 				return true;
 			}
 		}
@@ -2036,7 +2069,7 @@ create_swapchain(void)
 		Com_Printf("  %s\n", vk_format_to_string(avail_surface_formats[i].format)); */ 
 
 
-	picked_surface_format_t picked_format;
+	picked_surface_format_t picked_format = { 0 };
 	bool surface_format_found = false;
 	if(cvar_hdr->integer != 0) {
 		surface_format_found = pick_surface_format_hdr(&picked_format, avail_surface_formats, num_formats);
@@ -2057,7 +2090,15 @@ create_swapchain(void)
 		Com_EPrintf("no acceptable surface format available!\n");
 		return 1;
 	}
-	qvk.surf_format = picked_format.surface_fmt;
+	/* What the renderer draws into. Under HDR10 that is not the swapchain's own
+	   format but the FP16 scRGB images hdr10_present.c puts in front of it, so the
+	   render passes, screenshots and everything that tests for scRGB stay as they
+	   are. The swapchain itself is created with picked_format.surface_fmt. */
+	if (picked_format.hdr10)
+		qvk.surf_format = (VkSurfaceFormatKHR){ VK_FORMAT_R16G16B16A16_SFLOAT, VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT };
+	else
+		qvk.surf_format = picked_format.surface_fmt;
+	swapchain_hdr_format = qvk.surf_is_hdr ? (cvar_hdr_format ? cvar_hdr_format->integer : 0) : -1;
 
 	uint32_t num_present_modes = 0;
 	vkGetPhysicalDeviceSurfacePresentModesKHR(qvk.physical_device, qvk.surface, &num_present_modes, NULL);
@@ -2180,6 +2221,12 @@ create_swapchain(void)
 		qvk.present_mode == VK_PRESENT_MODE_FIFO_KHR ? "FIFO (vsync)" :
 		qvk.present_mode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "IMMEDIATE" : "MAILBOX",
 		swapchain_reason);
+	// issue #33: which HDR swapchain this is, so a report shows it
+	if (qvk.surf_is_hdr)
+		Com_Printf("HDR output: %s (%s, vid_hdr_format %d)\n",
+			picked_format.hdr10 ? "HDR10/PQ, encoded from scRGB" : "scRGB",
+			qvk_format_to_string(picked_format.surface_fmt.format),
+			cvar_hdr_format ? cvar_hdr_format->integer : 0);
 
 	// Ask for exclusive fullscreen. SDL_WINDOW_FULLSCREEN only sets the display mode -
 	// with Vulkan the swapchain is still an ordinary windowed one to the compositor, and
@@ -2244,8 +2291,8 @@ create_swapchain(void)
 		.pNext                 = swpch_pnext,
 		.surface               = qvk.surface,
 		.minImageCount         = num_images,
-		.imageFormat           = qvk.surf_format.format,
-		.imageColorSpace       = qvk.surf_format.colorSpace,
+		.imageFormat           = picked_format.surface_fmt.format,
+		.imageColorSpace       = picked_format.surface_fmt.colorSpace,
 		.imageExtent           = qvk.extent_unscaled,
 		.imageArrayLayers      = 1, /* only needs to be changed for stereoscopic rendering */ 
 		.imageUsage            = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
@@ -2298,6 +2345,25 @@ create_swapchain(void)
 	assert(qvk.num_swap_chain_images);
 	qvk.swap_chain_images = malloc(qvk.num_swap_chain_images * sizeof(*qvk.swap_chain_images));
 	vkGetSwapchainImagesKHR(qvk.device, qvk.swap_chain, &qvk.num_swap_chain_images, qvk.swap_chain_images);
+
+	/* HDR10 (issue #33): the swapchain's images are only presented; the renderer gets
+	   FP16 images of its own in their place, and vkpt_hdr10_encode copies each one
+	   across, PQ-encoded, just before the frame's submit. */
+	if (picked_format.hdr10) {
+		VkImage *draw_images = vkpt_hdr10_swapchain_create(qvk.swap_chain_images,
+			qvk.num_swap_chain_images, qvk.extent_unscaled);
+		if (!draw_images) {
+			Com_WPrintf("HDR10 output could not be set up, HDR is off.\n");
+			free(qvk.swap_chain_images);
+			qvk.swap_chain_images = NULL;
+			qvk.num_swap_chain_images = 0;
+			vkDestroySwapchainKHR(qvk.device, qvk.swap_chain, NULL);
+			qvk.swap_chain = VK_NULL_HANDLE;
+			Cvar_SetByVar(cvar_hdr, "0", FROM_CODE);
+			return create_swapchain();
+		}
+		qvk.swap_chain_images = draw_images;   // the swapchain's own array went with it
+	}
 
 	/* The Reflex sleep mode is a property of the swapchain, so it has to be re-applied
 	   to each new one. */
@@ -2368,6 +2434,8 @@ create_swapchain(void)
 			.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
 		);
 	}
+	// HDR10: the swapchain's own images and the scratch image (the loop above did the frame images)
+	vkpt_hdr10_initial_layouts(cmd_buf);
 
 	vkpt_submit_command_buffer_simple(cmd_buf, qvk.queue_graphics, true);
 	vkpt_wait_idle(qvk.queue_graphics, &qvk.cmd_buffers_graphics);
@@ -3712,6 +3780,9 @@ destroy_swapchain(void)
 
 	free(qvk.swap_chain_images);
 	qvk.swap_chain_images = NULL;
+
+	// HDR10: the frame images themselves (the array above only held their handles)
+	vkpt_hdr10_swapchain_destroy();
 
 	if (qvk.semaphores_present) {
 		for (int i = 0; i < qvk.num_swap_chain_images; i++)
@@ -10356,9 +10427,13 @@ R_BeginFrame_RTX(void)
 	// not the screen images' size under DLSS (get_taa_image_extent)
 	VkExtent2D extent_taa_images = get_taa_image_extent(extent_screen_images);
 	uint32_t screen_image_profile = vkpt_screen_image_profile();
+	// vid_hdr_format, live: only matters while HDR is on
+	const bool hdr_format_changed = qvk.surf_is_hdr && cvar_hdr_format
+		&& cvar_hdr_format->integer != swapchain_hdr_format;
 
 	if(!extents_equal(extent_screen_images, qvk.extent_screen_images) || !extents_equal(extent_taa_images, qvk.extent_taa_images)
 	   || (!!cvar_hdr->integer != qvk.surf_is_hdr) || (!!cvar_vsync->integer != qvk.surf_vsync)
+	   || hdr_format_changed
 	   || (!!cvar_vsync_mailbox->integer != qvk.surf_vsync_mailbox)
 	   || (screen_image_profile != screen_image_profile_current)
 	   || (desired_swapchain_images() != swapchain_requested_images)
@@ -10369,11 +10444,13 @@ R_BeginFrame_RTX(void)
 			!extents_equal(extent_taa_images, qvk.extent_taa_images) ? "TAA image extent changed" :
 			(screen_image_profile != screen_image_profile_current) ? "screen image profile changed" :
 			(!!cvar_hdr->integer != qvk.surf_is_hdr) ? "vid_hdr changed" :
+			hdr_format_changed ? "vid_hdr_format changed" :
 			(!!cvar_vsync->integer != qvk.surf_vsync) ? "vid_vsync changed" :
 			(!!cvar_vsync_mailbox->integer != qvk.surf_vsync_mailbox) ? "vid_vsync_mailbox changed" :
 			(desired_swapchain_images() != swapchain_requested_images)
 			? "swapchain image count changed" : "frame generation vsync override changed";
 		const bool swapchain_changed = (!!cvar_hdr->integer != qvk.surf_is_hdr) || (!!cvar_vsync->integer != qvk.surf_vsync)
+		   || hdr_format_changed
 		   || (!!cvar_vsync_mailbox->integer != qvk.surf_vsync_mailbox)
 		   || (desired_swapchain_images() != swapchain_requested_images)
 		   || (fg_wants_no_vsync() != swapchain_fg_forced_no_vsync);
@@ -11048,6 +11125,16 @@ R_EndFrame_RTX(void)
 			signal_device_indices[signal_semaphore_count] = 0;
 			signal_semaphore_count++;
 		}
+	}
+
+	/* HDR10 swapchain (issue #33): every image this submit presents - each generated
+	   frame and the real one - has been drawn, HUD included, into its scRGB frame
+	   image. Encode each to PQ into the swapchain image itself. A no-op otherwise. */
+	if (vkpt_hdr10_active())
+	{
+		for (unsigned int i = 0; i < fg_generated_count; i++)
+			vkpt_hdr10_encode(cmd_buf, fg_interp_image_index[i]);
+		vkpt_hdr10_encode(cmd_buf, qvk.current_swap_chain_image_index);
 	}
 
 	// ...and ends with the last of its work before present: the blit, the HUD
@@ -11755,6 +11842,7 @@ vkpt_init_frontend(void)
 	   toggle to take effect. 0 restores asking DWM nicely. */
 	cvar_fullscreen_exclusive = Cvar_Get("vid_fullscreen_exclusive", "1", CVAR_ARCHIVE);
 	cvar_hdr = Cvar_Get("vid_hdr", "0", CVAR_ARCHIVE);
+	cvar_hdr_format = Cvar_Get("vid_hdr_format", "0", CVAR_ARCHIVE);
 	cvar_pt_caustics = Cvar_Get("pt_caustics", "1", CVAR_ARCHIVE);
 	cvar_pt_enable_nodraw = Cvar_Get("pt_enable_nodraw", "1", 0);
 	/* Synthesize materials for surfaces with LIGHT flag.

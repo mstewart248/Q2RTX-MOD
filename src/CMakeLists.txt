@@ -448,6 +448,7 @@ SET(SRC_VKPT
 	refresh/vkpt/motion_blur.c
 	refresh/vkpt/chromatic_aberration.c
 	refresh/vkpt/dlssg_hdr.c
+	refresh/vkpt/hdr10_present.c
 	refresh/vkpt/blood.c
 	refresh/vkpt/blood_skin.c
 	refresh/vkpt/bsp_mesh.c
@@ -606,6 +607,9 @@ IF(IS_64_BIT)
     foreach(s ${SRC_SHADERS})
         compile_shader(SOURCE_FILE ${s} OUTPUT_FILE_LIST shader_bytecode)
     endforeach()
+    # Vulkan only, so not in SRC_SHADERS (which D3D12 translates too): the HDR10
+    # swapchain encode (hdr10_present.c), with a descriptor set of its own
+    compile_shader(SOURCE_FILE refresh/vkpt/shader/hdr10_present.comp OUTPUT_FILE_LIST shader_bytecode)
 
     add_custom_target(shaders DEPENDS ${shader_bytecode})
 

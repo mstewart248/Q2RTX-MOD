@@ -1,0 +1,27 @@
+
+# instance of textures/q1/carch03
+# e4m4, created at (-19 -915 46)
+# on brush entity *30 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from textures/q1/carch03; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/carch03#8a67511a:
+#	texture_base materialDev/textures/q1/carch03.png
+#	texture_roughness materialDev/remix/TextureDev3/RedWindow2_roughness.png
+	texture_emissive 0
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1.25
+#	light_factor 1
+	kind REGULAR
+	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	stained_glass 1
+	texture_stained_mask materialDev/textures/q1/carch03_glassmask.png
+	stained_light_height 1
+	stained_light_sun 1

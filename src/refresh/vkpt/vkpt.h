@@ -94,6 +94,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 	SHADER_MODULE_DO(QVK_MOD_MOTION_BLUR_COMP)                       \
 	SHADER_MODULE_DO(QVK_MOD_CHROMATIC_ABERRATION_COMP)              \
 	SHADER_MODULE_DO(QVK_MOD_DLSSG_HDR_COMP)                         \
+	SHADER_MODULE_DO(QVK_MOD_HDR10_PRESENT_COMP)                     \
 	SHADER_MODULE_DO(QVK_MOD_DLSS5_CONVERT_COMP)                     \
 	SHADER_MODULE_DO(QVK_MOD_TONE_MAPPING_HISTOGRAM_COMP)            \
 	SHADER_MODULE_DO(QVK_MOD_TONE_MAPPING_CURVE_COMP)                \
@@ -1409,6 +1410,18 @@ VkResult vkpt_dlssg_hdr_create_pipelines(void);
 VkResult vkpt_dlssg_hdr_destroy_pipelines(void);
 bool vkpt_dlssg_hdr_active(void);
 void vkpt_dlssg_hdr_convert(VkCommandBuffer cmd, int target, bool decode, VkExtent2D extent);
+
+// hdr10_present.c: HDR10 swapchain output when the driver offers no scRGB (issue #33)
+VkResult vkpt_hdr10_initialize(void);
+VkResult vkpt_hdr10_destroy(void);
+VkResult vkpt_hdr10_create_pipelines(void);
+VkResult vkpt_hdr10_destroy_pipelines(void);
+bool vkpt_hdr10_pick_format(const VkSurfaceFormatKHR avail[], uint32_t num, VkSurfaceFormatKHR *picked);
+VkImage *vkpt_hdr10_swapchain_create(VkImage *swapchain_images, uint32_t count, VkExtent2D extent);
+void vkpt_hdr10_swapchain_destroy(void);
+void vkpt_hdr10_initial_layouts(VkCommandBuffer cmd);
+void vkpt_hdr10_encode(VkCommandBuffer cmd, uint32_t index);
+bool vkpt_hdr10_active(void);
 void vkpt_motion_blur_init_cvars(void);
 bool vkpt_motion_blur_is_enabled(void);
 void vkpt_motion_blur_update(float frame_time);

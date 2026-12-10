@@ -1667,7 +1667,9 @@ What it runs:
 * DLSS Super Resolution, Ray Reconstruction and Frame Generation through NGX's
   Direct3D 12 entry points, again with no Streamline. Reflex goes through NVAPI
   (`nvapi64.dll`, which the NVIDIA driver installs). HDR output (`vid_hdr`) is
-  scRGB, as on Vulkan.
+  scRGB, as on Vulkan. On Vulkan, when the driver offers no scRGB swapchain,
+  HDR goes out as HDR10 instead (`vid_hdr_format`: `0` scRGB if offered, else
+  HDR10; `1` scRGB only; `2` HDR10 first).
 * The same cvars and the same menus, the Player Setup model view, the profiler
   (`profiler 1`), `vid_present_stats`, `cpu_bench` and the debug views.
 

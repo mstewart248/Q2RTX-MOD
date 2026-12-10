@@ -242,9 +242,13 @@ static void load_global_materials(void)
 	sort_and_deduplicate_materials(r_global_materials, &num_global_materials);
 }
 
+static void d3_image_handles_forget(void);
+
 void MAT_Shutdown()
 {
 	Cmd_RemoveCommand("mat");
+	// the Doom 3 screens' and the arcade sign's images go with this renderer
+	d3_image_handles_forget();
 	// the next renderer (GL, software) has no textures of ours to remake
 	IMG_D3RoughnessCvar()->changed = NULL;
 	if (cvar_pt_d3_emissive)
@@ -4053,6 +4057,12 @@ static void d3_glow_recolour(pbr_material_t* mat)
 // D3_GUI_SLOTS (refresh.h): the map's, then those client/doom3.c gives models
 static qhandle_t d3_gui_handles[2][D3_GUI_SLOTS];
 
+// a kept handle that is still one of this renderer's images (d3_image_handles_forget)
+static bool d3_handle_valid(qhandle_t h)
+{
+	return h > 0 && h < r_numImages;
+}
+
 /* SCREENS AS LIGHTS (Matt, 2026-11-29: "is_light is not working on any of
    screens/panels"). A light poly's colour was measured once, from its emissive
    map, as the map loaded - and a screen is black then (d3_gui_image), its
@@ -4152,7 +4162,7 @@ static void d3_gui_image_name(int slot, bool mask, char* name, size_t size)
 // the slot's image (or its mask) if it is loaded, NULL if not
 static image_t* d3_gui_image_live(int slot, bool mask)
 {
-	if (slot < 0 || slot >= D3_GUI_SLOTS || !d3_gui_handles[mask][slot])
+	if (slot < 0 || slot >= D3_GUI_SLOTS || !d3_handle_valid(d3_gui_handles[mask][slot]))
 		return NULL;
 	image_t* image = IMG_ForHandle(d3_gui_handles[mask][slot]);
 	char name[MAX_QPATH];
@@ -4285,6 +4295,18 @@ static struct {
 	imageflags_t	stock_flags;
 } d3_marquee;
 
+/* A RENDERER SWITCH (Matt, 2026-12-10: Doom 3 running, Vulkan -> D3D12, "IMG_ForHandle:
+   assertion `h >= 0 && h < r_numImages' failed" a few frames in). Both RTX renderers
+   share this file, and its statics outlived the one that made the handles: the next
+   renderer's image list starts again, shorter than Vulkan's, and the arcade sign's
+   handle (vkpt_d3_marquee, every frame of a Doom 3 map) pointed past its end.
+   MAT_Shutdown forgets them; the next renderer makes its own on first use. */
+static void d3_image_handles_forget(void)
+{
+	memset(d3_gui_handles, 0, sizeof(d3_gui_handles));
+	memset(&d3_marquee, 0, sizeof(d3_marquee));
+}
+
 // a game's emblem from its menu (1 Quake, 2 Quake II): the part of its picture
 // it covers - menudot1 is 15 x 15 in its 16 x 24 - so both are of a size
 typedef struct {
@@ -4387,7 +4409,7 @@ void vkpt_d3_marquee(int games)
 	if (!mat)
 		return;
 
-	image_t* ours = d3_marquee.handle ? IMG_ForHandle(d3_marquee.handle) : NULL;
+	image_t* ours = d3_handle_valid(d3_marquee.handle) ? IMG_ForHandle(d3_marquee.handle) : NULL;
 	if (ours && (ours == R_NOTEXTURE || !ours->registration_sequence || strcmp(ours->name, D3_MARQUEE_IMAGE)
 		|| !ours->pix_data || ours->upload_width != D3_MARQUEE_W || ours->upload_height != D3_MARQUEE_H))
 		ours = NULL;

@@ -1,0 +1,81 @@
+/*
+Copyright (C) 2026 Matt Stewart
+
+This program is free software; you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 2 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along
+with this program; if not, write to the Free Software Foundation, Inc.,
+51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+*/
+
+// ========================================================================== //
+// HDR10 output for the Vulkan swapchain (issue #33), see hdr10_present.c.
+//
+// The renderer always draws its HDR frame as scRGB: linear BT.709, 1.0 = 80
+// nits. When the driver offers no scRGB surface, the swapchain is HDR10
+// instead (BT.2020 primaries, ST.2084/PQ), and this pass converts the
+// finished frame - 3D view, HUD, menus - just before it is presented. It is
+// the same encode Windows applies to an scRGB swapchain on an HDR10 display,
+// and the one dlssg_hdr.comp uses for frame generation.
+//
+// Not in SRC_SHADERS: Vulkan only, with its own two-image descriptor set.
+// ========================================================================== //
+
+#version 460
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, rgba16f) uniform readonly  image2D src_frame;   // scRGB
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D dst_frame;   // PQ, [0,1]
+
+layout(push_constant, std430) uniform PushConstants {
+    uint width;
+    uint height;
+} push;
+
+// ST.2084 constants
+const float PQ_M1 = 0.1593017578125;
+const float PQ_M2 = 78.84375;
+const float PQ_C1 = 0.8359375;
+const float PQ_C2 = 18.8515625;
+const float PQ_C3 = 18.6875;
+
+vec3 pq_encode(vec3 nits)
+{
+    vec3 y = pow(clamp(nits / 10000.0, 0.0, 1.0), vec3(PQ_M1));
+    return pow((PQ_C1 + PQ_C2 * y) / (1.0 + PQ_C3 * y), vec3(PQ_M2));
+}
+
+vec3 bt709_to_bt2020(vec3 c)
+{
+    return vec3(dot(vec3(0.6274040, 0.3292820, 0.0433136), c),
+                dot(vec3(0.0690970, 0.9195400, 0.0113612), c),
+                dot(vec3(0.0163916, 0.0880132, 0.8955950), c));
+}
+
+void main()
+{
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= int(push.width) || p.y >= int(push.height))
+        return;
+
+    vec3 c = imageLoad(src_frame, p).rgb;
+
+    // A NaN would make clamp() undefined and could light the pixel at 10000 nits.
+    if (any(isnan(c)) || any(isinf(c)))
+        c = vec3(0.0);
+
+    // Primaries first, then clamp: scRGB's negative values are colours outside
+    // BT.709 that BT.2020 can still show.
+    c = pq_encode(max(bt709_to_bt2020(c), 0.0) * 80.0);   // scRGB 1.0 = 80 nits
+
+    imageStore(dst_frame, p, vec4(c, 1.0));
+}

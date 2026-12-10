@@ -1,0 +1,87 @@
+
+# instance of textures/q1/window03
+# e4m3, created at (141 295 184)
+# Inherits everything from textures/q1/window03; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/window03#ac903b90:
+#	texture_base textures/q1/window03.wal
+#	texture_normals materialDev/remix/TextureDev2/Red_window_normal.png
+#	texture_roughness materialDev/remix/TextureDev2/Red_window_rough.png
+#	texture_stained_mask materialDev/textures/q1/window03_glassmask.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	stained_glass 1
+#	stained_light_height 1
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 2
+
+# instance of textures/q1/window1_2
+# e4m3, created at (-250 952 211)
+# Inherits everything from textures/q1/window1_2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/window1_2#fd1960e7:
+#	texture_base materialDev/textures/q1/window1_2.png
+#	texture_stained_mask materialDev/textures/q1/window1_2_glassmask.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	stained_glass 1
+#	stained_light_height 1
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/window1_2
+# e4m3, created at (-581 -456 197)
+# Inherits everything from textures/q1/window1_2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/window1_2#17e9d27b:
+#	texture_base materialDev/textures/q1/window1_2.png
+#	texture_stained_mask materialDev/textures/q1/window1_2_glassmask.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	stained_glass 1
+#	stained_light_height 1
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1

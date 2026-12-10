@@ -78,6 +78,10 @@ typedef struct image_s {
 	char            filepath[MAX_IMAGE_PATH]; // actual path loaded, with correct format extension
 	int             is_srgb;
 	uint64_t        last_modified;
+	// a Quake 1 map's own texture (images.c load_q1_texture): a hash of the map's
+	// pixels it was made from; 0 for every other image. Its name alone does not
+	// say which picture it is (images.c Q1 TEXTURES SHARE NAMES).
+	uint32_t        q1_source_hash;
 #if REF_GL
     unsigned        texnum; // gl texture binding
     float           sl, sh, tl, th;
