@@ -59,14 +59,20 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 
 /* One emissive texel as vkpt_extract_emissive_texture_info sums them for the
    map's light_color: sRGB decoded, plus EMISSIVE_TRANSFORM_BIAS, not below 0. */
-static void emissive_texel(const image_t *img, int x, int y, vec3_t sum)
+static bool emissive_texel(const image_t *img, int x, int y, vec3_t sum)
 {
 	const int w = img->upload_width, h = img->upload_height;
 	x %= w; if (x < 0) x += w;
 	y %= h; if (y < 0) y += h;
 	const byte *p = img->pix_data + ((size_t)y * w + x) * 4;
+	bool glows = false;
 	for (int c = 0; c < 3; c++)
-		sum[c] += max(0.f, decode_srgb(p[c]) + (float)EMISSIVE_TRANSFORM_BIAS);
+	{
+		const float v = max(0.f, decode_srgb(p[c]) + (float)EMISSIVE_TRANSFORM_BIAS);
+		sum[c] += v;
+		glows |= v > 0.f;
+	}
+	return glows;
 }
 
 /* WHAT ONE TRIANGLE OF A GLOWING SKIN EMITS: the mean of the emissive map over
@@ -82,9 +88,18 @@ static void emissive_texel(const image_t *img, int x, int y, vec3_t sum)
    light_poly_t.emissive_factor, which copy_light only reads for a Quake III
    glow. So the whole body glowed as a lamp. Since 11-21 animated models (every
    monster) make light polys too, which is when it showed. */
-static bool triangle_emission(const image_t *img, const float *ta, const float *tb, const float *tc, vec3_t out)
+/* (box), if wanted: the glowing texels' box among the ones it covers - x0 y0 x1
+   y1, inclusive, in its own texel space (not wrapped round the map); x0 > x1
+   when it covers none that glow (a sliver read at its corners included). */
+static bool triangle_emission_box(const image_t *img, const float *ta, const float *tb, const float *tc, vec3_t out,
+	int *box)
 {
 	VectorClear(out);
+	if (box)
+	{
+		box[0] = box[1] = INT_MAX;
+		box[2] = box[3] = INT_MIN;
+	}
 	if (!img || !img->pix_data || img->pixel_format != PF_R8G8B8A8_UNORM
 		|| img->upload_width <= 0 || img->upload_height <= 0)
 		return false;
@@ -115,7 +130,13 @@ static bool triangle_emission(const image_t *img, const float *ta, const float *
 				const float e2 = ((x[0] - x[2]) * (cy - y[2]) - (y[0] - y[2]) * (cx - x[2])) * sign;
 				if (e0 < 0.f || e1 < 0.f || e2 < 0.f)
 					continue;
-				emissive_texel(img, px, py, sum);
+				if (emissive_texel(img, px, py, sum) && box)
+				{
+					box[0] = min(box[0], px);
+					box[1] = min(box[1], py);
+					box[2] = max(box[2], px);
+					box[3] = max(box[3], py);
+				}
 				count++;
 			}
 		}
@@ -132,10 +153,278 @@ static bool triangle_emission(const image_t *img, const float *ta, const float *
 	return out[0] > 0.f || out[1] > 0.f || out[2] > 0.f;
 }
 
+static bool triangle_emission(const image_t *img, const float *ta, const float *tb, const float *tc, vec3_t out)
+{
+	return triangle_emission_box(img, ta, tb, tc, out, NULL);
+}
+
 // the same for a map's light polys (bsp_mesh.c collect_one_light_poly, pt_light_texel_mean)
 bool vkpt_triangle_emission(const image_t *img, const float *ta, const float *tb, const float *tc, vec3_t out)
 {
 	return triangle_emission(img, ta, tb, tc, out);
+}
+
+/* GLOW-CLIPPED MODEL LIGHTS (pt_light_model_clip 1). A light poly is shone on
+   from a point picked anywhere on it, and with per-texel light (pt_light_texel)
+   that point is lit only where its texels glow. A model's light polys were its
+   whole glowing triangles: commoutside's crates wear a 6 x 5 texel lamp on four
+   bevel triangles of ~80 square units each, the lamp 1.7% of each - so 98 picks
+   in 100 landed dark and the rest shone ~60 times over: the floor under them
+   speckled, worse than with is_light 0 (Matt, 2026-12-09: "it's only indirect
+   light"). A map's lights are cut to their glowing texels' box as the map loads
+   (bsp_mesh.c collect_one_light_poly); a model's are now too: a triangle whose
+   glow is a box inside it gives the box's part of it - the triangle clipped to
+   the box in texture space, fanned - each piece shining its own texels' mean.
+   The power is the same (mean x area), only where it comes from changes. A
+   skeletal model's stay whole (its polys are posed from their three vertexes).
+   0: whole triangles, as before. Live: the models' lights are made again. */
+static cvar_t *cvar_pt_light_model_clip;
+
+static void models_relight_all(void);
+
+static void light_model_clip_changed(cvar_t *self)
+{
+	(void)self;
+	models_relight_all();
+}
+
+static bool light_model_clip(void)
+{
+	if (!cvar_pt_light_model_clip)
+	{
+		cvar_pt_light_model_clip = Cvar_Get("pt_light_model_clip", "1", 0);
+		cvar_pt_light_model_clip->changed = light_model_clip_changed;
+	}
+	return cvar_pt_light_model_clip->integer != 0;
+}
+
+// a piece of a mesh's glowing triangle that becomes a light poly
+typedef struct {
+	int mesh, tri;
+	bool whole;             // the triangle itself (its own vertexes)
+	float bary[3][3];       // each corner: the weights of the triangle's vertexes 0, 1, 2
+	float st[3][2];         // each corner's texture coordinates
+	vec3_t emit;            // what it emits: its texels' mean
+} model_light_piece_t;
+
+// a polygon's corner in texel space, with its weights of the triangle's vertexes
+typedef struct {
+	float s, t;
+	float b[3];
+} glow_corner_t;
+
+#define GLOW_CLIP_CORNERS   8   // a triangle cut by four lines has seven at most
+
+// (in) cut to the side of a line where sign * (s or t - value) >= 0
+static int glow_clip(const glow_corner_t *in, int n, bool along_t, float value, float sign, glow_corner_t *out)
+{
+	int m = 0;
+	for (int i = 0; i < n; i++)
+	{
+		const glow_corner_t *a = in + i, *b = in + (i + 1) % n;
+		const float da = sign * ((along_t ? a->t : a->s) - value);
+		const float db = sign * ((along_t ? b->t : b->s) - value);
+		if (da >= 0.f && m < GLOW_CLIP_CORNERS)
+			out[m++] = *a;
+		if ((da >= 0.f) != (db >= 0.f) && m < GLOW_CLIP_CORNERS)
+		{
+			const float f = da / (da - db);
+			glow_corner_t *c = out + m++;
+			c->s = a->s + (b->s - a->s) * f;
+			c->t = a->t + (b->t - a->t) * f;
+			for (int k = 0; k < 3; k++)
+				c->b[k] = a->b[k] + (b->b[k] - a->b[k]) * f;
+		}
+	}
+	return m;
+}
+
+static model_light_piece_t *push_piece(model_light_piece_t **pieces, int *num, int *alloc)
+{
+	if (*num == *alloc)
+	{
+		*alloc = *alloc ? *alloc * 2 : 64;
+		*pieces = Z_Realloc(*pieces, sizeof(model_light_piece_t) * *alloc);
+	}
+	model_light_piece_t *p = *pieces + (*num)++;
+	memset(p, 0, sizeof(*p));
+	return p;
+}
+
+/* A mesh's glowing pieces drawn with emissive map (img), added to (pieces): each
+   glowing triangle whole, or - clip - the part of it its glow box covers. A map
+   whose pixels cannot be read spreads its mean over the whole mesh: light_color
+   (over its glowing texels' box) times that box's share of the map. */
+static void mesh_light_pieces(const maliasmesh_t *mesh, int mesh_idx, const image_t *img, bool clip,
+	model_light_piece_t **pieces, int *num, int *alloc)
+{
+	const bool readable = mesh->tex_coords && img->pix_data && img->pixel_format == PF_R8G8B8A8_UNORM;
+	vec3_t mean;
+	VectorScale(img->light_color,
+		(img->max_light_texcoord[0] - img->min_light_texcoord[0]) *
+		(img->max_light_texcoord[1] - img->min_light_texcoord[1]), mean);
+	const float w = (float)img->upload_width, h = (float)img->upload_height;
+
+	for (int tri = 0; tri < mesh->numtris; tri++)
+	{
+		const int *ix = mesh->indices + tri * 3;
+		float st[3][2] = { { 0 } };
+		if (mesh->tex_coords)
+			for (int k = 0; k < 3; k++)
+			{
+				st[k][0] = mesh->tex_coords[ix[k]][0];
+				st[k][1] = mesh->tex_coords[ix[k]][1];
+			}
+
+		vec3_t emit;
+		int box[4];
+		if (readable)
+		{
+			if (!triangle_emission_box(img, st[0], st[1], st[2], emit, box))
+				continue;   // read, and dark
+		}
+		else
+		{
+			VectorCopy(mean, emit);
+			if (emit[0] <= 0.f && emit[1] <= 0.f && emit[2] <= 0.f)
+				continue;
+		}
+
+		/* the glow box, a texel past its last: cut it out when the triangle's
+		   corners reach past it and it is under half the triangle */
+		glow_corner_t poly[GLOW_CLIP_CORNERS], tmp[GLOW_CLIP_CORNERS];
+		for (int k = 0; k < 3; k++)
+		{
+			poly[k].s = st[k][0] * w;
+			poly[k].t = st[k][1] * h;
+			VectorClear(poly[k].b);
+			poly[k].b[k] = 1.f;
+		}
+		int n = 0;
+		if (readable && clip && box[0] <= box[2] && box[1] <= box[3])
+		{
+			const float lo_s = (float)box[0], lo_t = (float)box[1];
+			const float hi_s = (float)box[2] + 1.f, hi_t = (float)box[3] + 1.f;
+			const float tri_texels = 0.5f * fabsf((poly[1].s - poly[0].s) * (poly[2].t - poly[0].t)
+				- (poly[2].s - poly[0].s) * (poly[1].t - poly[0].t));
+			bool reaches = false;
+			for (int k = 0; k < 3; k++)
+				reaches |= poly[k].s < lo_s || poly[k].s > hi_s || poly[k].t < lo_t || poly[k].t > hi_t;
+			if (reaches && (hi_s - lo_s) * (hi_t - lo_t) < 0.5f * tri_texels)
+			{
+				n = glow_clip(poly, 3, false, lo_s, 1.f, tmp);
+				n = glow_clip(tmp, n, false, hi_s, -1.f, poly);
+				n = glow_clip(poly, n, true, lo_t, 1.f, tmp);
+				n = glow_clip(tmp, n, true, hi_t, -1.f, poly);
+			}
+		}
+
+		const int before = *num;
+		for (int i = 1; i + 1 < n; i++)
+		{
+			const glow_corner_t *c[3] = { poly, poly + i, poly + i + 1 };
+			const float area2 = (c[1]->s - c[0]->s) * (c[2]->t - c[0]->t) - (c[2]->s - c[0]->s) * (c[1]->t - c[0]->t);
+			if (fabsf(area2) < 1e-4f)
+				continue;
+			float pst[3][2];
+			for (int k = 0; k < 3; k++)
+			{
+				pst[k][0] = c[k]->s / w;
+				pst[k][1] = c[k]->t / h;
+			}
+			vec3_t pemit;
+			if (!triangle_emission(img, pst[0], pst[1], pst[2], pemit))
+				continue;
+			model_light_piece_t *p = push_piece(pieces, num, alloc);
+			p->mesh = mesh_idx;
+			p->tri = tri;
+			memcpy(p->st, pst, sizeof(pst));
+			for (int k = 0; k < 3; k++)
+				VectorCopy(c[k]->b, p->bary[k]);
+			VectorCopy(pemit, p->emit);
+		}
+		if (*num > before)
+			continue;
+
+		// the whole triangle (nothing cut, or nothing came of the cut)
+		model_light_piece_t *p = push_piece(pieces, num, alloc);
+		p->mesh = mesh_idx;
+		p->tri = tri;
+		p->whole = true;
+		memcpy(p->st, st, sizeof(st));
+		for (int k = 0; k < 3; k++)
+			p->bary[k][k] = 1.f;
+		VectorCopy(emit, p->emit);
+	}
+}
+
+/* One light poly from a glowing piece of a mesh in one frame, with material
+   mat (extract_model_lights, vkpt_model_swap_lights). verts: a whole
+   triangle's three vertexes in iqmData's arrays for a skeletal model, else
+   NULL. (light) is zeroed memory. */
+static void make_model_light_poly(const model_t *model, const maliasmesh_t *mesh, const model_light_piece_t *piece,
+	int frame, const pbr_material_t *mat, light_poly_t *light, uint32_t *verts)
+{
+	const int *ix = mesh->indices + piece->tri * 3;
+	assert(ix[0] < mesh->numverts);
+	assert(ix[1] < mesh->numverts);
+	assert(ix[2] < mesh->numverts);
+
+	// each corner: the triangle's vertexes, weighted (a whole one's are its own)
+	const vec3_t *pos = mesh->positions + (size_t)frame * mesh->numverts;
+	for (int k = 0; k < 3; k++)
+	{
+		float *out = light->positions + k * 3;
+		if (piece->whole)
+		{
+			VectorCopy(pos[ix[k]], out);
+			continue;
+		}
+		VectorClear(out);
+		for (int j = 0; j < 3; j++)
+			VectorMA(out, piece->bary[k][j], pos[ix[j]], out);
+	}
+
+	// its vertexes in iqmData's arrays, which the mesh's point into
+	if (verts)
+	{
+		const uint32_t base = (uint32_t)(mesh->positions - (const vec3_t *)model->iqmData->positions);
+		verts[0] = base + (uint32_t)ix[0];
+		verts[1] = base + (uint32_t)ix[1];
+		verts[2] = base + (uint32_t)ix[2];
+	}
+
+	// Cluster is assigned after model instancing and transformation
+	light->cluster = -1;
+
+	light->material = (pbr_material_t *)mat;
+	// this memory is zeroed, and 0 is a legitimate "no fog from this light" -
+	// so the unset sentinel has to be written, not assumed
+	light->volumetric_scale = LIGHT_VOLUMETRIC_SCALE_UNSET;
+
+	// its own glow; copy_light scales it by the material's emissive and light factors
+	VectorCopy(piece->emit, light->color);
+	light->emissive_factor = 1.f;
+
+	/* PER-TEXEL LIGHT (light_poly_t texel_image, pt_light_texel): where its
+	   corners sit on the skin, and the texels its colour is the mean of.
+	   An unread skin keeps no image and shines flat. */
+	if (mesh->tex_coords)
+	{
+		for (int k = 0; k < 3; k++)
+		{
+			light->q3_uv[k * 2 + 0] = piece->st[k][0];
+			light->q3_uv[k * 2 + 1] = piece->st[k][1];
+		}
+		const image_t *img = mat->image_emissive;
+		if (img->pix_data && img->pixel_format == PF_R8G8B8A8_UNORM)
+		{
+			light->texel_image = img;
+			VectorCopy(piece->emit, light->texel_mean);
+		}
+	}
+
+	get_triangle_off_center(light->positions, light->off_center, NULL, 1.f);
 }
 
 static void extract_model_lights(model_t* model)
@@ -195,52 +484,29 @@ static void extract_model_lights(model_t* model)
 		return;
 	}
 
-	/* What each light triangle emits (triangle_emission), measured once from the
+	/* What each glowing piece emits (triangle_emission), measured once from the
 	   texture coordinates - the same in every frame - and only the ones that
-	   glow become light polys, the same set in every frame. A map whose pixels
-	   cannot be read spreads its mean over the mesh: light_color (the mean over
-	   its glowing texels' box) times that box's share of the map. */
-	vec3_t *emit = Z_Malloc(sizeof(vec3_t) * num_lit_tris);
-	int num_lights = 0;
+	   glow become light polys, the same set in every frame (mesh_light_pieces:
+	   cut to their glow, GLOW-CLIPPED MODEL LIGHTS). */
+	model_light_piece_t *pieces = NULL;
+	int num_lights = 0, alloc = 0;
+	const bool clip = !skeletal && light_model_clip();
+	for (int mesh_idx = 0; mesh_idx < model->nummeshes; mesh_idx++)
 	{
-		int k = 0;
-		for (int mesh_idx = 0; mesh_idx < model->nummeshes; mesh_idx++)
-		{
-			const maliasmesh_t* mesh = model->meshes + mesh_idx;
-			const pbr_material_t* mat = mesh->numskins ? mesh->materials[0] : NULL;
-			if (!mat || (mat->flags & MATERIAL_FLAG_LIGHT) == 0 || !mat->image_emissive)
-				continue;
-
-			const image_t *img = mat->image_emissive;
-			vec3_t mean;
-			VectorScale(img->light_color,
-				(img->max_light_texcoord[0] - img->min_light_texcoord[0]) *
-				(img->max_light_texcoord[1] - img->min_light_texcoord[1]), mean);
-			const bool readable = mesh->tex_coords && img->pix_data && img->pixel_format == PF_R8G8B8A8_UNORM;
-
-			for (int tri_idx = 0; tri_idx < mesh->numtris; tri_idx++, k++)
-			{
-				const int *ix = mesh->indices + tri_idx * 3;
-				if (!readable || !triangle_emission(img, mesh->tex_coords[ix[0]], mesh->tex_coords[ix[1]],
-					mesh->tex_coords[ix[2]], emit[k]))
-				{
-					if (readable)
-						VectorClear(emit[k]);   // read, and dark
-					else
-						VectorCopy(mean, emit[k]);
-				}
-				if (emit[k][0] > 0.f || emit[k][1] > 0.f || emit[k][2] > 0.f)
-					num_lights++;
-			}
-		}
+		const maliasmesh_t* mesh = model->meshes + mesh_idx;
+		const pbr_material_t* mat = mesh->numskins ? mesh->materials[0] : NULL;
+		if (!mat || (mat->flags & MATERIAL_FLAG_LIGHT) == 0 || !mat->image_emissive)
+			continue;
+		assert(mesh->numskins == 1);
+		assert(mesh->indices);
+		assert(mesh->positions);
+		mesh_light_pieces(mesh, mesh_idx, mat->image_emissive, clip, &pieces, &num_lights, &alloc);
 	}
 	if (num_lights == 0)
 	{
-		Z_Free(emit);
+		Z_Free(pieces);
 		return;
 	}
-
-	// Actually extract the lights now
 
 	// the model's own block (model_t.light_mem), the skeletal vertexes after the polys
 	{
@@ -253,87 +519,36 @@ static void extract_model_lights(model_t* model)
 	}
 	model->num_light_polys = num_lights;
 
-	num_lights = 0;
-
+	int n = 0;
 	for (int frame = 0; frame < frames; frame++)
-	{
-		int k = 0;
-		for (int mesh_idx = 0; mesh_idx < model->nummeshes; mesh_idx++)
+		for (int i = 0; i < num_lights; i++, n++)
 		{
-			const maliasmesh_t* mesh = model->meshes + mesh_idx;
-			pbr_material_t* mat = mesh->numskins ? mesh->materials[0] : NULL;
-			if (!mat || (mat->flags & MATERIAL_FLAG_LIGHT) == 0 || !mat->image_emissive)
-				continue;
-			assert(mesh->numskins == 1);
-			assert(mesh->indices);
-			assert(mesh->positions);
-			// as above: each triangle's colour is its own texels' mean (triangle_emission)
-			const image_t *img = mat->image_emissive;
-			const bool readable = mesh->tex_coords && img->pix_data && img->pixel_format == PF_R8G8B8A8_UNORM;
-
-			for (int tri_idx = 0; tri_idx < mesh->numtris; tri_idx++, k++)
-			{
-				if (emit[k][0] <= 0.f && emit[k][1] <= 0.f && emit[k][2] <= 0.f)
-					continue;
-
-				light_poly_t* light = model->light_polys + num_lights;
-				num_lights++;
-
-				int i0 = mesh->indices[tri_idx * 3 + 0];
-				int i1 = mesh->indices[tri_idx * 3 + 1];
-				int i2 = mesh->indices[tri_idx * 3 + 2];
-
-				assert(i0 < mesh->numverts);
-				assert(i1 < mesh->numverts);
-				assert(i2 < mesh->numverts);
-
-				const vec3_t *pos = mesh->positions + (size_t)frame * mesh->numverts;
-				memcpy(light->positions + 0, pos + i0, sizeof(vec3_t));
-				memcpy(light->positions + 3, pos + i1, sizeof(vec3_t));
-				memcpy(light->positions + 6, pos + i2, sizeof(vec3_t));
-
-				// its vertexes in iqmData's arrays, which the mesh's point into
-				if (model->light_poly_verts)
-				{
-					const uint32_t base = (uint32_t)(mesh->positions - (const vec3_t *)model->iqmData->positions);
-					uint32_t *verts = model->light_poly_verts + (size_t)(num_lights - 1) * 3;
-					verts[0] = base + (uint32_t)i0;
-					verts[1] = base + (uint32_t)i1;
-					verts[2] = base + (uint32_t)i2;
-				}
-
-				// Cluster is assigned after model instancing and transformation
-				light->cluster = -1;
-
-				light->material = mat;
-				// this array is allocated zeroed, and 0 is a legitimate "no fog from
-				// this light" - so the unset sentinel has to be written, not assumed
-				light->volumetric_scale = LIGHT_VOLUMETRIC_SCALE_UNSET;
-
-				// its own glow; copy_light scales it by the material's emissive and light factors
-				VectorCopy(emit[k], light->color);
-				light->emissive_factor = 1.f;
-
-				/* PER-TEXEL LIGHT (light_poly_t texel_image, pt_light_texel): where its
-				   corners sit on the skin, and the texels its colour is the mean of.
-				   The array is zeroed: an unread skin keeps no image and shines flat. */
-				if (mesh->tex_coords)
-				{
-					light->q3_uv[0] = mesh->tex_coords[i0][0]; light->q3_uv[1] = mesh->tex_coords[i0][1];
-					light->q3_uv[2] = mesh->tex_coords[i1][0]; light->q3_uv[3] = mesh->tex_coords[i1][1];
-					light->q3_uv[4] = mesh->tex_coords[i2][0]; light->q3_uv[5] = mesh->tex_coords[i2][1];
-				}
-				if (readable)
-				{
-					light->texel_image = img;
-					VectorCopy(emit[k], light->texel_mean);
-				}
-
-				get_triangle_off_center(light->positions, light->off_center, NULL, 1.f);
-			}
+			const maliasmesh_t* mesh = model->meshes + pieces[i].mesh;
+			make_model_light_poly(model, mesh, pieces + i, frame, mesh->materials[0], model->light_polys + n,
+				model->light_poly_verts ? model->light_poly_verts + (size_t)n * 3 : NULL);
 		}
+	Z_Free(pieces);
+}
+
+// every loaded model's light polys made again (pt_light_model_clip changed)
+static void models_relight_all(void)
+{
+	for (int i = 0; i < r_numModels; i++)
+	{
+		model_t* model = r_models + i;
+		if (model->type != MOD_ALIAS || !model->meshes)
+			continue;
+		MOD_FreeSwapLights(model);
+		if (model->light_polys && model->light_polys != (light_poly_t *)model->light_mem)
+			continue;   // q3deform.c's
+		if (model->light_mem)
+			Z_Free(model->light_mem);
+		model->light_mem = NULL;
+		model->light_polys = NULL;
+		model->light_poly_verts = NULL;
+		model->num_light_polys = 0;
+		extract_model_lights(model);
 	}
-	Z_Free(emit);
 }
 
 /* 'mat is_light' (or a new glow) on a material: its loaded models' light polys
@@ -351,6 +566,21 @@ int vkpt_models_relight(const pbr_material_t* mat)
 		model_t* model = r_models + i;
 		if (model->type != MOD_ALIAS || !model->meshes)
 			continue;
+
+		// a skin's light polys from it (vkpt_model_swap_lights): made again as next drawn
+		for (model_swap_lights_t **link = &model->swap_lights; *link; )
+		{
+			model_swap_lights_t *set = *link;
+			if (set->material != mat)
+			{
+				link = &set->next;
+				continue;
+			}
+			*link = set->next;
+			Z_Free(set);
+			count++;
+		}
+
 		bool uses = false;
 		for (int m = 0; m < model->nummeshes && !uses; m++)
 			for (int s = 0; s < model->meshes[m].numskins && !uses; s++)
@@ -369,6 +599,75 @@ int vkpt_models_relight(const pbr_material_t* mat)
 		count++;
 	}
 	return count;
+}
+
+/* SKIN-SWAPPED LIGHTS. A Doom 3 skin swaps another material onto a mesh as the
+   entity draws (MAT_Remapped): commoutside's moveable_diamondbox_sm crates are
+   diamondbox_sm.lwo worn as skins/diamondbox_sm_dirt. A model makes its light
+   polys from its own materials as it loads (extract_model_lights), and
+   diamondbox_sm is no light - so 'mat is_light 1' on diamondbox_sm_dirt gave
+   the crates none, while the bounce rays that met their glowing lamp stopped
+   counting its glow (a light's glow is its light polys' to give:
+   indirect_lighting.rgen is_analytic_light). The floor under them went dark
+   (Matt, 2026-12-09). The light polys of mesh (mesh_idx) worn as (mat), made
+   from mat's own emissive map as extract_model_lights makes a model's - once
+   for each mesh and material, kept on the model (model_t.swap_lights) until it
+   is freed or the material changes (vkpt_models_relight), or mat's emissive
+   map is another. NULL: none glow. */
+const model_swap_lights_t *vkpt_model_swap_lights(model_t *model, int mesh_idx, const pbr_material_t *mat)
+{
+	if (!model || model->type != MOD_ALIAS || !model->meshes || mesh_idx < 0 || mesh_idx >= model->nummeshes || !mat)
+		return NULL;
+
+	for (model_swap_lights_t **link = &model->swap_lights; *link; link = &(*link)->next)
+	{
+		model_swap_lights_t *set = *link;
+		if (set->mesh != mesh_idx || set->material != mat)
+			continue;
+		if (set->image == mat->image_emissive)
+			return set->num_light_polys ? set : NULL;
+		*link = set->next;  // its map is another now: made again below
+		Z_Free(set);
+		break;
+	}
+
+	const maliasmesh_t *mesh = model->meshes + mesh_idx;
+	const image_t *img = mat->image_emissive;
+	const bool skeletal = model->iqmData && model->iqmData->blend_weights && model->iqmData->blend_indices
+		&& model->iqmData->positions;
+	const int frames = model->iqmData ? 1 : max(model->numframes, 1);
+	const bool usable = img && mesh->indices && mesh->positions && mesh->numtris > 0
+		&& !(model->iqmData && !skeletal && model->numframes > 1);
+
+	model_light_piece_t *pieces = NULL;
+	int num = 0, alloc = 0;
+	if (usable)
+		mesh_light_pieces(mesh, mesh_idx, img, !skeletal && light_model_clip(), &pieces, &num, &alloc);
+
+	// one block: the set, its polys (a set per frame), the skeletal vertexes
+	const size_t poly_bytes = sizeof(light_poly_t) * num * frames;
+	const size_t vert_bytes = skeletal ? sizeof(uint32_t) * 3 * num : 0;
+	model_swap_lights_t *set = Z_Mallocz(sizeof(*set) + poly_bytes + vert_bytes);
+	set->material = mat;
+	set->image = img;
+	set->mesh = mesh_idx;
+	set->num_light_polys = num;
+	if (num)
+	{
+		set->light_polys = (light_poly_t *)(set + 1);
+		set->light_poly_verts = skeletal ? (uint32_t *)((byte *)set->light_polys + poly_bytes) : NULL;
+		int n = 0;
+		for (int frame = 0; frame < frames; frame++)
+			for (int i = 0; i < num; i++, n++)
+				make_model_light_poly(model, mesh, pieces + i, frame, mat, set->light_polys + n,
+					set->light_poly_verts ? set->light_poly_verts + (size_t)n * 3 : NULL);
+	}
+	Z_Free(pieces);
+
+	set->next = model->swap_lights;
+	model->swap_lights = set;
+	Com_DPrintf("%s mesh %d worn as %s: %d light poly(s)\n", model->name, mesh_idx, mat->name, num);
+	return num ? set : NULL;
 }
 
 /*
@@ -2573,6 +2872,7 @@ int vkpt_d3_models_resplit(void)
 		mod_trace_forget(model);
 		if (model->light_mem)
 			Z_Free(model->light_mem);
+		MOD_FreeSwapLights(model);
 		Hunk_Free(&model->hunk);
 		memset(model, 0, sizeof(*model));
 		Q_strlcpy(model->name, name, sizeof(model->name));

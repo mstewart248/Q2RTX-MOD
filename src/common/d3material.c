@@ -1022,6 +1022,11 @@ typedef struct {
     // stages seen so far, and the first colour stage's expression
     int     num_diffuse, num_bump, num_specular;
     char    diffuse_expr[D3M_MAX_EXPR];
+    // ADDED LIGHT ONLY (finish_material): its stages that draw, and whether
+    // every one adds a picture (blend add of a plain image, no alphaTest)
+    int     num_drawn;
+    bool    not_add_only;
+    bool    force_opaque;           // "forceOpaque"
 } d3parse_t;
 
 // an expression's text without its white space, up to a comment
@@ -1111,6 +1116,14 @@ static void take_stage(d3material_t *m, d3parse_t *P, const d3stage_t *st)
 
     if (st->off)
         return;
+
+    // ADDED LIGHT ONLY: a stage that draws something other than an added picture
+    if (st->kind != SK_INVISIBLE) {
+        P->num_drawn++;
+        if (st->kind != SK_ADD || !st->image[0] || st->not_2d || st->masked || st->cube || st->mirror ||
+            st->sky || st->alpha_test > 0)
+            P->not_add_only = true;
+    }
 
     // what shows when (d3material_t.draw_if): a bump or specular map, or a
     // mask, draws nothing of its own
@@ -1290,12 +1303,17 @@ static void parse_material(d3material_t *m, d3scripts_t *s, d3parse_t *P, const 
             P->diffuse[0] = 0;
             parse_image_text(&x, P->diffuse, sizeof(P->diffuse));
             P->drawn_always = true;
+            P->not_add_only = true;
         } else if (!strcmp(kw, "bumpmap")) {
             P->bump[0] = 0;
             parse_image_text(&x, P->bump, sizeof(P->bump));
+            P->not_add_only = true;
         } else if (!strcmp(kw, "specularmap")) {
             P->specular[0] = 0;
             parse_image_text(&x, P->specular, sizeof(P->specular));
+            P->not_add_only = true;
+        } else if (!strcmp(kw, "forceopaque")) {
+            P->force_opaque = true;
         } else if (!strcmp(kw, "qer_editorimage")) {
             P->editor[0] = 0;
             parse_image_text(&x, P->editor, sizeof(P->editor));
@@ -1375,6 +1393,25 @@ static void finish_material(d3material_t *m, d3parse_t *P, const char *rest)
     // an opaque stage that is not the lit surface is still its colour
     if (!P->diffuse[0] && P->opaque[0])
         Q_strlcpy(P->diffuse, P->opaque, sizeof(P->diffuse));
+
+    /* ADDED LIGHT ONLY: SEE-THROUGH WITHOUT THE WORD. Doom 3 takes a material
+       that does not say "translucent" for one when it has no lit stage and its
+       first stage blends with what is behind it (idMaterial's coverage, worked
+       out as it parses). Here only the plainest of those: every stage that
+       draws ADDS a picture (blend add, gl_one gl_one) - a card that only
+       adds light. The wraith's eyes (models/monsters/wraith/weyes: one blend
+       add stage under "if ( parm7 == 0 )") are a card on its head; taken as a
+       solid surface it was a black card with the glow on it (Matt,
+       2026-12-09). So were the maggot's, revenant's, vagary's, vulgar's and
+       the commando's eyes, the muzzle flash cards, cpumonitor1-5, the hangar
+       flares: ~300 of Doom 3's materials. They are now what a "translucent"
+       one is (vkpt material.c: a see-through glow, q3_additive). Not the
+       wider rule - filters and blends (blood splats, decals) stay as they
+       were. d3_auto_translucent 0: only the word says so, as before (read as
+       Doom 3 loads its materials: a game restart). */
+    if (m->defined && !m->translucent && P->num_drawn > 0 && !P->not_add_only && !P->force_opaque &&
+        !m->sky && !m->mirror && !m->gui && Cvar_Get("d3_auto_translucent", "1", 0)->integer)
+        m->translucent = true;
 
     /* PAINTED LETTERING (Matt, 2026-11-29, mc_underground's "357" stencil on
        a tank: "This writing is blinking emissive, it should be neither").

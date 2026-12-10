@@ -2218,7 +2218,7 @@ doom3/models/mapobjects/lab/diamondbox/diamondbox_sm_dirt:
 	emissive_factor 1
 	texture_emissive materialDev/doom3/models/mapobjects/lab/diamondbox/diamondbox_sm_dirt_emit.png
 	is_light 1
-	light_factor 4
+	light_factor 1
 
 # doom3/models/weapons/chainsaw/chainsaw had no entry: written by 'mat save' / mat author
 doom3/models/weapons/chainsaw/chainsaw:
@@ -2234,3 +2234,17 @@ doom3/models/mapobjects/washroom/airtank:
 doom3/textures/base_light/blinkydec1_y#ffec9b:
 	emissive_factor 0.2
 	texture_emissive materialDev/doom3/textures/base_light/blinkydec1_y_d_emit.png
+
+# doom3/textures/caves/cavfloorflat1 had no entry: written by 'mat save' / mat author
+doom3/textures/caves/cavfloorflat1:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/caves/cavfloorflat1_d_metal.png
+
+# doom3/particles/wraithfade/boomboom4 had no entry: written by 'mat save' / mat author
+doom3/particles/wraithfade/boomboom4:
+	is_light 1
+	light_factor 4
+
+# doom3/models/monsters/wraith/weyes had no entry: written by 'mat save' / mat author
+doom3/models/monsters/wraith/weyes:
+	is_light 1

@@ -272,7 +272,24 @@ typedef struct model_s {
 	// one's three vertexes in iqmData's arrays, posed every frame as the mesh
 	// is drawn (vkpt main.c skinned_model_lights). NULL for any other model.
 	uint32_t* light_poly_verts;
+	// The light polys of glowing materials a Doom 3 skin swaps onto its meshes
+	// (vkpt models.c SKIN-SWAPPED LIGHTS): one Z_Malloc'd block per mesh and
+	// material, made the first time an entity draws it; freed with the model
+	// (MOD_FreeSwapLights) and when that material changes.
+	struct model_swap_lights_s* swap_lights;
 } model_t;
+
+typedef struct model_swap_lights_s {
+	struct model_swap_lights_s* next;
+	const struct pbr_material_s* material;  // the material swapped on (vkpt)
+	const struct image_s* image;    // its emissive image when this was made
+	int mesh;                       // the mesh it is swapped onto
+	int num_light_polys;            // in one frame; 0 = none glow
+	light_poly_t* light_polys;      // a set per frame, as model_t's
+	uint32_t* light_poly_verts;     // as model_t's: NULL unless skeletal
+} model_swap_lights_t;
+
+void MOD_FreeSwapLights(model_t *model);
 
 // Registration may hold a whole extra map's models alive while the next map
 // loads, and a Doom 3 map alone registers ~600-1000 (models.c). Each renderer

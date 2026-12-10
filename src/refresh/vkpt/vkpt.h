@@ -1043,6 +1043,8 @@ void vkpt_extract_emissive_texture_info(image_t *image);
 bool vkpt_triangle_emission(const image_t *img, const float *ta, const float *tb, const float *tc, vec3_t out);
 // a material's loaded models' light polys made again ('mat is_light'); how many models (models.c)
 int vkpt_models_relight(const struct pbr_material_s *mat);
+// the light polys of a material a Doom 3 skin swaps onto a mesh (models.c SKIN-SWAPPED LIGHTS); NULL = none glow
+const model_swap_lights_t *vkpt_model_swap_lights(model_t *model, int mesh_idx, const struct pbr_material_s *mat);
 bool vkpt_world_uses_material(const struct pbr_material_s *mat);	// main.c: on a world surface (or an instance of it)
 void vkpt_fold_emissive_alpha(image_t *image);
 void vkpt_textures_prefetch(void);

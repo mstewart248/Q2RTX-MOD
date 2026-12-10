@@ -157,6 +157,7 @@ void MOD_FreeUnused(void)
             // don't need this model
             if (model->light_mem)
                 Z_Free(model->light_mem);
+            MOD_FreeSwapLights(model);
             Hunk_Free(&model->hunk);
             memset(model, 0, sizeof(*model));
         }
@@ -175,11 +176,22 @@ void MOD_FreeAll(void)
 
         if (model->light_mem)
             Z_Free(model->light_mem);
+        MOD_FreeSwapLights(model);
         Hunk_Free(&model->hunk);
         memset(model, 0, sizeof(*model));
     }
 
     r_numModels = 0;
+}
+
+// the light polys of a skin's glowing materials (vkpt models.c SKIN-SWAPPED LIGHTS)
+void MOD_FreeSwapLights(model_t *model)
+{
+    while (model->swap_lights) {
+        model_swap_lights_t *next = model->swap_lights->next;
+        Z_Free(model->swap_lights);
+        model->swap_lights = next;
+    }
 }
 
 int MOD_ValidateMD2(dmd2header_t *header, size_t length)

@@ -4836,7 +4836,8 @@ static void d3_lens_lights(const entity_t *entity, const model_t *model, int ent
    caller instances at once. A Doom 3 swinging lamp's tube lights the room
    from where it hangs now (Matt, 2026-11-28, #104). pt_light_skinned 0: none
    (as before, when a skeletal model had no lights at all). Live. */
-static const light_poly_t *skinned_model_lights(const model_t *model, const entity_t *entity)
+static const light_poly_t *skinned_lights(const model_t *model, const entity_t *entity,
+	const light_poly_t *polys, const uint32_t *verts, int count)
 {
 	static cvar_t *cvar_pt_light_skinned;
 	static light_poly_t *scratch;
@@ -4850,23 +4851,28 @@ static const light_poly_t *skinned_model_lights(const model_t *model, const enti
 
 	const iqm_model_t *iqm = model->iqmData;
 	if (!iqm || !iqm->num_poses || iqm->num_poses > IQM_MAX_JOINTS)
-		return model->light_polys;      // the bind pose
+		return polys;       // the bind pose
 
 	R_ComputeIQMTransforms(iqm, entity, pose);
-	if (scratch_size < model->num_light_polys)
+	if (scratch_size < count)
 	{
-		scratch = Z_Realloc(scratch, sizeof(light_poly_t) * model->num_light_polys);
-		scratch_size = model->num_light_polys;
+		scratch = Z_Realloc(scratch, sizeof(light_poly_t) * count);
+		scratch_size = count;
 	}
-	for (int i = 0; i < model->num_light_polys; i++)
+	for (int i = 0; i < count; i++)
 	{
 		light_poly_t *dst = scratch + i;
-		*dst = model->light_polys[i];
+		*dst = polys[i];
 		for (int k = 0; k < 3; k++)
-			MD5_SkinVertices(iqm, pose, model->light_poly_verts[i * 3 + k], 1, dst->positions + k * 3, NULL);
+			MD5_SkinVertices(iqm, pose, verts[i * 3 + k], 1, dst->positions + k * 3, NULL);
 		get_triangle_off_center(dst->positions, dst->off_center, NULL, 1.f);
 	}
 	return scratch;
+}
+
+static const light_poly_t *skinned_model_lights(const model_t *model, const entity_t *entity)
+{
+	return skinned_lights(model, entity, model->light_polys, model->light_poly_verts, model->num_light_polys);
 }
 
 static const mat4 g_identity_transform = {
@@ -5393,6 +5399,99 @@ model_light_is_fixture(const entity_t *entity)
 	return true;
 }
 
+/* A Doom 3 model's light polys this frame from model_lights[first] on: its
+   "colored" glows in its colour now (LIVE LIGHTS), its glows on a clock at
+   their level now (d3_glow_slot). */
+static void d3_model_light_styles(const entity_t *entity, int first)
+{
+	const bool tinted = d3_tint_flags(entity) != 0;
+	if (!tinted && !entity->d3_glow_levels)
+		return;
+	for (int k = first; k < num_model_lights; k++)
+	{
+		light_poly_t *light = model_lights + k;
+		if (!light->material || LIGHT_POLY_D3LIGHT(light->style))
+			continue;
+		const int glow = d3_glow_slot(entity, (int)(light->material - r_materials) + 1);
+		if (glow)
+			light->style = LIGHT_POLY_MAKE_STYLE(LIGHT_POLY_STYLE(light->style), glow);
+		else if (tinted && light->material->d3_colored)
+			light->style = LIGHT_POLY_MAKE_STYLE(LIGHT_POLY_STYLE(light->style), entity->d3_tint);
+	}
+}
+
+/* SKIN-SWAPPED LIGHTS (models.c vkpt_model_swap_lights): a mesh a Doom 3 skin
+   draws with a light's material when its own is none - commoutside's
+   moveable_diamondbox_sm crates in skins/diamondbox_sm_dirt, whose lamp went
+   dark with 'mat is_light 1' (Matt, 2026-12-09) - lights the room from its
+   glowing triangles as a model's own light polys do, posed and placed the
+   same way. A mesh whose own material is a light already has its polys
+   swapped (instance_model_lights, MAT_RemappedLight); a Doom 3 screen has
+   d3_screen_model_lights. pt_light_d3_remap 0: none (as before). Live. */
+static void d3_skin_model_lights(const entity_t *entity, const model_t *model, int entity_index)
+{
+	static light_poly_t *scratch;
+	static int scratch_size;
+
+	if (!entity->material_remap || model->type != MOD_ALIAS || !model->meshes || !bsp_world_model
+	    || model->model_class == MCLASS_FLASH)
+		return;
+	if (!cvar_pt_light_d3_remap)
+		cvar_pt_light_d3_remap = Cvar_Get("pt_light_d3_remap", "1", 0);
+	if (!cvar_pt_light_d3_remap->integer)
+		return;
+
+	int count = 0;
+	for (int m = 0; m < model->nummeshes; m++)
+	{
+		const maliasmesh_t *mesh = model->meshes + m;
+		const pbr_material_t *base = mesh->numskins ? mesh->materials[0] : NULL;
+		const pbr_material_t *mat = MAT_Remapped(entity, base);
+		if (!base || !mat || mat == base || !(mat->flags & MATERIAL_FLAG_LIGHT) || !mat->image_emissive
+		    || mat->d3_gui_slot1 > 0 || ((base->flags & MATERIAL_FLAG_LIGHT) && base->image_emissive))
+			continue;
+		const model_swap_lights_t *set = vkpt_model_swap_lights((model_t *)model, m, mat);
+		if (!set)
+			continue;
+
+		// where they are this frame: posed by the joints, or the frame drawn
+		const light_poly_t *polys = set->light_polys;
+		if (set->light_poly_verts)
+			polys = skinned_lights(model, entity, set->light_polys, set->light_poly_verts, set->num_light_polys);
+		else if (!model->iqmData && model->numframes > 1)
+		{
+			int frame = (entity->backlerp >= 0.5f ? entity->oldframe : entity->frame) % model->numframes;
+			if (frame < 0)
+				frame += model->numframes;
+			polys += (size_t)frame * set->num_light_polys;
+		}
+		if (!polys)
+			continue;
+
+		if (scratch_size < count + set->num_light_polys)
+		{
+			scratch_size = count + set->num_light_polys;
+			scratch = Z_Realloc(scratch, sizeof(light_poly_t) * scratch_size);
+		}
+		memcpy(scratch + count, polys, sizeof(light_poly_t) * set->num_light_polys);
+		count += set->num_light_polys;
+	}
+	if (!count)
+		return;
+
+	const bool is_viewer_weapon = (entity->flags & RF_WEAPONMODEL) != 0;
+	float transform[16];
+	create_entity_matrix(transform, (entity_t *)entity, is_viewer_weapon);
+	entity_hash_t hash;
+	hash.entity = entity_index + 1;
+	hash.model = (~entity->model) ^ 0x180;  // apart from its own light polys and a screen's
+	hash.mesh = 0;
+	hash.bsp = (!is_viewer_weapon && model_light_is_fixture(entity)) ? 1 : 0;
+	const int first = num_model_lights;
+	instance_model_lights(count, scratch, transform, hash, entity, false);
+	d3_model_light_styles(entity, first);
+}
+
 static void
 prepare_entities(EntityUploadInfo* upload_info)
 {
@@ -5498,28 +5597,14 @@ prepare_entities(EntityUploadInfo* upload_info)
 				{
 					const int first_model_light = num_model_lights;
 					instance_model_lights(model->num_light_polys, polys, transform, hash, entity, true);
-					// a Doom 3 model's "colored" glows: the light in its colour now (LIVE LIGHTS);
-					// its glows on a clock: at their level now (d3_glow_slot)
-					const bool tinted = d3_tint_flags(entity) != 0;
-					if (tinted || entity->d3_glow_levels)
-					{
-						for (int k = first_model_light; k < num_model_lights; k++)
-						{
-							light_poly_t *light = model_lights + k;
-							if (!light->material || LIGHT_POLY_D3LIGHT(light->style))
-								continue;
-							const int glow = d3_glow_slot(entity, (int)(light->material - r_materials) + 1);
-							if (glow)
-								light->style = LIGHT_POLY_MAKE_STYLE(LIGHT_POLY_STYLE(light->style), glow);
-							else if (tinted && light->material->d3_colored)
-								light->style = LIGHT_POLY_MAKE_STYLE(LIGHT_POLY_STYLE(light->style), entity->d3_tint);
-						}
-					}
+					d3_model_light_styles(entity, first_model_light);
 				}
 			}
 
 			// a Doom 3 screen swapped onto it and made a light (a door's panel)
 			d3_screen_model_lights(entity, model, i);
+			// a Doom 3 skin's glowing material on a mesh whose own is no light (the crates' lamps)
+			d3_skin_model_lights(entity, model, i);
 			// Doom 3's flashlight's lens, made the light (d3_flashlight_emissive)
 			d3_lens_lights(entity, model, i);
 		}
