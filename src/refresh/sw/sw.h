@@ -727,6 +727,7 @@ void R_FreeFog(void);
 void R_InitPalette8(void);
 byte R_Quantize(int r, int g, int b);
 void R_SetPalette8(const vec4_t blend);
+void R_PaletteForMap8(const bsp_t *bsp);    // sw_quake1_palette 2: the map's game's palette
 
 // draw.c
 void R_InitDraw(void);

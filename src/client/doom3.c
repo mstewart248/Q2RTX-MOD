@@ -159,6 +159,15 @@ typedef struct {
     char        names[D3_FADES][MAX_QPATH * 2];
 } d3_fades_t;
 
+// GLOWS THAT CHANGE (d3_glow_levels): materials whose glow's colour reads time
+// - each one's number and its full name, looked up as it is drawn
+#define D3_GLOWS        8
+typedef struct {
+    int         num;
+    int         mat[D3_GLOWS];
+    char        names[D3_GLOWS][MAX_QPATH * 2];
+} d3_glows_t;
+
 // a skin's swaps as material numbers (R_D3Material), -1 from = every material
 #define D3_MAX_SWAPS    64
 typedef struct {
@@ -166,6 +175,7 @@ typedef struct {
     int         numswaps;
     int         swaps[D3_MAX_SWAPS][2];
     d3_fades_t  fades;                  // the materials it swaps in that cross-fade
+    d3_glows_t  glows;                  // ... and that glow on a clock
     int         next;                   // hash chain, -1 end
 } d3_skin_t;
 
@@ -186,6 +196,7 @@ typedef struct {
     char        timed_names[D3_MODAL_MATS][MAX_QPATH * 2];
     int         timed_from[D3_MODAL_MATS];
     d3_fades_t  fades;                  // its own materials that cross-fade
+    d3_glows_t  glows;                  // ... and that glow on a clock
 } d3_modal_t;
 
 // an .md5mesh's joint names, in the order of d3e_entity_t.joints
@@ -585,6 +596,20 @@ static int  d3_numremap;
 #define D3_MAX_FADES        256
 static material_fade_t d3_fades_now[D3_MAX_FADES];
 static int  d3_numfades;
+// ... and their glows on a clock now (entity_t.d3_glow_levels)
+#define D3_MAX_GLOW_NOW     512
+static int  d3_glow_now[D3_MAX_GLOW_NOW][2];
+static int  d3_numglow;
+// a glow's level over 16 seconds for an entity's parms (d3_glow_mean), kept: a
+// material number and the parms, its time offset (parm4) left out; mean 0 =
+// steady for them. Emptied with the map.
+#define D3_GLOW_MEANS       512
+typedef struct {
+    int         mat;
+    float       parms[12];
+    float       mean;
+} d3_glow_mean_t;
+static d3_glow_mean_t d3_glow_means[D3_GLOW_MEANS];
 
 static char d3_base_path[MAX_OSPATH];
 static char d3_save_path[MAX_OSPATH];
@@ -986,6 +1011,7 @@ static void d3_clear_models(void)
     Z_Free(d3.modals);
     d3.modals = NULL;
     d3.nummodals = d3.allocmodals = 0;
+    memset(d3_glow_means, 0, sizeof(d3_glow_means));
     d3.nodraw = 0;
     for (int i = 0; i < d3.numjointnames; i++)
         Z_Free(d3.jointnames[i].names);
@@ -2846,6 +2872,10 @@ static void d3_frame_scene(bool active, int frame_before)
             CPUPROF_DETAIL_END(D3_GUIS);
             CPUPROF_COUNT_SET(D3_GUIS_NEW, d3.guis_given - given);
         }
+        // THE ARCADE MACHINE'S MARQUEE: the sign over the cabinet shows its
+        // games' emblems (client/arcade.c CL_Arcade_Games) - GUI screens or not
+        if (R_D3Marquee)
+            R_D3Marquee(CL_D3_ArcadeMap() ? CL_Arcade_Games() : 0);
     }
 
     // the game went to another map itself (a level's exit, a new game or a
@@ -3644,6 +3674,27 @@ static void d3_fade_add(d3_fades_t *f, const char *name, int from)
     f->num++;
 }
 
+// (name), material number (mat), to (g) if its glow's colour reads time
+// (GLOWS THAT CHANGE) - whether it does for an entity's parms is asked as it
+// is drawn (d3_glow_mean)
+static void d3_glow_add(d3_glows_t *g, const char *name, int mat)
+{
+    char full[MAX_QPATH * 2];
+
+    if (g->num >= D3_GLOWS || mat <= 0 || !name || !name[0] ||
+        Q_concat(full, sizeof(full), d3.game, "/", name) >= sizeof(full))
+        return;
+    const d3material_t *dm = D3Material_Find(full);
+    if (!dm || !dm->glow[0] || !dm->anim)
+        return;
+    for (int i = 0; i < g->num; i++)
+        if (g->mat[i] == mat)
+            return;
+    g->mat[g->num] = mat;
+    Q_strlcpy(g->names[g->num], full, sizeof(g->names[0]));
+    g->num++;
+}
+
 /*
 AN ENTITY'S MATERIAL SWAPS (entity_t.material_remap): a material over all of
 it (its "shader"), else its skin (its "skin": skins/*.skin) - the hazmat
@@ -3679,6 +3730,7 @@ static const d3_skin_t *d3_skin_for(const char *name)
             s->swaps[s->numswaps][1] = to;
             s->numswaps++;
             d3_fade_add(&s->fades, swaps[i].to, to);
+            d3_glow_add(&s->glows, swaps[i].to, to);
         }
     }
     if (d3_show->integer == 4)
@@ -3721,8 +3773,35 @@ static d3_modal_t *d3_modal_for(const char *model)
 
     char path[MAX_OSPATH];
     d3mesh_t mesh;
-    if (!COM_FileExtension(key)[0] || Q_concat(path, sizeof(path), d3.game, "/", key) >= sizeof(path) ||
-        !D3Model_Load(path, &mesh))
+    if (!COM_FileExtension(key)[0] || Q_concat(path, sizeof(path), d3.game, "/", key) >= sizeof(path))
+        return mm;
+    // a .md5mesh: its meshes' materials ("shader"), for the glows on a clock
+    // only - a monster's eyes (GLOWS THAT CHANGE)
+    if (!Q_stricmp(COM_FileExtension(key), ".md5mesh")) {
+        char *text = NULL;
+        if (FS_LoadFile(path, (void **)&text) < 0 || !text)
+            return mm;
+        for (const char *t = text; (t = strstr(t, "shader")) != NULL; ) {
+            t += 6;
+            while (*t == ' ' || *t == '\t')
+                t++;
+            if (*t != '"')
+                continue;
+            const char *name = ++t;
+            while (*t && *t != '"' && *t != '\n')
+                t++;
+            char material[MAX_QPATH * 2];
+            const size_t len = min((size_t)(t - name), sizeof(material) - 1);
+            memcpy(material, name, len);
+            material[len] = 0;      // as the renderer names the mesh's (models.c)
+            d3_glow_add(&mm->glows, material, d3_material(material));
+        }
+        FS_FreeFile(text);
+        if (d3_show->integer == 4)
+            Com_Printf("Doom 3 model %s: %d glow%s on a clock\n", key, mm->glows.num, mm->glows.num == 1 ? "" : "s");
+        return mm;
+    }
+    if (!D3Model_Load(path, &mesh))
         return mm;
     for (int i = 0; i < mesh.nummaterials; i++) {
         char full[MAX_QPATH * 2];
@@ -3738,6 +3817,7 @@ static d3_modal_t *d3_modal_for(const char *model)
         }
         if (dm->fade_expr[0])
             d3_fade_add(&mm->fades, mesh.materials[i], d3_material(mesh.materials[i]));
+        d3_glow_add(&mm->glows, mesh.materials[i], d3_material(mesh.materials[i]));
         if (!dm->reads_mode || mm->num >= D3_MODAL_MATS)
             continue;
         Q_strlcpy(mm->names[mm->num], mesh.materials[i], sizeof(mm->names[0]));
@@ -3843,6 +3923,85 @@ static void d3_fade_swaps(const d3e_entity_t *ent, const d3_skin_t *skin, float 
         d3_fade_list(&skin->fades, ent, time);
     if (ent->model && ent->model[0])
         d3_fade_list(&d3_modal_for(ent->model)->fades, ent, time);
+}
+
+/*
+GLOWS THAT CHANGE (entity_t.d3_glow_levels). Matt, 2026-12-09: "make sure all
+the emissive lights blink flicker and pulse like they should". A glow on a
+model the game draws - a commando's eyes (eyestable[ time * .3 ]), a
+cacodemon's brain, a revenant's eyes, an archvile's hands (archtable[ ( time
++ parm4 ) * .8 ]), a security camera's lamp (camblinktable), candles, the
+Sabaoth lightning - held still: the map's glows blink by their light styles
+(bsp_d3.c find_style), and a model has none. Each such material on the entity,
+its skin's then its model's own, at the scene's time with the entity's parms,
+as the world's own glows are: its level over its mean (so its average is the
+look it had), at most 2, in the entity's colour if the stage is "colored".
+That goes in a colour slot of its own (d3sl_tint_rgb), and the renderer lights
+the meshes drawn with that material by it, and their light polys (vkpt main.c
+d3_glow_slot). A level of about 1 takes no slot. A sound-driven one reads a
+steady 0.75, as the world's do unheard. d3_glow_anim 0 (live): held still, as
+before.
+*/
+static cvar_t *d3_glow_anim;
+
+// the glow's level over 16 seconds for (parms), 0 for one that holds still for them
+static float d3_glow_mean(int mat, const d3material_t *m, const float *parms)
+{
+    float p[12];
+    memcpy(p, parms, sizeof(p));
+    p[4] = 0;       // a time offset: the same 16 seconds, later
+    uint32_t h = (uint32_t)mat * 2654435761u;
+    for (int k = 0; k < 12; k++) {
+        uint32_t b;
+        memcpy(&b, &p[k], sizeof(b));
+        h = (h ^ b) * 16777619u;
+    }
+    d3_glow_mean_t *c = &d3_glow_means[(h ^ (h >> 16)) & (D3_GLOW_MEANS - 1)];
+    if (c->mat == mat && !memcmp(c->parms, p, sizeof(p)))
+        return c->mean;
+    float mean, peak, low;
+    D3Material_LevelStats(m, p, &mean, &peak, &low);
+    c->mat = mat;
+    memcpy(c->parms, p, sizeof(p));
+    c->mean = peak - low <= 0.02f * peak ? 0.0f : max(mean, 0.01f);
+    return c->mean;
+}
+
+static void d3_glow_list(const d3_glows_t *g, const d3e_entity_t *ent, float time)
+{
+    for (int i = 0; i < g->num && d3_numglow < D3_MAX_GLOW_NOW; i++) {
+        const d3material_t *m = D3Material_Find(g->names[i]);
+        if (!m || !m->anim)
+            continue;
+        const float mean = d3_glow_mean(g->mat[i], m, ent->shader_parms);
+        if (mean <= 0)
+            continue;
+        float level = D3Material_LevelSound(m, time, ent->shader_parms, 0.75f) / mean;
+        clamp(level, 0.0f, 2.0f);
+        vec3_t rgb;
+        if (m->glow_colored)
+            VectorScale(ent->shader_parms, level, rgb);
+        else
+            VectorSet(rgb, level, level, level);
+        if (fabsf(rgb[0] - 1) < 0.004f && fabsf(rgb[1] - 1) < 0.004f && fabsf(rgb[2] - 1) < 0.004f)
+            continue;
+        const int slot = d3sl_tint_rgb(rgb, false);
+        if (!slot)
+            continue;
+        d3_glow_now[d3_numglow][0] = g->mat[i];
+        d3_glow_now[d3_numglow][1] = slot;
+        d3_numglow++;
+    }
+}
+
+static void d3_glow_levels(const d3e_entity_t *ent, const d3_skin_t *skin, float time)
+{
+    if (!d3_glow_anim->integer)
+        return;
+    if (skin)
+        d3_glow_list(&skin->glows, ent, time);
+    if (ent->model && ent->model[0])
+        d3_glow_list(&d3_modal_for(ent->model)->glows, ent, time);
 }
 
 /* DOOM 3'S BEAM (d3_flashlight_beam 1, live). Q2RTX's flashlight is a narrow
@@ -3988,7 +4147,7 @@ static qhandle_t d3_beam_profile(const char *shader, float half)
 
 static void d3_entity_remap(const d3e_entity_t *ent, int frame, float time, entity_t *e)
 {
-    const int start = d3_numremap, fades_start = d3_numfades;
+    const int start = d3_numremap, fades_start = d3_numfades, glows_start = d3_numglow;
     const d3_skin_t *skin = NULL;
 
     if (ent->shader && ent->shader[0]) {
@@ -4033,6 +4192,14 @@ static void d3_entity_remap(const d3e_entity_t *ent, int frame, float time, enti
     if (d3_numfades > fades_start) {
         e->material_fades = d3_fades_now + fades_start;
         e->num_material_fades = d3_numfades - fades_start;
+    }
+
+    // its glows on a clock (GLOWS THAT CHANGE): not the one material over all
+    // of it ("shader"), which is no model's own
+    d3_glow_levels(ent, skin, time);
+    if (d3_numglow > glows_start) {
+        e->d3_glow_levels = d3_glow_now[glows_start];
+        e->num_d3_glow_levels = d3_numglow - glows_start;
     }
 }
 
@@ -7546,6 +7713,7 @@ void CL_D3_RenderView(void)
     r_numentities = 0;
     d3_numremap = 0;
     d3_numfades = 0;
+    d3_numglow = 0;
     if (!d3_draw_entities->integer)
         return;
 
@@ -8395,6 +8563,8 @@ void CL_D3_Init(void)
     d3_fx_flow_rocket_push = Cvar_Get("d3_fx_flow_rocket_push", "800", 0);
     d3_fx_flow_rocket_burst = Cvar_Get("d3_fx_flow_rocket_burst", "0.08", 0);
     d3_timed = Cvar_Get("d3_timed", "1", 0);
+    // GLOWS THAT CHANGE: a model's glows on a clock blink and pulse (0: held still)
+    d3_glow_anim = Cvar_Get("d3_glow_anim", "1", 0);
     d3_crossfade = Cvar_Get("d3_crossfade", "1", 0);
     d3_plasma_light = Cvar_Get("d3_plasma_light", "1", 0);
     d3_plasma_ball_light = Cvar_Get("d3_plasma_ball_light", "1", CVAR_ARCHIVE);

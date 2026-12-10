@@ -905,6 +905,10 @@ void R_BeginRegistration_SW(const char *model)
                   __func__, fullname, Q_ErrorString(ret));
     }
 
+    // the arcade machine playing Quake and Quake II: this map's game's palette
+    // (image.c R_PaletteForMap8), before its images load
+    R_PaletteForMap8(bsp);
+
     if (bsp == r_worldmodel) {
         for (i = 0; i < bsp->numtexinfo; i++) {
             bsp->texinfo[i].image->registration_sequence = registration_sequence;

@@ -995,8 +995,8 @@ begin doom3_effects
         blank
         // "quake" only with Quake's own data (fs_quake1_id1)
         ifeq fs_quake1_id1 1
-            pairs --status "what the arcade machine in Mars City's cafeteria plays. 'quake' and 'quake ii' are the original games in their software renderer on the machine's screen, looping their demos: aim at the screen and click to play from Quake's start or Quake II's base1, Escape to stop. Its move-list sticker over the screen goes or comes back at the next map load (d3_arcade)" \
-                "arcade machine" d3_arcade "super turbo turkey puncher" 0 "quake" 1 "quake ii" 2
+            pairs --status "what the arcade machine in Mars City's cafeteria plays. 'quake' and 'quake ii' are the original games in their software renderer on the machine's screen, looping their demos: aim at the screen and click to play from Quake's start or Quake II's base1, Escape to stop. 'quake + quake ii' loops both games' demos in a random order and asks which to play. The sign over the screen shows the game's emblem; its move-list sticker goes or comes back at the next map load (d3_arcade)" \
+                "arcade machine" d3_arcade "super turbo turkey puncher" 0 "quake" 1 "quake ii" 2 "quake + quake ii" 3
         endif
         ifneq fs_quake1_id1 1
             pairs --status "what the arcade machine in Mars City's cafeteria plays. 'quake ii' is the original Quake II in its software renderer on the machine's screen, looping its demos: aim at the screen and click to play from base1, Escape to stop. Its move-list sticker over the screen goes or comes back at the next map load (d3_arcade)" \
@@ -2011,6 +2011,17 @@ begin quake1
     endif
     blank
     action "load game..." "set _ui_save_game quake1; pushmenu loadgame"
+end
+
+// client/arcade.c BOTH: the Doom 3 arcade machine's own game, playing Quake
+// and Quake II (d3_arcade 3), asks which to play when the player takes it
+// (child_play). Escape is the machine's: it gives the keys back to Doom 3
+begin arcade_pick
+    background #000000C0
+    style --compact
+    title "play which?"
+    action "quake" "arcade_play 1"
+    action "quake ii" "arcade_play 2"
 end
 
 begin skill

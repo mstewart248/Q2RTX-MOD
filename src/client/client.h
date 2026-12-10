@@ -1714,6 +1714,7 @@ bool CL_Arcade_KeyEvent(unsigned key, bool down);       // Key_Event: true = the
 bool CL_Arcade_MouseMove(int dx, int dy);               // CL_MouseMove: true = the cabinet took it
 bool CL_Arcade_Quiet(void);         // doom3.c: Doom 3's own music and voice for the machine off (a Quake game chosen)
 bool CL_Arcade_Playing(void);       // doom3.c: the cabinet has the keyboard and mouse, Doom 3's crosshair off
+int CL_Arcade_Games(void);          // doom3.c: the marquee's games - 1 Quake, 2 Quake II, 3 both, 0 its own
 // lightedit.c "attach": joint (joint) of every .md5mesh (model) in the scene,
 // in the world - origin and axes (rows) - at most max; how many. (skin): only
 // the copies wearing that skin decl ("skins/models/monsters/sentrybeam"); NULL

@@ -4098,6 +4098,36 @@ static uint32_t d3_tint_flags(const entity_t* entity)
 	return TEXTURE_FLAG_D3_LIGHT | TEXTURE_FLAG_D3_TINT | ((uint32_t)(entity->d3_tint - 1) << TEXTURE_FLAG_D3_LIGHT_SHIFT);
 }
 
+/* A DOOM 3 GLOW ON A CLOCK (client doom3.c GLOWS THAT CHANGE): a commando's
+   eyes, a camera's blinking lamp. The entity names its materials whose glow
+   reads time, each with a slot holding its level now; a mesh drawn with one
+   glows by that slot, whatever the material - TEXTURE_FLAG_D3_LIGHT with no
+   TINT, as a light's fixture follows its light (d3_light_level). Its light
+   polys too (LIGHT_POLY_MAKE_STYLE). (id) is the material's number, its
+   index + 1; 0 = none. */
+static int d3_glow_slot(const entity_t* entity, int id)
+{
+	const refdef_t* fd = vkpt_refdef.fd;
+	if (!entity->d3_glow_levels || !fd || !fd->d3_lights || id <= 0)
+		return 0;
+	for (int i = 0; i < entity->num_d3_glow_levels; i++)
+	{
+		const int slot = entity->d3_glow_levels[i * 2 + 1];
+		if (entity->d3_glow_levels[i * 2] == id && slot > 0 && slot <= min(fd->num_d3_lights, MAX_D3_LIGHTS))
+			return slot;
+	}
+	return 0;
+}
+
+// d3_tint_flags, or the material's glow on a clock in its place
+static uint32_t d3_mesh_flags(const entity_t* entity, uint32_t material_id)
+{
+	const int slot = d3_glow_slot(entity, (int)(material_id & MATERIAL_INDEX_MASK) + 1);
+	if (slot)
+		return TEXTURE_FLAG_D3_LIGHT | ((uint32_t)(slot - 1) << TEXTURE_FLAG_D3_LIGHT_SHIFT);
+	return d3_tint_flags(entity);
+}
+
 /*
 THE BURN AWAY (pt_d3_burn 1, live). Matt, 2026-12-01: "the bodies are supposed
 to have disintegration effect and not just disapear". A dead Doom 3 monster
@@ -4274,8 +4304,9 @@ static void fill_model_instance(ModelInstance* instance, const entity_t* entity,
 	// the blue shell off) - not on glass, which takes no shell either
 	instance->texture_flags = (q3_quad_look(entity) && !MAT_IsKind(material_id, MATERIAL_KIND_GLASS))
 		? TEXTURE_FLAG_Q3_QUAD : 0;
-	// a Doom 3 entity's colour, for its "colored" glows (LIVE LIGHTS)
-	instance->texture_flags |= d3_tint_flags(entity);
+	// a Doom 3 entity's colour, for its "colored" glows (LIVE LIGHTS), or its
+	// glow's level now if the mesh's is on a clock (d3_glow_slot)
+	instance->texture_flags |= d3_mesh_flags(entity, material_id);
 	// the invisibility powerup: water all over (compute_mesh_material_flags)
 	if (entity->flags & RF_CLOAK)
 		instance->texture_flags |= TEXTURE_FLAG_CLOAK;
@@ -5467,13 +5498,20 @@ prepare_entities(EntityUploadInfo* upload_info)
 				{
 					const int first_model_light = num_model_lights;
 					instance_model_lights(model->num_light_polys, polys, transform, hash, entity, true);
-					// a Doom 3 model's "colored" glows: the light in its colour now (LIVE LIGHTS)
-					if (d3_tint_flags(entity))
+					// a Doom 3 model's "colored" glows: the light in its colour now (LIVE LIGHTS);
+					// its glows on a clock: at their level now (d3_glow_slot)
+					const bool tinted = d3_tint_flags(entity) != 0;
+					if (tinted || entity->d3_glow_levels)
 					{
 						for (int k = first_model_light; k < num_model_lights; k++)
 						{
 							light_poly_t *light = model_lights + k;
-							if (light->material && light->material->d3_colored && !LIGHT_POLY_D3LIGHT(light->style))
+							if (!light->material || LIGHT_POLY_D3LIGHT(light->style))
+								continue;
+							const int glow = d3_glow_slot(entity, (int)(light->material - r_materials) + 1);
+							if (glow)
+								light->style = LIGHT_POLY_MAKE_STYLE(LIGHT_POLY_STYLE(light->style), glow);
+							else if (tinted && light->material->d3_colored)
 								light->style = LIGHT_POLY_MAKE_STYLE(LIGHT_POLY_STYLE(light->style), entity->d3_tint);
 						}
 					}
@@ -7536,6 +7574,28 @@ prepare_ubo(refdef_t *fd, mleaf_t* viewleaf, const reference_mode_t* ref_mode, c
 	ubo->pt_sun_needs_sky = (cvar_pt_sun_needs_sky->integer >= 2
 		|| (cvar_pt_sun_needs_sky->integer == 1 && vkpt_refdef.bsp_mesh_world_loaded && vkpt_refdef.bsp_mesh_world.d3))
 		? 1.f : 0.f;
+
+	/* A PANE SEEN IN A PANE, ON DOOM 3 (Matt, 2026-12-09, mars_city1's kitchen:
+	   "reflections in reflections are not working on doom3 ... but it looks like
+	   they are working on photo mode" - the soda machines reflected in a kitchen
+	   pane, seen in the snack machine's glass). Only the first pane splits the two
+	   fields; under a denoiser a later pane followed its most probable path
+	   (pt_glass_secondary_stochastic 0: refract while F < 0.75), so that pane's
+	   reflection was never traced in play. Photo mode samples it. Mode 1 samples it
+	   in play too - "they come back in the DLSS view with glass secondary
+	   stochastic and it doesn't look as blury in doom3". On 11-06 he found mode 1
+	   "super noisy with DLSS-RR" on Quake II glass, so the other games keep
+	   pt_glass_secondary_stochastic as it is, and a Doom 3 map takes
+	   pt_d3_glass_secondary_stochastic (default 1; -1 = whatever
+	   pt_glass_secondary_stochastic says). */
+	{
+		static cvar_t *cvar_pt_d3_glass_secondary;
+		if (!cvar_pt_d3_glass_secondary)
+			cvar_pt_d3_glass_secondary = Cvar_Get("pt_d3_glass_secondary_stochastic", "1", CVAR_ARCHIVE);
+		if (vkpt_refdef.bsp_mesh_world_loaded && vkpt_refdef.bsp_mesh_world.d3
+			&& cvar_pt_d3_glass_secondary->integer >= 0)
+			ubo->pt_glass_secondary_stochastic = (float)cvar_pt_d3_glass_secondary->integer;
+	}
 
 	// pt_fog_d3_sky_tint (global_ubo.h): a Doom 3 map's haze is white inside
 	// and the sky's red out under it - only on Doom 3 maps, and only under
@@ -13564,6 +13624,7 @@ void R_RegisterFunctionsRTX()
 	R_LatencySleep = Reflex_SleepAndBeginFrame;
 	R_D3GuiUpdate = vkpt_d3_gui_update;
 	R_D3GuiCrt = vkpt_d3_gui_crt;
+	R_D3Marquee = vkpt_d3_marquee;
 	R_D3Material = vkpt_d3_material;
 	R_UpdateRawImage = vkpt_update_raw_image;
 	vkpt_sound_register();

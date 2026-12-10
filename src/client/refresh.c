@@ -543,6 +543,7 @@ bool(*R_SoundTrace)(const r_sound_trace_t *trace, const char **why) = NULL;
 int(*R_FlowEmit)(const r_flow_emit_t *emit) = NULL;
 void(*R_D3GuiUpdate)(int slot, const byte *rgba, int width, int height) = NULL;
 void(*R_D3GuiCrt)(int slot, int mode) = NULL;
+void(*R_D3Marquee)(int games) = NULL;
 int(*R_D3Material)(const char *name) = NULL;
 bool(*R_UpdateRawImage)(qhandle_t pic, const char *name, const byte *rgba, int width, int height) = NULL;
 

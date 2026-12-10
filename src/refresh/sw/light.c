@@ -300,6 +300,21 @@ static void R_AddDynamicLights(surfbuild_t *b)
 }
 
 /*
+A FACE WITHOUT A LIGHTMAP, on a Quake map (Matt, 2026-12-09, Image #19: "There
+are a couple spots in Quake1 where the texture is full bright where it
+shouldn't be"). Quake's light tool leaves a face that no light reaches without
+a lightmap (lightofs -1): start.bsp has 528 of its 5767 drawn faces so -
+door and lift sides inside the walls, wmet4_4, cop1_6, wizmet1_8, skill3,
++0light01 in the world. Quake draws such a face black (R_BuildLightMap: no
+light, then the dynamic lights; only a map with no light at all is drawn full
+bright), Quake II as its texture is. On a Quake map it is Quake's.
+*/
+static bool R_DarkWithoutLightmap(const mface_t *surf)
+{
+    return !surf->sw_lightmap && r_worldmodel && r_worldmodel->q1 && r_worldmodel->lightmap;
+}
+
+/*
 ===============
 R_BuildLightMap8
 
@@ -319,8 +334,9 @@ static void R_BuildLightMap8(surfbuild_t *b)
     size = SW_S_MAX(surf) * SW_T_MAX(surf);
 
     // fullbright is the colormap's brightest row, as it was; a face without
-    // a lightmap shows its texture as it is, row 32, like 32-bit mode
-    if (r_fullbright->integer || !surf->sw_lightmap) {
+    // a lightmap shows its texture as it is, row 32, like 32-bit mode - but
+    // on a Quake map is dark (R_DarkWithoutLightmap)
+    if (r_fullbright->integer || (!surf->sw_lightmap && !R_DarkWithoutLightmap(surf))) {
         t = r_fullbright->integer ? 0 : 32 << 8;
         for (i = 0; i < size; i++)
             blocklights[i] = t;
@@ -332,7 +348,7 @@ static void R_BuildLightMap8(surfbuild_t *b)
 
 // add all the lightmaps
     lightmap = surf->sw_lightmap;
-    for (maps = 0; maps < surf->numstyles; maps++) {
+    for (maps = 0; lightmap && maps < surf->numstyles; maps++) {
         fixed8_t scale = b->ds.lightadj[maps];  // 8.8 fraction
 
         for (i = 0; i < size; i++, lightmap += LIGHTMAP_BYTES)
@@ -386,7 +402,7 @@ void R_BuildLightMap(surfbuild_t *b)
         return;
     }
 
-    if (r_fullbright->integer || !surf->sw_lightmap) {
+    if (r_fullbright->integer || (!surf->sw_lightmap && !R_DarkWithoutLightmap(surf))) {
         block = blocklights;
         for (i = 0; i < size; i++) {
             block[0] = block[1] = block[2] = 0x8000;   // the texture as it is
@@ -398,9 +414,9 @@ void R_BuildLightMap(surfbuild_t *b)
 // clear to no light
     memset(blocklights, 0, sizeof(blocklights[0]) * size * LIGHTMAP_BYTES);
 
-// add all the lightmaps
+// add all the lightmaps (none on a Quake face no light reaches: R_DarkWithoutLightmap)
     lightmap = surf->sw_lightmap;
-    for (maps = 0; maps < surf->numstyles; maps++) {
+    for (maps = 0; lightmap && maps < surf->numstyles; maps++) {
         fixed8_t        scale;
 
         block = blocklights;

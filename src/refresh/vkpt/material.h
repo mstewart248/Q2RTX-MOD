@@ -326,6 +326,10 @@ void vkpt_d3_gui_update(int slot, const byte* rgba, int width, int height);
 void vkpt_d3_gui_crt(int slot, int mode);
 void vkpt_d3_gui_crt_ubo(int* texture, int* mode);
 
+// R_D3Marquee: the arcade machine's sign - the games it plays (1 Quake, 2 Quake
+// II, 3 both) as their menu emblems on black, 0 its own picture
+void vkpt_d3_marquee(int games);
+
 // a Doom 3 screen's light now: the mean of its picture, linear, plus
 // EMISSIVE_TRANSFORM_BIAS as an emissive map's light_color (0 0 0 when black)
 const float* vkpt_d3_gui_light(int slot);

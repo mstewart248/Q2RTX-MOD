@@ -1495,24 +1495,26 @@ static void Com_AttractBuildList(void)
     /* THE ARCADE MACHINE'S LOOP (client/arcade.c): its one game's own demos,
        no add-on's - Quake II's demo1 and demo2, Quake's id1 three (Matt,
        2026-12-08: "Quake1 and Quake2 (no expansion) stock demos") */
-    const int arcade = CL_ArcadeChild();
+    const int arcade = CL_ArcadeChild();   // 1 Quake, 2 Quake II, 3 both
     if (arcade) {
         attract_count = 0;
         attract_num_openers = 0;
         attract_all_built = cl_attract_all->integer;
-        if (arcade == 2) {
+        if (arcade == 2 || arcade == 3) {
             for (i = 0; i < (int)q_countof(base_demos); i++) {
                 Q_snprintf(path, sizeof(path), "demos/%s.dm2", base_demos[i]);
                 if (FS_FileExists(path))
                     Com_AttractAdd(base_demos[i]);
             }
-        } else {
+        }
+        if (arcade == 1 || arcade == 3) {
             for (i = 0; i < 3; i++) {
                 if (Cvar_VariableInteger("fs_quake1_id1") && FS_FileExists(quake1_demos[i]))
                     Com_AttractAdd(quake1_demos[i]);
             }
         }
-        if (attract_count)
+        // both games' shuffled, none first (Matt, 2026-12-09: "can just play randomly")
+        if (attract_count && arcade != 3)
             attract_openers[attract_num_openers++] = 0;
         return;
     }

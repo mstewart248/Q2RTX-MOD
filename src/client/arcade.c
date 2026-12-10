@@ -65,6 +65,15 @@ Quake (Matt, 2026-12-09: "lets implement Quake1 on the arcade machine")
 draws with Quake's own scrolling sky (sw/sky.c QUAKE 1'S SKY). Offered only
 with Quake's data (fs_quake1_id1).
 
+BOTH (d3_arcade 3; Matt, 2026-12-09: "If they have the option set to play
+both ... have a menu option when you start playing to choose quake1 or
+quake2. And the stock Quake1 and Quake2 demos can just play randomly when you
+are not playing"): one machine loops Quake's demos and Quake II's, shuffled;
+a click asks which to play (q2rtx.menu arcade_pick, child_play). Each map
+draws in its own game's palette at 8 bits (sw_quake1_palette 2). Without
+Quake's data it is Quake II's machine. THE MARQUEE over the screen shows the
+chosen games' emblems on black (refresh.h R_D3Marquee, CL_Arcade_Games).
+
 ITS COLOURS (d3_arcade_8bit; Matt, 2026-12-09: "Quake2 on the arcade is using
 the 8 bit software renderer and Quake 1 is using the 32 ... Can we just make
 it an option"): 1 the software renderer's 8-bit view, as both games looked -
@@ -84,6 +93,7 @@ offers the setting, d3_arcade_available).
 #define ARCADE_HEIGHT       480
 #define ARCADE_QUAKE        1           // d3_arcade's games; 0 Doom 3's own
 #define ARCADE_QUAKE2       2
+#define ARCADE_BOTH         3           // Quake's demos and Quake II's; the player picks one to play
 
 #if defined(_WIN32) && REF_SOFT
 
@@ -157,6 +167,11 @@ static int arcade_chosen(void)
         return ARCADE_QUAKE2;
     if (d3_arcade->integer == ARCADE_QUAKE && Cvar_VariableInteger("fs_quake1_id1"))
         return ARCADE_QUAKE;
+    // both: Quake II's alone without Quake's data (Matt, 2026-12-09: "Everyone
+    // will have Quake2 to run this port. it will just be a matter if they have
+    // Quake1 or not")
+    if (d3_arcade->integer == ARCADE_BOTH)
+        return Cvar_VariableInteger("fs_quake1_id1") ? ARCADE_BOTH : ARCADE_QUAKE2;
     return 0;
 }
 
@@ -168,7 +183,7 @@ static int arcade_8bit(void)
 
 static const char *arcade_name(int game)
 {
-    return game == ARCADE_QUAKE ? "Quake" : "Quake II";
+    return game == ARCADE_QUAKE ? "Quake" : game == ARCADE_BOTH ? "Quake and Quake II" : "Quake II";
 }
 
 static struct {
@@ -318,7 +333,12 @@ static bool arcade_start(int game)
         " +set sw_threads 2 +set cl_async 1 +set cl_maxfps 62 +set r_maxfps 0 +set scr_fps 0 +set con_notifylines 0"
         " +set s_volume 0 +set ogg_volume 0 +set s_steamaudio 0"
         " +set logfile 1 +set logfile_name arcade +set sv_savedir arcade_save +set developer 0",
-        exe, name, bits8, bits8 && game == ARCADE_QUAKE);
+        exe, name, bits8, !bits8 ? 0 : game == ARCADE_QUAKE ? 1 : game == ARCADE_BOTH ? 2 : 0);
+    // both games: each map in its own game's palette (sw/image.c R_PaletteForMap8,
+    // the 2 above), their demos in a random order (common.c, no opener first;
+    // Matt, 2026-12-09: "the stock Quake1 and Quake2 demos can just play randomly")
+    if (game == ARCADE_BOTH)
+        len += Q_snprintf(cmd + len, sizeof(cmd) - len, " +set cl_attract_random 1");
     // our directories, where they aren't its own already (it starts in its
     // exe's folder, as we did: system.c fix_current_directory)
     if (sys_basedir && sys_basedir->string[0] && !arcade_same_dir(sys_basedir->string, exedir)) {
@@ -610,14 +630,26 @@ bool CL_Arcade_Playing(void)
     return arc.playing;
 }
 
+static void child_play_f(void);
+
 void CL_Arcade_Init(void)
 {
     d3_arcade = Cvar_Get("d3_arcade", "0", CVAR_ARCHIVE);
     d3_arcade_demo_sound = Cvar_Get("d3_arcade_demo_sound", "1", CVAR_ARCHIVE);
     d3_arcade_8bit = Cvar_Get("d3_arcade_8bit", "1", CVAR_ARCHIVE);
     Cvar_FullSet("d3_arcade_available", "1", CVAR_ROM, FROM_CODE);
+    Cmd_AddCommand("arcade_play", child_play_f);    // the machine's own (child_play), playing both
     arc.watched = -1;
     arc.volume[0] = arc.volume[1] = -1;
+}
+
+/*
+doom3.c THE ARCADE MACHINE'S MARQUEE (refresh.h R_D3Marquee): the games the
+sign over the cabinet shows - 1 Quake, 2 Quake II, 3 both - 0 its own.
+*/
+int CL_Arcade_Games(void)
+{
+    return arcade_chosen();
 }
 
 void CL_Arcade_Shutdown(void)
@@ -655,7 +687,7 @@ static void child_open(const char *name)
     if (child.mapping)
         child.shm = MapViewOfFile(child.mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(arcade_shm_t));
     if (!child.shm || child.shm->magic != ARCADE_MAGIC || child.shm->version != ARCADE_VERSION ||
-        (child.shm->game != ARCADE_QUAKE && child.shm->game != ARCADE_QUAKE2))
+        (child.shm->game != ARCADE_QUAKE && child.shm->game != ARCADE_QUAKE2 && child.shm->game != ARCADE_BOTH))
         exit(0);
     child.host = OpenProcess(SYNCHRONIZE, FALSE, child.shm->host_pid);
     child.game = child.shm->game;
@@ -726,6 +758,56 @@ static void child_wait_frame(void)
         WaitForSingleObject(child.timer, INFINITE);
 }
 
+/*
+ITS FRAMES, IN ITS LOG (Matt, 2026-12-09: "when you switch between Quake and
+Quake2 the arcade machine is running a little bit less smooth. Can you check
+into it?"): every 10 seconds it may be seen, a line in logs/arcade.log - the
+map, demos or played, frames a second, the time a frame took to make (the game,
+the software renderer and the copy into the shared memory: everything but
+child_wait_frame's wait) on average and at worst, the longest gap between two
+frames, and how many came more than 20 ms after the one before (one a
+sixtieth late at least). Measured from the frame's present to the next.
+*/
+static struct {
+    LONGLONG    window, last, work_from;    // QueryPerformanceCounter: the 10 s began, the last present, its wait ended
+    int         frames, late;
+    double      work_sum, work_max, gap_max;    // ms
+} cstat;
+
+static void child_frame_stats(LONGLONG now)
+{
+    if (!child.freq)
+        return;
+    if (!child.playing && !child.watched) {
+        cstat.window = 0;   // ten a second, unseen: not counted
+        return;
+    }
+    const double ms = 1000.0 / (double)child.freq;
+    if (!cstat.window) {
+        memset(&cstat, 0, sizeof(cstat));
+        cstat.window = cstat.last = now;
+        return;
+    }
+    const double gap = (double)(now - cstat.last) * ms;
+    const double work = cstat.work_from ? (double)(now - cstat.work_from) * ms : gap;
+    cstat.last = now;
+    cstat.frames++;
+    cstat.work_sum += work;
+    cstat.work_max = max(cstat.work_max, work);
+    cstat.gap_max = max(cstat.gap_max, gap);
+    if (gap > 20.0)
+        cstat.late++;
+    const double span = (double)(now - cstat.window) * ms;
+    if (span < 10000.0)
+        return;
+    Com_Printf("Arcade frames: %s, %s - %.1f a second, made in %.2f ms (worst %.1f), longest gap %.1f ms, %d late (over 20 ms)\n",
+               cl.mapname[0] ? cl.mapname : "(no map)", child.playing ? "played" : "demos",
+               cstat.frames * 1000.0 / span, cstat.work_sum / cstat.frames, cstat.work_max, cstat.gap_max, cstat.late);
+    cstat.window = now;
+    cstat.frames = cstat.late = 0;
+    cstat.work_sum = cstat.work_max = cstat.gap_max = 0;
+}
+
 // a finished frame (VID_PresentSoftware): the window's BGRX, as the GUI's RGBA,
 // into a buffer neither the newest nor the host's
 void CL_ArcadeChildPresent(const void *pixels, int pitch, int width, int height)
@@ -756,7 +838,13 @@ void CL_ArcadeChildPresent(const void *pixels, int pitch, int width, int height)
     }
     InterlockedExchange(&s->front, b);
     InterlockedIncrement(&s->frame_seq);
+
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    child_frame_stats(now.QuadPart);
     child_wait_frame();
+    QueryPerformanceCounter(&now);
+    cstat.work_from = now.QuadPart;   // the next frame is made from here
 }
 
 // how often it draws: in view or played, 60 a second (child_wait_frame); else
@@ -766,19 +854,42 @@ static void child_pace(void)
     Cvar_Set("r_maxfps", child.playing || child.watched ? "0" : "10");
 }
 
+// a game from its start: Quake II's base1, or the menu's "quake" (q2rtx.menu
+// quake1) - id1's campaign from its start
+static void child_start(int game)
+{
+    if (game == ARCADE_QUAKE2)
+        Cbuf_AddText(&cmd_buffer, "popmenu; set nextserver \"\"; deathmatch 0; coop 0; maxclients 1; map base1\n");
+    else
+        Cbuf_AddText(&cmd_buffer, "popmenu; set nextserver \"\"; skill 1; deathmatch 0; coop 0; maxclients 1; "
+                                  "set bot_match 0; set sp_campaign 0; map q1/start\n");
+}
+
 // the player took the cabinet: its game from the start, nothing of the
-// demo's left over (a key the demo never saw, the console, a menu)
+// demo's left over (a key the demo never saw, the console, a menu). Playing
+// both, first which (q2rtx.menu arcade_pick -> arcade_play; Matt, 2026-12-09:
+// "have a menu option when you start playing to choose quake1 or quake2"):
+// over the demo, which then ends where it ends - not the next one, whose
+// start would close the menu (common.c Com_AttractPlay's popmenu)
 static void child_play(void)
 {
     child.playing = true;
     Key_ClearStates();
     Con_Close(true);
-    if (child.game == ARCADE_QUAKE2)
-        Cbuf_AddText(&cmd_buffer, "popmenu; set nextserver \"\"; deathmatch 0; coop 0; maxclients 1; map base1\n");
-    else    // the menu's "quake" (q2rtx.menu quake1): id1's campaign from its start
-        Cbuf_AddText(&cmd_buffer, "popmenu; set nextserver \"\"; skill 1; deathmatch 0; coop 0; maxclients 1; "
-                                  "set bot_match 0; set sp_campaign 0; map q1/start\n");
+    if (child.game == ARCADE_BOTH)
+        Cbuf_AddText(&cmd_buffer, "popmenu; set nextserver \"\"; pushmenu arcade_pick\n");
+    else
+        child_start(child.game);
     child_pace();
+}
+
+// q2rtx.menu arcade_pick's rows: "arcade_play 1" Quake, 2 Quake II
+static void child_play_f(void)
+{
+    const int game = atoi(Cmd_Argv(1));
+    if (child.game != ARCADE_BOTH || !child.playing || (game != ARCADE_QUAKE && game != ARCADE_QUAKE2))
+        return;
+    child_start(game);
 }
 
 static void child_demos(void)
@@ -853,6 +964,7 @@ void CL_Arcade_Init(void)
 {
     Cvar_FullSet("d3_arcade_available", "0", CVAR_ROM, FROM_CODE);
 }
+int CL_Arcade_Games(void) { return 0; }
 void CL_Arcade_Shutdown(void) {}
 
 int CL_ArcadeChild(void) { return 0; }

@@ -178,14 +178,20 @@ textures keep their own indices (R_Quantize matches them exactly), and its
 fullbright colours, 224 to 255, stay bright in every row as in Quake. Its
 translucency table is made from its palette. Quake II's palette indices that
 reach the view - particles, shells - are mapped into it (r_q2index). Read at
-the renderer's start: the arcade machine's Quake starts with it.
+the renderer's start: the arcade machine's Quake starts with it. 2 follows
+the map (R_PaletteForMap8): Quake's on a Quake map, Quake II's on any other -
+the arcade machine playing both.
 */
+static bool r_palette_quake1;       // the view's palette is Quake's now
+static bool r_palette_want_quake1;  // sw_quake1_palette 2: the map is Quake's
+
 static bool R_LoadQuake1Palette(void)
 {
     byte    *pal, *cmap;
     int     plen, clen, i;
 
-    if (!Cvar_VariableInteger("sw_quake1_palette"))
+    const int mode = Cvar_VariableInteger("sw_quake1_palette");
+    if (!mode || (mode == 2 && !r_palette_want_quake1))
         return false;
     plen = FS_LoadFile("id1/gfx/palette.lmp", (void **)&pal);
     if (!pal) {
@@ -224,6 +230,7 @@ void R_InitPalette8(void)
     memset(pal_nearest_valid, 0, sizeof(pal_nearest_valid));
 
     const bool quake1 = R_LoadQuake1Palette();
+    r_palette_quake1 = quake1;
     for (i = 0; i < 256; i++) {
         if (!quake1)
             pal_rgb[i] = d_8to24table[i] & U32_RGB;
@@ -596,6 +603,80 @@ static void R_CreateNotexture(void)
             }
         }
     }
+}
+
+/*
+================
+R_PaletteForMap8
+
+sw_quake1_palette 2 (QUAKE'S OWN PALETTE): a map of the other game than the
+palette's - its palette and light rows instead, before its images load. The
+images already loaded keep their 32-bit pixels: their palette indices are
+made again from them, as their loading made them - before gamma, which they
+had after (R_LightScaleTexture), so that is taken back off (exactly at gamma
+1, the arcade machine's) - and the surface cache, all lit indices, emptied.
+The arcade machine playing Quake and Quake II (client/arcade.c d3_arcade 3;
+Matt, 2026-12-09: "If they have the option set to play both").
+================
+*/
+static void R_Requantize8(byte *out, const byte *in, int count, bool transparent, const byte *ungamma)
+{
+    int i;
+
+    for (i = 0; i < count; i++, in += TEX_BYTES) {
+        if (transparent && in[3] < 128)
+            out[i] = 255;
+        else if (ungamma)
+            out[i] = R_Quantize(ungamma[in[0]], ungamma[in[1]], ungamma[in[2]]);
+        else
+            out[i] = R_Quantize(in[0], in[1], in[2]);
+    }
+}
+
+void R_PaletteForMap8(const bsp_t *bsp)
+{
+    byte    ungamma[256];
+    image_t *image;
+    int     i, j;
+
+    if (Cvar_VariableInteger("sw_quake1_palette") != 2)
+        return;
+    r_palette_want_quake1 = bsp && bsp->q1;
+    if (r_palette_want_quake1 == r_palette_quake1)
+        return;
+
+    R_InitPalette8();
+
+    // gammatable's inverse: the input whose output is nearest
+    for (i = 0; i < 256; i++) {
+        int best = 0, err = 256;
+        for (j = 0; j < 256 && err; j++) {
+            const int e = abs(gammatable[j] - i);
+            if (e < err) {
+                err = e;
+                best = j;
+            }
+        }
+        ungamma[i] = best;
+    }
+
+    for (i = 0, image = r_images; i < r_numImages; i++, image++) {
+        if (!image->registration_sequence || !image->sw_pixels[0] || !image->sw_pixels8[0])
+            continue;
+        if (image->type == IT_WALL || image->type == IT_SKY) {
+            const int b = image->width * image->height;
+            R_Requantize8(image->sw_pixels8[0], image->sw_pixels[0],
+                          image->type == IT_WALL ? MIPSIZE(b) : b, false, ungamma);
+            if (image->sw_holes8)
+                R_Requantize8(image->sw_holes8, image->sw_pixels[0], b, true, ungamma);
+        } else if (image->type == IT_SKIN || image->type == IT_SPRITE) {
+            R_Requantize8(image->sw_pixels8[0], image->sw_pixels[0], image->upload_width * image->upload_height,
+                          image->type == IT_SPRITE, image->type == IT_SKIN ? ungamma : NULL);
+        }
+    }
+
+    R_CreateNotexture();
+    D_FlushCaches();
 }
 
 /*

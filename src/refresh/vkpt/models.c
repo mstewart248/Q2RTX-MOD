@@ -1772,10 +1772,27 @@ static void d3_eyeball_texcoords(maliasmesh_t *mesh, const float scale[2], bool 
   file's order: outward. Bind pose; the skinning turns them with the bones,
   where Doom 3 rederived them from each frame's positions.
 
+  A CORNER WHOSE FRAME POINTS INTO ITS OWN FACES KEEPS THE SMOOTH ONE (Matt,
+  2026-12-09, a dead cacodemon in commoutside: "something is messed up with
+  the cacodemon skin/model" - dark folded-paper wedges). On a thin spike the
+  biggest triangle at a corner can be another side of the spike, so its normal
+  is more than 90 degrees from the faces on this side: the cacodemon's two long
+  side spikes are nearly all such corners (197 of its 823). Renderbump could
+  not bake that back - Doom 3's own shaded normal there is 55-83 deg off the
+  face, hidden by the material's noselfshadow - and the path tracer shades
+  from the flat face, so those faces shadowed themselves black. Measured
+  offline (bind pose, 40 shadowed directions): the spike faces went black with
+  these frames, lit with the smooth ones. Such a corner takes back the smooth
+  normal and tangent it had before (mesh->normals; the summed tangents, as
+  compute_missing_model_tangents makes them). The fat zombie's mirror line
+  keeps its fix (36 of 896 corners fall back; mirror-line jump median 3.4 deg,
+  p90 20.4, as without). d3_unsmoothed_tangents 2 = Doom 3's frames on every
+  corner, the 12-06 build (vid_restart).
+
 =================================================================
 */
 
-static void md5_d3_unsmoothed_frames(model_t *model, maliasmesh_t *mesh, const char *mod_name)
+static void md5_d3_unsmoothed_frames(model_t *model, maliasmesh_t *mesh, const char *mod_name, bool keep_inward)
 {
 	const int nv = mesh->numverts;
 	vec3_t *normals = MOD_Malloc(sizeof(vec3_t) * nv);
@@ -1837,6 +1854,38 @@ static void md5_d3_unsmoothed_frames(model_t *model, maliasmesh_t *mesh, const c
 		}
 	}
 
+	// a corner whose biggest triangle faces away from another face it is on
+	// (more than 90 deg): the smooth frame, see the note above
+	int smoothed = 0;
+	if (!keep_inward)
+	{
+		for (int tri = 0; tri < mesh->numtris; tri++)
+		{
+			const int *ix = mesh->indices + tri * 3;
+			vec3_t dP0, dP1, n;
+			VectorSubtract(mesh->positions[ix[1]], mesh->positions[ix[0]], dP0);
+			VectorSubtract(mesh->positions[ix[2]], mesh->positions[ix[0]], dP1);
+			CrossProduct(dP0, dP1, n);
+			if (VectorNormalize(n) <= 0.f)
+				continue;
+			for (int k = 0; k < 3; k++)
+			{
+				const int v = ix[k];
+				if (best[v] > 0.f && DotProduct(normals[v], n) < 0.f)
+					best[v] = 0.f;    // marked: no Doom 3 frame for this corner
+			}
+		}
+		for (int v = 0; v < nv; v++)
+		{
+			if (best[v] != 0.f)
+				continue;
+			VectorCopy(mesh->normals[v], normals[v]);
+			VectorCopy(tsum[v], tangents[v]);    // none: made below, as for no texture area
+			VectorNormalize(tangents[v]);
+			smoothed++;
+		}
+	}
+
 	for (int v = 0; v < nv; v++)
 	{
 		if (best[v] > 0.f && DotProduct(normals[v], mesh->normals[v]) < 0.f)
@@ -1857,8 +1906,8 @@ static void md5_d3_unsmoothed_frames(model_t *model, maliasmesh_t *mesh, const c
 		}
 	}
 
-	Com_DPrintf("%s: unsmoothedTangents frames, %d corners (%d facing in, %d without texture area)\n",
-				mod_name, nv, flipped, no_uv);
+	Com_DPrintf("%s: unsmoothedTangents frames, %d corners (%d facing in, %d without texture area, %d smooth: facing away from a face)\n",
+				mod_name, nv, flipped, no_uv, smoothed);
 
 	mesh->normals = normals;
 	mesh->tangents = tangents;
@@ -1954,9 +2003,10 @@ int MOD_LoadMD5_RTX(model_t *model, const void *rawdata, size_t length, const ch
 			if (d3 && d3->eyeball)
 				d3_eyeball_texcoords(mesh, d3->eye_scale, model->iqmData->blend_indices != NULL, mod_name);
 			// Doom 3 takes the flag from the mesh's own material, whatever skin it wears
+			// 0: the smooth frames, as before 12-06; 2: Doom 3's on every corner, as 12-06 (vid_restart)
 			else if (d3 && d3->unsmoothed_tangents && !iqm_mesh->tessellated &&
-					 Cvar_Get("d3_unsmoothed_tangents", "1", 0)->integer)    // 0: the smooth frames, as before (vid_restart)
-				md5_d3_unsmoothed_frames(model, mesh, mod_name);
+					 Cvar_Get("d3_unsmoothed_tangents", "1", 0)->integer)
+				md5_d3_unsmoothed_frames(model, mesh, mod_name, Cvar_Get("d3_unsmoothed_tangents", "1", 0)->integer == 2);
 		}
 		else if (!Q_strncasecmp(iqm_mesh->material, "doom3/", 6) || !Q_strncasecmp(iqm_mesh->material, "d3xp/", 5))
 		{

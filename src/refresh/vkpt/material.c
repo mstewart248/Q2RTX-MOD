@@ -4230,6 +4230,200 @@ void vkpt_d3_gui_crt_ubo(int* texture, int* mode)
 	*mode = image ? d3_crt_mode : 0;
 }
 
+/* THE ARCADE MACHINE'S MARQUEE (client/doom3.c, client/arcade.c
+   CL_Arcade_Games; Matt, 2026-12-09: "just pull the Quake logos out of the
+   game pak files and put it on a black background and call it a day ... If
+   they have the option set to play both just do Q1 logo plus sign Q2 logo
+   centered on a black background ... you could even get away with using the
+   Q1 and Q2 logos from the menus" - no glow "yet"). The sign over the
+   cabinet's screen (arcade_logo, Super Turbo Turkey Puncher's 256 x 64) shows
+   the games the machine plays - 1 Quake, 2 Quake II, 3 both - as their menus'
+   emblems: Quake's menudot1 (16 x 24) and Quake II's m_cursor0 (22 x 29, the
+   menu's own - the rerelease's green one where it has it), each cut to what it
+   covers and the most whole times it fits, centred on black, a plus between
+   them for both. 0 is the
+   sign's own picture again. Told every frame of a Doom 3 map, and the
+   material looked at each time, so one made again (a map load, a reload)
+   gets the sign again. */
+#define D3_MARQUEE_W		512		// the sign's 4:1, its texels square
+#define D3_MARQUEE_H		128
+#define D3_MARQUEE_IMAGE	"**d3marquee**"
+
+static struct {
+	int				games;			// what the image shows; 0 not made
+	qhandle_t		handle;
+	image_t*		stock;			// the sign's own picture, while ours is on it
+	char			stock_name[MAX_QPATH];
+	imagetype_t		stock_type;
+	imageflags_t	stock_flags;
+} d3_marquee;
+
+// a game's emblem from its menu (1 Quake, 2 Quake II): the part of its picture
+// it covers - menudot1 is 15 x 15 in its 16 x 24 - so both are of a size
+typedef struct {
+	const image_t*	pic;
+	int				x, y, w, h;
+} d3_emblem_t;
+
+static bool d3_marquee_emblem(int game, d3_emblem_t* e)
+{
+	image_t* image = IMG_Find(game == 1 ? "id1/id1/gfx/menudot1.lmp" : "pics/m_cursor0.pcx", IT_PIC, IF_NONE);
+	if (!image || image == R_NOTEXTURE || !image->pix_data || image->pixel_format != PF_R8G8B8A8_UNORM
+		|| image->upload_width <= 0 || image->upload_height <= 0)
+		return false;
+	const int w = image->upload_width, h = image->upload_height;
+	int x0 = w, y0 = h, x1 = -1, y1 = -1;
+	for (int y = 0; y < h; y++)
+	{
+		for (int x = 0; x < w; x++)
+		{
+			if (!image->pix_data[((size_t)y * w + x) * 4 + 3])
+				continue;
+			x0 = min(x0, x); x1 = max(x1, x);
+			y0 = min(y0, y); y1 = max(y1, y);
+		}
+	}
+	if (x1 < 0)
+		return false;
+	e->pic = image;
+	e->x = x0; e->y = y0;
+	e->w = x1 - x0 + 1; e->h = y1 - y0 + 1;
+	return true;
+}
+
+// an emblem s times its size, its left at x, centred top to bottom, over black
+static void d3_marquee_blit(byte* out, const d3_emblem_t* e, int x, int s)
+{
+	const int y0 = (D3_MARQUEE_H - e->h * s) / 2;
+	for (int y = max(0, -y0); y < e->h * s && y0 + y < D3_MARQUEE_H; y++)
+	{
+		const byte* row = e->pic->pix_data + ((size_t)(e->y + y / s) * e->pic->upload_width + e->x) * 4;
+		byte* o = out + ((size_t)(y0 + y) * D3_MARQUEE_W) * 4;
+		for (int i = max(0, -x); i < e->w * s && x + i < D3_MARQUEE_W; i++)
+		{
+			const byte* p = row + (i / s) * 4;
+			byte* q = o + (size_t)(x + i) * 4;
+			q[0] = (byte)(p[0] * p[3] / 255);
+			q[1] = (byte)(p[1] * p[3] / 255);
+			q[2] = (byte)(p[2] * p[3] / 255);
+		}
+	}
+}
+
+static void d3_marquee_compose(byte* out, int games)
+{
+	for (int i = 0; i < D3_MARQUEE_W * D3_MARQUEE_H; i++)
+	{
+		out[i * 4 + 0] = out[i * 4 + 1] = out[i * 4 + 2] = 0;
+		out[i * 4 + 3] = 255;
+	}
+	d3_emblem_t e1, e2;
+	const bool q1 = (games & 1) && d3_marquee_emblem(1, &e1);
+	const bool q2 = (games & 2) && d3_marquee_emblem(2, &e2);
+	const int room = D3_MARQUEE_H * 13 / 16;	// a margin above and below
+	const int s1 = q1 ? max(1, room / e1.h) : 0;
+	const int s2 = q2 ? max(1, room / e2.h) : 0;
+	const int w1 = q1 ? e1.w * s1 : 0, w2 = q2 ? e2.w * s2 : 0;
+	// the plus: nine of the emblems' pixels across, its bars three thick
+	const int ps = q1 && q2 ? min(s1, s2) : 0;
+	const int plus = 9 * ps, gap = 6 * ps;
+	int x = (D3_MARQUEE_W - (w1 + w2 + plus + 2 * gap)) / 2;
+	if (q1)
+	{
+		d3_marquee_blit(out, &e1, x, s1);
+		x += w1 + gap;
+	}
+	if (ps)
+	{
+		const int y0 = (D3_MARQUEE_H - plus) / 2;
+		for (int y = 0; y < plus; y++)
+		{
+			for (int i = 0; i < plus; i++)
+			{
+				const bool bar = (y >= 3 * ps && y < 6 * ps) || (i >= 3 * ps && i < 6 * ps);
+				if (!bar || x + i < 0 || x + i >= D3_MARQUEE_W || y0 + y < 0 || y0 + y >= D3_MARQUEE_H)
+					continue;
+				byte* q = out + ((size_t)(y0 + y) * D3_MARQUEE_W + x + i) * 4;
+				q[0] = q[1] = q[2] = 190;
+			}
+		}
+		x += plus + gap;
+	}
+	if (q2)
+		d3_marquee_blit(out, &e2, x, s2);
+}
+
+void vkpt_d3_marquee(int games)
+{
+	static const char name[] = "doom3/models/mapobjects/arcade_machine/arcade_logo";
+	pbr_material_t* mat = find_material(name, Com_HashString(name, RMATERIALS_HASH), r_materials, MAX_PBR_MATERIALS);
+	if (!mat)
+		return;
+
+	image_t* ours = d3_marquee.handle ? IMG_ForHandle(d3_marquee.handle) : NULL;
+	if (ours && (ours == R_NOTEXTURE || !ours->registration_sequence || strcmp(ours->name, D3_MARQUEE_IMAGE)
+		|| !ours->pix_data || ours->upload_width != D3_MARQUEE_W || ours->upload_height != D3_MARQUEE_H))
+		ours = NULL;
+
+	games &= 3;
+	if (!games)
+	{
+		if (!ours || mat->image_base != ours)
+			return;
+		// the sign's own picture: the one it had if that is still loaded, else found again
+		image_t* stock = d3_marquee.stock;
+		if (!stock || !stock->registration_sequence || strcmp(stock->name, d3_marquee.stock_name))
+			stock = d3_marquee.stock_name[0] ? IMG_Find(d3_marquee.stock_name, d3_marquee.stock_type, d3_marquee.stock_flags) : NULL;
+		mat->image_base = stock && stock != R_NOTEXTURE ? stock : NULL;
+		d3_marquee.stock = NULL;
+		vkpt_reset_accumulation();
+		return;
+	}
+
+	if (!ours || d3_marquee.games != games)
+	{
+		byte* pixels = Z_Malloc(D3_MARQUEE_W * D3_MARQUEE_H * 4);
+		d3_marquee_compose(pixels, games);
+		if (!ours)
+		{
+			// one made at an earlier load is found again, and keeps its own pixels
+			d3_marquee.handle = R_RegisterRawImage(D3_MARQUEE_IMAGE, D3_MARQUEE_W, D3_MARQUEE_H, pixels, IT_WALL, IF_SRGB);
+			ours = d3_marquee.handle ? IMG_ForHandle(d3_marquee.handle) : NULL;
+			if (!ours || ours == R_NOTEXTURE || !ours->pix_data
+				|| ours->upload_width != D3_MARQUEE_W || ours->upload_height != D3_MARQUEE_H)
+			{
+				if (!ours || ours->pix_data != pixels)
+					Z_Free(pixels);
+				d3_marquee.handle = 0;
+				return;
+			}
+		}
+		if (ours->pix_data != pixels)
+		{
+			memcpy(ours->pix_data, pixels, D3_MARQUEE_W * D3_MARQUEE_H * 4);
+			IMG_PixelsEdited(ours);
+			Z_Free(pixels);
+		}
+		d3_marquee.games = games;
+		if (mat->image_base == ours)
+			vkpt_reset_accumulation();
+	}
+
+	if (mat->image_base != ours)
+	{
+		d3_marquee.stock = mat->image_base;
+		d3_marquee.stock_name[0] = 0;
+		if (mat->image_base)
+		{
+			Q_strlcpy(d3_marquee.stock_name, mat->image_base->name, sizeof(d3_marquee.stock_name));
+			d3_marquee.stock_type = mat->image_base->type;
+			d3_marquee.stock_flags = mat->image_base->flags;
+		}
+		mat->image_base = ours;
+		vkpt_reset_accumulation();
+	}
+}
+
 static bool apply_d3_gui(pbr_material_t* mat, const d3material_t* d3)
 {
 	const int slot = D3Material_GuiSlot(mat->name);

@@ -217,6 +217,14 @@ typedef struct entity_s {
 	// what a "colored" glow of its is multiplied by (MATERIAL_W13_D3_COLORED)
 	int d3_tint;
 
+	// Doom 3 (client/doom3.c GLOWS THAT CHANGE): its glows whose colour reads
+	// time - a commando's eyes, a camera's blinking lamp - as num_d3_glow_levels
+	// pairs: the material as drawn (an R_D3Material number) and its level now,
+	// as refdef_t.d3_lights index + 1. A mesh drawn with it glows by that
+	// whatever the material, and so does its light. NULL = none.
+	const int *d3_glow_levels;
+	int num_d3_glow_levels;
+
 	// Doom 3 (client/doom3.c THE BURN AWAY): a dead monster burning away, for
 	// d3_burn_time seconds now (shaderParm 7, its time of death, set): each
 	// of its materials with a burn (d3material_t.burn_image) eats its skin away
@@ -1193,6 +1201,12 @@ extern void    (*R_D3GuiUpdate)(int slot, const byte *rgba, int width, int heigh
 // (240 lines), 2 a VGA monitor (480) - or none is (-1, 0). NULL on renderers
 // without GUI screens.
 extern void    (*R_D3GuiCrt)(int slot, int mode);
+
+// THE ARCADE MACHINE'S MARQUEE (client/doom3.c, client/arcade.c CL_Arcade_Games):
+// the sign over Mars City's arcade cabinet shows <games> - 1 Quake, 2 Quake II,
+// 3 both - as their menus' emblems on black, 0 its own picture. Every frame of
+// a Doom 3 map. NULL on renderers without Doom 3 materials.
+extern void    (*R_D3Marquee)(int games);
 
 // The slots: the map's screens (bsp_t.d3guis) first, then those on models the
 // game moves (a door's panel, a soda machine's), given out by client/doom3.c.

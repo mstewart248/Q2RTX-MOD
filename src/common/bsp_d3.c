@@ -2855,6 +2855,7 @@ static void light_pass(d3load_t *L, const char *game)
 {
     const d3material_t **mats = Z_Mallocz(sizeof(*mats) * max(L->nummaterials, 1));
     int lifted = 0, styled = 0, fixtures = 0, tinted = 0, flared = 0;
+    int sub_glow = 0, sub_glow_tris = 0;     // the brush models walked along with t (GLOW OF THEIR OWN)
     // the old way, A/B: scripted lights' fixtures on shared styles (51 at most)
     // as well as following their lights (d3_scripted_styles 1, at map load)
     const bool d3_scripted_styles = Cvar_VariableInteger("d3_scripted_styles") != 0;
@@ -3072,9 +3073,29 @@ static void light_pass(d3load_t *L, const char *game)
             }
         }
 
-        // the game's brush models are in their own space: no fixtures there
-        if (t >= L->firstsubtri)
+        /* the game's brush models are in their own space: no fixtures there.
+           A GLOW OF THEIR OWN THAT CHANGES still takes its style, with its
+           entity's parms - a style is a level, not a place (Matt, 2026-12-09,
+           commoutside: two blinkydec1 panels, ".2 * sintable[.002 + time] +
+           .2", on the wall section *227 held still while the one on the world
+           beside them pulsed). The renderer gives a brush model's faces their
+           styles as the world's (bsp_mesh.c collect_surfaces); the spectrum's
+           pentagrams above ride them the same way. */
+        if (t >= L->firstsubtri) {
+            if (m->glow[0] && m->anim) {
+                while (sub_glow < L->numsubs && t >= L->subfirst[sub_glow] + L->subcount[sub_glow])
+                    sub_glow++;
+                const d3ent_t *owner = L->subent && sub_glow < L->numsubs && t >= L->subfirst[sub_glow]
+                    ? &ARRAY_AT(L->ents, d3ent_t, L->subent[sub_glow]) : NULL;
+                const int style = find_style(L, game, L->materials[tri->material], owner ? owner->parms : NULL, false, true);
+                if (style) {
+                    L->tristyle[t] = (byte)style;
+                    styled++;
+                    sub_glow_tris++;
+                }
+            }
             continue;
+        }
 
         // no glow of Doom 3's: the light that lit it, for a glow a .mat gives
         // it (LIT, NOT GLOWING)
@@ -3258,8 +3279,9 @@ static void light_pass(d3load_t *L, const char *game)
         scripted_styles += L->styles[i].scripted;
     Com_Printf("Doom 3 map: %d scripted lights in %d groups; %d styles for them, %d triangles "
                "(%d styles in all); %d fixture triangles follow their lights, %d more the light that lit them "
-               "(%d a lamp's own light)\n",
-               scripted_lights, numgroups, scripted_styles, scripted_tris, L->numstyles, linked_tris, lit_tris, lamp_tris);
+               "(%d a lamp's own light); %d brush-model triangles glow on their own style\n",
+               scripted_lights, numgroups, scripted_styles, scripted_tris, L->numstyles, linked_tris, lit_tris, lamp_tris,
+               sub_glow_tris);
 
     Z_Free(tribest);
     Z_Free(share);
@@ -4017,10 +4039,27 @@ static void triangle_sdir(const d3tri_t *tri, vec3_t sdir)
    position, texture coordinates and normal - a texture seam's two sides, or a hard
    edge's, stay apart, as Doom 3's two vertices do. Returns the sum per corner
    (tris * 3), or NULL under d3_tangent_smooth 0 (read at map load): each
-   triangle's own, as before. */
+   triangle's own, as before.
+
+   AND THE SAME TEXTURE WINDING (Matt, 2026-12-09, Image #15: the snack machine
+   "weirdness" - each half of its front lit from a different side, split down the
+   middle, "in a lot of the skinned geometry"). A model drawn half and mirrored
+   (filler/snackmachine.lwo: its two halves wear the same texels, one wound the
+   other way in texture space) meets its mirror image along the seam with the
+   same position, texture coordinates and normal on both sides - one vertex, by
+   the rule above - so the seam's tangent was the left half's u direction plus
+   the right half's: on a bent front they do not cancel, and what is left points
+   into the model, through both halves' "agrees with mine" test. Flattened onto
+   the surface it is any direction at all, and the big panels from the seam to
+   their edge turned their normal map with it: 71 of the model's 690 corners more
+   than 30 degrees off their own u. Doom 3 splits such a vertex in two
+   (R_DuplicateMirroredVertexes, "so tangent space smoothing at the vertex
+   doesn't degenerate"); so does this, by the triangle's winding in texture space
+   (0 of 690). */
 typedef struct {
     int     ent, surf;
     float   xyz[3], st[2], normal[3];
+    int     polarity;       // the triangle's winding in texture space: 1, -1, 0 none
 } d3vkey_t;
 
 static void vertex_key(const d3tri_t *tri, int k, d3vkey_t *key)
@@ -4032,6 +4071,9 @@ static void vertex_key(const d3tri_t *tri, int k, d3vkey_t *key)
     key->st[0] = tri->v[k].st[0];
     key->st[1] = tri->v[k].st[1];
     VectorCopy(tri->v[k].normal, key->normal);
+    const float area = (tri->v[1].st[0] - tri->v[0].st[0]) * (tri->v[2].st[1] - tri->v[0].st[1]) -
+                       (tri->v[2].st[0] - tri->v[0].st[0]) * (tri->v[1].st[1] - tri->v[0].st[1]);
+    key->polarity = area > 0 ? 1 : area < 0 ? -1 : 0;
 }
 
 static uint32_t vertex_hash(const d3vkey_t *key)
@@ -4266,8 +4308,8 @@ bool BSP_D3ArcadeQuake(const char *name)
         return false;
     if (!Cvar_VariableInteger("d3_arcade_available"))
         return false;
-    const int arcade = Cvar_VariableInteger("d3_arcade");
-    return arcade == 2 || (arcade == 1 && Cvar_VariableInteger("fs_quake1_id1"));
+    const int arcade = Cvar_VariableInteger("d3_arcade");   // client/arcade.c: 1 Quake, 2 Quake II, 3 both
+    return arcade == 2 || arcade == 3 || (arcade == 1 && Cvar_VariableInteger("fs_quake1_id1"));
 }
 
 /* THE MAP'S SCRIPT. Doom 3 keeps a single-player map's script in script/, not

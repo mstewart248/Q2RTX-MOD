@@ -1575,7 +1575,7 @@ doom3/textures/base_light/blinkydec1_b#637fdf87:
 #	texture_base doom3/textures/base_light/blinkydec1_b_d.tga
 #	texture_normals doom3/textures/base_light/blinkydec1_local.tga
 #	texture_roughness d3prog/0b470109.tga
-#	texture_emissive doom3/textures/base_light/blinkydec1_b_add.tga
+	texture_emissive materialDev/doom3/textures/base_light/blinkydec1_b_d_emit.png
 #	texture_mask doom3/textures/base_light/blinkydec1_b_d*M3.wal
 #	bump_scale 1
 #	displace_in 0.05
@@ -1583,7 +1583,7 @@ doom3/textures/base_light/blinkydec1_b#637fdf87:
 #	metalness_factor 0
 #	specular_factor 1
 #	base_factor 1
-	emissive_factor 1
+	emissive_factor 2
 #	light_factor 1
 #	kind REGULAR
 #	is_light 1
