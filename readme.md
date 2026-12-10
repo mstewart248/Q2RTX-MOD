@@ -164,6 +164,20 @@ for one that is missing counts as off. The read-only `pt_dlss_available`,
 `pt_dlss_dldn_available`, `pt_dlss_fg_available`, `pt_dlss5_available` and
 `pt_reflex_available` say what was found.
 
+**Use current DLLs: 310.9.16 or newer.** Ray Reconstruction here is given
+inputs that older DLSS releases most likely do not handle: the responsivity
+mask (`pt_dlss_animated_responsive`), for screens and animated textures that
+have no motion vectors, and the transparency layer (`pt_dlss_particle_layer`),
+which stops particles from ghosting. With an older `nvngx_dlssd.dll`, such as
+one taken from another game's folder, RR has crashed the game as soon as it was
+switched on, or drawn nothing but the particles, while Super Resolution and
+frame generation kept working
+([#50](https://github.com/mstewart248/Q2RTX-MOD/issues/50)). The DLLs from a
+current [Streamline SDK release](https://github.com/NVIDIA-RTX/Streamline/releases)
+work (2.14.16, whose DLLs are 310.9.16.0). The game does not use Streamline; it
+only needs the three DLLs. A DLL's version is under **Properties** →
+**Details** in Explorer.
+
 DLSS-specific renderer work that made the above actually look right:
 
 * **Full-resolution reflection and refraction fields** (`pt_dlss_split_fields`,

@@ -143,6 +143,18 @@ copies and put them in the same folder as q2rtx.exe:
 Without them the game runs normally, and the menu does not show the DLSS
 options whose DLL is missing. The same DLLs serve both RTX renderers.
 
+USE CURRENT DLLS: version 310.9.16 or newer. Ray Reconstruction uses inputs
+that older DLSS releases most likely do not handle. With an older
+nvngx_dlssd.dll, such as one copied from another game's folder, turning Ray
+Reconstruction on has crashed the game or drawn nothing but the particles,
+while Super Resolution and Frame Generation kept working. The DLLs from a
+current Streamline SDK release work (2.14.16, whose DLLs are 310.9.16.0):
+
+    https://github.com/NVIDIA-RTX/Streamline/releases
+
+The game does not use Streamline itself; it only needs the three DLLs. To see
+a DLL's version, right-click it in Explorer -> Properties -> Details.
+
 THE DIRECT3D 12 RENDERER is around 20% faster than the Vulkan one on the
 developer's machine. Pick "rtx (direct3d 12)" under options -> graphics
 settings -> renderer..., or type  vid_rtx 3  in the console.
