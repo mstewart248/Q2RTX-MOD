@@ -86,6 +86,9 @@ extern uint64_t cpuprof_wait_us;
     CPUPROF_DD(GLOW_SETUP,   "glow set-up")   /* lights: which glows to work out, programs set up (main thread) */ \
     CPUPROF_DD(GLOW_EVAL,    "glow eval")     /* lights: the glows worked out (workers, and the wait for them) */ \
     CPUPROF_DD(LIGHT_COPY,   "light copy")    /* lights: every light into the upload, inline glows included */ \
+    CPUPROF_DD(LIST_BUILD,   "list build")    /* light lists: built again (lcache_build); the rest of it is the staging */ \
+    CPUPROF_DD(ENT_PREP,     "entity prep")   /* scene: prepare_entities (instances, model lights) and the other lights added */ \
+    CPUPROF_DD(LIGHT_MATCH,  "light match")   /* scene: model lights sorted and matched to last frame's */ \
     CPUPROF_DD(FLOW,         "flow")          /* rrender: vkpt_flow_update */ \
     CPUPROF_DD(TRANSPARENT,  "transparent")   /* rrender: particles, beams, sprites to geometry */ \
     CPUPROF_DD(BLOOD_MESH,   "blood mesh")    /* rrender: vkpt_blood_prepare */ \

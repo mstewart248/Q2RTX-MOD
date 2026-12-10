@@ -2668,6 +2668,33 @@ static qboolean game_image_identical_to_base(const char* name)
 	return result;
 }
 
+/* QUAKE 1 FENCES ARE CUT OUT (pt_q1_fence_mask, as a material loads). A '{'
+   texture's palette index 255 is see-through - images.c q1_expand_pixels gives
+   it alpha 0 and a solid neighbour's colour, palette 0 (black) where there is
+   none - but the path tracer cuts a surface out only where its material has a
+   mask image (bsp_mesh.c filter_static_masked), and a fence's had none: every
+   fence was drawn solid. Matt, 2026-12-10, Call of the Machine's map5: "I am
+   not sure this is working correctly" - the gallery grates ({galler1_1, 88%
+   see-through) black between the bars - and "Also this decal": the rune
+   scribble ({mg_scrib1, 71%) a black square on the wall. The mask is made from
+   the colour image's alpha, as a Quake III alphaFunc's is - the engine's own
+   copy, or an entry's texture_base PNG when that has alpha. Not over a mask the
+   entry names. 0 = solid, as before (at the material's next load). */
+static void q1_fence_mask(pbr_material_t* mat)
+{
+	if (MAT_SPECIFIED(mat, MAT_TEXTURE_MASK) || mat->image_mask || !mat->image_base)
+		return;
+	if (Q_strncasecmp(mat->name, "textures/q1/{", 13))
+		return;
+	if (!(mat->image_base->flags & IF_TRANSPARENT))
+		return;
+	if (!Cvar_Get("pt_q1_fence_mask", "1", 0)->integer)
+		return;
+	mat->image_mask = vkpt_alpha_mask_texture(mat->image_base, Q3ALPHA_GE128);
+	if (mat->image_mask)
+		Q_strlcpy(mat->filename_mask, mat->image_mask->name, sizeof(mat->filename_mask));
+}
+
 /*
 =================
 autodetect_material_textures
@@ -5676,6 +5703,8 @@ pbr_material_t* MAT_Find(const char* name, imagetype_t type, imageflags_t flags)
 
 	if (instance_base)
 		material_inherit_instance(mat, instance_base);
+	else
+		q1_fence_mask(mat);     // QUAKE 1 FENCES ARE CUT OUT
 
 	if(mat->synth_emissive && !mat->image_emissive)
 		MAT_SynthesizeEmissive(mat);
@@ -6845,6 +6874,8 @@ static void material_reapply_definition(pbr_material_t* mat, const pbr_material_
 		if (mat->inherit_source[0])
 			MAT_InheritScalars(mat, mat->inherit_source);
 	}
+	if (!instance_base)
+		q1_fence_mask(mat);     // QUAKE 1 FENCES ARE CUT OUT
 
 	if (mat->synth_emissive && !mat->image_emissive)
 	{

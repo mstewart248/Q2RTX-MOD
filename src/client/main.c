@@ -48,6 +48,7 @@ cvar_t  *cl_warn_on_fps_rounding;
 cvar_t  *cl_maxfps;
 static cvar_t *cl_cpustats;
 static cvar_t *cl_cpustats_long;
+static cvar_t *cl_cpustats_long_work;
 cvar_t  *cl_async;
 // Benchmark aid: keep full speed when the window is not active. Not archived, so a
 // scripted run cannot leave it behind in q2config.cfg.
@@ -3287,6 +3288,7 @@ static void CL_InitLocal(void)
     cl_maxfps = Cvar_Get("cl_maxfps", "62", CVAR_ARCHIVE);
     cl_cpustats = Cvar_Get("cl_cpustats", "0", 0);
     cl_cpustats_long = Cvar_Get("cl_cpustats_long", "20", 0);
+    cl_cpustats_long_work = Cvar_Get("cl_cpustats_long_work", "0", 0);
     cl_maxfps->changed = cl_maxfps_changed;
     cl_async = Cvar_Get("cl_async", "1", CVAR_ARCHIVE);
     cl_async->changed = cl_sync_changed;
@@ -4068,6 +4070,12 @@ static void CL_CpuStatsFrame(void)
     const uint64_t now = Sys_Microseconds();
     const uint64_t wall = last_us ? now - last_us : 0;
     last_us = now;
+    // the frame's own work: its time less the waits (cpuprof_wait_us), for
+    // cl_cpustats_long_work - a GPU-bound frame is long without any CPU spike
+    static uint64_t last_wait_us;
+    const uint64_t waited = cpuprof_wait_us - last_wait_us;
+    last_wait_us = cpuprof_wait_us;
+    const uint64_t work = wall > waited ? wall - waited : 0;
 
     uint64_t frame_us[CPUPROF_COUNT + 1], claimed = 0;
     for (int i = 0; i < CPUPROF_COUNT; i++) {
@@ -4100,13 +4108,28 @@ static void CL_CpuStatsFrame(void)
     char buf[512];
     size_t len;
 
-    if (wall > (uint64_t)(cl_cpustats_long->value * 1000.0f)) {
+    /* cl_cpustats_long_work 1: long by the CPU's own work (time less waits), not
+       frame to frame - mg3/map5 runs GPU-bound at ~25 ms, every frame "long" by
+       the clock, while Matt's 23 ms CPU spikes were what to find (2026-12-10).
+       Each long frame also lists the parts of its sections (CPULONG parts). */
+    const bool by_work = cl_cpustats_long_work && cl_cpustats_long_work->integer;
+    if ((by_work ? work : wall) > (uint64_t)(cl_cpustats_long->value * 1000.0f)) {
         long_frames++;
-        len = Q_snprintf(buf, sizeof(buf), "CPULONG %.2f ms:", wall * 1e-3);
+        len = Q_snprintf(buf, sizeof(buf), "CPULONG %.2f ms (work %.2f):", wall * 1e-3, work * 1e-3);
         for (int i = 0; i <= CPUPROF_COUNT && len < sizeof(buf); i++)
             if (frame_us[i] >= 100)
                 len += Q_snprintf(buf + len, sizeof(buf) - len, " %s %.2f",
                                   i < CPUPROF_COUNT ? names[i] : "other", frame_us[i] * 1e-3);
+        Com_Printf("%s\n", buf);
+        len = Q_snprintf(buf, sizeof(buf), "CPULONG parts:");
+        for (int i = 0; i < CPUPROF_DETAIL_COUNT && len < sizeof(buf); i++)
+            if (cpuprof_last.detail_us[i] >= 100)
+                len += Q_snprintf(buf + len, sizeof(buf) - len, " %s %.2f", detail_names[i],
+                                  cpuprof_last.detail_us[i] * 1e-3);
+        if (len < sizeof(buf))
+            len += Q_snprintf(buf + len, sizeof(buf) - len, " | model lights %u, list entries %u, ents %d, dlights %d",
+                              cpuprof_last.count[CPUPROF_C_LIGHT_MODEL], cpuprof_last.count[CPUPROF_C_LIGHT_NODES],
+                              cl.refdef.num_entities, cl.refdef.num_dlights);
         Com_Printf("%s\n", buf);
         if (files[0])
             Com_Printf("CPULONG files: %s\n", files);

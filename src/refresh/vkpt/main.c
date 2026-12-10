@@ -4531,8 +4531,22 @@ static void transform_window_light(const light_poly_t* src, const float* m, ligh
    unlocked lock light cast its locked red). Live. */
 static cvar_t* cvar_pt_light_d3_remap;
 
+/* A FLAME'S LIGHTS STAY IN THEIR CLUSTERS AS IT FLICKERS (pt_light_frame0_cluster,
+   live). A vertex-animated model's glowing triangles are taken from the frame it
+   draws (model_light_polys), and each looked its cluster up from its own centre
+   there: as Quake's torch flames played their frames, a triangle by a cluster's
+   edge or the wall went into the next cluster or into the solid (left out), and
+   any such change builds the light lists again - 8.37 million entries on
+   Call of the Machine's map5, whose 160 torches are 86 triangles each, out of
+   step with each other: Matt's profile, 2026-12-10, built 23 of the last 64
+   frames. (cluster_polys): the same triangles in the model's first frame; the
+   cluster comes from where that one's centre is, moved with the entity - the
+   same while a torch stands, and with a monster as it walks. Where that is in
+   the solid, the drawn frame's as before. 0 = the drawn frame's always. */
+static cvar_t* cvar_pt_light_frame0_cluster;
+
 static void instance_model_lights(int num_light_polys, const light_poly_t* light_polys, const float* transform, entity_hash_t hash,
-	const entity_t* entity, bool remap)
+	const entity_t* entity, bool remap, const light_poly_t* cluster_polys)
 {
 	if (!cvar_pt_light_d3_remap)
 		cvar_pt_light_d3_remap = Cvar_Get("pt_light_d3_remap", "1", 0);
@@ -4568,7 +4582,16 @@ static void instance_model_lights(int num_light_polys, const light_poly_t* light
 		transform_point(src_light->off_center, transform, dst_light->off_center);
 
 		// Find the cluster based on the center. Maybe it's OK to use the model's cluster, need to test.
-		dst_light->cluster = BSP_PointLeaf(bsp_world_model->nodes, dst_light->off_center)->cluster;
+		// (A FLAME'S LIGHTS STAY IN THEIR CLUSTERS AS IT FLICKERS: the first frame's centre first)
+		dst_light->cluster = -1;
+		if (cluster_polys)
+		{
+			vec3_t first_center;
+			transform_point(cluster_polys[nlight].off_center, transform, first_center);
+			dst_light->cluster = BSP_PointLeaf(bsp_world_model->nodes, first_center)->cluster;
+		}
+		if (dst_light->cluster < 0)
+			dst_light->cluster = BSP_PointLeaf(bsp_world_model->nodes, dst_light->off_center)->cluster;
 
 		// We really need to map these lights to a cluster
 		if (dst_light->cluster < 0)
@@ -4728,7 +4751,7 @@ static void d3_screen_model_lights(const entity_t *entity, const model_t *model,
 	hash.model = (~entity->model) ^ 0x100;  // apart from the model's own light polys
 	hash.mesh = 0;
 	hash.bsp = 0;
-	instance_model_lights(count, polys, transform, hash, entity, false);
+	instance_model_lights(count, polys, transform, hash, entity, false, NULL);
 }
 
 /* DOOM 3'S FLASHLIGHT AS A GLOWING LENS (refdef_t.d3_lens_glow: client
@@ -4799,7 +4822,7 @@ static void d3_lens_lights(const entity_t *entity, const model_t *model, int ent
 	hash.mesh = 0;
 	hash.bsp = 0;
 	const int first = num_model_lights;
-	instance_model_lights(count, polys, transform, hash, NULL, false);
+	instance_model_lights(count, polys, transform, hash, NULL, false, NULL);
 
 	// in the world: each one facing along the beam, and the glow shared out by area
 	float area = 0.f;
@@ -4985,7 +5008,7 @@ static void process_bsp_entity(const entity_t* entity, int* instance_count)
 	mi->fade_amount = 0.f;
 
 	const int first_model_light = num_model_lights;
-	instance_model_lights(model->num_light_polys, model->light_polys, transform, hash, NULL, false);
+	instance_model_lights(model->num_light_polys, model->light_polys, transform, hash, NULL, false, NULL);
 	// and the light its "colored" glows cast, in its colour
 	if (mi->texture_flags & TEXTURE_FLAG_D3_TINT)
 	{
@@ -5488,7 +5511,7 @@ static void d3_skin_model_lights(const entity_t *entity, const model_t *model, i
 	hash.mesh = 0;
 	hash.bsp = (!is_viewer_weapon && model_light_is_fixture(entity)) ? 1 : 0;
 	const int first = num_model_lights;
-	instance_model_lights(count, scratch, transform, hash, entity, false);
+	instance_model_lights(count, scratch, transform, hash, entity, false, NULL);
 	d3_model_light_styles(entity, first);
 }
 
@@ -5595,8 +5618,14 @@ prepare_entities(EntityUploadInfo* upload_info)
 				                                                    : model_light_polys(model, entity);
 				if (polys)
 				{
+					// a vertex-animated model's lights take their clusters from its
+					// first frame (A FLAME'S LIGHTS STAY IN THEIR CLUSTERS AS IT FLICKERS)
+					if (!cvar_pt_light_frame0_cluster)
+						cvar_pt_light_frame0_cluster = Cvar_Get("pt_light_frame0_cluster", "1", 0);
+					const light_poly_t *cluster_polys = (!model->light_poly_verts && polys != model->light_polys &&
+						cvar_pt_light_frame0_cluster->integer) ? model->light_polys : NULL;
 					const int first_model_light = num_model_lights;
-					instance_model_lights(model->num_light_polys, polys, transform, hash, entity, true);
+					instance_model_lights(model->num_light_polys, polys, transform, hash, entity, true, cluster_polys);
 					d3_model_light_styles(entity, first_model_light);
 				}
 			}
@@ -8084,23 +8113,99 @@ partition_bmodel_lights(void)
 	memcpy(ids, sorted_ids, sizeof(int) * n);
 }
 
+/* LAST FRAME'S LIGHTS FOUND BY HASH (pt_light_match_hash, live). A light not at
+   its index of last frame was looked for through ALL of last frame's, from the
+   first. When one light drops out or comes in near the front of the list,
+   every light after it is such a search: n^2/2 compares. Call of the Machine's
+   map5 has 13,364 model lights (156 wall torches x 86 glowing flame triangles,
+   GitHub #42), and Matt's profile there, 2026-12-10: "scene setup" 37 ms, of
+   which the lights' rows were 16 - the other ~21 ms in no row of its own.
+   The loop alone, offline (scratchpad mlbench), 13,364 torch-light ids, one
+   dropped: at index 100, 18.7 ms a frame; at 6,000, 15.2; at 13,000, 1.0;
+   none, 0.01. Now last frame's ids go into an open-addressed table on the
+   first miss, the first index of each id kept - the one the search found - so
+   the map is the same as before. 0 = the search, as before. */
+#define MLIGHT_MATCH_BITS 15
+#if (1 << MLIGHT_MATCH_BITS) < 2 * MAX_MODEL_LIGHTS
+#error "the light-match table must be at least twice MAX_MODEL_LIGHTS"
+#endif
+static cvar_t* cvar_pt_light_match_hash;
+static int mlight_match_table[1 << MLIGHT_MATCH_BITS];	// last frame's index + 1; 0 = empty
+
+static inline uint32_t mlight_match_slot(int id)
+{
+	return ((uint32_t)id * 2654435761u) >> (32 - MLIGHT_MATCH_BITS);
+}
+
+static void mlight_match_build(const int* prev_ids, int prev_count)
+{
+	const uint32_t mask = (1u << MLIGHT_MATCH_BITS) - 1;
+	memset(mlight_match_table, 0, sizeof(mlight_match_table));
+	for (int j = 0; j < prev_count; j++)
+	{
+		for (uint32_t s = mlight_match_slot(prev_ids[j]);; s = (s + 1) & mask)
+		{
+			const int e = mlight_match_table[s];
+			if (e == 0)
+			{
+				mlight_match_table[s] = j + 1;
+				break;
+			}
+			if (prev_ids[e - 1] == prev_ids[j])
+				break;	// a lower index has this id: the search found that one
+		}
+	}
+}
+
+// last frame's index of (id), -1 when it had none
+static int mlight_match_find(const int* prev_ids, int id)
+{
+	const uint32_t mask = (1u << MLIGHT_MATCH_BITS) - 1;
+	for (uint32_t s = mlight_match_slot(id);; s = (s + 1) & mask)
+	{
+		const int e = mlight_match_table[s];
+		if (e == 0)
+			return -1;
+		if (prev_ids[e - 1] == id)
+			return e - 1;
+	}
+}
+
 static void
 update_mlight_prev_to_current()
 {
+	if (!cvar_pt_light_match_hash)
+		cvar_pt_light_match_hash = Cvar_Get("pt_light_match_hash", "1", 0);
+	const bool hashed = cvar_pt_light_match_hash->integer != 0;
+	bool table_built = false;
+
+	const int* cur_ids = light_entity_ids[entity_frame_num];
+	const int* prev_ids = light_entity_ids[!entity_frame_num];
+	const int prev_count = light_entity_id_count[!entity_frame_num];
+
 	light_entity_id_count[entity_frame_num] = num_model_lights;
 	for (int i = 0; i < light_entity_id_count[entity_frame_num]; i++) {
-		entity_hash_t hash = *(entity_hash_t*)&light_entity_ids[entity_frame_num][i];
+		entity_hash_t hash = *(entity_hash_t*)&cur_ids[i];
 		if (hash.entity == 0u) continue;
 		// a map's fixed lights come in the same order every frame: the same
 		// index first, so hundreds of them (a Quake 1 map's light entities,
 		// lightedit.c) are not a search each
-		if (i < light_entity_id_count[!entity_frame_num] &&
-			light_entity_ids[entity_frame_num][i] == light_entity_ids[!entity_frame_num][i]) {
+		if (i < prev_count && cur_ids[i] == prev_ids[i]) {
 			vkpt_refdef.uniform_instance_buffer.mlight_prev_to_current[i] = i;
 			continue;
 		}
-		for (int j = 0; j < light_entity_id_count[!entity_frame_num]; j++) {
-			if (light_entity_ids[entity_frame_num][i] == light_entity_ids[!entity_frame_num][j]) {
+		if (hashed) {
+			if (!table_built) {
+				mlight_match_build(prev_ids, prev_count);
+				table_built = true;
+			}
+			const int j = mlight_match_find(prev_ids, cur_ids[i]);
+			if (j >= 0)
+				vkpt_refdef.uniform_instance_buffer.mlight_prev_to_current[j] = i;
+			continue;
+		}
+		for (int j = 0; j < prev_count; j++) {
+			if (cur_ids[i] == prev_ids[j]) {
 				vkpt_refdef.uniform_instance_buffer.mlight_prev_to_current[j] = i;
 				break;
 			}
@@ -8544,6 +8649,7 @@ vkpt_prepare_frame(refdef_t *fd, int waterLevel, vkpt_frame_prep_t *prep)
 		vkpt_pt_instance_model_blas(&vkpt_refdef.bsp_mesh_world.geom_custom_sky,  g_identity_transform, VERTEX_BUFFER_WORLD, -1, 0);
 	}
 	vkpt_pt_mark_world_instances();
+	CPUPROF_DETAIL_BEGIN(ENT_PREP);	// the profiler's CPU breakdown (cpuprof.h)
 	prepare_entities(&upload_info);
 	if (bsp_world_model && render_world)
 	{
@@ -8580,9 +8686,12 @@ vkpt_prepare_frame(refdef_t *fd, int waterLevel, vkpt_frame_prep_t *prep)
 		// fill_model_instance gives every no-world instance.
 		add_dlights(vkpt_refdef.fd->dlights, vkpt_refdef.fd->num_dlights, model_lights, &num_model_lights, MAX_MODEL_LIGHTS, NULL, light_entity_ids[entity_frame_num]);
 	}
+	CPUPROF_DETAIL_END(ENT_PREP);
 
+	CPUPROF_DETAIL_BEGIN(LIGHT_MATCH);
 	partition_bmodel_lights();
 	update_mlight_prev_to_current();
+	CPUPROF_DETAIL_END(LIGHT_MATCH);
 	vkpt_prep_backend->ensure_primbuf_size(upload_info.num_prims);
 
 	QVKUniformBuffer_t *ubo = &vkpt_refdef.uniform_buffer;

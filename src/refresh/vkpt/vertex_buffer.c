@@ -24,6 +24,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "common/cpuprof.h"
 
 #include <assert.h>
+#include <float.h>
 #include "conversion.h"
 
 
@@ -952,6 +953,33 @@ void vkpt_light_buffer_reset_counts()
    pins. pt_light_list_trim 0: every model light left out, as before. */
 static cvar_t* cvar_pt_light_list_trim;
 
+/* MODEL LIGHTS PAST THE LISTS' ROOM: FIRST, ONLY AS FAR AS THEY REACH
+   (pt_light_list_reach, world units, live; 0 = off). The trim above kept the
+   lists FULL - 8.37 million entries on map5 - and kept the nearest to the eye,
+   so they were built again at every cluster the eye walked into, and every
+   build wrote all of them and staged them into each frame slot again. Matt's
+   profile on map5, 2026-12-10: "light lists" 12.45 ms this frame (5.03 avg),
+   built 23 of the last 64 frames, in 30 ms CPU spikes. Now, past the room, a
+   glowing model triangle (DYNLIGHT_POLYGON: a torch's flame, a beam, a quad)
+   goes only into the clusters of its PVS whose box comes within this many
+   units of it. A flame's light at 1024 units is 1/100th of what it is at 100,
+   under a map's own lights. Counted offline (scratchpad reach/reach_e.py, the
+   torches the server sends from each spot): map5's worst spot 15.3 million
+   entries -> 6.2 million at 1024, map6 10.5 -> 4.5; none over the room, so no
+   trim and nothing that hangs on where the eye is. The sphere and spot lights
+   - the flashlight, flares, muzzle flashes, placed lights - and the stained
+   glass windows keep their whole PVS, and a cluster with no faces (no box)
+   gets every light it saw before. Only past the room: a map whose lights fit
+   is listed exactly as before. Still over with the reach: the trim, on what
+   is left. */
+static cvar_t* cvar_pt_light_list_reach;
+
+static int reach_units(void)
+{
+	const int r = cvar_pt_light_list_reach ? cvar_pt_light_list_reach->integer : 1024;
+	return r > 0 ? r : 0;
+}
+
 static struct {
 	const bsp_t* bsp;           // the map pvs_size is for
 	unsigned     checksum;
@@ -1019,19 +1047,22 @@ static int trim_eye_cluster(bsp_t* bsp)
 }
 
 // Which model lights go in the lists (keep[n] = 1), given (room) entries for all of
-// them; NULL when they all fit, or with pt_light_list_trim 0
+// them; NULL when they all fit, or with pt_light_list_trim 0. (cost): each light's
+// entries, when not its whole PVS (THEN ONLY AS FAR AS THEY REACH); NULL = its PVS.
 static const uint8_t*
-trim_model_lights(bsp_t* bsp, int nc, uint32_t room, int num_model_lights, const light_poly_t* lights)
+trim_model_lights(bsp_t* bsp, int nc, uint32_t room, int num_model_lights, const light_poly_t* lights,
+                  const int* cost_of)
 {
 	if (!trim_mode() || !bsp || num_model_lights <= 0 || nc <= 0)
 		return NULL;
 
+#define TRIM_COST(n) (cost_of ? (uint64_t)max(cost_of[n], 0) : (uint64_t)trim_pvs_size(bsp, nc, lights[n].cluster))
 	uint64_t need = 0;
 	for (int n = 0; n < num_model_lights; n++)
 	{
 		const int c = lights[n].cluster;
 		if (c >= 0 && c < nc)
-			need += (uint64_t)trim_pvs_size(bsp, nc, c);
+			need += TRIM_COST(n);
 	}
 	if (need <= room)
 	{
@@ -1072,7 +1103,7 @@ trim_model_lights(bsp_t* bsp, int nc, uint32_t room, int num_model_lights, const
 	for (int i = 0; i < m; i++)
 	{
 		const int n = trim.order[i];
-		const uint64_t cost = (uint64_t)trim_pvs_size(bsp, nc, lights[n].cluster);
+		const uint64_t cost = TRIM_COST(n);
 		if (used + cost > room)
 			continue;
 		used += cost;
@@ -1086,6 +1117,7 @@ trim_model_lights(bsp_t* bsp, int nc, uint32_t room, int num_model_lights, const
 		            (unsigned long long)need, room, m - kept, m);
 	trim.said = true;
 	return trim.keep;
+#undef TRIM_COST
 }
 
 // Both list builders return how many light_list_lights entries they wrote, for
@@ -1119,7 +1151,7 @@ inject_model_lights(bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, ligh
 	const uint32_t static_entries = (uint32_t)bsp_mesh->cluster_light_offsets[bsp_mesh->num_clusters];
 	const uint8_t* keep = trim_model_lights(bsp, bsp_mesh->num_clusters,
 	                                        static_entries < MAX_LIGHT_LIST_NODES ? MAX_LIGHT_LIST_NODES - static_entries : 0,
-	                                        num_model_lights, transformed_model_lights);
+	                                        num_model_lights, transformed_model_lights, NULL);
 
 	// Count the number of model lights per cluster
 
@@ -1299,6 +1331,9 @@ static struct {
 	// and the eye's cluster when it trimmed (-1: it did not)
 	int       trim_mode;
 	int       trim_cluster;
+	// THEN ONLY AS FAR AS THEY REACH: the pt_light_list_reach it was built with
+	int       reach;
+	bool      reach_said;
 
 	uint32_t  generation;                   // bumped by every build, never 0
 	uint32_t  slot_generation[LCACHE_SLOTS]; // the build each frame slot's staging holds; 0 = not known
@@ -1307,6 +1342,11 @@ static struct {
 	int*      run_first;
 	int*      run_count;
 	int*      run_cluster;
+	uint8_t*  run_poly;         // its lights are glowing triangles (the reach applies)
+	float*    run_box;          // their corners' box: mins, maxs (6 a run)
+	int*      run_reached;      // clusters it lights under the reach
+	int*      light_run;        // each model light's run, -1 = none
+	int*      light_cost;       // each model light's entries under the reach (the trim's cost)
 	int       runs_allocated;
 	int*      dest_runs;        // the runs each cluster sees, cluster by cluster, in order
 	size_t    dest_runs_allocated;
@@ -1404,7 +1444,8 @@ lcache_current(const bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, con
 		lcache.static_total != (uint32_t)bsp_mesh->cluster_light_offsets[nc] ||
 		lcache.model_light_offset != model_light_offset ||
 		lcache.pin_want != light_pins_wanted() ||
-		lcache.trim_mode != trim_mode())
+		lcache.trim_mode != trim_mode() ||
+		lcache.reach != reach_units())
 		return false;
 	if (!inject)
 		return true;
@@ -1497,6 +1538,74 @@ lcache_build_pins(const bsp_mesh_t* bsp_mesh, int num_model_lights, const light_
 	return pinned;
 }
 
+/* The runs: consecutive model lights in one cluster and of one kind - glowing
+   triangles (the reach applies) or not - and kept (keep NULL: all). A light that
+   follows a left-out one starts a run of its own. Each run's box is its
+   triangles' corners: a part of a run has a box inside the whole run's, so it
+   reaches no cluster the whole did not (the trim's cost is never too low). */
+static int
+lcache_make_runs(int nc, int num_model_lights, const light_poly_t* lights, const uint8_t* keep)
+{
+	int num_runs = 0;
+	for (int n = 0; n < num_model_lights; n++)
+	{
+		lcache.light_run[n] = -1;
+		const int c = lights[n].cluster;
+		if (c < 0 || c >= nc)
+			continue;   // main.c drops these; never in a list
+		if (keep && !keep[n])
+			continue;
+		const uint8_t poly = lights[n].type == DYNLIGHT_POLYGON;
+		const int last = num_runs - 1;
+		if (num_runs == 0 || lcache.run_cluster[last] != c || lcache.run_poly[last] != poly ||
+			lcache.run_first[last] + lcache.run_count[last] != n)
+		{
+			lcache.run_first[num_runs] = n;
+			lcache.run_count[num_runs] = 0;
+			lcache.run_cluster[num_runs] = c;
+			lcache.run_poly[num_runs] = poly;
+			float* rb = lcache.run_box + (size_t)num_runs * 6;
+			rb[0] = rb[1] = rb[2] = FLT_MAX;
+			rb[3] = rb[4] = rb[5] = -FLT_MAX;
+			num_runs++;
+		}
+		const int r = num_runs - 1;
+		lcache.run_count[r]++;
+		lcache.light_run[n] = r;
+		if (poly)
+		{
+			float* rb = lcache.run_box + (size_t)r * 6;
+			for (int v = 0; v < 9; v++)
+			{
+				const float x = lights[n].positions[v];
+				rb[v % 3] = min(rb[v % 3], x);
+				rb[3 + v % 3] = max(rb[3 + v % 3], x);
+			}
+		}
+	}
+	return num_runs;
+}
+
+// whether run r's lights go into cluster c's list, under the reach (reach2:
+// squared units; 0 = not cut, every cluster of the run's PVS)
+static inline bool
+lcache_run_reaches(const bsp_mesh_t* bsp_mesh, int r, int c, float reach2)
+{
+	if (reach2 <= 0.f || !lcache.run_poly[r] || !bsp_mesh->cluster_aabbs)
+		return true;
+	const aabb_t* box = bsp_mesh->cluster_aabbs + c;
+	if (box->mins[0] > box->maxs[0])
+		return true;    // no faces, no box: as it was
+	const float* rb = lcache.run_box + (size_t)r * 6;
+	float d2 = 0.f;
+	for (int k = 0; k < 3; k++)
+	{
+		const float gap = max(max(box->mins[k] - rb[3 + k], rb[k] - box->maxs[k]), 0.f);
+		d2 += gap * gap;
+	}
+	return d2 <= reach2;
+}
+
 static void
 lcache_build(const bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, const light_poly_t* lights,
              int model_light_offset, bool inject)
@@ -1530,13 +1639,14 @@ lcache_build(const bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, const
 	lcache.num_clusters = nc;
 	lcache.model_light_offset = model_light_offset;
 
-	// past the lists' room, the nearest, with room left for the light pins
-	// (MODEL LIGHTS PAST THE LISTS' ROOM)
+	// past the lists' room (MODEL LIGHTS PAST THE LISTS' ROOM), with room left
+	// for the light pins: first only as far as they reach, then the nearest
 	const uint32_t reserved = static_total + (uint32_t)light_pins_wanted() * (uint32_t)nc;
-	const uint8_t* keep = inject ? trim_model_lights(bsp, nc, reserved < MAX_LIGHT_LIST_NODES ? MAX_LIGHT_LIST_NODES - reserved : 0,
-	                                                 num_model_lights, lights) : NULL;
+	const uint32_t room = reserved < MAX_LIGHT_LIST_NODES ? MAX_LIGHT_LIST_NODES - reserved : 0;
+	const uint8_t* keep = NULL;
+	float reach2 = 0.f;
 	lcache.trim_mode = trim_mode();
-	lcache.trim_cluster = keep ? trim_eye_cluster(bsp) : -1;
+	lcache.reach = reach_units();
 
 	// the runs, and how many entries and runs each cluster gets
 	memset(cluster_light_counts, 0, nc * sizeof(int));
@@ -1551,26 +1661,63 @@ lcache_build(const bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, const
 			lcache.run_first = Z_Realloc(lcache.run_first, sizeof(int) * lcache.runs_allocated);
 			lcache.run_count = Z_Realloc(lcache.run_count, sizeof(int) * lcache.runs_allocated);
 			lcache.run_cluster = Z_Realloc(lcache.run_cluster, sizeof(int) * lcache.runs_allocated);
+			lcache.run_poly = Z_Realloc(lcache.run_poly, lcache.runs_allocated);
+			lcache.run_box = Z_Realloc(lcache.run_box, sizeof(float) * 6 * lcache.runs_allocated);
+			lcache.run_reached = Z_Realloc(lcache.run_reached, sizeof(int) * lcache.runs_allocated);
+			lcache.light_run = Z_Realloc(lcache.light_run, sizeof(int) * lcache.runs_allocated);
+			lcache.light_cost = Z_Realloc(lcache.light_cost, sizeof(int) * lcache.runs_allocated);
 		}
 
-		for (int n = 0; n < num_model_lights; n++)
+		num_runs = lcache_make_runs(nc, num_model_lights, lights, NULL);
+
+		// what every light's whole PVS takes
+		uint64_t need = 0;
+		for (int r = 0; r < num_runs; r++)
+			need += (uint64_t)lcache.run_count[r] * (uint64_t)trim_pvs_size(bsp, nc, lcache.run_cluster[r]);
+
+		if (need > room && lcache.reach > 0)
 		{
-			const int c = lights[n].cluster;
-			if (c < 0 || c >= nc)
-				continue;   // main.c drops these; never in a list
-			if (keep && !keep[n])
-				continue;   // trimmed: a light that follows starts a run of its own
-			if (num_runs > 0 && lcache.run_cluster[num_runs - 1] == c &&
-				lcache.run_first[num_runs - 1] + lcache.run_count[num_runs - 1] == n)
+			// THEN ONLY AS FAR AS THEY REACH
+			reach2 = (float)lcache.reach * (float)lcache.reach;
+			uint64_t need_reach = 0;
+			for (int r = 0; r < num_runs; r++)
 			{
-				lcache.run_count[num_runs - 1]++;
-				continue;
+				int reached = 0;
+				const byte* mask = BSP_GetPvs(bsp, lcache.run_cluster[r]);
+				for (int j = 0; j < bsp->visrowsize; j++)
+				{
+					if (!mask[j])
+						continue;
+					for (int k = 0; k < 8; k++)
+					{
+						const int c = j * 8 + k;
+						if ((mask[j] & (1 << k)) && c < nc && lcache_run_reaches(bsp_mesh, r, c, reach2))
+							reached++;
+					}
+				}
+				lcache.run_reached[r] = reached;
+				need_reach += (uint64_t)lcache.run_count[r] * (uint64_t)reached;
 			}
-			lcache.run_first[num_runs] = n;
-			lcache.run_count[num_runs] = 1;
-			lcache.run_cluster[num_runs] = c;
-			num_runs++;
+			if (!lcache.reach_said)
+				Com_WPrintf("The model lights need %llu light list entries and %u are left: the glowing model "
+				            "triangles go only into the clusters within %d units of them, %llu entries "
+				            "(pt_light_list_reach).\n",
+				            (unsigned long long)need, room, lcache.reach, (unsigned long long)need_reach);
+			lcache.reach_said = true;
+
+			if (need_reach > room)
+			{
+				for (int n = 0; n < num_model_lights; n++)
+					lcache.light_cost[n] = lcache.light_run[n] >= 0 ? lcache.run_reached[lcache.light_run[n]] : 0;
+				keep = trim_model_lights(bsp, nc, room, num_model_lights, lights, lcache.light_cost);
+			}
 		}
+		else if (need > room)
+			keep = trim_model_lights(bsp, nc, room, num_model_lights, lights, NULL);
+		else
+			lcache.reach_said = trim.said = false;  // fits: say it again if it stops fitting
+		if (keep)
+			num_runs = lcache_make_runs(nc, num_model_lights, lights, keep);
 
 		for (int r = 0; r < num_runs; r++)
 		{
@@ -1582,7 +1729,7 @@ lcache_build(const bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, const
 				for (int k = 0; k < 8; k++)
 				{
 					const int c = j * 8 + k;
-					if ((mask[j] & (1 << k)) && c < nc)
+					if ((mask[j] & (1 << k)) && c < nc && lcache_run_reaches(bsp_mesh, r, c, reach2))
 					{
 						cluster_light_counts[c] += lcache.run_count[r];
 						lcache_dest_fill[c]++;
@@ -1592,6 +1739,7 @@ lcache_build(const bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, const
 			}
 		}
 	}
+	lcache.trim_cluster = keep ? trim_eye_cluster(bsp) : -1;
 
 	uint32_t required = static_total;
 	for (int c = 0; c < nc; c++)
@@ -1625,7 +1773,7 @@ lcache_build(const bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, const
 				for (int k = 0; k < 8; k++)
 				{
 					const int c = j * 8 + k;
-					if ((mask[j] & (1 << k)) && c < nc)
+					if ((mask[j] & (1 << k)) && c < nc && lcache_run_reaches(bsp_mesh, r, c, reach2))
 						lcache.dest_runs[lcache_dest_fill[c]++] = r;
 				}
 			}
@@ -1690,7 +1838,11 @@ lcache_lists(const bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, const
 	const int nc = bsp_mesh->num_clusters;
 	const bool build = !lcache_current(bsp_mesh, bsp, num_model_lights, lights, model_light_offset, inject);
 	if (build)
+	{
+		CPUPROF_DETAIL_BEGIN(LIST_BUILD);
 		lcache_build(bsp_mesh, bsp, num_model_lights, lights, model_light_offset, inject);
+		CPUPROF_DETAIL_END(LIST_BUILD);
+	}
 
 	// the light counts history takes an entry every frame
 	uint* sample_light_counts = (uint*)vkpt_prep_backend->map_staging(VKPT_STAGING_LIGHT_COUNTS);
@@ -3270,6 +3422,7 @@ vkpt_vertex_buffer_init_cvars(void)
 	cvar_pt_light_pin          = Cvar_Get("pt_light_pin",          "4", 0);   // LIGHT PINS
 	// MODEL LIGHTS PAST THE LISTS' ROOM; 0 = all left out, as before (GitHub #42)
 	cvar_pt_light_list_trim    = Cvar_Get("pt_light_list_trim",    "1", 0);
+	cvar_pt_light_list_reach   = Cvar_Get("pt_light_list_reach",   "1024", 0);
 }
 
 VkResult
