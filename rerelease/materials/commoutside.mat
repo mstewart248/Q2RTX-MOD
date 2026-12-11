@@ -1711,3 +1711,50 @@ doom3/models/mapobjects/rover/rover_numbers#c0ee0c6d:
 #	light_styles 1
 #	bsp_radiance 1
 #	default_radiance 1
+
+# instance of doom3/textures/base_wall/lfwall4#ffbd56
+# commoutside, created at (-2097 -589 175)
+# Inherits everything from doom3/textures/base_wall/lfwall4#ffbd56; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_wall/lfwall4#ffbd56#a9638bc8:
+#	texture_base doom3/textures/base_wall/lfwall4.tga
+#	texture_normals doom3/textures/base_wall/lfwall4_local.tga
+#	texture_roughness d3prog/3b1627aa.tga
+#	texture_emissive doom3/textures/base_wall/lfwall4_add*G50*Rffbd56ff.wal
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+	light_factor 8
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight2_break
+# commoutside, created at (-2537 -434 196)
+# on brush entity *63 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/base_light/striplight2_break; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight2_break#2dc3a5e2:
+#	texture_base doom3/textures/base_light/striplight2break_d.tga
+#	texture_normals doom3/textures/base_light/striplight2_local.tga
+#	texture_roughness d3prog/7bf8dc97.tga
+#	texture_emissive doom3/textures/base_light/striplight2break_add.tga
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1

@@ -2248,3 +2248,23 @@ doom3/particles/wraithfade/boomboom4:
 # doom3/models/monsters/wraith/weyes had no entry: written by 'mat save' / mat author
 doom3/models/monsters/wraith/weyes:
 	is_light 1
+
+# doom3/models/weapons/pistol/w_pistol had no entry: written by 'mat save' / mat author
+doom3/models/weapons/pistol/w_pistol:
+	texture_metallic materialDev/doom3/models/weapons/pistol/w_pistol_metal.png
+	texture_roughness materialDev/doom3/models/weapons/pistol/w_pistol_rough.png
+
+# doom3/particles/commoutside_railarc/duffyboltver3_white had no entry: written by 'mat save' / mat author
+doom3/particles/commoutside_railarc/duffyboltver3_white:
+	is_light 1
+
+# doom3/textures/base_wall/lfwall3 had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/lfwall3:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/lfwall3_metal.png
+	emissive_factor 1
+	texture_emissive materialDev/doom3/textures/base_wall/lfwall3_emit.png
+
+# doom3/particles/lamplight2/fbeam had no entry: written by 'mat save' / mat author
+doom3/particles/lamplight2/fbeam:
+	emissive_factor 0

@@ -36,7 +36,7 @@ textures/q1/mg_comp1#cdfeaa08:
 #	specular_factor 1
 #	base_factor 1
 #	emissive_factor 1
-	light_factor 4
+	light_factor 16
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -57,7 +57,52 @@ textures/q1/mg_tech04_8f#27a546e7:
 #	specular_factor 1
 #	base_factor 1
 #	emissive_factor 2
-	light_factor 4
+	light_factor 8
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/mg_comp1
+# map1, created at (613 -1645 -98)
+# Inherits everything from textures/q1/mg_comp1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_comp1#f81550f2:
+#	texture_base materialDev/textures/q1/mg_comp1.png
+#	texture_roughness materialDev/textures/q1/mg_comp1_rough.png
+#	texture_metallic materialDev/textures/q1/mg_comp1_metal.png
+#	texture_emissive materialDev/textures/q1/mg_comp1_emit.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 16
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of id1/mg3/progs/flame2_mdl_00_00
+# map1, created at (-2027 -1519 174)
+# the model standing at (-2016 -1262 180) - keyed on that spot
+# Inherits everything from id1/mg3/progs/flame2_mdl_00_00; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+id1/mg3/progs/flame2_mdl_00_00#9dca95f7:
+#	texture_base materialDev/progs/flame2_mdl_00_00.png
+#	texture_emissive materialDev/remix/TextureDev/Fire_crop300x194.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 2
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
