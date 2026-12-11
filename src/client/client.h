@@ -1134,10 +1134,15 @@ void V_MarkLightFixture(void);
 void V_SetLightId(uint32_t id);
 // the light most recently added is carried by the player: its shadows ignore his body and gun. See dlight_t.carried.
 void V_SetLightCarried(void);
+// the light most recently added moves and is shaded on its own in the froxel fog. See dlight_t.fog_exact.
+void V_SetLightFogExact(void);
 void V_AddSpotLight(const vec3_t org, const vec3_t dir, float intensity, float r, float g, float b, float width_angle, float falloff_angle);
 void V_AddLightStyle(int style, float value);
 void V_AddFlashlightAt(const vec3_t org, const vec3_t dir, float r, float g, float b, uint32_t id,
                        float width_angle, qhandle_t profile);
+// a spot light drawn as a flashlight's beam: (profile) out to (width_angle) degrees off its axis, 0 = Q2RTX's
+void V_AddBeamLight(const vec3_t org, const vec3_t dir, float intensity, float r, float g, float b,
+                    float width_angle, qhandle_t profile);
 
 //
 // dynamiclights.c
@@ -1678,6 +1683,7 @@ bool CL_D3_LightOnLamp(int live);           // ... a swinging fixture or a desk 
 bool CL_D3_LightFireLamp(int live);         // a fire jet's lamp (doom3.c FIRE JETS' LAMPS)
 bool CL_D3_FireLampLit(int live);           // ...that lights now: Flow has its jet; true for any other
 const char *CL_D3_LightName(int live);      // its entity name, or NULL
+qhandle_t CL_D3_BeamProfile(float half);    // Doom 3's flashlight beam over (half) degrees, 0 none (A LIGHT EDITOR LIGHT'S BEAM)
 bool CL_D3_StyleSound(int style, float *sound);  // a Doom 3 light style's sound, as the engine hears it            // this map is Doom 3's game: no Quake II HUD
 bool CL_D3_Waiting(void);           // SCR_DrawActive: its game has drawn no view of this map yet, or no 2D over one (black)
 bool CL_D3_ShotCovers(void);        // SCR_DrawActive: a picture's view is drawn this frame, under black
@@ -1754,6 +1760,9 @@ void LE_Init(void);
 void LE_LoadLights(void);
 void LE_FreeLights(void);
 void LE_AddLightsToScene(void);
+// Doom 3's gun's flash of light, each frame the gun is up (doom3.c): an editor light
+bool LE_D3Muzzle(const char *weapon, const vec3_t anchor, const vec3_t axis[3], const vec3_t shade,
+                 float game_radius);
 
 
 //

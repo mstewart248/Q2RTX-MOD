@@ -288,6 +288,16 @@ void V_SetLightCarried(void)
 	r_dlights[r_numdlights - 1].carried = true;
 }
 
+// the light most recently added moves and is shaded on its own in the froxel
+// fog (dlight_t.fog_exact)
+void V_SetLightFogExact(void)
+{
+	if (r_numdlights <= 0)
+		return;
+
+	r_dlights[r_numdlights - 1].fog_exact = true;
+}
+
 // whether the game's trigger_flashlight state says the light is on
 static bool V_MapFlashlight(void)
 {
@@ -388,6 +398,25 @@ void V_AddFlashlightAt(const vec3_t org, const vec3_t dir, float r, float g, flo
             V_SetLightId(id);
         V_SetLightCarried();    // the player's own: no shadow of his body or gun
     }
+}
+
+/*
+A light editor light with a flashlight's beam (lightedit.c "beam 1"): a spot
+light whose brightness by angle is (profile) out to (width_angle) degrees off
+its axis - Doom 3's flashlight picture in a Doom 3 map (CL_D3_BeamProfile), or
+with none Q2RTX's flashlight_profile. As bright on its axis as a plain spot of
+(intensity). Without the path tracer's profile texture: a plain soft spot.
+*/
+void V_AddBeamLight(const vec3_t org, const vec3_t dir, float intensity, float r, float g, float b,
+                    float width_angle, qhandle_t profile)
+{
+    if (!profile)
+        profile = flashlight_profile_tex;
+    if (profile <= 0) {
+        V_AddSpotLight(org, dir, intensity, r, g, b, width_angle, width_angle * 0.75f);
+        return;
+    }
+    V_AddSpotLightTexEmission(org, dir, intensity, r, g, b, width_angle, profile);
 }
 
 /*

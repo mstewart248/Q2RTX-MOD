@@ -135,6 +135,7 @@ extern HINSTANCE                    hGlobalInstance;
 
 #if USE_DBGHELP
 extern LPTOP_LEVEL_EXCEPTION_FILTER prevExceptionFilter;
+extern DWORD                        crashMainThreadId;  // the thread that owns the window (debug.c)
 
 LONG WINAPI Sys_ExceptionFilter(LPEXCEPTION_POINTERS);
 #endif

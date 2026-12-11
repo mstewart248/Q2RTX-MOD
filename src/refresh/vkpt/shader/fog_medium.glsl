@@ -1558,23 +1558,56 @@ them addable - a neighbour has no way to know the count its source cell used.
    monsters fire): main.c packs them at the front of the model lights and
    fog_num_bmodel_lights says how many, so they count as static here and stay
    on the long history. */
-uint fog_light_static_count(uint cluster_idx)
+// how many entries at the head of a cluster's regular list have a light index
+// below `bound` (the list is in index order)
+uint fog_light_list_below(uint cluster_idx, uint bound)
 {
 	uint start = light_buffer.light_list_offsets[cluster_idx];
 	uint lo = 0;
 	uint hi = light_buffer.light_list_offsets[cluster_idx + 1] - start;
-	uint first_model = uint(max(global_ubo.num_static_lights, 0))
-	                 + uint(max(global_ubo.fog_num_bmodel_lights, 0));
 
 	while (lo < hi)
 	{
 		uint mid = (lo + hi) >> 1;
-		if (light_buffer.light_list_lights[start + mid] < first_model)
+		if (light_buffer.light_list_lights[start + mid] < bound)
 			lo = mid + 1;
 		else
 			hi = mid;
 	}
 	return lo;
+}
+
+uint fog_light_static_count(uint cluster_idx)
+{
+	return fog_light_list_below(cluster_idx, uint(max(global_ubo.num_static_lights, 0))
+	                                       + uint(max(global_ubo.fog_num_bmodel_lights, 0)));
+}
+
+/* MOVING LIGHTS SHADED EXACTLY (pt_fog_dyn_exact; Matt, 2026-12-11, the
+   commoutside lift's headlamp: "The fog on this light on the lift is super
+   noisy. It must be on the shorter history. Can we do something about this so
+   these kind of moving light sources don't look so bad?"). A light the light
+   editor has riding something or on a model's joint is a fixture - the long
+   history - only while it stands still (lightedit.c LE_AttachedAtRest); while
+   it moves it was one more candidate in the dynamic pick, among every effect
+   puff and spark the map lights, and won a cell now and then: a speckle the
+   short history (~2.5 frames) shows. main.c packs these lights right after the
+   fixtures (dlight_t.fog_exact, fog_num_exact_lights), and here the first
+   pt_fog_dyn_exact of them in a cell are each shaded with a visibility ray of
+   their own - a point, sphere or spot light so shaded is nearly noiseless,
+   and sits on the short history without the long one's ~1.7 s lag behind
+   what carries it. The rest of them, and every other dynamic light, take the
+   pick as before. 0 = all of them in the pick, as before. Returns how many
+   entries after the static ones are so shaded. */
+uint fog_light_exact_count(uint cluster_idx, uint n_static)
+{
+	uint cap = uint(clamp(global_ubo.pt_fog_dyn_exact, 0.0, 16.0));
+	if (cap == 0u || global_ubo.fog_num_exact_lights <= 0)
+		return 0u;
+	uint end = fog_light_list_below(cluster_idx, uint(max(global_ubo.num_static_lights, 0))
+	                                           + uint(max(global_ubo.fog_num_bmodel_lights, 0))
+	                                           + uint(global_ubo.fog_num_exact_lights));
+	return min(end - min(end, n_static), cap);
 }
 
 FogReservoir fog_ris_initial_part(uint cluster_idx, vec3 p, vec3 view_dir, float g, uint seed,
@@ -1592,8 +1625,11 @@ FogReservoir fog_ris_initial_part(uint cluster_idx, vec3 p, vec3 view_dir, float
 	           - light_buffer.light_list_offsets[cluster_idx];
 	uint n_static = (part == FOG_LIGHTS_ALL) ? n_reg : fog_light_static_count(cluster_idx);
 	uint n_dyn = n_reg - n_static;
+	// the dynamic pick leaves out the moving lights shaded exactly
+	// (fog_light_exact_count): its range starts after them
+	uint n_exact = (part == FOG_LIGHTS_DYNAMIC) ? fog_light_exact_count(cluster_idx, n_static) : 0u;
 
-	uint count = (part == FOG_LIGHTS_DYNAMIC) ? n_dyn
+	uint count = (part == FOG_LIGHTS_DYNAMIC) ? n_dyn - n_exact
 	                                          : fog_light_count(cluster_idx) - n_dyn;
 	if (count == 0)
 		return r;
@@ -1614,7 +1650,7 @@ FogReservoir fog_ris_initial_part(uint cluster_idx, vec3 p, vec3 view_dir, float
 	for (uint i = 0; i < M; i++)
 	{
 		uint i_part = uint(fog_rand() * float(count)) % count;
-		uint i_list = (part == FOG_LIGHTS_DYNAMIC) ? n_static + i_part
+		uint i_list = (part == FOG_LIGHTS_DYNAMIC) ? n_static + n_exact + i_part
 		            : (i_part < n_static)          ? i_part
 		                                           : i_part + n_dyn;
 		uint light_idx = fog_light_at(cluster_idx, i_list);
@@ -1837,10 +1873,20 @@ vec3 fog_dynamic_inscatter(uint cluster_idx, vec3 p, vec3 view_dir, vec3 rnd, ui
 
 	float g = fog_eccentricity();
 
+	// MOVING LIGHTS SHADED EXACTLY: each with its own visibility ray, weight 1
+	vec3 exact = vec3(0);
+	if (cluster_idx != ~0u)
+	{
+		uint n_static = fog_light_static_count(cluster_idx);
+		uint n_exact = fog_light_exact_count(cluster_idx, n_static);
+		for (uint i = 0u; i < n_exact; i++)
+			exact += fog_shade_chosen(p, view_dir, g, rnd, fog_light_at(cluster_idx, n_static + i), 1.0);
+	}
+
 	FogReservoir r = fog_ris_initial_part(cluster_idx, p, view_dir, g, seed,
 		FOG_LIGHTS_DYNAMIC);
 
-	return fog_shade_chosen(p, view_dir, g, rnd, r.y, fog_reservoir_W(r));
+	return exact + fog_shade_chosen(p, view_dir, g, rnd, r.y, fog_reservoir_W(r));
 }
 
 vec3 getVolumeLightInscatter(uint cluster_idx, vec3 p, vec3 sky_p, vec3 view_dir, vec3 rnd, uint seed)

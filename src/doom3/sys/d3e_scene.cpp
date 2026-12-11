@@ -45,6 +45,7 @@ so everything is copied into lists of our own.
 #include "idlib/geometry/JointTransform.h"
 #include "framework/DeclSkin.h"
 #include "framework/DeclParticle.h"	// a model's deform particles (version 17)
+#include "idlib/containers/BinSearch.h"	// particles over a surface by area (PARTICLES OUT OF VIEW)
 #include "framework/DeclEntityDef.h"	// the smoke system's decls: the defs' smoke_* keys (version 21)
 #include "renderer/RenderWorld_local.h"
 #include "renderer/VertexCache.h"		// vertCache_t: a deformed surface's vertices (version 14)
@@ -816,8 +817,70 @@ static const idDeclParticle *DeformParticleSystem( const drawSurf_t *ds, const p
 static idCVar d3e_particleLog( "d3e_particleLog", "0", CVAR_RENDERER | CVAR_BOOL,
 	"print which surfaces the particle deforms make (first 3 frames, then 1 in 30, 24 at most)" );
 
+// one particle surface's vertices - four a particle, in its model's space
+// (modelMatrix) - as quads of its stage (qs); false when the list is full
+static bool ParticleQuads( const idDrawVert *verts, int numVerts, const float modelMatrix[16], const quadStage_t &qs,
+						   const char *system, float depthHack ) {
+	// four vertices a particle (idRenderModelPrt: indexes i, i+2, i+3, i, i+3, i+1)
+	for ( int v = 0; v + 3 < numVerts; v += 4 ) {
+		const idDrawVert *dv = verts + v;
+		// the corners by their s and t, high or low within the quad's own
+		float smin = dv[0].st[0], smax = smin, tmin = dv[0].st[1], tmax = tmin;
+		for ( int k = 1; k < 4; k++ ) {
+			smin = Min( smin, dv[k].st[0] );
+			smax = Max( smax, dv[k].st[0] );
+			tmin = Min( tmin, dv[k].st[1] );
+			tmax = Max( tmax, dv[k].st[1] );
+		}
+		int slot[4] = { -1, -1, -1, -1 };	// d3e_quad_t's corner -> vertex
+		bool ok = smax > smin && tmax > tmin;
+		for ( int k = 0; k < 4 && ok; k++ ) {
+			const int hiS = dv[k].st[0] > ( smin + smax ) * 0.5f;
+			const int hiT = dv[k].st[1] > ( tmin + tmax ) * 0.5f;
+			// (0, 1) (0, 0) (1, 0) (1, 1)
+			const int c = hiS ? ( hiT ? 3 : 2 ) : ( hiT ? 0 : 1 );
+			if ( slot[c] >= 0 ) {
+				ok = false;
+			}
+			slot[c] = k;
+		}
+		if ( !ok ) {
+			// ParticleVerts' own order: (s0, t0) (s1, t0) (s0, t1) (s1, t1)
+			slot[0] = 2; slot[1] = 0; slot[2] = 1; slot[3] = 3;
+		}
+		idVec3 corner[4];
+		float raw[4][2], st[4][2];
+		for ( int k = 0; k < 4; k++ ) {
+			R_LocalPointToGlobal( modelMatrix, dv[slot[k]].xyz, corner[k] );
+			raw[k][0] = dv[slot[k]].st[0];
+			raw[k][1] = dv[slot[k]].st[1];
+		}
+		// version 14: its corners' own (s, t) - one frame of an animated
+		// particle's strip (animationFrames), not the whole strip
+		QuadStageST( qs, raw, st );
+		float vc[4], color[4];
+		for ( int c = 0; c < 4; c++ ) {
+			vc[c] = dv[0].color[c] * ( 1.0f / 255.0f );
+		}
+		QuadStageColor( qs, vc, color );
+		if ( !AddQuad( corner, color, qs.image, qs.blend, D3E_QUAD_PARTICLE, system,
+					   qs.clamp ? D3E_QUADF_CLAMP : 0, st, &qs, depthHack ) ) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// the render entities whose particles the view made (CaptureParticles), by
+// index: the rest within reach are made here (PARTICLES OUT OF VIEW)
+static idList<byte>			particlesByIndex;
+
 // the particles of the view's particle systems (EFFECTS)
 static void CaptureParticles( const viewDef_t *viewDef ) {
+	particlesByIndex.SetNum( viewDef->renderWorld ? viewDef->renderWorld->entityDefs.Num() : 0, false );
+	if ( particlesByIndex.Num() ) {
+		memset( particlesByIndex.Ptr(), 0, particlesByIndex.Num() );
+	}
 	// the surfaces deformed into particles, and by which systems
 	particleDeform_t deforms[64];
 	int numDeforms = 0;
@@ -891,6 +954,10 @@ static void CaptureParticles( const viewDef_t *viewDef ) {
 				continue;
 			}
 		}
+		// the view made this entity's particles (PARTICLES OUT OF VIEW)
+		if ( def->index >= 0 && def->index < particlesByIndex.Num() ) {
+			particlesByIndex[def->index] = 1;
+		}
 		const srfTriangles_t *tri = ds->geo;
 		if ( !tri->verts || tri->numVerts < 4 ) {
 			continue;
@@ -920,50 +987,279 @@ static void CaptureParticles( const viewDef_t *viewDef ) {
 			system.StripFileExtension();
 			depthHack = def->parms.hModel->DepthHack();
 		}
-		// four vertices a particle (idRenderModelPrt: indexes i, i+2, i+3, i, i+3, i+1)
-		for ( int v = 0; v + 3 < tri->numVerts; v += 4 ) {
-			const idDrawVert *dv = tri->verts + v;
-			// the corners by their s and t, high or low within the quad's own
-			float smin = dv[0].st[0], smax = smin, tmin = dv[0].st[1], tmax = tmin;
-			for ( int k = 1; k < 4; k++ ) {
-				smin = Min( smin, dv[k].st[0] );
-				smax = Max( smax, dv[k].st[0] );
-				tmin = Min( tmin, dv[k].st[1] );
-				tmax = Max( tmax, dv[k].st[1] );
+		if ( !ParticleQuads( tri->verts, tri->numVerts, ds->space->modelMatrix, qs, system.c_str(), depthHack ) ) {
+			return;
+		}
+	}
+}
+
+/*
+PARTICLES OUT OF VIEW. Matt, 2026-12-10, commoutside's burning rubble (its
+commo_hellgoo2.lwo's "deform particle hell_lavasparks" surface): "it stops
+drawing when I look away and makes the light disapear. I so a couple other
+things doing that. Can we make sure that doesn't happen?" The front end makes
+a particle system's particles only for a view that draws it - a .prt model's
+snapshot (R_EntityDefDynamicModel), a model's "deform particle" surface
+(R_ParticleDeform) - and the view's frustum has culled every one behind you,
+so the light the host makes of them (an effect's is_light, a spark's) went
+with them. Here every particle model, and every static model's deform
+particle surface, the view did not make (particlesByIndex) and that is within
+d3e_particleReach units of the view by the way through the portals (THE WAY
+TO THE VIEW: not behind a closed door) is made as the front end would make
+it - the snapshot into a cache of this file's own, the deform with
+R_ParticleDeform's own steps - after the view's own, so they never take its
+room in the list. A model that is animated (a monster's md5) is left as it
+was: its pose is the front end's. 0 = the view's only, as before.
+*/
+static idCVar d3e_particleReach( "d3e_particleReach", "2048", CVAR_RENDERER | CVAR_FLOAT,
+	"particles out of view are made within this many units of the view (through the portals); 0 = only the view's" );
+
+static float EntityRoute( const idRenderWorldLocal *world, const idRenderEntityLocal *def, const idVec3 &origin,
+						  const idVec3 &view );
+
+/* a .prt model's snapshots for the entities out of view, by entity index - and
+   whose each one is: the entity and model it was made for, in the world it was
+   made in. Doom 3 gives a freed entity's index to the next one made, and a
+   snapshot handed back to InstantiateDynamicModel (its cachedModel) is filled
+   in place - each stage's surface keeps the vertices it was first given room
+   for. A snapshot made for one system and handed to another with more
+   particles a stage was written past its end, in the engine's idDrawVert
+   block allocator (Matt, 2026-12-11, commoutside: the gibs' blood and smoke
+   systems took freed indices; idDynamicBlockAlloc<idDrawVert>::FreeInternal
+   read a block header that was a vertex's 1.0f, 0x3f800018 - access
+   violation on the game's thread, and the crash filter's VID_Shutdown there
+   hung the game with its window gone). One whose entity, model or world is not
+   this one's is deleted, and a new one made. */
+typedef struct {
+	idRenderModel					*snap;
+	const idRenderEntityLocal		*def;
+	const idRenderModel				*model;
+} outOfViewSnapshot_t;
+static idList<outOfViewSnapshot_t>	outOfViewSnapshots;
+static const idRenderWorldLocal		*outOfViewWorld;
+static idList<idDrawVert>		outOfViewVerts;
+
+static void FreeOutOfViewSnapshots( void ) {
+	for ( int k = 0; k < outOfViewSnapshots.Num(); k++ ) {
+		delete outOfViewSnapshots[k].snap;
+	}
+	outOfViewSnapshots.Clear();
+}
+
+// whether a static model has a surface drawn with "deform particle"
+static bool HasParticleDeform( const idRenderModel *model, const renderEntity_t &parms ) {
+	for ( int i = 0; i < model->NumSurfaces(); i++ ) {
+		const modelSurface_t *surf = model->Surface( i );
+		const idMaterial *shader = surf ? R_RemapShaderBySkin( surf->shader, parms.customSkin, parms.customShader ) : NULL;
+		if ( shader && ( shader->Deform() == DFRM_PARTICLE || shader->Deform() == DFRM_PARTICLE2 ) ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// a particle stage's material at the entity's parms now: its first stage drawn
+static int ParticleStageAt( const idMaterial *material, const viewDef_t *viewDef, const renderEntity_t &parms,
+							quadStage_t &qs ) {
+	quadRegisters.SetNum( Max( material->GetNumRegisters(), 1 ), false );
+	float *regs = quadRegisters.Ptr();
+	material->EvaluateRegisters( regs, parms.shaderParms, viewDef, parms.referenceSound );
+	int found = 0;
+	for ( int s = 0; s < material->GetNumStages() && !found; s++ ) {
+		found = QuadStageAt( material, regs, s, qs );
+	}
+	return found;
+}
+
+// a surface's "deform particle": its system's particles over its triangles, as
+// R_ParticleDeform makes them (useArea: DFRM_PARTICLE); false when the list is full
+static bool OutOfViewDeform( const idRenderEntityLocal *def, const srfTriangles_t *srcTri,
+							 const idDeclParticle *system, bool useArea, const viewDef_t *viewDef ) {
+	const renderEntity_t &parms = def->parms;
+	const int numSourceTris = srcTri->numIndexes / 3;
+	if ( numSourceTris <= 0 || !srcTri->verts || !srcTri->indexes ) {
+		return true;
+	}
+	idList<float> areas;
+	float totalArea = 0.0f;
+	if ( useArea ) {
+		areas.SetNum( numSourceTris );
+		for ( int t = 0; t < numSourceTris; t++ ) {
+			areas[t] = totalArea;
+			totalArea += idWinding::TriangleArea( srcTri->verts[srcTri->indexes[t * 3 + 0]].xyz,
+												  srcTri->verts[srcTri->indexes[t * 3 + 1]].xyz,
+												  srcTri->verts[srcTri->indexes[t * 3 + 2]].xyz );
+		}
+	}
+	particleGen_t g;
+	g.renderEnt = &parms;
+	g.renderView = &viewDef->renderView;
+	g.origin.Zero();
+	g.axis = mat3_identity;
+	for ( int currentTri = 0; currentTri < ( useArea ? 1 : numSourceTris ); currentTri++ ) {
+		for ( int stageNum = 0; stageNum < system->stages.Num(); stageNum++ ) {
+			const idParticleStage *stage = system->stages[stageNum];
+			if ( !stage || !stage->material || !stage->cycleMsec || stage->hidden ) {
+				continue;
 			}
-			int slot[4] = { -1, -1, -1, -1 };	// d3e_quad_t's corner -> vertex
-			bool ok = smax > smin && tmax > tmin;
-			for ( int k = 0; k < 4 && ok; k++ ) {
-				const int hiS = dv[k].st[0] > ( smin + smax ) * 0.5f;
-				const int hiT = dv[k].st[1] > ( tmin + tmax ) * 0.5f;
-				// (0, 1) (0, 0) (1, 0) (1, 1)
-				const int c = hiS ? ( hiT ? 3 : 2 ) : ( hiT ? 0 : 1 );
-				if ( slot[c] >= 0 ) {
-					ok = false;
+			quadStage_t qs;
+			if ( ParticleStageAt( stage->material, viewDef, parms, qs ) <= 0 ) {
+				continue;
+			}
+			const int totalParticles = useArea ? (int)( stage->totalParticles * totalArea / 4096.0 ) : stage->totalParticles;
+			if ( totalParticles <= 0 ) {
+				continue;
+			}
+			outOfViewVerts.SetNum( 4 * totalParticles * stage->NumQuadsPerParticle(), false );
+			int numVerts = 0;
+			idRandom steppingRandom, steppingRandom2;
+			const int stageAge = g.renderView->time + parms.shaderParms[SHADERPARM_TIMEOFFSET] * 1000 - stage->timeOffset * 1000;
+			const int stageCycle = stageAge / stage->cycleMsec;
+			steppingRandom.SetSeed( ( ( stageCycle << 10 ) & idRandom::MAX_RAND ) ^
+									(int)( parms.shaderParms[SHADERPARM_DIVERSITY] * idRandom::MAX_RAND ) );
+			steppingRandom2.SetSeed( ( ( ( stageCycle - 1 ) << 10 ) & idRandom::MAX_RAND ) ^
+									 (int)( parms.shaderParms[SHADERPARM_DIVERSITY] * idRandom::MAX_RAND ) );
+			for ( int index = 0; index < totalParticles; index++ ) {
+				g.index = index;
+				steppingRandom.RandomInt();
+				steppingRandom2.RandomInt();
+				const int bunchOffset = stage->particleLife * 1000 * stage->spawnBunching * index / totalParticles;
+				const int particleAge = stageAge - bunchOffset;
+				const int particleCycle = particleAge / stage->cycleMsec;
+				if ( particleCycle < 0 || ( stage->cycles && particleCycle >= stage->cycles ) ) {
+					continue;
 				}
-				slot[c] = k;
+				g.random = particleCycle == stageCycle ? steppingRandom : steppingRandom2;
+				const int inCycleTime = particleAge - particleCycle * stage->cycleMsec;
+				if ( parms.shaderParms[SHADERPARM_PARTICLE_STOPTIME] &&
+					 g.renderView->time - inCycleTime >= parms.shaderParms[SHADERPARM_PARTICLE_STOPTIME] * 1000 ) {
+					continue;
+				}
+				g.frac = (float)inCycleTime / ( stage->particleLife * 1000 );
+				if ( g.frac < 0 || g.frac > 1.0 ) {
+					continue;
+				}
+				int pointTri = currentTri;
+				if ( useArea ) {
+					pointTri = idBinSearch_LessEqual<float>( areas.Ptr(), numSourceTris, g.random.RandomFloat() * totalArea );
+				}
+				const idDrawVert *v1 = &srcTri->verts[srcTri->indexes[pointTri * 3 + 0]];
+				const idDrawVert *v2 = &srcTri->verts[srcTri->indexes[pointTri * 3 + 1]];
+				const idDrawVert *v3 = &srcTri->verts[srcTri->indexes[pointTri * 3 + 2]];
+				float f1 = g.random.RandomFloat();
+				float f2 = g.random.RandomFloat();
+				float f3 = g.random.RandomFloat();
+				const float ft = 1.0f / ( f1 + f2 + f3 + 0.0001f );
+				f1 *= ft;
+				f2 *= ft;
+				f3 *= ft;
+				g.origin = v1->xyz * f1 + v2->xyz * f2 + v3->xyz * f3;
+				g.axis[0] = v1->tangents[0] * f1 + v2->tangents[0] * f2 + v3->tangents[0] * f3;
+				g.axis[1] = v1->tangents[1] * f1 + v2->tangents[1] * f2 + v3->tangents[1] * f3;
+				g.axis[2] = v1->normal * f1 + v2->normal * f2 + v3->normal * f3;
+				g.originalRandom = g.random;
+				g.age = g.frac * stage->particleLife;
+				numVerts += stage->CreateParticle( &g, outOfViewVerts.Ptr() + numVerts );
 			}
-			if ( !ok ) {
-				// ParticleVerts' own order: (s0, t0) (s1, t0) (s0, t1) (s1, t1)
-				slot[0] = 2; slot[1] = 0; slot[2] = 1; slot[3] = 3;
+			// a model's own: named by its system, drawn where it is (no depth hack)
+			if ( !ParticleQuads( outOfViewVerts.Ptr(), numVerts, def->modelMatrix, qs, system->GetName(), 0.0f ) ) {
+				return false;
 			}
-			idVec3 corner[4];
-			float raw[4][2], st[4][2];
-			for ( int k = 0; k < 4; k++ ) {
-				R_LocalPointToGlobal( ds->space->modelMatrix, dv[slot[k]].xyz, corner[k] );
-				raw[k][0] = dv[slot[k]].st[0];
-				raw[k][1] = dv[slot[k]].st[1];
+		}
+	}
+	return true;
+}
+
+static void CaptureParticlesOutOfView( const viewDef_t *viewDef ) {
+	const float reach = d3e_particleReach.GetFloat();
+	const idRenderWorldLocal *world = viewDef->renderWorld;
+	if ( reach <= 0.0f || !world || r_skipParticles.GetBool() ) {
+		return;
+	}
+	const renderView_t &rv = viewDef->renderView;
+	// another world (a map change): its snapshots are none of this one's
+	if ( world != outOfViewWorld ) {
+		FreeOutOfViewSnapshots();
+		outOfViewWorld = world;
+	}
+	for ( int i = 0; i < world->entityDefs.Num(); i++ ) {
+		idRenderEntityLocal *def = world->entityDefs[i];
+		if ( !def || !def->parms.hModel || def->index < 0 ) {
+			continue;
+		}
+		if ( def->index < particlesByIndex.Num() && particlesByIndex[def->index] ) {
+			continue;	// the view made them
+		}
+		const renderEntity_t &parms = def->parms;
+		idRenderModel *model = parms.hModel;
+		if ( model->IsDefaultModel() || model->IsStaticWorldModel() ) {
+			continue;
+		}
+		// drawn only in some other view, or not in this one
+		if ( ( parms.allowSurfaceInViewID && parms.allowSurfaceInViewID != rv.viewID ) ||
+			 ( parms.suppressSurfaceInViewID && parms.suppressSurfaceInViewID == rv.viewID ) ) {
+			continue;
+		}
+		const bool prt = IsParticleModel( model ) && idStr::Icmp( model->Name(), "_SmokeParticle_Snapshot_" );
+		if ( !prt && ( model->IsDynamicModel() != DM_STATIC || !HasParticleDeform( model, parms ) ) ) {
+			continue;
+		}
+		const float route = EntityRoute( world, def, parms.origin, rv.vieworg );
+		if ( route < 0.0f || route > reach ) {
+			continue;
+		}
+
+		if ( !prt ) {
+			for ( int s = 0; s < model->NumSurfaces(); s++ ) {
+				const modelSurface_t *surf = model->Surface( s );
+				const idMaterial *shader = surf ? R_RemapShaderBySkin( surf->shader, parms.customSkin, parms.customShader ) : NULL;
+				if ( !shader || !surf->geometry ||
+					 ( shader->Deform() != DFRM_PARTICLE && shader->Deform() != DFRM_PARTICLE2 ) ) {
+					continue;
+				}
+				const idDeclParticle *system = static_cast<const idDeclParticle *>( shader->GetDeformDecl() );
+				if ( system && !OutOfViewDeform( def, surf->geometry, system, shader->Deform() == DFRM_PARTICLE, viewDef ) ) {
+					return;
+				}
 			}
-			// version 14: its corners' own (s, t) - one frame of an animated
-			// particle's strip (animationFrames), not the whole strip
-			QuadStageST( qs, raw, st );
-			float vc[4], color[4];
-			for ( int c = 0; c < 4; c++ ) {
-				vc[c] = dv[0].color[c] * ( 1.0f / 255.0f );
+			continue;
+		}
+
+		// a .prt model: its snapshot now, as the front end makes one
+		if ( def->index >= outOfViewSnapshots.Num() ) {
+			const int was = outOfViewSnapshots.Num();
+			outOfViewSnapshots.SetNum( def->index + 1 );
+			for ( int k = was; k < outOfViewSnapshots.Num(); k++ ) {
+				memset( &outOfViewSnapshots[k], 0, sizeof( outOfViewSnapshots[k] ) );
 			}
-			QuadStageColor( qs, vc, color );
-			if ( !AddQuad( corner, color, qs.image, qs.blend, D3E_QUAD_PARTICLE, system.c_str(),
-						   qs.clamp ? D3E_QUADF_CLAMP : 0, st, &qs, depthHack ) ) {
+		}
+		outOfViewSnapshot_t &cache = outOfViewSnapshots[def->index];
+		// made for another entity or system at this index: not filled in place
+		if ( cache.snap && ( cache.def != def || cache.model != model ) ) {
+			delete cache.snap;
+			cache.snap = NULL;
+		}
+		idRenderModel *snap = model->InstantiateDynamicModel( &parms, viewDef, cache.snap );
+		cache.snap = snap;
+		cache.def = def;
+		cache.model = model;
+		if ( !snap ) {
+			continue;
+		}
+		idStr name = model->Name();
+		name.StripFileExtension();
+		for ( int s = 0; s < snap->NumSurfaces(); s++ ) {
+			const modelSurface_t *surf = snap->Surface( s );
+			const srfTriangles_t *tri = surf ? surf->geometry : NULL;
+			const idMaterial *shader = surf ? R_RemapShaderBySkin( surf->shader, parms.customSkin, parms.customShader ) : NULL;
+			if ( !tri || !tri->verts || tri->numVerts < 4 || !shader ) {
+				continue;
+			}
+			quadStage_t qs;
+			if ( ParticleStageAt( shader, viewDef, parms, qs ) <= 0 ) {
+				continue;
+			}
+			if ( !ParticleQuads( tri->verts, tri->numVerts, def->modelMatrix, qs, name.c_str(), model->DepthHack() ) ) {
 				return;
 			}
 		}
@@ -1613,6 +1909,7 @@ static void CaptureEffects( const viewDef_t *viewDef ) {
 	// room for a shot's blood or the gun's flash; now old marks go instead
 	CaptureParticles( viewDef );
 	CaptureDeforms( viewDef );
+	CaptureParticlesOutOfView( viewDef );	// after the view's own: PARTICLES OUT OF VIEW
 	CaptureShards( viewDef );		// BREAKABLE GLASS: a broken pane's
 	if ( d3e_decalTris.GetBool() ) {
 		CaptureDecalTris( viewDef );

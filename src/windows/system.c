@@ -29,6 +29,7 @@ HINSTANCE                       hGlobalInstance;
 
 #if USE_DBGHELP
 LPTOP_LEVEL_EXCEPTION_FILTER    prevExceptionFilter;
+DWORD                           crashMainThreadId;
 #endif
 
 static char                     currentDirectory[MAX_OSPATH];
@@ -1125,8 +1126,10 @@ void Sys_Init(void)
 #if USE_DBGHELP
     var = Cvar_Get("sys_disablecrashdump", "0", CVAR_NOSET);
 
-    // install our exception filter
+    // install our exception filter - and say which thread owns the window
+    // (Sys_ExceptionFilter A FAULT ON ANOTHER THREAD)
     if (!var->integer) {
+        crashMainThreadId = GetCurrentThreadId();
         prevExceptionFilter = SetUnhandledExceptionFilter(
                                   Sys_ExceptionFilter);
     }

@@ -4479,7 +4479,10 @@ add_dlights(const dlight_t* dlights, int num_dlights, light_poly_t* light_list, 
 			// (dlight_t.carried, V_SetLightCarried: Doom 3's flashlight and gun
 			// flashes) - its shadow rays then skip the player's own body and gun.
 			light->window[0] = dlight->carried ? 1.f : 0.f;
-			light->window[1] = light->window[2] = 0.f;
+			// ... and window[1] that the froxel fog shades it exactly
+			// (dlight_t.fog_exact, partition_bmodel_lights) - read on the CPU only
+			light->window[1] = (dlight->fog_exact && !dlight->fixture) ? 1.f : 0.f;
+			light->window[2] = 0.f;
 
 			switch (dlight->light_type) {
 			case DLIGHT_SPHERE:
@@ -8175,29 +8178,46 @@ prepare_ubo(refdef_t *fd, mleaf_t* viewleaf, const reference_mode_t* ref_mode, c
    not by index, and the ids move with their lights. */
 static int num_bmodel_lights = 0;
 
+/* MOVING LIGHTS SHADED EXACTLY (fog_medium.glsl fog_light_exact_count,
+   pt_fog_dyn_exact): the moving light-editor lights - riding a Doom 3 light, on
+   a model's joint (dlight_t.fog_exact, add_dlights' window[1]) - go right after
+   the fixtures, before every other model light, and num_exact_lights counts
+   them: [fixtures][moving editor lights][the rest, Flow's last as before]. */
+static int num_exact_lights = 0;
+
+// 0 a fixture, 1 a moving light shaded exactly, 2 any other
+static int model_light_group(int i, const int *ids)
+{
+	if (((const entity_hash_t*)&ids[i])->bsp)
+		return 0;
+	const light_poly_t *l = &model_lights[i];
+	if ((l->type == DYNLIGHT_SPHERE || l->type == DYNLIGHT_SPOT) && l->window[1] > 0.5f)
+		return 1;
+	return 2;
+}
+
 static void
 partition_bmodel_lights(void)
 {
 	static light_poly_t sorted_lights[MAX_MODEL_LIGHTS];
 	static int sorted_ids[MAX_MODEL_LIGHTS];
 	int *ids = light_entity_ids[entity_frame_num];
-	int n = 0;
+	int n = 0, count[3] = { 0, 0, 0 };
 
-	num_bmodel_lights = 0;
 	for (int i = 0; i < num_model_lights; i++)
-	{
-		if (((entity_hash_t*)&ids[i])->bsp)
-			num_bmodel_lights++;
-	}
+		count[model_light_group(i, ids)]++;
+	num_bmodel_lights = count[0];
+	num_exact_lights = count[1];
 
-	if (num_bmodel_lights == 0 || num_bmodel_lights == num_model_lights)
+	// already in order: no group before one it should follow
+	if ((count[0] == 0 || count[0] == num_model_lights) && count[1] == 0)
 		return;
 
-	for (int pass = 1; pass >= 0; pass--)
+	for (int group = 0; group < 3; group++)
 	{
 		for (int i = 0; i < num_model_lights; i++)
 		{
-			if (((entity_hash_t*)&ids[i])->bsp != (unsigned)pass)
+			if (model_light_group(i, ids) != group)
 				continue;
 			sorted_lights[n] = model_lights[i];
 			sorted_ids[n] = ids[i];
@@ -8801,6 +8821,7 @@ vkpt_prepare_frame(refdef_t *fd, int waterLevel, vkpt_frame_prep_t *prep)
 	// otherwise overwrite it), and before the UBO is uploaded to staging.
 	ubo->fog_num_model_lights = num_model_lights;
 	ubo->fog_num_bmodel_lights = num_bmodel_lights;
+	ubo->fog_num_exact_lights = num_exact_lights;
 	// Doom 3's heat haze, for the eye's rays to bend through (pt_heat_haze)
 	vkpt_haze_fill_ubo(ubo);
 
@@ -9015,7 +9036,7 @@ vkpt_prepare_frame(refdef_t *fd, int waterLevel, vkpt_frame_prep_t *prep)
 	ubo->count_rays = ray_count_wanted() ? 1 : 0;
 	// the arcade machine's screen through its tube (material.c THE ARCADE MACHINE'S TUBE)
 	vkpt_d3_gui_crt_ubo(&ubo->crt_screen_texture, &ubo->crt_screen_mode);
-	ubo->crt_screen_pad1 = ubo->crt_screen_pad2 = 0;
+	ubo->crt_screen_pad2 = 0;	// (the slot before it is fog_num_exact_lights, set with the fog's counts)
 
 	// Photo mode fog (fog_accum_march in global_ubo.h): the march runs at
 	// full resolution and the filter reads it per pixel, so the froxel grid

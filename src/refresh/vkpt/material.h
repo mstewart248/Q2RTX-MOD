@@ -188,6 +188,9 @@ typedef struct pbr_material_s {
 	// "doom3/particles/impfireball2/smokepuff"): 1 + the index of the
 	// picture's entry, whose settings it takes where it states none; 0 none
 	int effect_base;
+	// ... a fire's or lava's system's, which lights by default though its
+	// picture's entry does not (material.c A FIRE'S SYSTEM LIGHTS)
+	bool effect_system_glows;
 	// a Doom 3 multiply decal (word 13 bit 17, MATERIAL_W13_MULTIPLY_DECAL): the
 	// camera ray passes it and multiplies the albedo under it by its colour
 	bool multiply_decal;

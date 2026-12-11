@@ -1489,7 +1489,6 @@ lcache_build_pins(const bsp_mesh_t* bsp_mesh, int num_model_lights, const light_
                   int model_light_offset, int slots, uint32_t at)
 {
 	const int nc = bsp_mesh->num_clusters;
-	const int* soff = bsp_mesh->cluster_light_offsets;
 	int pinned = 0;
 	for (int c = 0; c < nc; c++)
 	{
@@ -1506,31 +1505,42 @@ lcache_build_pins(const bsp_mesh_t* bsp_mesh, int num_model_lights, const light_
 			continue;
 
 		const aabb_t* box = bsp_mesh->cluster_aabbs ? bsp_mesh->cluster_aabbs + c : NULL;
-		for (int e = start + (soff[c + 1] - soff[c]); e < end; e++)
+		/* The model part of the list is the cluster's runs, in order, each its
+		   lights one after another (lcache_build) - so walked run by run, and a
+		   run of glowing triangles, none of which is a sphere or a spot, skipped
+		   whole. It walked every entry, reading each light: on mg3/map2 (12-10)
+		   4.66M entries, ~4 ms of the 8.5 ms rebuild; offline the same pins in
+		   0.07 ms. */
+		for (int i = lcache_dest_start[c]; i < lcache_dest_start[c + 1]; i++)
 		{
-			const int n = lcache.lists[e] - model_light_offset;
-			if (n < 0 || n >= num_model_lights)
+			const int r = lcache.dest_runs[i];
+			if (lcache.run_poly[r])
 				continue;
-			const light_poly_t* l = lights + n;
-			if (l->type != DYNLIGHT_SPHERE && l->type != DYNLIGHT_SPOT)
-				continue;
-			const float score = light_pin_score(l, box);
-			if (!(score > 0.f))
-				continue;
-			int pos = n_best;
-			while (pos > 0 && best[pos - 1] < score)
-				pos--;
-			if (pos >= slots)
-				continue;
-			for (int k = (n_best < slots ? n_best : slots - 1); k > pos; k--)
+			for (int n = lcache.run_first[r]; n < lcache.run_first[r] + lcache.run_count[r]; n++)
 			{
-				best[k] = best[k - 1];
-				out[k] = out[k - 1];
+				if (n < 0 || n >= num_model_lights)
+					continue;
+				const light_poly_t* l = lights + n;
+				if (l->type != DYNLIGHT_SPHERE && l->type != DYNLIGHT_SPOT)
+					continue;
+				const float score = light_pin_score(l, box);
+				if (!(score > 0.f))
+					continue;
+				int pos = n_best;
+				while (pos > 0 && best[pos - 1] < score)
+					pos--;
+				if (pos >= slots)
+					continue;
+				for (int k = (n_best < slots ? n_best : slots - 1); k > pos; k--)
+				{
+					best[k] = best[k - 1];
+					out[k] = out[k - 1];
+				}
+				best[pos] = score;
+				out[pos] = model_light_offset + n;
+				if (n_best < slots)
+					n_best++;
 			}
-			best[pos] = score;
-			out[pos] = lcache.lists[e];
-			if (n_best < slots)
-				n_best++;
 		}
 		if (n_best > 0)
 			pinned++;
@@ -2025,9 +2035,17 @@ d3_light_now(int light, vec3_t hue, float *level, float *prev)
 	}
 }
 
+/* `out` is the frame's staging - an upload heap on D3D12 (and host-visible memory
+   on Vulkan): write-combined, so every read from it is an uncached trip across
+   the bus. The light is put together in vblight here, read back as it pleases
+   (the per-texel block and the stained glass fill below read its colour), and
+   written out once, whole and in order. On mg3/map2 (12-10, 17,281 lights) the
+   in-place writes and read-backs were the profiler's 4 ms "light copy" every
+   frame; offline on write-combined memory 4.8-5.4 ms against 0.16. */
 static inline void
-copy_light(light_poly_t* light, float* vblight, const float* sky_radiance)
+copy_light(light_poly_t* light, float* out, const float* sky_radiance)
 {
+	float vblight[LIGHT_POLY_VEC4S * 4];
 	float style_scale = 1.f;
 	float prev_style = 1.f;
 	const int q2_style = LIGHT_POLY_STYLE(light->style);
@@ -2151,6 +2169,8 @@ copy_light(light_poly_t* light, float* vblight, const float* sky_radiance)
 			memcpy(vblight + 27, &w, sizeof(w));
 		}
 	}
+
+	memcpy(out, vblight, sizeof(vblight));
 }
 
 /* THE GLOW PASS (issue #31, 2026-11-24). copy_light worked every moving Quake III

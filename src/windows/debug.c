@@ -192,10 +192,25 @@ CRASH_EXIT_MS later.
 */
 #define CRASH_EXIT_MS   5000
 
-static DWORD WINAPI crash_exit_watchdog(LPVOID unused)
+/*
+A FAULT ON ANOTHER THREAD (2026-12-11, Matt: "the whole game just disapeared. I
+don't see the icon in the task bar but I can hear the sound effects still", "I
+have no way of making it stop. I am going to have to reboot"). Doom 3's game
+thread faulted (d3engine idDynamicBlockAlloc<idDrawVert>::FreeInternal) and
+this filter ran there: VID_Shutdown destroyed the window from a thread that does
+not own it, which waits for the window's thread - the main thread, itself
+waiting in d3_frame for the faulted one. Neither moved again; the window was
+gone (hidden, then never destroyed), Doom 3's sound played on, and no deadline
+had been set yet, since the watchdog started only at finalize. So a fault off
+the main thread leaves the window alone, asks nothing (a dialog would sit behind
+the game's window, which no thread can move now), writes the report unasked,
+and gets its deadline at once: CRASH_EXIT_OTHER_MS, room for the report's stack
+walk and symbols. The report still opens in the player's editor after. */
+#define CRASH_EXIT_OTHER_MS 30000
+
+static DWORD WINAPI crash_exit_watchdog(LPVOID ms)
 {
-    (void)unused;
-    Sleep(CRASH_EXIT_MS);
+    Sleep(ms ? (DWORD)(ULONG_PTR)ms : CRASH_EXIT_MS);
     TerminateProcess(GetCurrentProcess(), 1);
     return 0;
 }
@@ -220,6 +235,7 @@ LONG WINAPI Sys_ExceptionFilter(LPEXCEPTION_POINTERS exceptionInfo)
     OSVERSIONINFO vinfo;
     DWORD len;
     LONG action;
+    BOOL otherThread, quiet;
 
     // give previous filter a chance to handle this exception
     if (prevExceptionFilter) {
@@ -239,12 +255,23 @@ LONG WINAPI Sys_ExceptionFilter(LPEXCEPTION_POINTERS exceptionInfo)
         return EXCEPTION_CONTINUE_SEARCH;
     }
 
+    // A FAULT ON ANOTHER THREAD: not the window's; no dialogs; a deadline now
+    otherThread = crashMainThreadId && GetCurrentThreadId() != crashMainThreadId;
+    quiet = sys_no_dialogs || otherThread;
+    if (otherThread) {
+        HANDLE watchdog = CreateThread(NULL, 0, crash_exit_watchdog,
+                                       (LPVOID)(ULONG_PTR)CRASH_EXIT_OTHER_MS, 0, NULL);
+        if (watchdog)
+            CloseHandle(watchdog);
+    }
+
 #if USE_CLIENT
-    VID_Shutdown();
+    if (!otherThread)
+        VID_Shutdown();
 #endif
 
     // no dialogs (the arcade machine's Quake II): the report, unasked
-    ret = sys_no_dialogs ? IDYES :
+    ret = quiet ? IDYES :
           MessageBox(NULL,
                      PRODUCT " has encountered an unhandled "
                      "exception and needs to be terminated.\n"
@@ -330,7 +357,7 @@ LONG WINAPI Sys_ExceptionFilter(LPEXCEPTION_POINTERS exceptionInfo)
         }
 
         if (GetLastError() != ERROR_FILE_EXISTS) {
-            if (!sys_no_dialogs)
+            if (!quiet)
             MessageBox(NULL,
                        "Couldn't create crash report. "
                        "Base directory is not writable.",
@@ -342,7 +369,7 @@ LONG WINAPI Sys_ExceptionFilter(LPEXCEPTION_POINTERS exceptionInfo)
     }
 
     if (i == 100) {
-        if (!sys_no_dialogs)
+        if (!quiet)
         MessageBox(NULL,
                    "Couldn't create crash report. "
                    "All report slots are full.\n"

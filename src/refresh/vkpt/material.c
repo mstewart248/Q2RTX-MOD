@@ -5277,6 +5277,31 @@ pbr_material_t* MAT_ForEffectImage(const image_t* image)
    own. The game's smoke system (impact puffs, trails) has no system: the
    picture's entry. pt_d3_fx_own 0: every system the picture's entry, as before
    (live). */
+/* A FIRE'S SYSTEM LIGHTS (Matt, 2026-12-10, commoutside's burning rubble):
+   whether a system's own entry ("doom3/particles/hell_lavasparks/dustcloud")
+   lights by default though its picture's does not - the system is a fire's or
+   lava's by its name. hell_lavasparks' dust clouds lit the room as sparks until
+   12-10 (client doom3.c A SPARK IS A SPARK'S PICTURE), and still do. */
+static bool effect_system_glows(const char* name)
+{
+	static const char* const words[] = { "fire", "flame", "ember", "lava" };
+	const char* p = strstr(name, "/particles/");
+	if (!p)
+		return false;
+	p += 11;
+	const char* end = strchr(p, '/');
+	const size_t len = end ? (size_t)(end - p) : strlen(p);
+	char system[MAT_NAME_MAX];
+	if (len >= sizeof(system))
+		return false;
+	memcpy(system, p, len);
+	system[len] = 0;
+	for (int i = 0; i < (int)q_countof(words); i++)
+		if (strstr(system, words[i]))
+			return true;
+	return false;
+}
+
 static void effect_take_unstated(pbr_material_t* mat, const pbr_material_t* base)
 {
 	if (!MAT_SPECIFIED(mat, MAT_TINT))
@@ -5286,7 +5311,10 @@ static void effect_take_unstated(pbr_material_t* mat, const pbr_material_t* base
 	if (!MAT_SPECIFIED(mat, MAT_LIGHT_FACTOR))
 		mat->light_factor = base->light_factor;
 	if (!MAT_SPECIFIED(mat, MAT_IS_LIGHT))
-		mat->flags = (mat->flags & ~MATERIAL_FLAG_LIGHT) | (base->flags & MATERIAL_FLAG_LIGHT);
+	{
+		const bool glows = (base->flags & MATERIAL_FLAG_LIGHT) || mat->effect_system_glows;
+		mat->flags = (mat->flags & ~MATERIAL_FLAG_LIGHT) | (glows ? MATERIAL_FLAG_LIGHT : 0);
+	}
 }
 
 pbr_material_t* MAT_ForEffectQuad(const image_t* image, const char* system)
@@ -5355,6 +5383,7 @@ pbr_material_t* MAT_ForEffectQuad(const image_t* image, const char* system)
 	if (!mat->effect)
 	{
 		mat->effect = true;
+		mat->effect_system_glows = effect_system_glows(mat->name);
 		// what 'mat print' / 'mat view' show: the picture the quad draws
 		if (!mat->image_base && base->image_base)
 		{

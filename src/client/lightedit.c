@@ -52,6 +52,9 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 //                                    on, as the dropship's headlights do; bare,
 //                                    the nearest model's joints (LE_Attach_f)
 //   light debug_on / light debug_off show the lights as spheres
+//                                    (Doom 3: each gun's flash of light is one
+//                                    while the gun is up - edit it as any other;
+//                                    every map's, in maps/lights/d3_muzzle.cfg)
 //   light reload                     re-read the file from disk
 //   light probe [targetname]         same as probe_trigger, below
 //
@@ -111,6 +114,10 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 //                          invisible, and a lamp in a glass bulb looks empty.
 //                          1 = as bright as a debug marker at brightness 255,
 //                          scaled with brightness; drawn only, lights nothing
+//   beam <1|0>             a spot (cone) shines as a FLASHLIGHT's beam: Doom 3's
+//                          flashlight picture across its cone in a Doom 3 map,
+//                          Q2RTX's flashlight elsewhere. 0 = a plain soft spot.
+//                          Brightness 2550 = the player's flashlight
 //
 // Every INHERITABLE attribute also takes "default", which unstates it and sends
 // it back where it came from: the entity for a replacement light, or the plain
@@ -213,6 +220,13 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 // rays do see - through glass and refracted by thick glass. Only drawn, never
 // lighting anything; the light itself still does that.
 #define LE_HAVE_GLOW        (1u << 8)
+// A FLASHLIGHT'S BEAM (Matt, 2026-12-11, the commoutside lift's lamp: "a light
+// on the front of this platform/lift that faces forward and behaves like a
+// flashlight"): a spot whose brightness across its cone is a flashlight's
+// picture - Doom 3's lights/flashlight5, which the lift's own light_4014
+// projects and the player's beam is drawn with (doom3.c CL_D3_BeamProfile) -
+// rather than V_AddSpotLight's even disc with a soft rim. Only a spot.
+#define LE_HAVE_BEAM        (1u << 9)
 
 // Longest targetname kept. The game's own are unbounded, but nothing in a
 // shipped map comes near this.
@@ -226,6 +240,7 @@ typedef struct {
     float       radius;         // world units - emitter size, marker, pick size
     float       vol_scale;      // LIGHT_VOLUMETRIC_SCALE_UNSET = class default
     float       cone;           // FULL cone angle in degrees; 0 = point light
+    bool        beam;           // LE_HAVE_BEAM: a spot shines as a flashlight's beam
     int         style;          // lightstyle index; 0 = steady
     vec3_t      aim;            // unit vector, only meaningful for a spot
 
@@ -276,6 +291,20 @@ typedef struct {
     // the file only once it differs from what it was made as
     bool        automatic;
 
+    // A GUN'S FLASH (LE_D3Muzzle): the view weapon's model this light is the
+    // flash of, "" none. local_origin and local_aim are in the flash's frame -
+    // forward, left, up from where Doom 3 has it - and these are from the last
+    // frame the gun was up: that place and frame, the flash's colour then (0
+    // between shots), and its last hue and radius as the game made them
+    char        muzzle[MAX_QPATH * 2];
+    vec3_t      muzzle_anchor;
+    vec3_t      muzzle_axis[3];
+    vec3_t      muzzle_shade;
+    vec3_t      muzzle_hue;
+    float       muzzle_game_radius;
+    unsigned    muzzle_frame;   // le_frame then; 0 never
+    unsigned    muzzle_lit;     // cls.realtime its flash last gave light; 0 never
+
     // each copy's place when it last came to rest, and since when
     // (cls.realtime, 0 = not yet seen): LE_AttachedAtRest
     vec3_t      rest_origin[4];
@@ -300,6 +329,51 @@ static bool         le_debug;
 // the crosshair and the next nudge would otherwise find nothing. An index, so
 // LE_Delete_f and LE_FreeLights keep it in step with the array.
 static int          le_moved = -1;
+
+/* A GUN'S FLASH OF LIGHT IS AN EDITOR LIGHT (Matt, 2026-12-10: "In doom3 can we
+   make the muzzle flash lights show up in light debug_on so I can change their
+   size and positioning?" - with a photo-mode shot of the pistol's flash lighting
+   his face and arm from just in front of his eyes). doom3.c hands each frame's
+   flash here (LE_D3Muzzle): one light per gun, keyed by its view model, made
+   the first time it is seen. Its marker shows only while it gives light (ONLY
+   WHILE IT FIRES, 12-11), and it can be picked for a while after a shot; it is
+   lit only while the game's flash is, as bright as the flash's material makes
+   it at that moment. Where it is: an
+   offset in the flash's frame (forward, left, up) from where Doom 3 has the
+   flash - the view gun's "flash" joint, or with photo mode's camera moved off
+   (third person) the "flash" joint of the gun in the body's hand, which is
+   where the shot comes from in that picture. Not stated: as before - the
+   game's colour, its radius times d3_muzzle_light, an emitter of 10. Kept for
+   every Doom 3 map in maps/lights/d3_muzzle.cfg, once changed; deleted, kept
+   off there ("muzzleoff <model>"). light_d3_muzzle 0: the old hidden light. */
+static cvar_t       *light_d3_muzzle;
+// LE_AddLightsToScene's count, which a flash's light is stamped with when the
+// gun is up (editlight_t muzzle_frame) - and the light the pick had then
+static unsigned     le_frame = 1;
+static int          le_frame_picked = -1;
+#define LE_MAX_MUZZLE_OFF   32
+static char         le_muzzle_off[LE_MAX_MUZZLE_OFF][MAX_QPATH * 2];
+static int          le_num_muzzle_off;
+
+// a gun's flash light whose gun was up a moment ago
+static bool LE_MuzzleLive(const editlight_t *l)
+{
+    return l->muzzle_frame && le_frame - l->muzzle_frame <= 2;
+}
+
+/* ONLY WHILE IT FIRES (Matt, 2026-12-11, Image #3 - a big yellow ball over
+   the crosshair whenever the gun was up: "it should only show up when the gun
+   is actually firing and casting light"). Its marker is drawn only on the
+   frames its flash gives light (LE_D3Muzzle). It can be picked while its gun
+   is up and for LE_MUZZLE_PICK_MS after its last flash - long enough to open
+   the console and type "light edit ..." after a shot - and not otherwise, so
+   between fights it no longer sits on the crosshair in front of every other
+   light. */
+#define LE_MUZZLE_PICK_MS   10000
+static bool LE_MuzzlePickable(const editlight_t *l)
+{
+    return LE_MuzzleLive(l) && l->muzzle_lit && cls.realtime - l->muzzle_lit <= LE_MUZZLE_PICK_MS;
+}
 
 // The map's entity lump, cut down to what probe_trigger and the trigger lookup
 // need. Parsed once per map in LE_LoadLights; the lump is never large enough
@@ -776,6 +850,9 @@ static void LE_Resolve(const editlight_t *l, leresolved_t *out)
             out->color[i] = l->rgb[i] / 255.0f;
     } else if (c) {
         VectorCopy(c->color, out->color);
+    } else if (l->muzzle[0]) {
+        // a gun's flash: its hue as the game made it last (A GUN'S FLASH OF LIGHT)
+        VectorCopy(l->muzzle_hue, out->color);
     } else {
         VectorSet(out->color, 1.0f, 1.0f, 1.0f);
     }
@@ -785,6 +862,10 @@ static void LE_Resolve(const editlight_t *l, leresolved_t *out)
         out->intensity = (l->brightness / 255.0f) * LE_LightScale();
     else if (c)
         out->intensity = (LE_EntityBrightness(c) / 255.0f) * LE_LightScale();
+    else if (l->muzzle[0])
+        // as doom3.c lit it: the flash's radius times d3_muzzle_light, at the
+        // peak of the flash (LE_D3Muzzle scales it by the flash now)
+        out->intensity = l->muzzle_game_radius * max(Cvar_VariableValue("d3_muzzle_light"), 0.0f);
     else
         out->intensity = LE_LightScale();
 
@@ -953,6 +1034,15 @@ static void LE_StoreAttached(editlight_t *l)
 {
     vec3_t  joints[1], axes[1][3], delta;
 
+    // a gun's flash: into the flash's frame as it last was (LE_D3Muzzle)
+    if (l->muzzle[0]) {
+        VectorSubtract(l->origin, l->muzzle_anchor, delta);
+        for (int c = 0; c < 3; c++) {
+            l->local_origin[c] = DotProduct(delta, l->muzzle_axis[c]);
+            l->local_aim[c] = (l->have & LE_HAVE_AIM) ? DotProduct(l->aim, l->muzzle_axis[c]) : 0.0f;
+        }
+        return;
+    }
     if (l->ride) {
         CL_D3_LightRide(l->ride, l->origin, l->local_origin, RIDE_BACK);
         if (l->have & LE_HAVE_AIM)
@@ -1011,6 +1101,12 @@ static int LE_ApplyKeyedToken(editlight_t *l, int argc, int i)
         NEED(1);
         l->glow = LE_ParseGlow(Cmd_Argv(i + 1));
         l->have |= LE_HAVE_GLOW;
+        return 2;
+    }
+    if (!strcmp(key, "beam")) {
+        NEED(1);
+        l->beam = atoi(Cmd_Argv(i + 1)) != 0;
+        l->have |= LE_HAVE_BEAM;
         return 2;
     }
     if (!strcmp(key, "vol")) {
@@ -1354,6 +1450,151 @@ static void LE_D3CarriedLights(void)
                     made, made == 1 ? "" : "s");
 }
 
+// A GUN'S FLASH OF LIGHT: the light for the gun with view model `weapon`, NULL none
+static editlight_t *LE_MuzzleFor(const char *weapon)
+{
+    for (int i = 0; i < le_num_lights; i++)
+        if (le_lights[i].muzzle[0] && !Q_stricmp(le_lights[i].muzzle, weapon))
+            return &le_lights[i];
+    return NULL;
+}
+
+// whether that gun's flash light was deleted (kept off for every map)
+static bool LE_MuzzleIsOff(const char *weapon)
+{
+    for (int i = 0; i < le_num_muzzle_off; i++)
+        if (!Q_stricmp(le_muzzle_off[i], weapon))
+            return true;
+    return false;
+}
+
+// (l) as a gun's flash light is first made: all as the game has it
+static void LE_MuzzleMake(editlight_t *l, const char *weapon)
+{
+    memset(l, 0, sizeof(*l));
+    l->ent_index = -1;
+    l->vol_scale = LIGHT_VOLUMETRIC_SCALE_UNSET;
+    l->radius = LIGHT_DEFAULT_RADIUS;
+    l->trigger_style = -1;
+    Q_strlcpy(l->muzzle, weapon, sizeof(l->muzzle));
+    VectorSet(l->muzzle_hue, 1.0f, 1.0f, 1.0f);
+    VectorSet(l->muzzle_axis[0], 1.0f, 0.0f, 0.0f);
+    VectorSet(l->muzzle_axis[1], 0.0f, 1.0f, 0.0f);
+    VectorSet(l->muzzle_axis[2], 0.0f, 0.0f, 1.0f);
+    l->automatic = true;
+}
+
+// a gun's flash light with nothing changed: not written (the game's own)
+static bool LE_MuzzleUnchanged(const editlight_t *l)
+{
+    return !l->have && VectorLength(l->local_origin) <= 0.05f;
+}
+
+/* The guns' flash lights as d3_muzzle.cfg keeps them, at each Doom 3 map's load:
+     muzzle "<view model>"  <forward left up>  [rgb r g b] [bright n] [radius r] ...
+     muzzleoff "<view model>"   (deleted: no flash of light) */
+static void LE_D3MuzzleLights(void)
+{
+    char    path[MAX_QPATH];
+    char    *buffer, *s, *p;
+    int     read = 0;
+
+    le_num_muzzle_off = 0;
+    Q_concat(path, sizeof(path), LE_GamePrefix(), "maps/lights/d3_muzzle.cfg");
+    FS_LoadFile(path, (void **)&buffer);
+    if (!buffer)
+        return;
+
+    for (s = buffer; *s; s = p + 1) {
+        p = strchr(s, '\n');
+        if (p)
+            *p = 0;
+        const char *t = s + strspn(s, " \t\r");
+        if (!(t[0] == '/' && t[1] == '/')) {
+            Cmd_TokenizeString(s, false);
+            const int argc = Cmd_Argc();
+            if (argc >= 2 && !strcmp(Cmd_Argv(0), "muzzleoff")) {
+                if (le_num_muzzle_off < LE_MAX_MUZZLE_OFF && !LE_MuzzleIsOff(Cmd_Argv(1)))
+                    Q_strlcpy(le_muzzle_off[le_num_muzzle_off++], Cmd_Argv(1), sizeof(le_muzzle_off[0]));
+            } else if (argc >= 5 && !strcmp(Cmd_Argv(0), "muzzle") && !LE_MuzzleFor(Cmd_Argv(1)) &&
+                       le_num_lights < MAX_EDIT_LIGHTS) {
+                editlight_t *l = &le_lights[le_num_lights++];
+                LE_MuzzleMake(l, Cmd_Argv(1));
+                l->automatic = false;
+                for (int k = 0; k < 3; k++)
+                    l->local_origin[k] = atof(Cmd_Argv(2 + k));
+                for (int i = 5; i < argc; ) {
+                    const int used = LE_ApplyKeyedToken(l, argc, i);
+                    if (!used) {
+                        Com_WPrintf("%s: unknown attribute \"%s\"\n", path, Cmd_Argv(i));
+                        break;
+                    }
+                    i += used;
+                }
+                l->attach_model[0] = l->attach_joint[0] = l->attach_skin[0] = 0;
+                VectorCopy(l->aim, l->local_aim);   // in the flash's frame
+                LE_BindTrigger(l);
+                read++;
+            }
+        }
+        if (!p)
+            break;
+    }
+    FS_FreeFile(buffer);
+    if (read || le_num_muzzle_off)
+        Com_Printf("%d gun flash light%s from %s (%d kept off)\n", read, read == 1 ? "" : "s",
+                   path, le_num_muzzle_off);
+}
+
+static void LE_WriteKeyedTail(qhandle_t f, const editlight_t *l, unsigned skip);
+
+// ... and written back: every one changed, and the ones kept off (nothing to
+// keep and no file yet: none made)
+static void LE_WriteMuzzleLights(void)
+{
+    char        buffer[MAX_OSPATH], dir[MAX_QPATH], path[MAX_QPATH];
+    qhandle_t   f;
+    int         written = 0, changed = 0;
+
+    if (!cl.bsp || !cl.bsp->d3)
+        return;
+    for (int i = 0; i < le_num_lights; i++)
+        changed += le_lights[i].muzzle[0] && !LE_MuzzleUnchanged(&le_lights[i]);
+    Q_concat(path, sizeof(path), LE_GamePrefix(), "maps/lights/d3_muzzle.cfg");
+    if (!changed && !le_num_muzzle_off && FS_LoadFile(path, NULL) < 0)
+        return;
+    Q_concat(dir, sizeof(dir), LE_GamePrefix(), "maps/lights/");
+    f = FS_EasyOpenFile(buffer, sizeof(buffer), FS_MODE_WRITE | FS_FLAG_TEXT, dir, "d3_muzzle", ".cfg");
+    if (!f)
+        return;
+
+    FS_FPrintf(f, "// Doom 3's guns' flashes of light, for every Doom 3 map - written by \"light edit\"\n");
+    FS_FPrintf(f, "// muzzle \"<view model>\"  <forward left up from the flash>  [rgb r g b] [bright n]"
+                  " [radius r] [vol v] [cone d] [aim f l u] [glow n]\n");
+    FS_FPrintf(f, "// (not stated: as the game has it - its colour, its radius x d3_muzzle_light, radius 10)\n");
+    FS_FPrintf(f, "// muzzleoff \"<view model>\"   deleted: no flash of light\n");
+    for (int i = 0; i < le_num_lights; i++) {
+        editlight_t local;
+        const editlight_t *l = &le_lights[i];
+        if (!l->muzzle[0] || LE_MuzzleUnchanged(l))
+            continue;
+        local = *l;
+        VectorCopy(l->local_aim, local.aim);
+        FS_FPrintf(f, "muzzle \"%s\"  %.2f %.2f %.2f", l->muzzle,
+                   l->local_origin[0], l->local_origin[1], l->local_origin[2]);
+        LE_WriteKeyedTail(f, &local, 0);
+        FS_FPrintf(f, "\n");
+        written++;
+    }
+    for (int i = 0; i < le_num_muzzle_off; i++)
+        FS_FPrintf(f, "muzzleoff \"%s\"\n", le_muzzle_off[i]);
+
+    if (FS_CloseFile(f))
+        Com_EPrintf("Error writing %s\n", buffer);
+    else if (written || le_num_muzzle_off)
+        Com_Printf("Wrote %d gun flash light%s to %s\n", written, written == 1 ? "" : "s", buffer);
+}
+
 // one made at load (LE_D3BoundLights), nothing changed - where it stands as
 // the map stood too: a riding one's place now is the game's
 static bool LE_AutomaticUnchanged(const editlight_t *l)
@@ -1380,6 +1621,9 @@ static void LE_D3BoundLights(void)
 
     // and the lights its characters carry (CARRIED LIGHTS)
     LE_D3CarriedLights();
+    // and the guns' flashes as changed (A GUN'S FLASH OF LIGHT); the rest are
+    // made as each gun is first seen
+    LE_D3MuzzleLights();
 
     for (int j = 0; j < count && le_num_lights < MAX_EDIT_LIGHTS; j++) {
         cdynamiclight_t *c = CL_GetDynamicLight(j);
@@ -1697,6 +1941,8 @@ void LE_FreeLights(void)
     le_moved = -1;
     le_num_kept_dormant = 0;
     memset(le_carried_off, 0, sizeof(le_carried_off));
+    le_num_muzzle_off = 0;
+    le_frame_picked = -1;
 
     LE_FreeEnts();
 
@@ -1734,6 +1980,8 @@ static void LE_WriteKeyedTail(qhandle_t f, const editlight_t *l, unsigned skip)
                    l->trigger_on ? "trigger_on" : "trigger_off", l->trigger);
     if (have & LE_HAVE_GLOW)
         FS_FPrintf(f, "  glow %g", l->glow);
+    if (have & LE_HAVE_BEAM)
+        FS_FPrintf(f, "  beam %d", l->beam ? 1 : 0);
 }
 
 /*
@@ -1768,7 +2016,7 @@ static void LE_WriteLights(void)
     FS_FPrintf(f, "// placed lights for %s - written by \"light place\"\n", cl.mapname);
     FS_FPrintf(f, "// x y z   r g b   brightness   radius   [volumetric scale]"
                   "   [cone d] [style n] [aim x y z] [trigger_on|trigger_off name]"
-                  " [glow n] [attach model joint]\n");
+                  " [glow n] [beam 1|0] [attach model joint]\n");
     FS_FPrintf(f, "// (attach: x y z and aim in the joint's frame - \"light attach\";"
                   " skin name: lit only on the copies wearing it)\n");
 
@@ -1782,6 +2030,9 @@ static void LE_WriteLights(void)
                 replacing++;
             continue;
         }
+        // a gun's flash: in d3_muzzle.cfg, for every map (LE_WriteMuzzleLights)
+        if (l->muzzle[0])
+            continue;
         // a carried light as it was made: made again at the next load
         if (LE_AutomaticUnchanged(l))
             continue;
@@ -1829,7 +2080,7 @@ static void LE_WriteLights(void)
         FS_FPrintf(f, "// Attributes not listed are inherited from the entity.\n");
         FS_FPrintf(f, "// maplight <entity x y z>  <x y z>  [rgb r g b] [bright n]"
                       " [radius r] [vol v] [cone d] [style n] [aim x y z]"
-                      " [trigger_on|trigger_off name] [glow n]\n");
+                      " [trigger_on|trigger_off name] [glow n] [beam 1|0]\n");
 
         for (int i = 0; i < le_num_lights; i++) {
             editlight_t riding;
@@ -1873,6 +2124,9 @@ static void LE_WriteLights(void)
         Com_Printf("Wrote %d placed and %d replacement light%s to %s\n",
                    placed, replacing,
                    (placed + replacing) == 1 ? "" : "s", buffer);
+
+    // and the guns' flashes, which every Doom 3 map shares
+    LE_WriteMuzzleLights();
 }
 
 /*
@@ -1994,6 +2248,8 @@ static lepick_t LE_Pick(void)
 
         if (l->attach_model[0] && !l->attach_live)
             continue;           // its model is not in the scene
+        if (l->muzzle[0] && !LE_MuzzlePickable(l))
+            continue;           // its gun is not up, or has not fired of late
         if (!LE_RayHitsMarker(l->origin, LE_MarkerRadius(l), &along))
             continue;
 
@@ -2051,13 +2307,13 @@ static const char *LE_StyleString(int style)
 
 // "60" / "point" / "60 (entity)" - the value plus where it came from.
 #define LE_SRC(l, bit)  (((l)->have & (bit)) ? "" : \
-                         ((l)->ent_index >= 0 ? " (entity)" : " (default)"))
+                         ((l)->ent_index >= 0 ? " (entity)" : (l)->muzzle[0] ? " (the game's)" : " (default)"))
 
 static void LE_PrintLight(const editlight_t *l)
 {
     leresolved_t    r;
     const char      *style_str;
-    char            vol[32], shape[48];
+    char            vol[32], shape[80];
 
     LE_Resolve(l, &r);
 
@@ -2067,8 +2323,9 @@ static void LE_PrintLight(const editlight_t *l)
         Q_strlcpy(vol, "default", sizeof(vol));
 
     if (r.is_spot)
-        Q_snprintf(shape, sizeof(shape), "cone %.0f%s", r.cone,
-                   LE_SRC(l, LE_HAVE_CONE));
+        Q_snprintf(shape, sizeof(shape), "cone %.0f%s%s", r.cone,
+                   LE_SRC(l, LE_HAVE_CONE),
+                   ((l->have & LE_HAVE_BEAM) && l->beam) ? "   beam 1 (a flashlight's)" : "");
     else
         Q_snprintf(shape, sizeof(shape), "point%s", LE_SRC(l, LE_HAVE_CONE));
 
@@ -2133,6 +2390,15 @@ static void LE_PrintLight(const editlight_t *l)
     if (l->carried)
         Com_Printf("    a Doom 3 character's light, made at load%s\n",
                    LE_AutomaticUnchanged(l) ? ": written once changed" : "");
+    if (l->muzzle[0]) {
+        Com_Printf("    the flash of %s, at %.1f forward %.1f left %.1f up from the game's flash%s\n",
+                   COM_SkipPath(l->muzzle), l->local_origin[0], l->local_origin[1], l->local_origin[2],
+                   LE_MuzzleLive(l) ? "" : "   (gun not up right now)");
+        Com_Printf("    lit only while it flashes, as bright as the flash is then; every Doom 3 map "
+                   "(maps/lights/d3_muzzle.cfg)%s\n", LE_MuzzleUnchanged(l) ? ", once changed" : "");
+        if (!l->muzzle_game_radius && !(l->have & LE_HAVE_BRIGHT))
+            Com_Printf("    (colour and brightness are the game's: fire once to see them here)\n");
+    }
 
     // The path tracer drops a light whose centre is in no cluster - inside a
     // wall, or outside the map's sealed hull - before it reaches any light list
@@ -2838,6 +3104,7 @@ typedef enum {
     LEA_COORD,      // one float into origin[chan]
     LEA_TRIGGER,    // a targetname; chan 1 = trigger_on, 0 = trigger_off
     LEA_GLOW,       // visible core multiplier, or "off"
+    LEA_BEAM,       // 1: a spot shines as a flashlight's beam, 0 a plain spot
 } leattrkind_t;
 
 typedef struct {
@@ -2875,6 +3142,8 @@ static const leattrdef_t le_attrs[] = {
     { "trigger_on", LEA_TRIGGER, LE_HAVE_TRIGGER, 1 },
     { "trigger_off", LEA_TRIGGER, LE_HAVE_TRIGGER, 0 },
     { "glow",       LEA_GLOW,    LE_HAVE_GLOW,   0 },
+    { "beam",       LEA_BEAM,    LE_HAVE_BEAM,   0 },
+    { "flashlight", LEA_BEAM,    LE_HAVE_BEAM,   0 },
 };
 
 /*
@@ -2926,7 +3195,7 @@ static void LE_Edit_f(void)
                    "            radius | vol | cone <deg|off> | style | aim |\n"
                    "            origin | x | y | z <+-units, or =coordinate> |\n"
                    "            trigger_on <name> | trigger_off <name> |\n"
-                   "            glow <n|off>   (names: probe_trigger)\n");
+                   "            glow <n|off> | beam <1|0>   (names: probe_trigger)\n");
         LE_PrintLight(l);
         return;
     }
@@ -3032,6 +3301,18 @@ static void LE_Edit_f(void)
 
             case LEA_GLOW:
                 l->glow = LE_ParseGlow(Cmd_Argv(3));
+                break;
+
+            case LEA_BEAM:
+                l->beam = Q_stricmp(Cmd_Argv(3), "off") && atoi(Cmd_Argv(3)) != 0;
+                if (l->beam && !(l->cone > 0.0f && (l->have & LE_HAVE_CONE))) {
+                    leresolved_t r;
+
+                    LE_Resolve(l, &r);
+                    if (!r.is_spot)
+                        Com_Printf("A beam needs a cone: \"%s edit cone 60\" makes this "
+                                   "light a spot.\n", Cmd_Argv(0));
+                }
                 break;
 
             case LEA_COORD: {
@@ -3267,6 +3548,14 @@ static void LE_Delete_f(void)
         Com_Printf("Map light at %.0f %.0f %.0f is dormant again.\n",
                    ent->origin[0], ent->origin[1], ent->origin[2]);
     }
+    // a gun's flash (A GUN'S FLASH OF LIGHT): else made again as the gun is next
+    // seen - kept off for every map
+    if (pick.light->muzzle[0] && !LE_MuzzleIsOff(pick.light->muzzle) &&
+        le_num_muzzle_off < LE_MAX_MUZZLE_OFF) {
+        Q_strlcpy(le_muzzle_off[le_num_muzzle_off++], pick.light->muzzle, sizeof(le_muzzle_off[0]));
+        Com_Printf("%s's flash gives no light now, on every Doom 3 map (\"muzzleoff\" in "
+                   "d3_muzzle.cfg; delete that line to have it back).\n", COM_SkipPath(pick.light->muzzle));
+    }
     // a character's light (CARRIED LIGHTS): else the next load makes it again
     if (pick.light->attach_model[0]) {
         const int c = LE_CarriedFor(pick.light->attach_model, pick.light->attach_joint);
@@ -3336,6 +3625,11 @@ static void LE_Attach_f(void)
     if (l->ent_index >= 0) {
         Com_Printf("A light standing in for a map light stays put; "
                    "\"light place\" one to attach.\n");
+        return;
+    }
+    if (l->muzzle[0]) {
+        Com_Printf("A gun's flash light rides its gun's flash already; "
+                   "\"light edit x / y / z\" moves it from there.\n");
         return;
     }
 
@@ -3536,6 +3830,11 @@ void LE_AddLightsToScene(void)
 {
     lepick_t    pick = { NULL, NULL };
 
+    // a frame: a gun's flash light stamped before this one is a frame old
+    // (LE_MuzzleLive); 0 is never
+    if (++le_frame == 0)
+        le_frame = 1;
+
     // the attached lights where their models are now, before anything reads
     // origin or aim
     LE_UpdateAttached();
@@ -3547,6 +3846,8 @@ void LE_AddLightsToScene(void)
         if (LE_MapMarkersShown())
             LE_AddEntityMarkers(pick.ent);
     }
+    // ... and the guns' flashes draw theirs later this frame (LE_D3Muzzle)
+    le_frame_picked = pick.light ? (int)(pick.light - le_lights) : -1;
 
     for (int i = 0; i < le_num_lights; i++) {
         editlight_t     *l = &le_lights[i];
@@ -3557,6 +3858,8 @@ void LE_AddLightsToScene(void)
 
         if (l->attach_model[0] && !l->attach_live)
             continue;           // its model is not in the scene: no light, no marker
+        if (l->muzzle[0])
+            continue;           // a gun's flash: doom3.c adds it, where the gun is (LE_D3Muzzle)
 
         LE_Resolve(l, &r);
 
@@ -3670,10 +3973,16 @@ void LE_AddLightsToScene(void)
                 float half = max(1.0f, full * 0.5f);
 
                 // V_AddSpotLight takes half angles from the axis; the inner one
-                // gives the cone a soft edge instead of a hard circle
-                V_AddSpotLight(origins[k], aims[k], intensity,
-                               r.color[0], r.color[1], r.color[2],
-                               half, half * 0.75f);
+                // gives the cone a soft edge instead of a hard circle. A
+                // flashlight's beam (LE_HAVE_BEAM): its picture across the cone
+                if ((l->have & LE_HAVE_BEAM) && l->beam)
+                    V_AddBeamLight(origins[k], aims[k], intensity,
+                                   r.color[0], r.color[1], r.color[2],
+                                   half, CL_D3_BeamProfile(half));
+                else
+                    V_AddSpotLight(origins[k], aims[k], intensity,
+                                   r.color[0], r.color[1], r.color[2],
+                                   half, half * 0.75f);
             } else {
                 V_AddSphereLight(origins[k], intensity,
                                  r.color[0], r.color[1], r.color[2], r.radius);
@@ -3685,12 +3994,131 @@ void LE_AddLightsToScene(void)
             // through does.
             V_SetLightVolumetricScale(r.vol_scale);
 
+            /* One that moves - riding a Doom 3 light (the commoutside lift's
+               lamp) or on a model's joint - says who it is (dlight_t.id): known
+               by where it is, it was a new light to ReSTIR every frame it
+               moved, its samples dropped, and all but went out while the lift
+               ran (as the player's flashlight did walking, view.c
+               V_AddFlashlightAt). Its place in the list and its copy. */
+            if (l->ride || l->attach_model[0])
+                V_SetLightId(0x1E000000u | ((uint32_t)i << 4) | (uint32_t)(k & 15));
+
             // a placed light stays put, so the fog keeps it on the long history;
-            // one riding a model only while that model stands still
+            // one riding a model only while that model stands still - and while
+            // it moves, the fog shades it on its own (dlight_t.fog_exact,
+            // pt_fog_dyn_exact: MOVING LIGHTS SHADED EXACTLY)
             if ((!l->attach_model[0] && !l->ride) || LE_AttachedAtRest(l, k, origins[k]))
                 V_MarkLightFixture();
+            else
+                V_SetLightFogExact();
         }
     }
+}
+
+/*
+=================
+LE_D3Muzzle
+
+A GUN'S FLASH OF LIGHT, each frame Doom 3's gun is up (doom3.c CL_D3_RenderView,
+after LE_AddLightsToScene): the gun's view model, where Doom 3 has its flash and
+the frame its offset is in (rows: forward, left, up), the flash's colour now (0
+between shots) and its radius. Makes the gun's light the first time, puts it
+there, draws its marker and lights it while it flashes. false: not taken
+(light_d3_muzzle 0, or no room) - the caller lights it the old way. A deleted
+one is taken, and gives no light.
+=================
+*/
+bool LE_D3Muzzle(const char *weapon, const vec3_t anchor, const vec3_t axis[3], const vec3_t shade,
+                 float game_radius)
+{
+    if (!light_d3_muzzle || !light_d3_muzzle->integer || !weapon || !weapon[0] || !cl.bsp || !cl.bsp->d3)
+        return false;
+    if (!le_lights)
+        le_lights = Z_Mallocz(sizeof(editlight_t) * MAX_EDIT_LIGHTS);
+
+    editlight_t *l = LE_MuzzleFor(weapon);
+    if (!l) {
+        if (LE_MuzzleIsOff(weapon))
+            return true;
+        if (le_num_lights >= MAX_EDIT_LIGHTS)
+            return false;
+        l = &le_lights[le_num_lights++];
+        LE_MuzzleMake(l, weapon);
+    }
+
+    const float peak = max(shade[0], max(shade[1], shade[2]));
+    VectorCopy(anchor, l->muzzle_anchor);
+    for (int k = 0; k < 3; k++)
+        VectorCopy(axis[k], l->muzzle_axis[k]);
+    VectorCopy(shade, l->muzzle_shade);
+    if (peak > 1.0f / 255.0f) {
+        VectorScale(shade, 1.0f / peak, l->muzzle_hue);
+        l->muzzle_game_radius = game_radius;
+        l->muzzle_lit = cls.realtime ? cls.realtime : 1;
+    }
+    l->muzzle_frame = le_frame;
+    LE_FromJoint(anchor, axis, l->local_origin, l->origin);
+    if (l->have & LE_HAVE_AIM)
+        LE_DirFromJoint(axis, l->local_aim, l->aim);
+
+    leresolved_t r;
+    LE_Resolve(l, &r);
+
+    // its marker only while its flash gives light (ONLY WHILE IT FIRES)
+    if (le_debug && peak > 1.0f / 255.0f) {
+        particle_t p;
+
+        memset(&p, 0, sizeof(p));
+        VectorCopy(l->origin, p.origin);
+        p.color = -1;
+        p.rgba.u8[0] = (byte)(r.color[0] * 255.0f);
+        p.rgba.u8[1] = (byte)(r.color[1] * 255.0f);
+        p.rgba.u8[2] = (byte)(r.color[2] * 255.0f);
+        p.rgba.u8[3] = 255;
+        p.alpha = 1.0f;
+        p.radius = r.radius;
+        p.brightness = light_debug_brightness->value *
+                       ((int)(l - le_lights) == le_frame_picked ? 4.0f : 1.0f);
+        V_AddParticle(&p);
+    }
+
+    if (peak <= 1.0f / 255.0f || !light_enable->integer || !CL_PathTraced())
+        return true;
+
+    // as bright as the flash is now: its peak is what r.intensity is
+    float intensity = r.intensity * peak;
+    if (r.style)
+        intensity *= CL_LightStyleValue(r.style);
+    intensity *= LE_TriggerValue(l);
+    if (intensity <= 0.0f)
+        return true;
+
+    if ((l->have & LE_HAVE_GLOW) && l->glow > 0.0f) {
+        particle_t p;
+
+        memset(&p, 0, sizeof(p));
+        VectorCopy(l->origin, p.origin);
+        p.color = -1;
+        p.rgba.u8[0] = (byte)(r.color[0] * 255.0f);
+        p.rgba.u8[1] = (byte)(r.color[1] * 255.0f);
+        p.rgba.u8[2] = (byte)(r.color[2] * 255.0f);
+        p.rgba.u8[3] = 255;
+        p.alpha = 1.0f;
+        p.radius = r.radius;
+        p.brightness = l->glow * intensity / max(LE_LightScale(), 1.0f);
+        V_AddParticle(&p);
+    }
+
+    if (r.is_spot) {
+        const float full = r.cone > 0.0f ? r.cone : Cvar_VariableValue("cl_dynamic_light_cone");
+        const float half = max(1.0f, full * 0.5f);
+        V_AddSpotLight(l->origin, r.aim, intensity, r.color[0], r.color[1], r.color[2], half, half * 0.75f);
+    } else {
+        V_AddSphereLight(l->origin, intensity, r.color[0], r.color[1], r.color[2], r.radius);
+    }
+    V_SetLightVolumetricScale(r.vol_scale);
+    V_SetLightCarried();    // no shadow of the player's own gun or body, as before
+    return true;
 }
 
 void LE_Init(void)
@@ -3736,6 +4164,9 @@ void LE_Init(void)
     // the lights Doom 3's characters carry - the sentry's flashlight - made
     // editor lights at a Doom 3 map's load (CARRIED LIGHTS); 0 none
     light_d3_carried = Cvar_Get("light_d3_carried", "1", 0);
+    // Doom 3's guns' flashes of light as editor lights (A GUN'S FLASH OF LIGHT);
+    // 0 the old hidden light. Live.
+    light_d3_muzzle = Cvar_Get("light_d3_muzzle", "1", 0);
 
     // Which froxel fog history a light attached to a moving model rides
     // (LE_AttachedAtRest): 1 the long one while its model stands still, the

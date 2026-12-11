@@ -293,6 +293,13 @@ typedef struct dlight_s {
     // V_SetLightCarried.
     bool    carried;
 
+    // A light-editor light that MOVES - riding a Doom 3 light (a lift's lamp),
+    // on a model's joint - and is not a fixture this frame: the froxel fog
+    // shades it on its own (vkpt main.c partition_bmodel_lights, fog_medium.glsl
+    // MOVING LIGHTS SHADED EXACTLY, pt_fog_dyn_exact) rather than in the
+    // dynamic lights' random pick. Set by V_SetLightFogExact.
+    bool    fog_exact;
+
     // VKPT light types support
     dlight_type light_type;
     // Spotlight options

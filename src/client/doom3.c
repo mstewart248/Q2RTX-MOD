@@ -353,9 +353,15 @@ static struct {
     } shot;
 
     // the flashlight's beam as Doom 3 draws it (d3_flashlight_beam): its
-    // picture's brightness by angle from the middle, 0 none yet, -1 none to be had
-    qhandle_t           beam_pic;
-    char                beam_name[MAX_QPATH];   // the light's material it was made from
+    // picture's brightness by angle from the middle, 0 none yet, -1 none to be
+    // had - one per picture and width (the player's flashlight, a light
+    // editor light's beam, CL_D3_BeamProfile)
+    struct {
+        qhandle_t       pic;
+        char            name[MAX_QPATH];    // the light's material it was made from
+        float           half;               // its half-width, radians
+    } beams[4];
+    int                 beam_next;
     int                 beam_serial;
 
     // THE GAME'S OWN THREAD (d3_thread): the engine's frames on its thread
@@ -1030,8 +1036,8 @@ static void d3_clear_models(void)
     d3.screen_name[0] = 0;
     d3.screen_serial = -1;
     d3.loading_pic = 0;     // made again from loading_rgba while it is up
-    d3.beam_pic = 0;
-    d3.beam_name[0] = 0;
+    memset(d3.beams, 0, sizeof(d3.beams));
+    d3.beam_next = 0;
     d3.first_frame = 0;
     for (int i = 0; i < D3_ENT_GUIS; i++)
         d3.entguis[i].entity_index = -1;
@@ -4165,10 +4171,13 @@ static qhandle_t d3_beam_profile(const char *shader, float half)
 {
     if (!shader || !*shader)
         shader = "lights/flashlight5";
-    if (d3.beam_pic && !Q_stricmp(d3.beam_name, shader))
-        return d3.beam_pic > 0 ? d3.beam_pic : 0;
-    Q_strlcpy(d3.beam_name, shader, sizeof(d3.beam_name));
-    d3.beam_pic = -1;
+    for (int i = 0; i < (int)q_countof(d3.beams); i++)
+        if (d3.beams[i].pic && fabsf(d3.beams[i].half - half) < 1e-4f && !Q_stricmp(d3.beams[i].name, shader))
+            return d3.beams[i].pic > 0 ? d3.beams[i].pic : 0;
+    const int slot = d3.beam_next++ % (int)q_countof(d3.beams);
+    Q_strlcpy(d3.beams[slot].name, shader, sizeof(d3.beams[slot].name));
+    d3.beams[slot].half = half;
+    d3.beams[slot].pic = -1;
 
     // the material's own picture (lights/flashlight5 has no material of its
     // own: its name is its picture's)
@@ -4227,9 +4236,23 @@ static qhandle_t d3_beam_profile(const char *shader, float half)
         Z_Free(pixels);
         return 0;
     }
-    d3.beam_pic = pic;
+    d3.beams[slot].pic = pic;
     Com_DPrintf("Doom 3 flashlight: %s, %.1f degrees out\n", path, RAD2DEG(half));
     return pic;
+}
+
+/* A LIGHT EDITOR LIGHT'S BEAM (lightedit.c "beam 1", Matt 2026-12-11, the
+   commoutside lift's lamp: "a light on the front of this platform/lift that
+   faces forward and behaves like a flashlight"). Doom 3's flashlight picture
+   (lights/flashlight5 - the lift's own light_4014 projects it too) over
+   (half) degrees from the axis, as the player's beam is drawn; 0 outside a
+   Doom 3 map or with no picture: Q2RTX's flashlight_profile (view.c
+   V_AddBeamLight). */
+qhandle_t CL_D3_BeamProfile(float half)
+{
+    if (!CL_D3_Active() || half <= 0)
+        return 0;
+    return d3_beam_profile("lights/flashlight5", DEG2RAD(half));
 }
 
 static void d3_entity_remap(const d3e_entity_t *ent, int frame, float time, entity_t *e)
@@ -5935,6 +5958,27 @@ static struct {
     int     slot[D3_FX_SYSTEM_HASH];    // 1 + its index in name[], 0 free
 } d3fxsys;
 
+/* A SPARK IS A SPARK'S PICTURE (Matt, 2026-12-10, commoutside's burning rubble:
+   "I want to change the color of this fire texture/light/material. It's more of
+   a red color on the real game"). EMISSIVE SPARKS took every added particle of
+   a system with "spark" in its name - and hell_lavasparks, the rubble's fire
+   (commo_hellgoo2.lwo's textures/hell/emitfrompoly_sparks: "deform particle
+   hell_lavasparks"), is dustcloud puffs, 0.49 0.14 0 rising for 6 s: drawn as
+   sparks, the generic way, far brighter than Doom 3 adds them (the orange
+   clipped to yellow) and lighting the room at that, with no entry 'mat' could
+   pick or tint. So did the smoke and fireball puffs of the guns' impacts
+   (sgsmokeandspark, cgsmokeandspark: barrelpoof, boomboom). Now only a picture
+   that is a spark's (spark3, spark_colorme, tracer) in such a system is one;
+   its other pictures are effects as any added particle is - drawn as Doom 3
+   added them, with their system's own entry ('mat tint', 'is_light',
+   'light_factor'; vkpt material.c: a fire's or lava's system lights by
+   default). */
+static bool d3_fx_spark(const d3e_quad_t *in)
+{
+    return in->system && Q_stristr(in->system, "spark") && in->image &&
+           (Q_stristr(in->image, "spark") || Q_stristr(in->image, "tracer"));
+}
+
 static const char *d3_fx_system_name(const char *system)
 {
     if (!system || !*system)
@@ -6460,7 +6504,7 @@ static void d3_fx_take(const d3e_scene_t *scene)
                to edit it the material editor so it looks wrong". Not a spark
                system's: the sparks keep the look and the light they were
                given on 11-29 (EMISSIVE SPARKS, below) */
-            if (in->kind == D3E_QUAD_PARTICLE && !(in->system && Q_stristr(in->system, "spark"))) {
+            if (in->kind == D3E_QUAD_PARTICLE && !d3_fx_spark(in)) {
                 out->flags |= R_QUAD_FX;
                 // and its system's entry for the picture (AN EFFECT'S OWN ENTRY)
                 out->system = d3_fx_system_name(in->system);
@@ -6498,8 +6542,8 @@ static void d3_fx_take(const d3e_scene_t *scene)
            particle of a spark system (sparks.prt, the broken lamps' fx/sparks)
            lights what is round it, at its colour (R_QUAD_EMIT; vkpt
            transparency.c vkpt_build_quad_lights, pt_spark_lights). */
-        if (in->kind == D3E_QUAD_PARTICLE && in->blend == D3E_QUAD_ADD && in->system &&
-            Q_stristr(in->system, "spark") && d3_fx_spark_emit->integer)
+        if (in->kind == D3E_QUAD_PARTICLE && in->blend == D3E_QUAD_ADD && d3_fx_spark(in) &&
+            d3_fx_spark_emit->integer)
             out->flags |= R_QUAD_EMIT;
     }
 }
@@ -7757,6 +7801,26 @@ static void d3_shards_draw(const d3e_scene_t *scene)
     }
 }
 
+// the first posed model with (flag) that has a "flash" joint - the view gun
+// (D3E_ENT_WEAPON), or the gun in your body's hand (D3E_ENT_NOT_IN_VIEW: your
+// body and head have none) - and that joint in the game's world; NULL none
+static const d3e_entity_t *d3_flash_joint(const d3e_scene_t *scene, int flag, vec3_t origin)
+{
+    for (int i = 0; i < scene->num_entities; i++) {
+        const d3e_entity_t *ent = &scene->entities[i];
+        if (ent->kind != D3E_MODEL_MD5 || !(ent->flags & flag) || !ent->joints || ent->num_joints <= 0 ||
+            !ent->model || !ent->model[0])
+            continue;
+        const int j = d3_joint_index(d3_joint_names(ent->model), "flash");
+        if (j < 0 || j >= ent->num_joints)
+            continue;
+        vec3_t axis[3];
+        d3_joint_world(ent, j, origin, axis);
+        return ent;
+    }
+    return NULL;
+}
+
 void CL_D3_RenderView(void)
 {
     if (!CL_D3_Active())
@@ -8061,7 +8125,44 @@ void CL_D3_RenderView(void)
        radius times d3_muzzle_light; 0 = none (as before). Live. */
     const bool plasma_gun = d3_plasma_gun(scene);
     const bool plasma_light = plasma_gun && d3_plasma_light->integer;
-    for (int i = 0; d3_muzzle_light->value > 0 && !shot_elsewhere && !plasma_light && i < scene->num_lights; i++) {
+    /* ... AN EDITOR LIGHT (lightedit.c A GUN'S FLASH OF LIGHT; Matt, 2026-12-10:
+       "can we make the muzzle flash lights show up in light debug_on so I can
+       change their size and positioning?"). Handed over each frame the gun is
+       up, lit or not, so its marker can be picked between shots: the view
+       gun's model names it; it goes from where the game has the flash - its
+       light while it has one, else the view gun's "flash" joint (Weapon.cpp
+       UpdateFlashPosition: the light sits on that joint, backed off a wall) -
+       or with photo mode's camera moved off (third person) the "flash" joint
+       of the gun in the body's hand (worldMuzzleFlash's place; the view
+       gun's was in front of the player's face, lighting it - his shot). Its
+       offset is in the drawn view's frame. Not taken (light_d3_muzzle 0): as
+       below. */
+    bool muzzle_taken = false;
+    if (d3_muzzle_light->value > 0 && !shot_elsewhere && !plasma_light) {
+        const d3e_light_t *flash = NULL;
+        for (int i = 0; i < scene->num_lights && !flash; i++)
+            if (scene->lights[i].point && scene->lights[i].id)
+                flash = &scene->lights[i];
+        vec3_t view_joint, world_joint, anchor, shade = { 0, 0, 0 };
+        const d3e_entity_t *gun = d3_flash_joint(scene, D3E_ENT_WEAPON, view_joint);
+        if (gun) {
+            char weapon[MAX_QPATH * 2];
+            d3_model_name(weapon, sizeof(weapon), gun->model);
+            float radius = 0;
+            if (flash) {
+                VectorCopy(flash->shade, shade);
+                radius = (flash->radius[0] + flash->radius[1] + flash->radius[2]) * (1.0f / 3.0f);
+            }
+            if (CL_PlayerModel() == CL_PLAYER_MODEL_THIRD_PERSON &&
+                d3_flash_joint(scene, D3E_ENT_NOT_IN_VIEW, world_joint))
+                VectorCopy(world_joint, anchor);
+            else
+                d3_reframe_point(&game_view, &view, flash ? flash->origin : view_joint, anchor);
+            muzzle_taken = LE_D3Muzzle(weapon, anchor, view.axis, shade, radius);
+        }
+    }
+    for (int i = 0; !muzzle_taken && d3_muzzle_light->value > 0 && !shot_elsewhere && !plasma_light &&
+                    i < scene->num_lights; i++) {
         const d3e_light_t *l = &scene->lights[i];
         if (!l->point || !l->id)
             continue;   // (API 15: id 0 is a glow's, below)

@@ -464,8 +464,9 @@ doom3/textures/base_light/blinkydec1#ff270d:
 
 # doom3/textures/base_light/a_trimlight_04_fin had no entry: written by 'mat save' / mat author
 doom3/textures/base_light/a_trimlight_04_fin:
-	emissive_factor 2
+	emissive_factor 4
 	light_factor 2
+	texture_emissive materialDev/doom3/textures/base_light/a_trimlight_d04_fin_emit.png
 
 # doom3/textures/common/entitygui@260 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@260:
@@ -2268,3 +2269,81 @@ doom3/textures/base_wall/lfwall3:
 # doom3/particles/lamplight2/fbeam had no entry: written by 'mat save' / mat author
 doom3/particles/lamplight2/fbeam:
 	emissive_factor 0
+
+# doom3/textures/base_wall/gotbpanel2light had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/gotbpanel2light:
+	emissive_factor 1
+	texture_emissive materialDev/doom3/textures/base_wall/gotbpanel2light_d_emit.png
+
+# doom3/textures/base_wall/lfwall10a had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/lfwall10a:
+	emissive_factor 1
+	texture_emissive materialDev/doom3/textures/base_wall/lfwall10a_emit.png
+
+# doom3/textures/base_wall/lfwall15#e6e6ff had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/lfwall15#e6e6ff:
+	emissive_factor 1
+	texture_emissive materialDev/doom3/textures/base_wall/lfwall15_emit.png
+
+# doom3/textures/base_wall/lfwall15#e4f3ff had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/lfwall15#e4f3ff:
+	emissive_factor 1
+	texture_emissive materialDev/doom3/textures/base_wall/lfwall15_emit_2.png
+
+# doom3/textures/base_wall/lfwall24#e3f4ff had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/lfwall24#e3f4ff:
+	emissive_factor 1
+	texture_emissive materialDev/doom3/textures/base_wall/lfwall24_d_emit.png
+
+# doom3/textures/base_wall/lfwall15#ffef9f had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/lfwall15#ffef9f:
+	texture_metallic materialDev/doom3/textures/base_wall/lfwall15_metal.png
+	emissive_factor 1
+	texture_emissive materialDev/doom3/textures/base_wall/lfwall15_emit_3.png
+
+# doom3/textures/base_wall/lfwall3#ffdecd had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/lfwall3#ffdecd:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/lfwall3_metal_2.png
+
+# doom3/textures/base_wall/lfwall10a#ffdecd had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/lfwall10a#ffdecd:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/lfwall10a_metal.png
+	emissive_factor 1
+	texture_emissive materialDev/doom3/textures/base_wall/lfwall10a_emit_2.png
+
+# doom3/textures/base_wall/lfwall5 had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/lfwall5:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/lfwall5_d_metal.png
+
+# doom3/textures/base_wall/lfwall3#cbdbff had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/lfwall3#cbdbff:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/lfwall3_metal_3.png
+
+# doom3/textures/washroom/rfcorner01 had no entry: written by 'mat save' / mat author
+doom3/textures/washroom/rfcorner01:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/washroom/rfcorner01_metal.png
+
+# doom3/textures/base_wall/lfwall13c2 had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/lfwall13c2:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/lfwall13c2_metal.png
+
+# doom3/models/weapons/chainsaw/w_chainsaw had no entry: written by 'mat save' / mat author
+doom3/models/weapons/chainsaw/w_chainsaw:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/models/weapons/chainsaw/w_chainsaw_metal.png
+
+# doom3/textures/base_wall/lfwall4#ffd1a3 had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/lfwall4#ffd1a3:
+	emissive_factor 1
+	texture_emissive materialDev/doom3/textures/base_wall/lfwall4_emit_2.png
+
+# doom3/textures/base_wall/lfwall4#d9e8ff had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/lfwall4#d9e8ff:
+	emissive_factor 1
+	texture_emissive materialDev/doom3/textures/base_wall/lfwall4_emit_3.png
