@@ -1,0 +1,591 @@
+
+# instance of textures/q1/stone1_7
+# map7, created at (566 -388 960)
+# on brush entity *105 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from textures/q1/stone1_7; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/stone1_7#9cf51e69:
+#	texture_base materialDev/textures/q1/stone1_7.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+	kind GLASS
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/stone1_7
+# map7, created at (566 -388 960)
+# on brush entity *106 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from textures/q1/stone1_7; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/stone1_7#2e3ec64d:
+#	texture_base materialDev/textures/q1/stone1_7.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+	kind GLASS
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/stone1_7
+# map7, created at (544 -223 958)
+# on brush entity *104 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from textures/q1/stone1_7; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/stone1_7#e87247d5:
+#	texture_base materialDev/textures/q1/stone1_7.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+	kind GLASS
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/stone1_7
+# map7, created at (544 -223 958)
+# on brush entity *103 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from textures/q1/stone1_7; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/stone1_7#7b18c5f5:
+#	texture_base materialDev/textures/q1/stone1_7.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+	kind GLASS
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of id1/mg3/progs/flame2_mdl_00_00
+# map7, created at (309 -182 878)
+# the model standing at (296 -76 868) - keyed on that spot
+# Inherits everything from id1/mg3/progs/flame2_mdl_00_00; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+id1/mg3/progs/flame2_mdl_00_00#d1fd58e7:
+#	texture_base materialDev/progs/flame2_mdl_00_00.png
+#	texture_emissive materialDev/remix/TextureDev/Fire_crop300x194.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of id1/mg3/progs/flame2_mdl_00_00
+# map7, created at (309 -182 878)
+# the model standing at (308 -64 864) - keyed on that spot
+# Inherits everything from id1/mg3/progs/flame2_mdl_00_00; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+id1/mg3/progs/flame2_mdl_00_00#0160776b:
+#	texture_base materialDev/progs/flame2_mdl_00_00.png
+#	texture_emissive materialDev/remix/TextureDev/Fire_crop300x194.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of id1/mg3/progs/flame2_mdl_00_00
+# map7, created at (309 -182 878)
+# the model standing at (316 -72 861) - keyed on that spot
+# Inherits everything from id1/mg3/progs/flame2_mdl_00_00; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+id1/mg3/progs/flame2_mdl_00_00#1af2e1e6:
+#	texture_base materialDev/progs/flame2_mdl_00_00.png
+#	texture_emissive materialDev/remix/TextureDev/Fire_crop300x194.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of id1/mg3/progs/flame_mdl_00_00
+# map7, created at (-273 -178 742)
+# the model standing at (-308 -287 796) - keyed on that spot
+# Inherits everything from id1/mg3/progs/flame_mdl_00_00; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+id1/mg3/progs/flame_mdl_00_00#9c0c9fd6:
+#	texture_base materialDev/progs/flame_mdl_00_00.png
+#	texture_emissive materialDev/remix/TextureDev/Fire_torch_emissive2_crop296x140.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/mg_bshelf_2
+# map7, created at (-529 -268 622)
+# Inherits everything from textures/q1/mg_bshelf_2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_bshelf_2#7e07f5b9:
+#	texture_base materialDev/textures/q1/mg_bshelf_2.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_roughness materialDev/textures/q1/mg_bshelf_2_rough.png
+	texture_metallic materialDev/textures/q1/mg_bshelf_2_metal.png
+
+# instance of textures/q1/vl_wfloor1c
+# map7, created at (-657 -188 622)
+# Inherits everything from textures/q1/vl_wfloor1c; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/vl_wfloor1c#8d746c6f:
+#	texture_base materialDev/textures/q1/vl_wfloor1c.png
+#	texture_roughness materialDev/textures/q1/vl_wfloor1c_rough.png
+#	texture_metallic materialDev/textures/q1/vl_wfloor1c_metal.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/mg_bshelf_2
+# map7, created at (-655 -84 622)
+# Inherits everything from textures/q1/mg_bshelf_2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_bshelf_2#a1962dcd:
+#	texture_base materialDev/textures/q1/mg_bshelf_2.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_metallic materialDev/textures/q1/mg_bshelf_2_metal_2.png
+	texture_roughness materialDev/textures/q1/mg_bshelf_2_rough_2.png
+
+# instance of textures/q1/mg_cwall1_1t
+# map7, created at (-1315 -354 622)
+# Inherits everything from textures/q1/mg_cwall1_1t; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_cwall1_1t#5192eb9c:
+#	texture_base materialDev/textures/q1/mg_cwall1_1t.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.01
+	light_factor 40
+	kind REGULAR
+	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	stained_glass 1
+	stained_light_height 1
+	stained_light_sun 1
+	texture_stained_mask materialDev/textures/q1/mg_cwall1_1t_glassmask.png
+
+# instance of id1/mg3/progs/flame2_mdl_00_00
+# map7, created at (-2226 895 792)
+# the model standing at (-2352 1072 844) - keyed on that spot
+# Inherits everything from id1/mg3/progs/flame2_mdl_00_00; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+id1/mg3/progs/flame2_mdl_00_00#c66d09c7:
+#	texture_base materialDev/progs/flame2_mdl_00_00.png
+#	texture_emissive materialDev/remix/TextureDev/Fire_crop300x194.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 2
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of id1/mg3/progs/flame2_mdl_00_00
+# map7, created at (-2226 895 792)
+# the model standing at (-2128 1072 844) - keyed on that spot
+# Inherits everything from id1/mg3/progs/flame2_mdl_00_00; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+id1/mg3/progs/flame2_mdl_00_00#96df9964:
+#	texture_base materialDev/progs/flame2_mdl_00_00.png
+#	texture_emissive materialDev/remix/TextureDev/Fire_crop300x194.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 2
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of id1/mg3/progs/flame2_mdl_00_00
+# map7, created at (-1314 1823 1006)
+# the model standing at (-1152 2236 1140) - keyed on that spot
+# Inherits everything from id1/mg3/progs/flame2_mdl_00_00; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+id1/mg3/progs/flame2_mdl_00_00#5f9d17dd:
+#	texture_base materialDev/progs/flame2_mdl_00_00.png
+#	texture_emissive materialDev/remix/TextureDev/Fire_crop300x194.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of id1/mg3/progs/flame2_mdl_00_00
+# map7, created at (-1314 1823 1006)
+# the model standing at (-1344 2236 1140) - keyed on that spot
+# Inherits everything from id1/mg3/progs/flame2_mdl_00_00; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+id1/mg3/progs/flame2_mdl_00_00#4e276302:
+#	texture_base materialDev/progs/flame2_mdl_00_00.png
+#	texture_emissive materialDev/remix/TextureDev/Fire_crop300x194.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/window01_4
+# map7, created at (-329 2141 1120)
+# Inherits everything from textures/q1/window01_4; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/window01_4#859f6efd:
+#	texture_base materialDev/textures/q1/window01_4.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 4
+	kind REGULAR
+	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	stained_glass 1
+	stained_light_height 1
+	stained_light_sun 1
+	texture_roughness materialDev/textures/q1/window01_4_rough.png
+	texture_stained_mask materialDev/textures/q1/window01_4_glassmask.png
+
+# instance of id1/mg3/progs/candle_mdl_00_00
+# map7, created at (93 2401 860)
+# the model standing at (67 2435 840) - keyed on that spot
+# Inherits everything from id1/mg3/progs/candle_mdl_00_00; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+id1/mg3/progs/candle_mdl_00_00#99487f48:
+#	texture_base materialDev/progs/candle_mdl_00_00.png
+#	texture_emissive materialDev/progs/candle_mdl_00_00_light.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of id1/mg3/progs/candle_mdl_00_00
+# map7, created at (101 2398 858)
+# the model standing at (83 2463 840) - keyed on that spot
+# Inherits everything from id1/mg3/progs/candle_mdl_00_00; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+id1/mg3/progs/candle_mdl_00_00#2b8bad8c:
+#	texture_base materialDev/progs/candle_mdl_00_00.png
+#	texture_emissive materialDev/progs/candle_mdl_00_00_light.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of id1/mg3/progs/candle_mdl_00_00
+# map7, created at (187 2242 849)
+# the model standing at (211 2195 840) - keyed on that spot
+# Inherits everything from id1/mg3/progs/candle_mdl_00_00; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+id1/mg3/progs/candle_mdl_00_00#4184ee03:
+#	texture_base materialDev/progs/candle_mdl_00_00.png
+#	texture_emissive materialDev/progs/candle_mdl_00_00_light.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of id1/mg3/progs/candle_mdl_00_00
+# map7, created at (187 2242 849)
+# the model standing at (199 2199 840) - keyed on that spot
+# Inherits everything from id1/mg3/progs/candle_mdl_00_00; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+id1/mg3/progs/candle_mdl_00_00#2286a193:
+#	texture_base materialDev/progs/candle_mdl_00_00.png
+#	texture_emissive materialDev/progs/candle_mdl_00_00_light.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/twall5_1
+# map7, created at (215 2428 374)
+# Inherits everything from textures/q1/twall5_1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/twall5_1#a106a018:
+#	texture_base textures/q1/twall5_1.wal
+#	texture_emissive materialDev/remix/TextureDev/MetalWall_RedDotLights_emissive.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 0
+#	base_factor 1
+#	emissive_factor 1.25
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/twall5_1
+# map7, created at (215 2428 374)
+# Inherits everything from textures/q1/twall5_1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/twall5_1#c3823bce:
+#	texture_base textures/q1/twall5_1.wal
+#	texture_emissive materialDev/remix/TextureDev/MetalWall_RedDotLights_emissive.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 0
+#	base_factor 1
+#	emissive_factor 1.25
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/twall5_1
+# map7, created at (385 2623 406)
+# Inherits everything from textures/q1/twall5_1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/twall5_1#2c6891a0:
+#	texture_base textures/q1/twall5_1.wal
+#	texture_emissive materialDev/remix/TextureDev/MetalWall_RedDotLights_emissive.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 0
+#	base_factor 1
+#	emissive_factor 1.25
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/twall5_1
+# map7, created at (342 2609 406)
+# Inherits everything from textures/q1/twall5_1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/twall5_1#acef1a21:
+#	texture_base textures/q1/twall5_1.wal
+#	texture_emissive materialDev/remix/TextureDev/MetalWall_RedDotLights_emissive.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 0
+#	base_factor 1
+#	emissive_factor 1.25
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/window1_3
+# map7, created at (316 727 887)
+# on brush entity *74 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from textures/q1/window1_3; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/window1_3#41c89682:
+#	texture_base materialDev/textures/q1/window1_3.png
+#	texture_roughness materialDev/remix/TextureDev3/BrownSquareWindow_roughness.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+	kind GLASS
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/window1_3
+# map7, created at (354 873 899)
+# on brush entity *19 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from textures/q1/window1_3; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/window1_3#6209d262:
+#	texture_base materialDev/textures/q1/window1_3.png
+#	texture_roughness materialDev/remix/TextureDev3/BrownSquareWindow_roughness.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+	kind GLASS
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1

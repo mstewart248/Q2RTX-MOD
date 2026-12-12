@@ -447,7 +447,14 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 	|| ((m) & MATERIAL_KIND_MASK) == MATERIAL_KIND_CHROME_MODEL \
 	|| ((m) & MATERIAL_KIND_MASK) == MATERIAL_KIND_SCREEN \
 	|| ((m) & MATERIAL_KIND_MASK) == MATERIAL_KIND_CAMERA \
-	|| ((m) & MATERIAL_KIND_MASK) == MATERIAL_KIND_TRANSPARENT)
+	|| ((m) & MATERIAL_KIND_MASK) == MATERIAL_KIND_TRANSPARENT \
+	|| IS_LIVE_TRANSP_MODEL(m))
+
+// The translucency split's see-through field (an entity's alpha, primary_rays.rgen):
+// traced through only with pt_entity_alpha (global_ubo.h). Shader-only, like the
+// macro above - every shader that expands it has global_ubo.
+#define IS_LIVE_TRANSP_MODEL(m) ( \
+	((m) & MATERIAL_KIND_MASK) == MATERIAL_KIND_TRANSP_MODEL && global_ubo.pt_entity_alpha != 0)
 
 #define MEDIUM_NONE  0
 #define MEDIUM_WATER 1

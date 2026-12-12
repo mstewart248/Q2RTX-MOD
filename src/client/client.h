@@ -805,8 +805,10 @@ extern bool      cl_photo_third_person;
 // NO GUN IN PHOTO MODE (Matt, 2026-12-02, Doom 3: "in photo mode I am seeing the
 // first person view hands and weapon. This should go away unless I am using mat
 // view_weapon author ... it should not [show up in the reflections/shadows]").
-// True while photo mode's free camera is up (vkpt/freecam.c), unless 'mat
-// author' is painting one of the gun's materials (MAT_AuthorEditingGun): the
+// True once photo mode's free camera has moved off the eye (vkpt/freecam.c;
+// 12-11, Matt: "it should only disappear when I move the camera out of the
+// first person view" - until then it is the first-person view, gun and all),
+// unless 'mat author' is painting one of the gun's materials (MAT_AuthorEditingGun): the
 // view weapon - Quake II's (entities.c CL_AddViewWeapon), Doom 3's hands and
 // gun with their flashes and glows (doom3.c) - is then not in the scene at all,
 // so no ray, shadow or reflection meets it. Before, Quake II's gun went once

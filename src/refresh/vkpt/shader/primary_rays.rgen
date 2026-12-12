@@ -1883,6 +1883,9 @@ main()
 	// (That is worth chasing separately: it is also why per-entity alpha does
 	// nothing. Widening those two tests is the fix, and it touches every alpha'd
 	// model in the game, which is exactly why it is not being done from here.)
+	// DONE 2026-12-11 behind pt_entity_alpha (global_ubo.h, default 1): IS_LIVE_TRANSP_MODEL
+	// in both tests, and a TRANSP_MODEL surface turned REGULAR before the split as
+	// upstream did. mg3/map7's alpha 0.2 windows drew opaque stone.
 	//
 	// TRANSPARENT is live, tested, and carries only a 1.005-index-of-refraction
 	// distortion that on a film a fraction of a unit thick is imperceptible -
@@ -1899,7 +1902,12 @@ main()
 	   default and its gate drew the texture instead of the destination (Matt, 11-20). */
 	const bool primary_is_portal = is_camera(material_id) && is_portal_camera(camera_id_of_material(material_id));
 	if((is_chrome(material_id) || is_screen(material_id) || is_camera(material_id)) && primary_roughness >= MAX_MIRROR_ROUGHNESS
-		&& !primary_is_portal || is_transparent(material_id))
+		&& !primary_is_portal || is_transparent(material_id)
+		/* a model main.c made TRANSP_MODEL (a TRANSPARENT skin, or alpha under 1):
+		   the surface, as upstream's wider is_transparent() had it, so only the
+		   split below sends a field through - with pt_entity_alpha that field is
+		   traced, and a whole model left this kind at alpha 1 would vanish */
+		|| IS_LIVE_TRANSP_MODEL(material_id))
 	{
 		material_id = (material_id & ~MATERIAL_KIND_MASK) | MATERIAL_KIND_REGULAR;
 	}
@@ -2023,7 +2031,16 @@ main()
 	// shows its own albedo at all, which is also why base_factor does nothing
 	// on one.  A model that needs a visible texture AND working alpha wants
 	// kind TRANSP_MODEL, not kind WATER.
-	bool alpha_is_refractive = is_water(material_id) || is_slime(material_id);
+	//
+	// GLASS too, with pt_entity_alpha: a surface a .mat made glass is all glass -
+	// tinted by its texture (times base_factor) and reflecting - whatever the
+	// entity's alpha. KEX's alpha brushes are how a Quake map fakes a pane; once
+	// the alpha was honoured, mg3/map7's alpha 0.2 stone1_7 windows (kind GLASS)
+	// went 80% clear (Matt, 2026-12-11: "it should be glass that has the texture
+	// color, it shouldn't be completely transparent glass"). World glass never
+	// has alpha (bsp_mesh.c gives TRANS33/66 alpha to kind TRANSPARENT only).
+	bool alpha_is_refractive = is_water(material_id) || is_slime(material_id)
+		|| (is_glass(material_id) && global_ubo.pt_entity_alpha != 0);
 
 	if (triangle.alpha <= 0.0 && !alpha_is_refractive
 		&& (triangle.material_id & MATERIAL_KIND_MASK) == MATERIAL_KIND_TRANSPARENT)

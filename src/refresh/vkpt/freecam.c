@@ -267,12 +267,18 @@ void vkpt_freecam_update(float frame_time)
 		vkpt_reset_accumulation();
 	}
 
-	/* No gun in photo mode, moved or not, but while it is being painted (client.h
-	   NO GUN IN PHOTO MODE). The client's entities for this frame are already
-	   made, so the first frame still has it: the picture starts again without. */
-	if (!editing_gun != cl_photo_no_gun)
+	/* No gun once the camera has moved off the eye, but while it is being
+	   painted (client.h NO GUN IN PHOTO MODE). Until then photo mode is the
+	   first-person view and keeps the gun in hand (Matt, 2026-12-11: "the view
+	   model disappears when I go into photo mode. it should only disappear when
+	   I move the camera out of the first person view"; on 12-02 it went the
+	   moment photo mode opened). "home" puts the camera back and the gun with
+	   it. The client's entities for this frame are already made, so the first
+	   moved frame still has it: the picture starts again without. */
+	const bool no_gun = freecam_moved && !editing_gun;
+	if (no_gun != cl_photo_no_gun)
 	{
-		cl_photo_no_gun = !editing_gun;
+		cl_photo_no_gun = no_gun;
 		vkpt_reset_accumulation();
 	}
 

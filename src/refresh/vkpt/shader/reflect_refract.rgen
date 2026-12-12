@@ -112,7 +112,8 @@ main()
 	bool primary_is_chrome = is_chrome(material_id);
 	bool primary_is_screen = is_screen(material_id);
 	bool primary_is_camera = is_camera(material_id);
-	bool primary_is_transparent = is_transparent(material_id);
+	// an entity's alpha: the split's see-through field (pt_entity_alpha, constants.h)
+	bool primary_is_transparent = is_transparent(material_id) || IS_LIVE_TRANSP_MODEL(material_id);
 
 	if(!( primary_is_water || 
 		  primary_is_slime || 
@@ -1591,6 +1592,9 @@ main()
 	// (That is worth chasing separately: it is also why per-entity alpha does
 	// nothing. Widening those two tests is the fix, and it touches every alpha'd
 	// model in the game, which is exactly why it is not being done from here.)
+	// DONE 2026-12-11 behind pt_entity_alpha (global_ubo.h, default 1): IS_LIVE_TRANSP_MODEL
+	// in both tests, and a TRANSP_MODEL surface turned REGULAR before the split as
+	// upstream did. mg3/map7's alpha 0.2 windows drew opaque stone.
 	//
 	// TRANSPARENT is live, tested, and carries only a 1.005-index-of-refraction
 	// distortion that on a film a fraction of a unit thick is imperceptible -
@@ -1602,7 +1606,8 @@ main()
 	// a portal is a view, whatever its texture's roughness (primary_rays.rgen)
 	const bool hit_is_portal = is_camera(material_id) && is_portal_camera(camera_id_of_material(material_id));
 	if((is_chrome(material_id) || is_screen(material_id) || is_camera(material_id)) && primary_roughness >= MAX_MIRROR_ROUGHNESS
-		&& !hit_is_portal || is_transparent(material_id))
+		&& !hit_is_portal || is_transparent(material_id)
+		|| IS_LIVE_TRANSP_MODEL(material_id))	// a TRANSP_MODEL model: the surface (primary_rays.rgen)
 	{
 		material_id = (material_id & ~MATERIAL_KIND_MASK) | MATERIAL_KIND_REGULAR;
 	}
@@ -1683,7 +1688,10 @@ main()
 	// shows its own albedo at all, which is also why base_factor does nothing
 	// on one.  A model that needs a visible texture AND working alpha wants
 	// kind TRANSP_MODEL, not kind WATER.
-	bool alpha_is_refractive = is_water(material_id) || is_slime(material_id);
+	// ... and GLASS with pt_entity_alpha: all glass, whatever the entity's alpha
+	// (primary_rays.rgen)
+	bool alpha_is_refractive = is_water(material_id) || is_slime(material_id)
+		|| (is_glass(material_id) && global_ubo.pt_entity_alpha != 0);
 
 	if (triangle.alpha <= 0.0 && !alpha_is_refractive
 		&& (triangle.material_id & MATERIAL_KIND_MASK) == MATERIAL_KIND_TRANSPARENT)
