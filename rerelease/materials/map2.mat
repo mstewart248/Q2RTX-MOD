@@ -1,0 +1,906 @@
+
+# instance of textures/q1/mg_hatch1_2b
+# map2, created at (52 -2490 814)
+# Inherits everything from textures/q1/mg_hatch1_2b; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_hatch1_2b#3aa21046:
+#	texture_base materialDev/textures/q1/mg_hatch1_2b.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_roughness materialDev/textures/q1/mg_hatch1_2b_rough_2.png
+	texture_metallic materialDev/textures/q1/mg_hatch1_2b_metal_2.png
+
+# instance of textures/q1/vl_wfloor1
+# map2, created at (52 -2490 814)
+# Inherits everything from textures/q1/vl_wfloor1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/vl_wfloor1#691e36bc:
+#	texture_base materialDev/textures/q1/vl_wfloor1.png
+#	texture_normals materialDev/textures/q1/vl_wfloor1_n.png
+#	texture_roughness materialDev/textures/q1/vl_wfloor1_rough.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 0.5
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_metallic materialDev/textures/q1/vl_wfloor1_metal.png
+
+# instance of textures/q1/mg_hatch1_2b
+# map2, created at (52 -2490 814)
+# Inherits everything from textures/q1/mg_hatch1_2b; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_hatch1_2b#a300def2:
+#	texture_base materialDev/textures/q1/mg_hatch1_2b.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_roughness materialDev/textures/q1/mg_hatch1_2b_rough.png
+	texture_metallic materialDev/textures/q1/mg_hatch1_2b_metal.png
+
+# instance of textures/q1/mg_hatch1_2b
+# map2, created at (51 -2367 814)
+# Inherits everything from textures/q1/mg_hatch1_2b; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_hatch1_2b#26fd12f8:
+#	texture_base materialDev/textures/q1/mg_hatch1_2b.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_roughness materialDev/textures/q1/mg_hatch1_2b_rough_3.png
+	texture_metallic materialDev/textures/q1/mg_hatch1_2b_metal_3.png
+
+# instance of textures/q1/vl_wfloor1
+# map2, created at (51 -2367 814)
+# Inherits everything from textures/q1/vl_wfloor1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/vl_wfloor1#97d7039c:
+#	texture_base materialDev/textures/q1/vl_wfloor1.png
+#	texture_normals materialDev/textures/q1/vl_wfloor1_n.png
+#	texture_roughness materialDev/textures/q1/vl_wfloor1_rough.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 0.5
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_metallic materialDev/textures/q1/vl_wfloor1_metal_2.png
+
+# instance of textures/q1/mg_hatch1_2b
+# map2, created at (51 -2367 814)
+# Inherits everything from textures/q1/mg_hatch1_2b; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_hatch1_2b#a035d4fa:
+#	texture_base materialDev/textures/q1/mg_hatch1_2b.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_roughness materialDev/textures/q1/mg_hatch1_2b_rough_4.png
+	texture_metallic materialDev/textures/q1/mg_hatch1_2b_metal_4.png
+
+# instance of id1/mg3/progs/flame_mdl_00_00
+# map2, created at (-541 -2399 766)
+# the model standing at (-636 -2432 764) - keyed on that spot
+# Inherits everything from id1/mg3/progs/flame_mdl_00_00; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+id1/mg3/progs/flame_mdl_00_00#5dade008:
+#	texture_base materialDev/progs/flame_mdl_00_00.png
+#	texture_emissive materialDev/remix/TextureDev/Fire_torch_emissive2_crop296x140.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/mg_cwall1_7d
+# map2, created at (1088 160 211)
+# Inherits everything from textures/q1/mg_cwall1_7d; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_cwall1_7d#ff6c2b40:
+#	texture_base materialDev/textures/q1/mg_cwall1_7d.png
+#	texture_roughness materialDev/textures/q1/mg_cwall1_7d_rough.png
+#	texture_stained_mask materialDev/textures/q1/mg_cwall1_7d_glassmask.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	stained_glass 0
+#	stained_light_height 1.25
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 4
+
+# instance of textures/q1/mg_cwall1_7d
+# map2, created at (1085 93 226)
+# Inherits everything from textures/q1/mg_cwall1_7d; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_cwall1_7d#98ca336c:
+#	texture_base materialDev/textures/q1/mg_cwall1_7d.png
+#	texture_roughness materialDev/textures/q1/mg_cwall1_7d_rough.png
+#	texture_stained_mask materialDev/textures/q1/mg_cwall1_7d_glassmask.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	stained_glass 0
+#	stained_light_height 1.25
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 4
+
+# instance of textures/q1/mg_cwall1_7d
+# map2, created at (1084 -21 221)
+# Inherits everything from textures/q1/mg_cwall1_7d; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_cwall1_7d#ea1be6c0:
+#	texture_base materialDev/textures/q1/mg_cwall1_7d.png
+#	texture_roughness materialDev/textures/q1/mg_cwall1_7d_rough.png
+#	texture_stained_mask materialDev/textures/q1/mg_cwall1_7d_glassmask.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	stained_glass 0
+#	stained_light_height 1.25
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 4
+
+# instance of textures/q1/mg_cwall1_7d
+# map2, created at (1096 273 234)
+# Inherits everything from textures/q1/mg_cwall1_7d; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_cwall1_7d#432dff6c:
+#	texture_base materialDev/textures/q1/mg_cwall1_7d.png
+#	texture_roughness materialDev/textures/q1/mg_cwall1_7d_rough.png
+#	texture_stained_mask materialDev/textures/q1/mg_cwall1_7d_glassmask.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	stained_glass 0
+#	stained_light_height 1.25
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 4
+
+# instance of textures/q1/mg_cwall1_7d
+# map2, created at (1090 599 62)
+# Inherits everything from textures/q1/mg_cwall1_7d; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_cwall1_7d#8db3d340:
+#	texture_base materialDev/textures/q1/mg_cwall1_7d.png
+#	texture_roughness materialDev/textures/q1/mg_cwall1_7d_rough.png
+#	texture_stained_mask materialDev/textures/q1/mg_cwall1_7d_glassmask.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	stained_glass 0
+#	stained_light_height 1.25
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 4
+
+# instance of textures/q1/mg_cwall1_7d
+# map2, created at (1085 428 85)
+# Inherits everything from textures/q1/mg_cwall1_7d; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_cwall1_7d#ff4fc36c:
+#	texture_base materialDev/textures/q1/mg_cwall1_7d.png
+#	texture_roughness materialDev/textures/q1/mg_cwall1_7d_rough.png
+#	texture_stained_mask materialDev/textures/q1/mg_cwall1_7d_glassmask.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	stained_glass 0
+#	stained_light_height 1.25
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 4
+
+# instance of textures/q1/mg_cwall1_7d
+# map2, created at (1085 451 92)
+# Inherits everything from textures/q1/mg_cwall1_7d; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_cwall1_7d#2dff4e6c:
+#	texture_base materialDev/textures/q1/mg_cwall1_7d.png
+#	texture_roughness materialDev/textures/q1/mg_cwall1_7d_rough.png
+#	texture_stained_mask materialDev/textures/q1/mg_cwall1_7d_glassmask.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	stained_glass 0
+#	stained_light_height 1.25
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 4
+
+# instance of textures/q1/mg_cwall1_7d
+# map2, created at (1078 321 95)
+# Inherits everything from textures/q1/mg_cwall1_7d; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_cwall1_7d#7f5101c0:
+#	texture_base materialDev/textures/q1/mg_cwall1_7d.png
+#	texture_roughness materialDev/textures/q1/mg_cwall1_7d_rough.png
+#	texture_stained_mask materialDev/textures/q1/mg_cwall1_7d_glassmask.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	stained_glass 0
+#	stained_light_height 1.25
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 4
+
+# instance of textures/q1/mg_cwall1_7d
+# map2, created at (1124 -333 124)
+# Inherits everything from textures/q1/mg_cwall1_7d; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_cwall1_7d#fb9607fc:
+#	texture_base materialDev/textures/q1/mg_cwall1_7d.png
+#	texture_roughness materialDev/textures/q1/mg_cwall1_7d_rough.png
+#	texture_stained_mask materialDev/textures/q1/mg_cwall1_7d_glassmask.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	stained_glass 0
+#	stained_light_height 1.25
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 4
+
+# instance of textures/q1/mg_cwall1_7d
+# map2, created at (1075 -195 98)
+# Inherits everything from textures/q1/mg_cwall1_7d; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_cwall1_7d#2cd49cf2:
+#	texture_base materialDev/textures/q1/mg_cwall1_7d.png
+#	texture_roughness materialDev/textures/q1/mg_cwall1_7d_rough.png
+#	texture_stained_mask materialDev/textures/q1/mg_cwall1_7d_glassmask.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	stained_glass 0
+#	stained_light_height 1.25
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 4
+
+# instance of textures/q1/mg_cwall1_7d
+# map2, created at (1077 -84 96)
+# Inherits everything from textures/q1/mg_cwall1_7d; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_cwall1_7d#6c12ff00:
+#	texture_base materialDev/textures/q1/mg_cwall1_7d.png
+#	texture_roughness materialDev/textures/q1/mg_cwall1_7d_rough.png
+#	texture_stained_mask materialDev/textures/q1/mg_cwall1_7d_glassmask.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	stained_glass 0
+#	stained_light_height 1.25
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 4
+
+# instance of textures/q1/mg_cwall1_7d
+# map2, created at (1095 -166 102)
+# Inherits everything from textures/q1/mg_cwall1_7d; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_cwall1_7d#889288e4:
+#	texture_base materialDev/textures/q1/mg_cwall1_7d.png
+#	texture_roughness materialDev/textures/q1/mg_cwall1_7d_rough.png
+#	texture_stained_mask materialDev/textures/q1/mg_cwall1_7d_glassmask.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	stained_glass 0
+#	stained_light_height 1.25
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 4
+
+# instance of textures/q1/mg_cwall1_7d
+# map2, created at (513 -1136 78)
+# Inherits everything from textures/q1/mg_cwall1_7d; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_cwall1_7d#fa1c0531:
+#	texture_base materialDev/textures/q1/mg_cwall1_7d.png
+#	texture_roughness materialDev/textures/q1/mg_cwall1_7d_rough.png
+#	texture_stained_mask materialDev/textures/q1/mg_cwall1_7d_glassmask.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	stained_glass 0
+#	stained_light_height 1.25
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 4
+
+# instance of textures/q1/mg_cwall1_7d
+# map2, created at (343 -1118 62)
+# Inherits everything from textures/q1/mg_cwall1_7d; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_cwall1_7d#367a137b:
+#	texture_base materialDev/textures/q1/mg_cwall1_7d.png
+#	texture_roughness materialDev/textures/q1/mg_cwall1_7d_rough.png
+#	texture_stained_mask materialDev/textures/q1/mg_cwall1_7d_glassmask.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	stained_glass 0
+#	stained_light_height 1.25
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 4
+
+# instance of textures/q1/mg_cwall1_7d
+# map2, created at (-6 -1095 31)
+# Inherits everything from textures/q1/mg_cwall1_7d; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_cwall1_7d#3d369fac:
+#	texture_base materialDev/textures/q1/mg_cwall1_7d.png
+#	texture_roughness materialDev/textures/q1/mg_cwall1_7d_rough.png
+#	texture_stained_mask materialDev/textures/q1/mg_cwall1_7d_glassmask.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	stained_glass 0
+#	stained_light_height 1.25
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 4
+
+# instance of textures/q1/mg_cwall1_7d
+# map2, created at (-181 -1088 41)
+# Inherits everything from textures/q1/mg_cwall1_7d; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_cwall1_7d#f18af2e0:
+#	texture_base materialDev/textures/q1/mg_cwall1_7d.png
+#	texture_roughness materialDev/textures/q1/mg_cwall1_7d_rough.png
+#	texture_stained_mask materialDev/textures/q1/mg_cwall1_7d_glassmask.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	stained_glass 0
+#	stained_light_height 1.25
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 4
+
+# instance of textures/q1/mg_cwall1_7d
+# map2, created at (-181 -1088 40)
+# Inherits everything from textures/q1/mg_cwall1_7d; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_cwall1_7d#38763ff7:
+#	texture_base materialDev/textures/q1/mg_cwall1_7d.png
+#	texture_roughness materialDev/textures/q1/mg_cwall1_7d_rough.png
+#	texture_stained_mask materialDev/textures/q1/mg_cwall1_7d_glassmask.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	stained_glass 0
+#	stained_light_height 1.25
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 4
+
+# instance of textures/q1/mg_cwall1_7d
+# map2, created at (-321 -1077 44)
+# Inherits everything from textures/q1/mg_cwall1_7d; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_cwall1_7d#589a5680:
+#	texture_base materialDev/textures/q1/mg_cwall1_7d.png
+#	texture_roughness materialDev/textures/q1/mg_cwall1_7d_rough.png
+#	texture_stained_mask materialDev/textures/q1/mg_cwall1_7d_glassmask.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	stained_glass 0
+#	stained_light_height 1.25
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 4
+
+# instance of textures/q1/mg_cwall1_7d
+# map2, created at (-397 -1072 44)
+# Inherits everything from textures/q1/mg_cwall1_7d; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_cwall1_7d#f422a77c:
+#	texture_base materialDev/textures/q1/mg_cwall1_7d.png
+#	texture_roughness materialDev/textures/q1/mg_cwall1_7d_rough.png
+#	texture_stained_mask materialDev/textures/q1/mg_cwall1_7d_glassmask.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	stained_glass 0
+#	stained_light_height 1.25
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 4
+
+# instance of textures/q1/mg_cwall1_7d
+# map2, created at (-574 -1072 45)
+# Inherits everything from textures/q1/mg_cwall1_7d; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_cwall1_7d#03c81950:
+#	texture_base materialDev/textures/q1/mg_cwall1_7d.png
+#	texture_roughness materialDev/textures/q1/mg_cwall1_7d_rough.png
+#	texture_stained_mask materialDev/textures/q1/mg_cwall1_7d_glassmask.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	stained_glass 0
+#	stained_light_height 1.25
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 4
+
+# instance of textures/q1/mg_cwall1_7d
+# map2, created at (46 -1084 38)
+# Inherits everything from textures/q1/mg_cwall1_7d; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_cwall1_7d#4fdac30c:
+#	texture_base materialDev/textures/q1/mg_cwall1_7d.png
+#	texture_roughness materialDev/textures/q1/mg_cwall1_7d_rough.png
+#	texture_stained_mask materialDev/textures/q1/mg_cwall1_7d_glassmask.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	stained_glass 0
+#	stained_light_height 1.25
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 4
+
+# instance of textures/q1/mg_cwall1_7d
+# map2, created at (114 -1091 46)
+# Inherits everything from textures/q1/mg_cwall1_7d; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_cwall1_7d#89c2d076:
+#	texture_base materialDev/textures/q1/mg_cwall1_7d.png
+#	texture_roughness materialDev/textures/q1/mg_cwall1_7d_rough.png
+#	texture_stained_mask materialDev/textures/q1/mg_cwall1_7d_glassmask.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	stained_glass 0
+#	stained_light_height 1.25
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 4
+
+# instance of textures/q1/mg_cwall1_7d
+# map2, created at (89 -1094 43)
+# Inherits everything from textures/q1/mg_cwall1_7d; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_cwall1_7d#58829f70:
+#	texture_base materialDev/textures/q1/mg_cwall1_7d.png
+#	texture_roughness materialDev/textures/q1/mg_cwall1_7d_rough.png
+#	texture_stained_mask materialDev/textures/q1/mg_cwall1_7d_glassmask.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	stained_glass 0
+#	stained_light_height 1.25
+#	stained_light_distance 1
+#	stained_light_sun 1
+#	stained_light_size 2
+#	stained_scatter 0.6
+#	stained_spread 25
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 4

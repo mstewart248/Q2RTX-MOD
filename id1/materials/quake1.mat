@@ -10937,9 +10937,9 @@ textures/q1/mg_elevate1:
 
 textures/q1/mg_enter01:
 	texture_base materialDev/textures/q1/mg_enter01.png
-#	texture_normals materialDev/textures/q1/mg_enter01_n.png
-#	texture_roughness materialDev/textures/q1/mg_enter01_rough.png
-#	texture_metallic materialDev/textures/q1/mg_enter01_metal.png
+	texture_normals materialDev/textures/q1/mg_enter01_n.png
+	texture_roughness materialDev/textures/q1/mg_enter01_rough.png
+	texture_metallic materialDev/textures/q1/mg_enter01_metal.png
 #	texture_height materialDev/textures/q1/mg_enter01_height.png
 
 textures/q1/mg_enter01b:
@@ -16338,6 +16338,7 @@ textures/q1/vl_cobble1b:
 
 textures/q1/vl_crate1_sd:
 	texture_base materialDev/textures/q1/vl_crate1_sd.png
+	specular_factor 0
 #	texture_normals materialDev/textures/q1/vl_crate1_sd_n.png
 #	texture_roughness materialDev/textures/q1/vl_crate1_sd_rough.png
 #	texture_metallic materialDev/textures/q1/vl_crate1_sd_metal.png
@@ -16345,6 +16346,7 @@ textures/q1/vl_crate1_sd:
 
 textures/q1/vl_crate1_tp:
 	texture_base materialDev/textures/q1/vl_crate1_tp.png
+	specular_factor 0.1
 #	texture_normals materialDev/textures/q1/vl_crate1_tp_n.png
 #	texture_roughness materialDev/textures/q1/vl_crate1_tp_rough.png
 #	texture_metallic materialDev/textures/q1/vl_crate1_tp_metal.png
@@ -16352,6 +16354,7 @@ textures/q1/vl_crate1_tp:
 
 textures/q1/vl_crate1a_sd:
 	texture_base materialDev/textures/q1/vl_crate1a_sd.png
+	specular_factor 0.1
 #	texture_normals materialDev/textures/q1/vl_crate1a_sd_n.png
 #	texture_roughness materialDev/textures/q1/vl_crate1a_sd_rough.png
 #	texture_metallic materialDev/textures/q1/vl_crate1a_sd_metal.png
@@ -16479,6 +16482,7 @@ textures/q1/vl_crate4a_tp:
 
 textures/q1/vl_cwall01:
 	texture_base materialDev/textures/q1/vl_cwall01.png
+	specular_factor 0.25
 #	texture_normals materialDev/textures/q1/vl_cwall01_n.png
 #	texture_roughness materialDev/textures/q1/vl_cwall01_rough.png
 #	texture_metallic materialDev/textures/q1/vl_cwall01_metal.png

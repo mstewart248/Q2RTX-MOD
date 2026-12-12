@@ -2571,6 +2571,7 @@ typedef struct {
 	float emissive;     // the face's emissive scale (compute_emissive)
 	float area;         // to place the cluster point on the biggest face
 	vec3_t centre;      // the biggest face's middle
+	bool on_glass;      // rect is the glass its faces are on (stained_face_glass)
 } stained_window_t;
 
 /* Is the texel (x, y) of a w x h image glass, by the material's stained glass
@@ -2673,12 +2674,16 @@ typedef struct {
 	bool has_bounds;    // there is such a box; false = the whole tile
 	bool no_glass;      // the mask has no glass at all: no fill, no window
 	vec3_t fill;        // the fill's colour, averaged over the box
+	byte *grid;         // with a box: the mask in gw x gh cells, 1 = any glass in it
+	int gw, gh;         //   (stained_face_glass)
 } stained_info_t;
 
 typedef struct {
 	stained_info_t *items;
 	int count, allocated;
 } stained_infos_t;
+
+static void stained_build_grid(const image_t *mask, stained_info_t *info);
 
 static const stained_info_t *
 stained_info_for(stained_infos_t *infos, const pbr_material_t *material)
@@ -2705,8 +2710,141 @@ stained_info_for(stained_infos_t *infos, const pbr_material_t *material)
 		const float share = (info->glass[2] - info->glass[0]) * (info->glass[3] - info->glass[1]);
 		if (share > 0.f)
 			VectorScale(info->fill, 1.f / share, info->fill);
+		stained_build_grid(material->image_stained_mask, info);
 	}
 	return info;
+}
+
+static void
+stained_infos_free(stained_infos_t *infos)
+{
+	for (int k = 0; k < infos->count; k++)
+		Z_Free(infos->items[k].grid);
+	Z_Free(infos->items);
+}
+
+/* THE GLASS EACH FACE IS ON (pt_stained_face_glass, read as a map loads; 0 =
+   as before - Matt 2026-12-12, mg3/map2). With a glass mask, a face made
+   light from wherever its texture reached the box round the mask's glass: the
+   fill was the face cut to that box, the window the face's own texture box cut
+   to it. Neither looked at the glass, so a face on the tile's stone shone when
+   its box met the glass's. map2 builds its arches from mg_cwall1_7d: 145 arch
+   stones whose texture runs along the top of the window's box, none of them on
+   a pane, each glowing and throwing god rays (volumetric_scale 4); map7 has
+   one frame sliver. Now the mask goes into a grid of up to 256 x 256 cells (a
+   cell is glass if any of its texels is), the face is walked over it row by
+   row, and both lights are cut to the box round the glass cells it covers. A
+   face on no glass makes no light. */
+#define STAINED_GRID_MAX 256
+
+static void
+stained_build_grid(const image_t *mask, stained_info_t *info)
+{
+	const int w = mask->upload_width, h = mask->upload_height;
+	info->gw = min(w, STAINED_GRID_MAX);
+	info->gh = min(h, STAINED_GRID_MAX);
+	info->grid = Z_Mallocz((size_t)info->gw * info->gh);
+	for (int y = 0; y < h; y++)
+	{
+		byte *row = info->grid + (size_t)(((int64_t)y * info->gh) / h) * info->gw;
+		for (int x = 0; x < w; x++)
+			if (stained_mask_texel(mask, x, y, w, h))
+				row[((int64_t)x * info->gw) / w] = 1;
+	}
+}
+
+// the stretch of u a face (its corners' uv) covers between v0 and v1: the ends
+// of its edges' pieces in that band, which bound it whatever its shape
+static bool
+stained_face_row(const float (*uv)[2], int n, float v0, float v1, float *u0, float *u1)
+{
+	float lo = FLT_MAX, hi = -FLT_MAX;
+	for (int i = 0; i < n; i++)
+	{
+		const float *a = uv[i], *b = uv[(i + 1) % n];
+		const float dv = b[1] - a[1];
+		float t0 = 0.f, t1 = 1.f;
+		if (fabsf(dv) < 1e-12f)
+		{
+			if (a[1] < v0 || a[1] > v1)
+				continue;
+		}
+		else
+		{
+			float ta = (v0 - a[1]) / dv, tb = (v1 - a[1]) / dv;
+			if (ta > tb)
+			{
+				const float s = ta; ta = tb; tb = s;
+			}
+			t0 = max(t0, ta);
+			t1 = min(t1, tb);
+			if (t0 > t1)
+				continue;
+		}
+		const float ua = a[0] + t0 * (b[0] - a[0]), ub = a[0] + t1 * (b[0] - a[0]);
+		lo = min(lo, min(ua, ub));
+		hi = max(hi, max(ua, ub));
+	}
+	*u0 = lo;
+	*u1 = hi;
+	return hi > lo;
+}
+
+/* The glass cells a face (n corners, uv in tile units, lo..hi its extent) is
+   on: the box round them on the tile `tile` (the face may reach into its
+   neighbours: that box can run past 0..1), and the box round the same cells
+   within a tile, for the fill, which cuts every tile of the face alike. False
+   when it is on none. A face that only touches a cell along its edge is not on
+   it (eps, a fortieth of a cell). */
+static bool
+stained_face_glass(const stained_info_t *info, const float (*uv)[2], int n, const float lo[2], const float hi[2],
+                   const float tile[2], float window_box[4], float tile_box[4])
+{
+	const int gw = info->gw, gh = info->gh;
+	const float eps = 1e-4f;
+	bool any = false;
+	window_box[0] = window_box[1] = tile_box[0] = tile_box[1] = FLT_MAX;
+	window_box[2] = window_box[3] = tile_box[2] = tile_box[3] = -FLT_MAX;
+
+	for (int ty = (int)floorf(lo[1]); ty < (int)ceilf(hi[1]); ty++)
+	{
+		const int cy0 = max(0, (int)floorf((lo[1] - (float)ty) * gh));
+		const int cy1 = min(gh - 1, (int)ceilf((hi[1] - (float)ty) * gh) - 1);
+		for (int cy = cy0; cy <= cy1; cy++)
+		{
+			const float c = (float)cy / gh, d = (float)(cy + 1) / gh;
+			float u0, u1;
+			if (!stained_face_row(uv, n, (float)ty + c + eps, (float)ty + d - eps, &u0, &u1))
+				continue;
+			u0 += eps;
+			u1 -= eps;
+			if (!(u1 > u0))
+				continue;
+			const byte *row = info->grid + (size_t)cy * gw;
+			for (int tx = (int)floorf(u0); tx < (int)ceilf(u1); tx++)
+			{
+				const int cx0 = max(0, (int)floorf((u0 - (float)tx) * gw));
+				const int cx1 = min(gw - 1, (int)ceilf((u1 - (float)tx) * gw) - 1);
+				for (int cx = cx0; cx <= cx1; cx++)
+				{
+					if (!row[cx])
+						continue;
+					any = true;
+					const float a = (float)cx / gw, b = (float)(cx + 1) / gw;
+					tile_box[0] = min(tile_box[0], a);
+					tile_box[1] = min(tile_box[1], c);
+					tile_box[2] = max(tile_box[2], b);
+					tile_box[3] = max(tile_box[3], d);
+					const float du = (float)tx - tile[0], dv = (float)ty - tile[1];
+					window_box[0] = min(window_box[0], a + du);
+					window_box[1] = min(window_box[1], c + dv);
+					window_box[2] = max(window_box[2], b + du);
+					window_box[3] = max(window_box[3], d + dv);
+				}
+			}
+		}
+	}
+	return any;
 }
 
 // two of a window's extents, 12 bits each over -1..2 of the tile, rounded outward
@@ -2731,13 +2869,107 @@ collect_stained_face(bsp_t *bsp, mface_t *surf, mtexinfo_t *texinfo, pbr_materia
 	const bool both_faces = (material->flags & MATERIAL_FLAG_DOUBLE_SIDED) != 0;
 	const int first_light = *num_lights;
 	const stained_info_t *info = stained_info_for(infos, material);
+	if (info->no_glass)
+		return;
+
+	static cvar_t *cvar_pt_stained_face_glass;
+	if (!cvar_pt_stained_face_glass)
+		cvar_pt_stained_face_glass = Cvar_Get("pt_stained_face_glass", "1", 0);
+
+	/* The face's front (where the room is), its texture mapping in its plane,
+	   and its corners in it - as create_poly maps it. `mapped` false: a face
+	   with none of that (no plane, too many corners, a mapping that does not
+	   span it), which gets no window light. */
+	stained_window_t w;
+	memset(&w, 0, sizeof(w));
+	float off[2] = { 0.f, 0.f };
+	float uv[MAX_FACE_VERTS][2];
+	float lo[2] = { FLT_MAX, FLT_MAX }, hi[2] = { -FLT_MAX, -FLT_MAX };
+	vec3_t mid = { 0, 0, 0 };
+	bool mapped = surf->plane && surf->numsurfedges >= 3 && surf->numsurfedges <= MAX_FACE_VERTS;
+	if (mapped)
+	{
+		const float side = (surf->drawflags & DSURF_PLANEBACK) ? -1.f : 1.f;
+		VectorScale(surf->plane->normal, side, w.n);
+		w.d = surf->plane->dist * side;
+
+		vec3_t S, T;
+		if (surf->uv_mapped)
+		{
+			VectorCopy(surf->uv_axis[0], S);
+			VectorCopy(surf->uv_axis[1], T);
+			off[0] = surf->uv_axis[0][3];
+			off[1] = surf->uv_axis[1][3];
+		}
+		else
+		{
+			float sc[2] = { 1.f / (float)max(1, material->original_width), 1.f / (float)max(1, material->original_height) };
+			if (texinfo->c.flags & SURF_N64_UV)
+			{
+				sc[0] *= 0.5f;
+				sc[1] *= 0.5f;
+			}
+			VectorScale(texinfo->axis[0], sc[0], S);
+			VectorScale(texinfo->axis[1], sc[1], T);
+			off[0] = texinfo->offset[0] * sc[0];
+			off[1] = texinfo->offset[1] * sc[1];
+		}
+
+		// into the plane: on it, dot(x, S) = dot(x, S - (S.n) n) + (S.n) d
+		const float sn = DotProduct(S, w.n), tn = DotProduct(T, w.n);
+		VectorMA(S, -sn, w.n, w.S);
+		VectorMA(T, -tn, w.n, w.T);
+		off[0] += sn * w.d;
+		off[1] += tn * w.d;
+
+		vec3_t cross;
+		CrossProduct(w.S, w.T, cross);
+		mapped = VectorLength(cross) >= 1e-12f;
+	}
+	if (mapped)
+	{
+		// the face's corners and extent in texture repeats, and its middle
+		for (int i = 0; i < surf->numsurfedges; i++)
+		{
+			const msurfedge_t *se = surf->firstsurfedge + i;
+			const float *p = se->edge->v[se->vert]->point;
+			uv[i][0] = DotProduct(p, w.S) + off[0];
+			uv[i][1] = DotProduct(p, w.T) + off[1];
+			lo[0] = min(lo[0], uv[i][0]); hi[0] = max(hi[0], uv[i][0]);
+			lo[1] = min(lo[1], uv[i][1]); hi[1] = max(hi[1], uv[i][1]);
+			VectorAdd(mid, p, mid);
+		}
+		VectorScale(mid, 1.f / (float)surf->numsurfedges, mid);
+		mapped = hi[0] - lo[0] > 1e-4f && hi[1] - lo[1] > 1e-4f;
+	}
+
+	// the tile its middle is on
+	const float tile[2] = { mapped ? floorf(0.5f * (lo[0] + hi[0])) : 0.f,
+	                        mapped ? floorf(0.5f * (lo[1] + hi[1])) : 0.f };
+
+	/* With a glass mask: the glass the face is on (stained_face_glass) - none,
+	   no light at all. The fill is cut to its box on every tile of the face,
+	   the window to it on the face's tile. pt_stained_face_glass 0 (and a face
+	   that cannot be told, or that spans more tiles than any window could):
+	   the box round all the mask's glass, as before. */
+	float fill_box[4], window_box[4];
+	bool face_glass = false;
+	if (info->has_bounds)
+	{
+		Vector4Copy(info->glass, fill_box);
+		if (cvar_pt_stained_face_glass->integer && mapped && info->grid
+		    && hi[0] - lo[0] <= 64.f && hi[1] - lo[1] <= 64.f)
+		{
+			if (!stained_face_glass(info, (const float (*)[2])uv, surf->numsurfedges, lo, hi, tile, window_box, fill_box))
+				return;
+			face_glass = true;
+		}
+	}
 
 	// the fill: the whole face, or with a glass mask the box round its glass
 	// on every tile of the face, as collect_one_light_poly cuts a glow
 	vec4_t plane;
-	if (info->no_glass)
-		;
-	else if (!info->has_bounds)
+	if (!info->has_bounds)
 		collect_one_light_poly_entire_texture(bsp, surf, texinfo, material, model_idx, info->fill, emissive, light_style,
 		                                      false, num_lights, allocated_lights, lights);
 	else if (get_surf_plane_equation(surf, plane))
@@ -2751,87 +2983,31 @@ collect_stained_face(bsp_t *bsp, mface_t *surf, mtexinfo_t *texinfo, pbr_materia
 			tex_scale[1] *= 0.5f;
 		}
 		collect_one_light_poly(bsp, surf, texinfo, material, model_idx, plane, tex_scale,
-		                       info->glass, info->glass + 2, info->fill, emissive, light_style, false,
+		                       fill_box, fill_box + 2, info->fill, emissive, light_style, false,
 		                       num_lights, allocated_lights, lights);
 	}
 	if (both_faces)
 		add_back_faces(bsp, model_idx, first_light, num_lights, allocated_lights, lights);
 
-	if (!surf->plane || surf->numsurfedges < 3 || surf->numsurfedges > MAX_FACE_VERTS)
+	if (!mapped)
 		return;
 
-	// the face's front, where the room is
-	stained_window_t w;
-	memset(&w, 0, sizeof(w));
-	const float side = (surf->drawflags & DSURF_PLANEBACK) ? -1.f : 1.f;
-	VectorScale(surf->plane->normal, side, w.n);
-	w.d = surf->plane->dist * side;
-
-	// the face's texture axes and offsets, as create_poly maps it
-	vec3_t S, T;
-	float off[2];
-	if (surf->uv_mapped)
-	{
-		VectorCopy(surf->uv_axis[0], S);
-		VectorCopy(surf->uv_axis[1], T);
-		off[0] = surf->uv_axis[0][3];
-		off[1] = surf->uv_axis[1][3];
-	}
-	else
-	{
-		float sc[2] = { 1.f / (float)max(1, material->original_width), 1.f / (float)max(1, material->original_height) };
-		if (texinfo->c.flags & SURF_N64_UV)
-		{
-			sc[0] *= 0.5f;
-			sc[1] *= 0.5f;
-		}
-		VectorScale(texinfo->axis[0], sc[0], S);
-		VectorScale(texinfo->axis[1], sc[1], T);
-		off[0] = texinfo->offset[0] * sc[0];
-		off[1] = texinfo->offset[1] * sc[1];
-	}
-
-	// into the plane: on it, dot(x, S) = dot(x, S - (S.n) n) + (S.n) d
-	const float sn = DotProduct(S, w.n), tn = DotProduct(T, w.n);
-	VectorMA(S, -sn, w.n, w.S);
-	VectorMA(T, -tn, w.n, w.T);
-	off[0] += sn * w.d;
-	off[1] += tn * w.d;
-
-	vec3_t cross;
-	CrossProduct(w.S, w.T, cross);
-	if (VectorLength(cross) < 1e-12f)
-		return;
-
-	// the face's extent in texture repeats, and its middle
-	float lo[2] = { FLT_MAX, FLT_MAX }, hi[2] = { -FLT_MAX, -FLT_MAX };
-	vec3_t mid = { 0, 0, 0 };
-	for (int i = 0; i < surf->numsurfedges; i++)
-	{
-		const msurfedge_t *se = surf->firstsurfedge + i;
-		const float *p = se->edge->v[se->vert]->point;
-		const float u = DotProduct(p, w.S) + off[0];
-		const float v = DotProduct(p, w.T) + off[1];
-		lo[0] = min(lo[0], u); hi[0] = max(hi[0], u);
-		lo[1] = min(lo[1], v); hi[1] = max(hi[1], v);
-		VectorAdd(mid, p, mid);
-	}
-	VectorScale(mid, 1.f / (float)surf->numsurfedges, mid);
-	if (!(hi[0] - lo[0] > 1e-4f) || !(hi[1] - lo[1] > 1e-4f))
-		return;
-
-	// the tile its middle is on
-	const float tile[2] = { floorf(0.5f * (lo[0] + hi[0])), floorf(0.5f * (lo[1] + hi[1])) };
 	w.off[0] = off[0] - tile[0];
 	w.off[1] = off[1] - tile[1];
-	w.rect[0] = lo[0] - tile[0];
-	w.rect[1] = lo[1] - tile[1];
-	w.rect[2] = hi[0] - tile[0];
-	w.rect[3] = hi[1] - tile[1];
+	if (face_glass)
+		Vector4Copy(window_box, w.rect);   // already on glass: stained_emit_windows keeps it
+	else
+	{
+		w.rect[0] = lo[0] - tile[0];
+		w.rect[1] = lo[1] - tile[1];
+		w.rect[2] = hi[0] - tile[0];
+		w.rect[3] = hi[1] - tile[1];
+	}
 	w.material = material;
 	w.style = light_style;
 	w.emissive = emissive;
-	w.area = (hi[0] - lo[0]) * (hi[1] - lo[1]);
+	w.area = (w.rect[2] - w.rect[0]) * (w.rect[3] - w.rect[1]);
+	w.on_glass = face_glass;
 	VectorCopy(mid, w.centre);
 
 	// a window already begun: the same glass, plane and tile - and light
@@ -2853,6 +3029,7 @@ collect_stained_face(bsp_t *bsp, mface_t *surf, mtexinfo_t *texinfo, pbr_materia
 		o->rect[1] = min(o->rect[1], w.rect[1]);
 		o->rect[2] = max(o->rect[2], w.rect[2]);
 		o->rect[3] = max(o->rect[3], w.rect[3]);
+		o->on_glass = o->on_glass && w.on_glass;
 		if (w.area > o->area)
 		{
 			o->area = w.area;
@@ -2884,7 +3061,9 @@ stained_emit_windows(bsp_t *bsp, int model_idx, const stained_window_t *windows,
 		// is not picked for a floor that would see it through the wall part
 		float rect[4] = { w->rect[0], w->rect[1], w->rect[2], w->rect[3] };
 		const stained_info_t *info = stained_info_for(infos, w->material);
-		if (info->has_bounds)
+		// (a rect of the glass its faces are on is cut already, and may hold
+		// a neighbouring tile's glass, which this box - one tile's - would drop)
+		if (info->has_bounds && !w->on_glass)
 		{
 			rect[0] = max(rect[0], info->glass[0]);
 			rect[1] = max(rect[1], info->glass[1]);
@@ -3137,7 +3316,7 @@ collect_light_polys(bsp_mesh_t *wm, bsp_t *bsp, int model_idx, int* num_lights, 
 		Com_DPrintf("Stained glass: %d window lights\n", *num_lights - before);
 	}
 	Z_Free(windows);
-	Z_Free(stained_infos.items);
+	stained_infos_free(&stained_infos);
 }
 
 static void
