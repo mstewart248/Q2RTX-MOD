@@ -1175,6 +1175,18 @@ static void CL_AddPacketEntities(void)
 				float offset = anim * 1.5f + 5.f;
 				float brightness = anim * 0.2f + 0.8f;
 
+				/* ON QUAKE 1's LEVELS (the flare gun of g_q1vm_game.c; Matt, 2026-12-12,
+				   mg3/map2: "These flares are only giving off a tiny amount of red
+				   light"). The same light as on Quake II's - but the walls it falls on
+				   are Quake 1's raw palette, area-averaged linear (0.048, 0.029, 0.017)
+				   on map2 and e1m1 alike, with no base_factor in quake1.mat, where
+				   Quake II's carry base_factor 2.5 (base1 rock ~ (0.095, 0.07, 0.05)).
+				   So they gave back about 2.3 times less of it, and redder.
+				   cl_flare_light_q1 multiplies it there; 2.5 = Quake II's base_factor.
+				   Live. 1 = as on Quake II. */
+				if (cl.bsp && cl.bsp->q1)
+					brightness *= Cvar_ClampValue(cl_flare_light_q1, 0, 100);
+
 				vec3_t origin;
 				VectorCopy(ent.origin, origin);
 				origin[2] += offset;

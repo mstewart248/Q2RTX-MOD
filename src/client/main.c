@@ -100,6 +100,7 @@ cvar_t  *cl_beginmapcmd;
 
 cvar_t  *cl_gibs;
 cvar_t  *cl_flares;
+cvar_t  *cl_flare_light_q1;
 #if USE_FPS
 cvar_t  *cl_updaterate;
 #endif
@@ -3394,6 +3395,8 @@ static void CL_InitLocal(void)
     // rerelease misc_flare coronas - the fake lens-flare stars the remaster's
     // maps put on lamps. Off unless the player wants them (Matt, 10-23).
     cl_flares = Cvar_Get("cl_flares", "0", CVAR_ARCHIVE);
+    // the flare gun's light on Quake 1's levels (entities.c, MCLASS_FLARE)
+    cl_flare_light_q1 = Cvar_Get("cl_flare_light_q1", "2.5", CVAR_ARCHIVE);
     cl_gibs->changed = cl_gibs_changed;
 
 #if USE_FPS

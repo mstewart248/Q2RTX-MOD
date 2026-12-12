@@ -1932,6 +1932,209 @@ static bool MD5_LateRoots(iqm_model_t *iqmData, int num_joints, const char *mod_
     return true;
 }
 
+/*
+=================
+MD5_RebindFromAnim
+
+A BIND POSE ITS OWN WEIGHTS DO NOT FIT (GitHub #52, 2026-12-12, mg3/map4 "Of
+Shattered Minds": the rocket ogre drawn as spikes from its body to the ceiling).
+A weight is an offset in its joint's space, and in an md5 every weight of a
+vertex lands, under the mesh's joints, on the same point - the bind position.
+The renderers skin by pose x inverse bind x that point, which is only right
+while they agree. mg3's progs/ogre_rocket.md5mesh came out of its exporter (see
+MD5_LateRoots) with joints in another space from its weights: under them one
+vertex's weights land up to 1700 units apart, so 402 of its 982 vertices were
+drawn up to 440 units off. Its .md5anim is fine - under frame 0 the weights
+agree to 1.25 units. So where the mesh's joints do not fit its weights and the
+animation's first frame does, frame 0 is the bind pose: drawn within 1.3 units
+of true md5 skinning in every frame. Every other id1 and mg3 md5 fits its own
+joints to within a unit and never gets past the first test.
+Composed with the mesh's parents (after MD5_LateRoots), as R_ComputeIQMTransforms
+composes the animation.
+=================
+*/
+#define MD5_BIND_SLACK  16.0f   // units; a healthy md5's weights agree to ~1
+
+// at worst, how far from a vertex's first weight another of its weights lands
+static float MD5_WeightSpread(const float *bind, const md5_mesh_t *meshes, int num_meshes)
+{
+    float worst = 0.0f;
+
+    for (int m = 0; m < num_meshes; m++) {
+        const md5_mesh_t *mesh = &meshes[m];
+
+        for (int i = 0; i < mesh->num_verts; i++) {
+            const md5_vertex_t *v = &mesh->verts[i];
+            const md5_weight_t *w0;
+            vec3_t first, p;
+
+            if (v->num_weights < 2 || v->first_weight < 0 ||
+                v->first_weight + v->num_weights > mesh->num_weights)
+                continue;
+            w0 = &mesh->weights[v->first_weight];
+            MD5_TransformPoint(bind + w0->joint * 12, w0->pos, first);
+            for (int w = 1; w < v->num_weights; w++) {
+                const md5_weight_t *weight = w0 + w;
+                MD5_TransformPoint(bind + weight->joint * 12, weight->pos, p);
+                worst = max(worst, Distance(first, p));
+            }
+        }
+    }
+    return worst;
+}
+
+static void MD5_RebindFromAnim(iqm_model_t *iqmData, const char *mesh_name,
+                               const md5_mesh_t *meshes, int num_meshes,
+                               int num_joints, int max_weight_joint)
+{
+    char            anim_name[MAX_QPATH];
+    char            *rawdata = NULL;
+    md5_parse_t     p;
+    md5_hierarchy_t *hierarchy = NULL;
+    iqm_transform_t *baseframe = NULL;
+    float           *raw = NULL, *bind = NULL;
+    int             num_frames, anim_joints, num_components, len;
+    float           before, after;
+
+    before = MD5_WeightSpread(iqmData->bindJoints, meshes, num_meshes);
+    if (before <= MD5_BIND_SLACK)
+        return;
+
+    Q_strlcpy(anim_name, mesh_name, sizeof(anim_name));
+    len = strlen(anim_name);
+    if (len < 8 || Q_stricmp(anim_name + len - 8, ".md5mesh"))
+        return;
+    memcpy(anim_name + len - 8, ".md5anim", 9);
+    if (FS_LoadFile(anim_name, (void **)&rawdata) < 0 || !rawdata) {
+        Com_DPrintf("%s: its weights land up to %.0f units apart, and there is no .md5anim to rebuild its bind pose from\n",
+                    mesh_name, before);
+        return;
+    }
+
+    p.data = rawdata;
+    p.name = anim_name;
+    p.error = false;
+
+    MD5_Expect(&p, "MD5Version");
+    MD5_Expect(&p, "10");
+    if (MD5_Check(&p, "commandline"))
+        MD5_Token(&p);
+    MD5_Expect(&p, "numFrames");
+    num_frames = MD5_Count(&p, MD5_MAX_FRAMES);
+    MD5_Expect(&p, "numJoints");
+    anim_joints = MD5_Count(&p, MD5_MAX_JOINTS);
+    MD5_Expect(&p, "frameRate");
+    MD5_Int(&p);
+    MD5_Expect(&p, "numAnimatedComponents");
+    num_components = MD5_Count(&p, MD5_MAX_JOINTS * 6);
+
+    // the joints a vertex hangs from all have to be in the animation
+    if (p.error || num_frames < 1 || anim_joints < 1 || anim_joints > num_joints ||
+        anim_joints <= max_weight_joint)
+        goto done;
+
+    hierarchy = Z_Mallocz(sizeof(*hierarchy) * anim_joints);
+    baseframe = Z_Mallocz(sizeof(*baseframe) * anim_joints);
+    raw = Z_Mallocz(sizeof(*raw) * max(num_components, 1));
+    bind = Z_Malloc(sizeof(float) * 12 * num_joints);
+    memcpy(bind, iqmData->bindJoints, sizeof(float) * 12 * num_joints);
+
+    MD5_Expect(&p, "hierarchy");
+    MD5_Expect(&p, "{");
+    for (int i = 0; i < anim_joints && !p.error; i++) {
+        int bits = 0;
+
+        if (strncmp(MD5_Token(&p), iqmData->jointNames + i * MAX_QPATH, MAX_QPATH))
+            goto done;
+        hierarchy[i].parent = MD5_Int(&p);
+        hierarchy[i].flags = MD5_Int(&p) & 63;
+        hierarchy[i].offset = MD5_Int(&p);
+        for (int b = 0; b < 6; b++)
+            bits += (hierarchy[i].flags >> b) & 1;
+        if (bits && (hierarchy[i].offset < 0 || hierarchy[i].offset + bits > num_components))
+            goto done;
+    }
+    MD5_Expect(&p, "}");
+
+    if (MD5_Check(&p, "bounds")) {
+        MD5_Expect(&p, "{");
+        for (int i = 0; i < num_frames && !p.error; i++) {
+            vec3_t mins, maxs;
+            MD5_ParseVector(&p, mins);
+            MD5_ParseVector(&p, maxs);
+        }
+        MD5_Expect(&p, "}");
+    }
+
+    MD5_Expect(&p, "baseframe");
+    MD5_Expect(&p, "{");
+    for (int i = 0; i < anim_joints; i++) {
+        MD5_ParseVector(&p, baseframe[i].translate);
+        MD5_ParseQuat(&p, baseframe[i].rotate);
+    }
+    MD5_Expect(&p, "}");
+
+    MD5_Expect(&p, "frame");
+    MD5_Int(&p);
+    MD5_Expect(&p, "{");
+    for (int i = 0; i < num_components; i++)
+        raw[i] = MD5_Float(&p);
+    MD5_Expect(&p, "}");
+    if (p.error)
+        goto done;
+
+    // frame 0, absolute: under the same parents the renderers will use
+    for (int i = 0; i < anim_joints; i++) {
+        const float *r = raw + hierarchy[i].offset;
+        const int flags = hierarchy[i].flags;
+        const int parent = iqmData->jointParents[i];
+        vec3_t t;
+        quat_t q;
+        float local[12];
+
+        VectorCopy(baseframe[i].translate, t);
+        QuatCopy(baseframe[i].rotate, q);
+        if (flags & 1)  t[0] = *r++;
+        if (flags & 2)  t[1] = *r++;
+        if (flags & 4)  t[2] = *r++;
+        if (flags & 8)  q[0] = *r++;
+        if (flags & 16) q[1] = *r++;
+        if (flags & 32) q[2] = *r++;
+        if (flags & 56) {
+            const float w = 1.0f - (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
+            q[3] = (w > 0.0f) ? -sqrtf(w) : 0.0f;
+        }
+        MD5_JointToMatrix(q, t, local);
+        if (parent >= i)
+            goto done;
+        if (parent >= 0)
+            MD5_Matrix34Multiply(bind + parent * 12, local, bind + i * 12);
+        else
+            memcpy(bind + i * 12, local, sizeof(local));
+    }
+
+    after = MD5_WeightSpread(bind, meshes, num_meshes);
+    if (after > MD5_BIND_SLACK || after * 10.0f > before) {
+        Com_DPrintf("%s: its weights land up to %.0f units apart; %s frame 0 is no better (%.1f)\n",
+                    mesh_name, before, anim_name, after);
+        goto done;
+    }
+
+    for (int i = 0; i < anim_joints; i++) {
+        memcpy(iqmData->bindJoints + i * 12, bind + i * 12, sizeof(float) * 12);
+        MD5_Matrix34Invert(iqmData->bindJoints + i * 12, iqmData->invBindJoints + i * 12);
+    }
+    Com_DPrintf("%s: its weights land up to %.0f units apart under its own joints, %.2f under %s frame 0: that is its bind pose\n",
+                mesh_name, before, after, anim_name);
+
+done:
+    Z_Free(hierarchy);
+    Z_Free(baseframe);
+    Z_Free(raw);
+    Z_Free(bind);
+    FS_FreeFile(rawdata);
+}
+
 int MOD_LoadMD5_Base(model_t *model, const void *rawdata, size_t length, const char *mod_name)
 {
     md5_parse_t     p;
@@ -2155,6 +2358,10 @@ int MOD_LoadMD5_Base(model_t *model, const void *rawdata, size_t length, const c
         ret = Q_ERR_TOO_FEW;
         goto fail;
     }
+
+    // before anything is built from the bind pose: one its weights do not fit
+    // is taken from the animation instead (mg3's rocket ogre)
+    MD5_RebindFromAnim(iqmData, mod_name, meshes, num_meshes, num_joints, max_weight_joint);
 
     // pack into the iqm arrays
     iqmData->num_vertexes = total_verts;

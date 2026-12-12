@@ -784,6 +784,7 @@ extern cvar_t    *cl_beginmapcmd;
 
 extern cvar_t    *cl_gibs;
 extern cvar_t    *cl_flares;
+extern cvar_t    *cl_flare_light_q1;
 
 #define CL_PLAYER_MODEL_DISABLED     0
 #define CL_PLAYER_MODEL_ONLY_GUN     1

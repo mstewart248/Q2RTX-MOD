@@ -904,3 +904,415 @@ textures/q1/mg_cwall1_7d#58829f70:
 #	bsp_radiance 1
 #	default_radiance 1
 #	volumetric_scale 4
+
+# instance of id1/mg3/progs/flame_mdl_00_00
+# map2, created at (1671 -3704 558)
+# the model standing at (1788 -3712 572) - keyed on that spot
+# Inherits everything from id1/mg3/progs/flame_mdl_00_00; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+id1/mg3/progs/flame_mdl_00_00#bea28266:
+#	texture_base materialDev/progs/flame_mdl_00_00.png
+#	texture_emissive materialDev/remix/TextureDev/Fire_torch_emissive2_crop296x140.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 8
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/mg_hatch1_2b
+# map2, created at (477 -48 140)
+# Inherits everything from textures/q1/mg_hatch1_2b; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_hatch1_2b#c852102e:
+#	texture_base materialDev/textures/q1/mg_hatch1_2b.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_roughness materialDev/textures/q1/mg_hatch1_2b_rough_6.png
+	texture_metallic materialDev/textures/q1/mg_hatch1_2b_metal_6.png
+
+# instance of textures/q1/vl_wfloor1
+# map2, created at (477 -48 140)
+# Inherits everything from textures/q1/vl_wfloor1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/vl_wfloor1#bec46e3c:
+#	texture_base materialDev/textures/q1/vl_wfloor1.png
+#	texture_normals materialDev/textures/q1/vl_wfloor1_n.png
+#	texture_roughness materialDev/textures/q1/vl_wfloor1_rough.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 0.5
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_metallic materialDev/textures/q1/vl_wfloor1_metal_3.png
+
+# instance of textures/q1/mg_wheel1
+# map2, created at (477 -48 140)
+# Inherits everything from textures/q1/mg_wheel1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_wheel1#d3720448:
+#	texture_base materialDev/textures/q1/mg_wheel1.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_roughness materialDev/textures/q1/mg_wheel1_rough.png
+	texture_metallic materialDev/textures/q1/mg_wheel1_metal.png
+
+# instance of textures/q1/mg_hatch1_2b
+# map2, created at (477 -48 140)
+# Inherits everything from textures/q1/mg_hatch1_2b; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_hatch1_2b#40c6a746:
+#	texture_base materialDev/textures/q1/mg_hatch1_2b.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_roughness materialDev/textures/q1/mg_hatch1_2b_rough_5.png
+	texture_metallic materialDev/textures/q1/mg_hatch1_2b_metal_5.png
+
+# instance of textures/q1/mg_wheel1
+# map2, created at (82 -514 138)
+# Inherits everything from textures/q1/mg_wheel1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_wheel1#622d3948:
+#	texture_base materialDev/textures/q1/mg_wheel1.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_roughness materialDev/textures/q1/mg_wheel1_rough_2.png
+	texture_metallic materialDev/textures/q1/mg_wheel1_metal_2.png
+
+# instance of textures/q1/mg_hatch1_2b
+# map2, created at (82 -514 138)
+# Inherits everything from textures/q1/mg_hatch1_2b; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_hatch1_2b#0e3b1846:
+#	texture_base materialDev/textures/q1/mg_hatch1_2b.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_roughness materialDev/textures/q1/mg_hatch1_2b_rough_8.png
+	texture_metallic materialDev/textures/q1/mg_hatch1_2b_metal_8.png
+
+# instance of textures/q1/vl_wfloor1
+# map2, created at (82 -514 138)
+# Inherits everything from textures/q1/vl_wfloor1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/vl_wfloor1#e92fa63c:
+#	texture_base materialDev/textures/q1/vl_wfloor1.png
+#	texture_normals materialDev/textures/q1/vl_wfloor1_n.png
+#	texture_roughness materialDev/textures/q1/vl_wfloor1_rough.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 0.5
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_metallic materialDev/textures/q1/vl_wfloor1_metal_4.png
+
+# instance of textures/q1/mg_hatch1_2b
+# map2, created at (82 -514 138)
+# Inherits everything from textures/q1/mg_hatch1_2b; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_hatch1_2b#73ac4fae:
+#	texture_base materialDev/textures/q1/mg_hatch1_2b.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_roughness materialDev/textures/q1/mg_hatch1_2b_rough_7.png
+	texture_metallic materialDev/textures/q1/mg_hatch1_2b_metal_7.png
+
+# instance of textures/q1/mg_wheel1
+# map2, created at (-224 -71 132)
+# Inherits everything from textures/q1/mg_wheel1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_wheel1#a3b3e3f8:
+#	texture_base materialDev/textures/q1/mg_wheel1.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_roughness materialDev/textures/q1/mg_wheel1_rough_3.png
+	texture_metallic materialDev/textures/q1/mg_wheel1_metal_3.png
+
+# instance of textures/q1/mg_hatch1_2b
+# map2, created at (-224 -71 132)
+# Inherits everything from textures/q1/mg_hatch1_2b; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_hatch1_2b#1c0cedb2:
+#	texture_base materialDev/textures/q1/mg_hatch1_2b.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_roughness materialDev/textures/q1/mg_hatch1_2b_rough_9.png
+	texture_metallic materialDev/textures/q1/mg_hatch1_2b_metal_9.png
+
+# instance of textures/q1/vl_wfloor1
+# map2, created at (-224 -71 132)
+# Inherits everything from textures/q1/vl_wfloor1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/vl_wfloor1#4618e2cc:
+#	texture_base materialDev/textures/q1/vl_wfloor1.png
+#	texture_normals materialDev/textures/q1/vl_wfloor1_n.png
+#	texture_roughness materialDev/textures/q1/vl_wfloor1_rough.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 0.5
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_metallic materialDev/textures/q1/vl_wfloor1_metal_5.png
+
+# instance of textures/q1/mg_hatch1_2b
+# map2, created at (-224 -71 132)
+# Inherits everything from textures/q1/mg_hatch1_2b; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_hatch1_2b#985a3f6e:
+#	texture_base materialDev/textures/q1/mg_hatch1_2b.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_roughness materialDev/textures/q1/mg_hatch1_2b_rough_10.png
+	texture_metallic materialDev/textures/q1/mg_hatch1_2b_metal_10.png
+
+# instance of textures/q1/mg_wheel1
+# map2, created at (36 229 148)
+# Inherits everything from textures/q1/mg_wheel1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_wheel1#f86f1ea8:
+#	texture_base materialDev/textures/q1/mg_wheel1.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_roughness materialDev/textures/q1/mg_wheel1_rough_4.png
+	texture_metallic materialDev/textures/q1/mg_wheel1_metal_4.png
+
+# instance of textures/q1/mg_hatch1_2b
+# map2, created at (36 229 148)
+# Inherits everything from textures/q1/mg_hatch1_2b; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_hatch1_2b#24be0502:
+#	texture_base materialDev/textures/q1/mg_hatch1_2b.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_roughness materialDev/textures/q1/mg_hatch1_2b_rough_12.png
+	texture_metallic materialDev/textures/q1/mg_hatch1_2b_metal_12.png
+
+# instance of textures/q1/vl_wfloor1
+# map2, created at (36 229 148)
+# Inherits everything from textures/q1/vl_wfloor1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/vl_wfloor1#b1fecffc:
+#	texture_base materialDev/textures/q1/vl_wfloor1.png
+#	texture_normals materialDev/textures/q1/vl_wfloor1_n.png
+#	texture_roughness materialDev/textures/q1/vl_wfloor1_rough.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 0.5
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_metallic materialDev/textures/q1/vl_wfloor1_metal_6.png
+
+# instance of textures/q1/mg_hatch1_2b
+# map2, created at (36 229 148)
+# Inherits everything from textures/q1/mg_hatch1_2b; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/mg_hatch1_2b#4e699c56:
+#	texture_base materialDev/textures/q1/mg_hatch1_2b.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_roughness materialDev/textures/q1/mg_hatch1_2b_rough_11.png
+	texture_metallic materialDev/textures/q1/mg_hatch1_2b_metal_11.png
