@@ -63,6 +63,12 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #define MAX_HAZE_QUADS 32
 #define HAZE_QUAD_VEC4S 6
 
+// STAINED GLASS SHAFTS IN THE GOD RAYS MARCH (pt_fog_window_march; main.c
+// fog_window_list, god_rays.comp march_windows): the most window lights the march
+// shades a frame - those the camera's cluster can see, the brightest nearest first.
+// A multiple of 4: the UBO holds their light indices four to a vec4.
+#define MAX_FOG_WINDOWS 16
+
 /* QUAKE III CODE, COMPILED IN OR OUT (spec_q3, global_ubo.h). The specialization
    constant every shader with Quake III code reads; the C side passes it with this
    id (vkpt_spec_q3_info, and the D3D12 ".spec_..._7_0" variants). */

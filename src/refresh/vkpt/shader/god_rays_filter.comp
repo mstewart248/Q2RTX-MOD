@@ -368,8 +368,13 @@ void main()
 		   Transmittance is neither summed nor multiplied: it is one property of
 		   one path and both estimators measure that same path. The grid's is the
 		   one to keep - it carries the temporal history, where the march's is a
-		   single per-pixel sample. */
-		if (fog_sun_in_march())
+		   single per-pixel sample.
+
+		   The stained glass shafts split the same way (pt_fog_window_march,
+		   global_ubo.h fog_window_in_march): the grid leaves the listed window
+		   lights out of its pick, and god_rays.comp marches them - only them,
+		   where there is no sun in the march - so the two sum here too. */
+		if (fog_sun_in_march() || fog_window_in_march())
 		{
 			result.rgb += grid.rgb;
 			result.a = grid.a;

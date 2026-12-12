@@ -490,6 +490,60 @@ sample_window_light(vec3 p, LightPolygon light, vec2 rnd, out vec3 tint, out flo
 		return p;
 	}
 
+	float cos_g = -denom;
+
+	/* THE SAME GLASS FOR EVERY SAMPLE (pt_stained_smooth; Matt, 2026-12-11, the
+	   window's light on mg3/map7's stairs: "it's kind of boiling"). Below, each
+	   sample reads the glass where ITS line crosses it, blurred to only half the
+	   light's footprint - so on a window of fine lead (the restyled window01_x)
+	   one sample lands on red glass and the next on black lead, and the floor
+	   boils even where nothing is in the way. Here every sample at p reads the
+	   same thing: the glass round where the line to the light's CENTRE crosses,
+	   averaged over the light's whole footprint there (its disk across the line,
+	   longer by 1 / cos down the slope, as the mip of a square of the same area) -
+	   the picture the samples converge to. What stays random is only what should
+	   be: the shadow ray's point on the light, and the window's own edge. Not in
+	   photo mode, which keeps the exact, converging read. */
+	if (global_ubo.pt_stained_smooth != 0 && global_ubo.temporal_blend_factor <= 0.0)
+	{
+		vec3 dc = s.sun ? s.to_light : normalize(s.lamp - p);
+		float cos_c = -dot(dc, w.n);
+		if (cos_c > 1e-3)
+		{
+			float t_c = h / cos_c;
+			vec3 gc = p + dc * t_c;
+			vec2 uvc = clamp(vec2(dot(gc, w.S) + w.window.x, dot(gc, w.T) + w.window.y), w.rect.xy, w.rect.zw);
+			float r = 0.886 * blur * t_c * inversesqrt(cos_c);
+			vec2 r_uv = r * vec2(length(w.S), length(w.T));
+
+			float glass_s = 1.0;
+			if (m.stained_mask != 0u)
+			{
+				ivec2 msize = global_textureSize(m.stained_mask, 0);
+				float mtexels = 2.0 * max(r_uv.x * float(msize.x), r_uv.y * float(msize.y));
+				glass_s = global_textureLod(m.stained_mask, uvc, clamp(log2(max(mtexels, 1.0)), 0.0, 14.0)).r;
+				if (glass_s <= 0.0)
+				{
+					pdfw = 0.0;
+					return p;
+				}
+			}
+
+			vec3 T_s = vec3(1);
+			if (m.base_texture != 0)
+			{
+				ivec2 size = global_textureSize(m.base_texture, 0);
+				float texels = 2.0 * max(r_uv.x * float(size.x), r_uv.y * float(size.y));
+				T_s = global_textureLod(m.base_texture, uvc, clamp(log2(max(texels, 1.0)), 0.0, 14.0)).rgb;
+			}
+			T_s = clamp(T_s * m.base_factor, vec3(0), vec3(1));
+
+			tint = stained_thick_transmit(T_s, cos_g) * (stained_face_transmit(cos_g) * stained_face_transmit(cos_g))
+				* (s.radiance * (1.0 - m.stained_scatter) * glass_s / pdfw);
+			return g - dir * 0.5;
+		}
+	}
+
 	// The glass's colour at the crossing. The light's size blurs the window's
 	// image by blur * t at p - read the texture at about that footprint, so a
 	// soft image is not a noisy one.
@@ -523,7 +577,6 @@ sample_window_light(vec3 p, LightPolygon light, vec2 rnd, out vec3 tint, out flo
 	}
 	T = clamp(T * m.base_factor, vec3(0), vec3(1));
 
-	float cos_g = -denom;
 	tint = stained_thick_transmit(T, cos_g) * (stained_face_transmit(cos_g) * stained_face_transmit(cos_g))
 		* (s.radiance * (1.0 - m.stained_scatter) * glass / pdfw);
 

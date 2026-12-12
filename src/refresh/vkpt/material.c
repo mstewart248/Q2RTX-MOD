@@ -288,6 +288,8 @@ static void MAT_Reset(pbr_material_t * mat)
 	mat->specular_factor = 1.f;
 	mat->base_factor = 1.f;
 	mat->tint[0] = mat->tint[1] = mat->tint[2] = 1.f;
+	mat->uv_scale[0] = mat->uv_scale[1] = 1.f;
+	mat->normal_uv_scale[0] = mat->normal_uv_scale[1] = 1.f;
 	// the maps drawn at their own size (no nearest-neighbour upscale)
 	mat->rough_scale = 1;
 	mat->metal_scale = 1;
@@ -569,6 +571,8 @@ enum AttributeIndex
 	MAT_EMISSIVE_SCALE,
 	MAT_TINT,
 	MAT_SPLIT_FACES,
+	MAT_UV_SCALE,
+	MAT_NORMAL_UV_SCALE,
 };
 enum AttributeType { ATTR_BOOL, ATTR_FLOAT, ATTR_STRING, ATTR_INT };
 
@@ -643,6 +647,13 @@ static struct MaterialAttribute {
 	// "doom3/models/mapobjects/lamps/desklamp.lwo:0-1,5". Live: the models
 	// named are made again (vkpt_d3_models_resplit).
 	{MAT_SPLIT_FACES, "split_faces", ATTR_STRING},
+	// "x,y" (one token) or one number for both: every map of the surface drawn
+	// with its texture coordinates times this - 2 shows the picture twice as
+	// often along that axis, 0.5 stretches it to twice the size. normal_uv_scale
+	// the normal map's on top of that (material.h uv_scale; Matt, 2026-12-11).
+	// Live: the material table is made every frame.
+	{MAT_UV_SCALE, "uv_scale", ATTR_STRING},
+	{MAT_NORMAL_UV_SCALE, "normal_uv_scale", ATTR_STRING},
 };
 
 static int c_NumAttributes = sizeof(c_Attributes) / sizeof(struct MaterialAttribute);
@@ -1075,6 +1086,27 @@ static int set_material_attribute(pbr_material_t* mat, const char* attribute, co
 		for (int k = 0; k < 3; k++)
 			mat->tint[k] = max(0.f, min(c[k], 100.f));
 	} break;
+	case MAT_UV_SCALE:
+	case MAT_NORMAL_UV_SCALE: {
+		// "x,y" (spaces or commas), or one number for both. Positive only: a
+		// mirrored axis would turn the normal map's slopes the wrong way along it
+		// (the tangent frame comes from the face, not from these).
+		float s[2] = { 1.f, 1.f };
+		const int n = sscanf(svalue, "%f%*[ ,]%f", &s[0], &s[1]);
+		if (n == 1)
+			s[1] = s[0];
+		if (n < 1 || s[0] <= 0.f || s[1] <= 0.f)
+		{
+			if (sourceFile)
+				Com_EPrintf("%s:%d: %s %s: expected x,y or one number, above 0\n", sourceFile, lineno, t->name, svalue);
+			else
+				Com_EPrintf("%s %s: expected x,y (as 1,4) or one number, above 0\n", t->name, svalue);
+			return Q_ERR(EINVAL);
+		}
+		float* out = (t->index == MAT_UV_SCALE) ? mat->uv_scale : mat->normal_uv_scale;
+		for (int k = 0; k < 2; k++)
+			out[k] = max(1.f / 256.f, min(s[k], 256.f));
+	} break;
 	case MAT_KIND: {
 		// "kind ALPHA_GLASS": shorthand for kind GLASS + alpha_glass 1. There is
 		// no kind of its own to give it - the 4-bit kind field is full - so it is
@@ -1491,9 +1523,15 @@ static void save_materials(const char* file_name, bool save_all, bool force)
 		WRITE_TEXTURE(MAT_TEXTURE_STAINED_MASK, filename_stained_mask, "texture_stained_mask");
 
 #undef WRITE_TEXTURE
-		
+
 		if (mat->bump_scale != 1.f)
 			FS_FPrintf(file, "\tbump_scale %f\n", mat->bump_scale);
+
+		if (mat->uv_scale[0] != 1.f || mat->uv_scale[1] != 1.f)
+			FS_FPrintf(file, "\tuv_scale %g,%g\n", mat->uv_scale[0], mat->uv_scale[1]);
+
+		if (mat->normal_uv_scale[0] != 1.f || mat->normal_uv_scale[1] != 1.f)
+			FS_FPrintf(file, "\tnormal_uv_scale %g,%g\n", mat->normal_uv_scale[0], mat->normal_uv_scale[1]);
 
 		if (mat->displace_in != MAT_DEFAULT_DISPLACE_IN)
 			FS_FPrintf(file, "\tdisplace_in %f\n", mat->displace_in);
@@ -1732,6 +1770,12 @@ static bool format_attribute_value(const pbr_material_t* mat, enum AttributeInde
 	case MAT_EMISSIVE_SCALE:     INT_VALUE(mat->emissive_scale);
 	case MAT_TINT:
 		Q_snprintf(out, size, "%g,%g,%g", mat->tint[0], mat->tint[1], mat->tint[2]);
+		return true;
+	case MAT_UV_SCALE:
+		Q_snprintf(out, size, "%g,%g", mat->uv_scale[0], mat->uv_scale[1]);
+		return true;
+	case MAT_NORMAL_UV_SCALE:
+		Q_snprintf(out, size, "%g,%g", mat->normal_uv_scale[0], mat->normal_uv_scale[1]);
 		return true;
 	case MAT_SPLIT_FACES:
 		Q_strlcpy(out, mat->split_faces ? mat->split_faces : "0", size);
@@ -3080,6 +3124,10 @@ static void material_inherit_instance(pbr_material_t* mat, const pbr_material_t*
 	}
 
 	INHERIT(MAT_BUMP_SCALE, bump_scale);
+	if (!MAT_SPECIFIED(mat, MAT_UV_SCALE))
+		memcpy(mat->uv_scale, base->uv_scale, sizeof(mat->uv_scale));
+	if (!MAT_SPECIFIED(mat, MAT_NORMAL_UV_SCALE))
+		memcpy(mat->normal_uv_scale, base->normal_uv_scale, sizeof(mat->normal_uv_scale));
 	INHERIT(MAT_DISPLACE_IN, displace_in);
 	INHERIT(MAT_DISPLACE_OUT, displace_out);
 	INHERIT(MAT_DISPLACE_CLAMP, displace_clamp);
@@ -6538,6 +6586,11 @@ void MAT_Print(pbr_material_t const * mat)
 		PRINT_TEXTURE("texture_stained_mask", filename_stained_mask, image_stained_mask);
 #undef PRINT_TEXTURE
 	print_field("    bump_scale %f\n", mat->bump_scale);
+	// always shown, so there is a number to tweak from (Matt, 2026-12-11)
+	print_field("    uv_scale %g,%g   (x,y: every map's texture coordinates times this; 2 = twice as many repeats)\n",
+		mat->uv_scale[0], mat->uv_scale[1]);
+	print_field("    normal_uv_scale %g,%g   (x,y: the normal map's, on top of uv_scale)\n",
+		mat->normal_uv_scale[0], mat->normal_uv_scale[1]);
 	print_field("    displace_in %f\n", mat->displace_in);
 	print_field("    displace_out %f\n", mat->displace_out);
 	print_field("    displace_clamp %d\n", mat->displace_clamp ? 1 : 0);
@@ -6791,6 +6844,8 @@ from the definition.
 static void material_reapply_definition(pbr_material_t* mat, const pbr_material_t* matdef)
 {
 	mat->bump_scale         = matdef->bump_scale;
+	memcpy(mat->uv_scale, matdef->uv_scale, sizeof(mat->uv_scale));
+	memcpy(mat->normal_uv_scale, matdef->normal_uv_scale, sizeof(mat->normal_uv_scale));
 	mat->displace_in        = matdef->displace_in;
 	mat->displace_out       = matdef->displace_out;
 	mat->displace_clamp     = matdef->displace_clamp;
@@ -7267,6 +7322,8 @@ static void write_instance_stub_values(qhandle_t file, const pbr_material_t* mat
 #undef STUB_TEXTURE
 
 	FS_FPrintf(file, "#\tbump_scale %g\n", mat->bump_scale);
+	FS_FPrintf(file, "#\tuv_scale %g,%g\n", mat->uv_scale[0], mat->uv_scale[1]);
+	FS_FPrintf(file, "#\tnormal_uv_scale %g,%g\n", mat->normal_uv_scale[0], mat->normal_uv_scale[1]);
 	FS_FPrintf(file, "#\tdisplace_in %g\n", mat->displace_in);
 	FS_FPrintf(file, "#\tdisplace_out %g\n", mat->displace_out);
 	if (mat->displace_clamp)

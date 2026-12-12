@@ -379,7 +379,7 @@ typedef struct {
 } md5_hierarchy_t;
 
 static bool MD5_LoadAnim(model_t *model, iqm_model_t *iqmData, const char *mesh_name,
-                         const char *jointNames, int num_joints)
+                         const char *jointNames, int num_joints, int min_joints)
 {
     char            anim_name[MAX_QPATH];
     char            *rawdata = NULL;
@@ -420,6 +420,19 @@ static bool MD5_LoadAnim(model_t *model, iqm_model_t *iqmData, const char *mesh_
 
     if (p.error)
         goto done;
+
+    /* A MESH WITH JOINTS ITS ANIMATION DOES NOT HAVE (MD5_LateRoots' ogre: 55 in
+       the mesh, 39 in the animation). Where all of the extra ones come after the
+       last joint a vertex hangs from (min_joints), the mesh is cut back to the
+       animation's: nothing drawn moves with them, and every joint left has its
+       parent before it. The names still have to line up, below. */
+    if (anim_joints < num_joints && anim_joints >= min_joints) {
+        Com_DPrintf("%s: has %d joints, mesh has %d: the mesh's last %d (no vertex uses them) dropped\n",
+                    anim_name, anim_joints, num_joints, num_joints - anim_joints);
+        num_joints = anim_joints;
+        iqmData->num_joints = anim_joints;
+        iqmData->num_poses = anim_joints;
+    }
 
     if (anim_joints != num_joints) {
         Com_DPrintf("%s: has %d joints, mesh has %d\n", anim_name, anim_joints, num_joints);
@@ -1886,6 +1899,39 @@ static void MD5_SnapRiders(model_t *model, iqm_model_t *iqmData, int num_joints)
     iqmData->jointSnapParked = any_parked ? parked : NULL;
 }
 
+/*
+=================
+MD5_LateRoots
+
+A JOINT UNDER ONE LISTED AFTER IT (Matt, 2026-12-11, mg3/map7: "ogre_rocket.md5mesh
+failed to load (Invalid file format); falling back to ... ogre_rocket.mdl" - the
+rocket ogre drew as the wobbling .mdl). mg3's progs/ogre_rocket.md5mesh came out of
+its exporter with the armature itself as a 55th joint, listed last, and the
+skeleton's "Root" (joint 0) under it - plus 15 foot helpers no vertex uses. Every
+other md5 lists a parent before its child, and the poses are built in that order.
+A joint under a later ROOT is made a root itself: an md5mesh's joints are absolute,
+so its bind pose does not change, and the .md5anim ("Root" -1) already animates it
+as one. Under a later joint that is not a root the order really is broken: refused,
+as before. The helpers go when the animation is read (MD5_LoadAnim's min_joints).
+=================
+*/
+static bool MD5_LateRoots(iqm_model_t *iqmData, int num_joints, const char *mod_name)
+{
+    for (int i = 0; i < num_joints; i++) {
+        const int parent = iqmData->jointParents[i];
+        if (parent < i)
+            continue;
+        if (iqmData->jointParents[parent] != -1) {
+            Com_DPrintf("%s: joint %d has out of order parent %d\n", mod_name, i, parent);
+            return false;
+        }
+        Com_DPrintf("%s: joint %d (%s) is under root %d (%s), listed after it: made a root\n", mod_name,
+                    i, iqmData->jointNames + i * MAX_QPATH, parent, iqmData->jointNames + parent * MAX_QPATH);
+        iqmData->jointParents[i] = -1;
+    }
+    return true;
+}
+
 int MOD_LoadMD5_Base(model_t *model, const void *rawdata, size_t length, const char *mod_name)
 {
     md5_parse_t     p;
@@ -1893,6 +1939,7 @@ int MOD_LoadMD5_Base(model_t *model, const void *rawdata, size_t length, const c
     md5_mesh_t      meshes[MD5_MAX_MESHES];
     float           *bindJoints = NULL;
     int             num_joints = 0, num_meshes = 0;
+    int             max_weight_joint = -1;   // the last joint a vertex hangs from
     int             total_verts = 0, total_tris = 0;
     int             parsed_meshes = 0;
     int             ret = Q_ERR_INVALID_FORMAT;
@@ -1956,7 +2003,9 @@ int MOD_LoadMD5_Base(model_t *model, const void *rawdata, size_t length, const c
 
         if (p.error)
             goto fail;
-        if (parent >= i || parent < -1) {
+        // a parent listed LATER is settled after the loop (MD5_LateRoots);
+        // any other out of range one is not a skeleton
+        if (parent >= num_joints || parent < -1 || parent == i) {
             Com_DPrintf("%s: joint %d has out of order parent %d\n", mod_name, i, parent);
             goto fail;
         }
@@ -1979,6 +2028,8 @@ int MOD_LoadMD5_Base(model_t *model, const void *rawdata, size_t length, const c
     MD5_Expect(&p, "}");
 
     if (p.error)
+        goto fail;
+    if (!MD5_LateRoots(iqmData, num_joints, mod_name))
         goto fail;
 
     // meshes
@@ -2075,6 +2126,8 @@ int MOD_LoadMD5_Base(model_t *model, const void *rawdata, size_t length, const c
                             mod_name, index, mesh->weights[index].joint);
                 goto fail;
             }
+            if (mesh->weights[index].joint > max_weight_joint)
+                max_weight_joint = mesh->weights[index].joint;
             if (p.error)
                 goto fail;
         }
@@ -2252,10 +2305,12 @@ int MOD_LoadMD5_Base(model_t *model, const void *rawdata, size_t length, const c
     model->iqmData = iqmData;
 
     // animation is optional: without it the model still draws its bind pose
-    if (MD5_LoadAnim(model, iqmData, mod_name, iqmData->jointNames, num_joints))
-        MD5_LoadScale(iqmData, mod_name, iqmData->jointNames, num_joints);
+    if (MD5_LoadAnim(model, iqmData, mod_name, iqmData->jointNames, num_joints, max_weight_joint + 1))
+        MD5_LoadScale(iqmData, mod_name, iqmData->jointNames, iqmData->num_joints);
     else
         Com_DPrintf("%s: no usable .md5anim, using bind pose\n", mod_name);
+    // the animation may have cut the mesh's unused last joints (MD5_LoadAnim)
+    num_joints = iqmData->num_joints;
 
     if (md5_load_scale != 1.0f)
         MD5_ApplyScale(iqmData, num_joints, md5_load_scale);

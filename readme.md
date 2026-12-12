@@ -477,6 +477,8 @@ Quake III maps use the same tools as Quake II's, from `baseq3`:
 
 ![image](https://github.com/mstewart248/Q2RTX-MOD/blob/master/rerelease/screenshots/Q1.jpg)
 
+![image](https://github.com/mstewart248/Q2RTX-MOD/blob/master/rerelease/screenshots/Q1_pic.jpg)
+
 Quake's campaigns and maps run inside the Quake II engine, path traced like
 everything else. Nothing from Quake ships with this project. Copy the episode
 folders from your own install of the Quake rerelease into a folder named `id1`

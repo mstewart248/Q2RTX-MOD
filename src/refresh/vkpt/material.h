@@ -181,6 +181,15 @@ typedef struct pbr_material_s {
 	// 'tint r,g,b': a Doom 3 effect's colour times this (1,1,1 none) - its
 	// picture as drawn and the light it casts (transparency.c EFFECT MATERIALS)
 	float tint[3];
+	// 'uv_scale x,y': every map of the surface drawn with its texture coordinates
+	// times this (1,1 none) - a picture swapped onto a face whose coordinates were
+	// made for another, stretched; 'normal_uv_scale x,y' the normal map's on top
+	// (Matt, 2026-12-11, a Quake II glass picture on mg3/map7's windows: "the
+	// normal map looks weird probably because of the original texture
+	// coordinates"). Material table words 14 and 15; the shader scales the UVs
+	// as the triangle loads (vertex_buffer.h load_and_transform_triangle).
+	float uv_scale[2];
+	float normal_uv_scale[2];
 	// made for a Doom 3 effect picture (MAT_ForEffectImage), not a surface:
 	// read live every frame, so no change to it reloads the map
 	bool effect;

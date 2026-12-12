@@ -1511,12 +1511,31 @@ float fog_reservoir_W(FogReservoir r)
    MIS bias correction has to ask "what would light y have been worth at my
    neighbour's own sample point", which means evaluating the target somewhere
    other than where the reservoir was built. */
+/* THE WINDOWS IN THE MARCH (pt_fog_window_march, global_ubo.h fog_window_in_march):
+   whether this light is one of the window lights god_rays.comp marches this frame -
+   the grid's pick then leaves it out, so it is not counted twice. Only the listed
+   ones: a window past the list's limit stays in the grid. */
+bool fog_window_marched(uint light_idx, LightPolygon light)
+{
+	if (uint(light.type) != DYNLIGHT_WINDOW || !fog_window_in_march())
+		return false;
+	for (int k = 0; k < global_ubo.fog_num_windows; k++)
+	{
+		if (uint(global_ubo.fog_window_lights[k >> 2][k & 3]) == light_idx)
+			return true;
+	}
+	return false;
+}
+
 float fog_target(uint light_idx, vec3 p, vec3 view_dir, float g)
 {
 	if (light_idx == ~0u)
 		return 0.0;
 
-	return volume_light_estimate(get_light_polygon(light_idx), p, view_dir, g);
+	LightPolygon light = get_light_polygon(light_idx);
+	if (fog_window_marched(light_idx, light))
+		return 0.0;
+	return volume_light_estimate(light, p, view_dir, g);
 }
 
 /*
@@ -1658,6 +1677,11 @@ FogReservoir fog_ris_initial_part(uint cluster_idx, vec3 p, vec3 view_dir, float
 			continue;
 
 		LightPolygon cand = get_light_polygon(light_idx);
+
+		// a window the march shades this frame (pt_fog_window_march): a draw
+		// that scores zero, as any light that does not reach here
+		if (fog_window_marched(light_idx, cand))
+			continue;
 
 		float estimate = volume_light_estimate(cand, p, view_dir, g);
 		if (estimate <= 0.0)

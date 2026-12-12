@@ -215,6 +215,264 @@ MarchMedium GetMarchMedium(vec3 p)
 	return m;
 }
 
+/*
+=================
+march_windows
+
+STAINED GLASS SHAFTS IN THE GOD RAYS MARCH (pt_fog_window_march, global_ubo.h
+fog_window_in_march; Matt, 2026-12-11: "that effect looks like it could be so cool
+but it's so noisy. I wonder can we just use god rays so they look more stable?" -
+"It looks amazing in photo mode").
+
+The froxel grid shaded a window light as it does any light: one random point on
+the light per cell, and the glass read where the line to it crossed, at a footprint
+so small that each cell landed on lead or on bright glass by chance - a speckle the
+history could not average away. Photo mode's march samples the same way and simply
+converges over hundreds of frames, which is why the shafts looked right there only.
+
+Here each window the UBO lists is shaded along this pixel's ray, with no randomness
+but where its stretches start:
+  WHERE THE RAY IS IN THE BEAM. The points that can see the light through the
+    window's rectangle (with the penumbra and pt_fog_window_blur round it) lie
+    between planes - through the lamp and the rectangle's edges, or parallel for
+    a sun - so the part of the ray inside a beam is a few linear clips, and a ray
+    that misses a beam costs only those.
+  ITS COLOUR at a point. The line to the light's centre crosses the glass at g;
+    the glass there is read at the mip that averages the light's footprint round
+    g (the blur the light's size gives the image at that distance - what photo
+    mode converges to), at least pt_fog_window_blur wide; the glass mask the same
+    way; times the share of that footprint on the window's rectangle. Then as
+    fog_shade_chosen, with the solid angle for its 1/pdf: the slant and Fresnel
+    losses, the light's radiance, the phase function, volumetric scale and style.
+  WHETHER IT IS SHADOWED. One ray to g per pt_fog_window_step units of the ray,
+    from a point jittered per pixel and frame, shared by that stretch's
+    pt_fog_window_substeps points.
+The result is in the march's local-light units (as localInscatter: density, the
+medium's colour and the throughput in it; the 0.005 x FOG_LOCAL_DENSITY not).
+=================
+*/
+
+// [t0, t1] cut down to where a + b t >= 0 (empty: t1 < t0)
+void window_clip(float a, float b, inout float t0, inout float t1)
+{
+	if (abs(b) < 1e-7)
+	{
+		if (a < 0.0)
+			t1 = t0 - 1.0;
+		return;
+	}
+	float t = -a / b;
+	if (b > 0.0)
+		t0 = max(t0, t);
+	else
+		t1 = min(t1, t);
+}
+
+vec3 march_windows(vec3 origin, vec3 dir, float t_begin, float t_end, vec3 throughput0,
+                   vec3 extinction_factors, ivec2 pixelPos)
+{
+	vec3 result = vec3(0);
+	if (!STAINED_GLASS_CODE)
+		return result;
+
+	const float g_phase = fog_eccentricity();
+	const float blur_min = max(global_ubo.pt_fog_window_blur, 0.0);
+	const float step_len = max(global_ubo.pt_fog_window_step, 1.0);
+	const int substeps = clamp(int(global_ubo.pt_fog_window_substeps), 1, 8);
+	// one offset per pixel and frame (blue noise, as the march's own), every window alike
+	const float jitter = rand(pixelPos + ivec2(97, 61));
+
+	for (int k = 0; k < global_ubo.fog_num_windows; k++)
+	{
+		uint light_idx = uint(global_ubo.fog_window_lights[k >> 2][k & 3]);
+		LightPolygon light = get_light_polygon(light_idx);
+		if (uint(light.type) != DYNLIGHT_WINDOW || any(lessThan(light.color, vec3(0))))
+			continue;
+
+		WindowLight w = get_window_light(light);
+		MaterialInfo m = get_material_info(w.material);
+		StainedLight s = window_stained_light(w, m);
+		float clear = 1.0 - m.stained_scatter;
+		if (clear <= 0.0)
+			continue;
+
+		// the ray's height over the glass, h(t) = h0 + hd t
+		float h0 = dot(origin, w.n) - w.window.z;
+		float hd = dot(dir, w.n);
+		vec2 per_unit = vec2(length(w.S), length(w.T));
+
+		/* The beam's sides as linear functions of t. D(t) is what the crossing's
+		   projection divides by - 1 for a sun, the height over the lamp for a
+		   lamp (h - hL, > 0 on the room's side) - so u D and v D are linear: the
+		   crossing's u and v times D. The margin round the rectangle, times D
+		   too: twice the penumbra (a slant can stretch it) plus the least blur. */
+		float a_u, b_u, a_v, b_v;       // u D, v D
+		float a_d, b_d;                 // D
+		float a_mu, b_mu, a_mv, b_mv;   // the margin D, in u and in v
+		if (s.sun)
+		{
+			float cos_g = -dot(s.to_light, w.n);
+			if (cos_g <= 1e-3)
+				continue;
+			// g = p + to_light h / cos_g
+			float su = dot(s.to_light, w.S) / cos_g;
+			float sv = dot(s.to_light, w.T) / cos_g;
+			a_u = dot(origin, w.S) + w.window.x + h0 * su;
+			b_u = dot(dir, w.S) + hd * su;
+			a_v = dot(origin, w.T) + w.window.y + h0 * sv;
+			b_v = dot(dir, w.T) + hd * sv;
+			a_d = 1.0;
+			b_d = 0.0;
+			float tan_size = s.sin_size * inversesqrt(max(1.0 - s.sin_size * s.sin_size, 1e-6));
+			float kr = 2.0 * tan_size / (cos_g * cos_g);
+			a_mu = per_unit.x * (kr * h0 + blur_min);
+			b_mu = per_unit.x * (kr * hd);
+			a_mv = per_unit.y * (kr * h0 + blur_min);
+			b_mv = per_unit.y * (kr * hd);
+		}
+		else
+		{
+			float hL = dot(s.lamp, w.n) - w.window.z;
+			if (hL >= -1e-3)
+				continue;
+			// g D = p (-hL) + lamp h
+			a_d = h0 - hL;
+			b_d = hd;
+			a_u = -hL * dot(origin, w.S) + h0 * dot(s.lamp, w.S) + w.window.x * a_d;
+			b_u = -hL * dot(dir, w.S) + hd * dot(s.lamp, w.S) + w.window.x * b_d;
+			a_v = -hL * dot(origin, w.T) + h0 * dot(s.lamp, w.T) + w.window.y * a_d;
+			b_v = -hL * dot(dir, w.T) + hd * dot(s.lamp, w.T) + w.window.y * b_d;
+			// the penumbra on the glass is radius h / D
+			a_mu = per_unit.x * (2.0 * s.radius * h0 + blur_min * a_d);
+			b_mu = per_unit.x * (2.0 * s.radius * hd + blur_min * b_d);
+			a_mv = per_unit.y * (2.0 * s.radius * h0 + blur_min * a_d);
+			b_mv = per_unit.y * (2.0 * s.radius * hd + blur_min * b_d);
+		}
+
+		float t0 = max(t_begin, 0.0);
+		float t1 = t_end;
+		window_clip(h0 - 0.01, hd, t0, t1);
+		window_clip(a_u - w.rect.x * a_d + a_mu, b_u - w.rect.x * b_d + b_mu, t0, t1);
+		window_clip(w.rect.z * a_d - a_u + a_mu, w.rect.z * b_d - b_u + b_mu, t0, t1);
+		window_clip(a_v - w.rect.y * a_d + a_mv, b_v - w.rect.y * b_d + b_mv, t0, t1);
+		window_clip(w.rect.w * a_d - a_v + a_mv, w.rect.w * b_d - b_v + b_mv, t0, t1);
+		if (!(t1 > t0))
+			continue;
+
+		// stretches of about pt_fog_window_step, at most 32 to a beam
+		float span = t1 - t0;
+		int n_stretch = clamp(int(ceil(span / step_len)), 1, 32);
+		float stretch = span / float(n_stretch);
+		float sub_len = stretch / float(substeps);
+
+		// what the medium took on the way to the beam, from where the way is halfway
+		MarchMedium before = GetMarchMedium(origin + dir * (0.5 * (t_begin + t0)));
+		vec3 tau = (t0 - t_begin) * (before.density * extinction_factors + vec3(before.q3_sigma));
+
+		for (int st = 0; st < n_stretch; st++)
+		{
+			float ts = t0 + stretch * float(st);
+
+			// THE ONE VISIBILITY RAY of this stretch, towards where the line to
+			// the light's centre crosses the glass, stopping short of the glass
+			vec3 pv = origin + dir * (ts + stretch * jitter);
+			vec3 lv = s.sun ? s.to_light : normalize(s.lamp - pv);
+			float hv = dot(pv, w.n) - w.window.z;
+			float cv = -dot(lv, w.n);
+			bool lit = hv > 0.01 && cv > 1e-3
+			        && !fog_light_blocked(pv, 0.05, lv, max(hv / cv - 1.5, 0.01));
+			if (!lit)
+			{
+				MarchMedium mv = GetMarchMedium(pv);
+				tau += stretch * (mv.density * extinction_factors + vec3(mv.q3_sigma));
+				continue;
+			}
+
+			for (int i = 0; i < substeps; i++)
+			{
+				vec3 p = origin + dir * (ts + sub_len * (float(i) + jitter));
+				MarchMedium mm = GetMarchMedium(p);
+				vec3 seg_tau = sub_len * (mm.density * extinction_factors + vec3(mm.q3_sigma));
+
+				float h = dot(p, w.n) - w.window.z;
+				vec3 l;
+				float sin_a;    // the light's angular radius from p
+				if (s.sun)
+				{
+					l = s.to_light;
+					sin_a = s.sin_size;
+				}
+				else
+				{
+					vec3 dl = s.lamp - p;
+					float dist = max(length(dl), 1e-3);
+					l = dl / dist;
+					sin_a = min(s.radius / dist, 1.0);
+				}
+				float cos_g = -dot(l, w.n);
+				if (h <= 0.01 || cos_g <= 1e-3 || mm.density <= 0.0)
+				{
+					tau += seg_tau;
+					continue;
+				}
+
+				float t_glass = h / cos_g;
+				vec3 gp = p + l * t_glass;
+				vec2 uv = vec2(dot(gp, w.S) + w.window.x, dot(gp, w.T) + w.window.y);
+
+				// the light's footprint round g: a disk across the line, longer by
+				// 1 / cos_g down the slope - as a square of the same area
+				float cos_a = sqrt(max(1.0 - sin_a * sin_a, 0.0));
+				float radius = max(sin_a / max(cos_a, 1e-4) * t_glass, blur_min);
+				vec2 r_uv = max((0.886 * radius * inversesqrt(cos_g)) * per_unit, vec2(1e-6));
+
+				// the share of it on the window's rectangle, read at the middle of that share
+				vec2 lo = max(uv - r_uv, w.rect.xy);
+				vec2 hi = min(uv + r_uv, w.rect.zw);
+				vec2 o = clamp((hi - lo) / (2.0 * r_uv), vec2(0), vec2(1));
+				float cover = o.x * o.y;
+				if (cover <= 0.0)
+				{
+					tau += seg_tau;
+					continue;
+				}
+				vec2 uvc = 0.5 * (lo + hi);
+
+				vec3 T = vec3(1);
+				if (m.base_texture != 0)
+				{
+					ivec2 size = global_textureSize(m.base_texture, 0);
+					float texels = 2.0 * max(r_uv.x * float(size.x), r_uv.y * float(size.y));
+					T = global_textureLod(m.base_texture, uvc, clamp(log2(max(texels, 1.0)), 0.0, 14.0)).rgb;
+				}
+				T = clamp(T * m.base_factor, vec3(0), vec3(1));
+
+				float glass = 1.0;
+				if (m.stained_mask != 0u)
+				{
+					ivec2 msize = global_textureSize(m.stained_mask, 0);
+					float mtexels = 2.0 * max(r_uv.x * float(msize.x), r_uv.y * float(msize.y));
+					glass = global_textureLod(m.stained_mask, uvc, clamp(log2(max(mtexels, 1.0)), 0.0, 14.0)).r;
+				}
+
+				float solid_angle = 2.0 * M_PI * (1.0 - cos_a);
+				vec3 through = stained_thick_transmit(T, cos_g)
+				             * (stained_face_transmit(cos_g) * stained_face_transmit(cos_g));
+				float phase = ScatterPhase_HenyeyGreenstein(dot(dir, l), g_phase);
+				vec3 shaft = light.color * through
+				           * (s.radiance * clear * glass * cover * solid_angle * phase
+				              * fog_light_vol_scale(light.volumetric_scale, p) * light.light_style_scale);
+
+				// halfway through this point's own stretch of medium
+				vec3 tr = throughput0 * exp(-(tau + 0.5 * seg_tau));
+				result += (sub_len * mm.density) * tr * mm.color * shaft;
+				tau += seg_tau;
+			}
+		}
+	}
+	return result;
+}
+
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 void main()
 {
@@ -245,12 +503,22 @@ void main()
 	    && !fog_accum_march())
 		fog_lights = false;
 
+	/* THE WINDOW SHAFTS (pt_fog_window_march, march_windows above): marched here
+	   instead of the grid, and the filter ADDS this result to the grid. Where the
+	   grid would otherwise replace the march (no sun in it), the grid has the sun,
+	   the sky and every other light, so this march must hold the windows ONLY -
+	   no local lights, no sun, and its main loop is skipped altogether. */
+	const bool win_march = fog_window_in_march();
+	const bool windows_only = win_march && !fog_sun_in_march();
+	if (windows_only)
+		fog_lights = false;
+
 	// Whether the map's medium is given real, density-proportional extinction
 	// this frame - see the note at extinction_factors below. Applies to BOTH fog
 	// modes; the runaway it fixes is a property of the march, not of what lights it.
 	bool fog_medium = (global_ubo.fog_enable != 0) && (global_ubo.pt_fog_extinction > 0.0);
 
-	if(luminance(sun_color) == 0 && !fog_lights)
+	if(luminance(sun_color) == 0 && !fog_lights && !win_march)
 	{
 		imageStore(IMG_GODRAYS_INTERMEDIATE, ivec2(gl_GlobalInvocationID.xy), vec4(0, 0, 0, 1));
 		return;
@@ -473,7 +741,12 @@ void main()
 	   the same steps, only what dims the picture behind the fog - a Quake III fog
 	   brush's extinction and the map medium's. No rays, no shadow-map lookups, and
 	   nothing scattered, so inscatter and localInscatter stay 0. */
-	if (!sparse_lit)
+	if (windows_only)
+	{
+		// march_windows below is all this pass adds; the grid has the rest,
+		// its transmittance included (the filter keeps the grid's alpha)
+	}
+	else if (!sparse_lit)
 	{
 		while (true)
 		{
@@ -708,6 +981,12 @@ void main()
 		// puts the local half at its fixed density against the sun's.
 		inscatterColor += localInscatter * 0.005 * FOG_LOCAL_DENSITY;
 	}
+
+	// the window shafts (pt_fog_window_march), in the same units as the local half
+	if (win_march)
+		inscatterColor += march_windows(original_pos, direction, ray_begin, distance,
+		                                throughput_distance.xyz, extinction_factors, pixelPos)
+		                * (0.005 * FOG_LOCAL_DENSITY);
 
 	// a lit workgroup under sparse rendering stands for 1/rate of them (0 when unlit)
 	inscatterColor *= sparse_weight;

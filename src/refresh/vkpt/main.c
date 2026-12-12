@@ -8568,6 +8568,75 @@ static void update_q3_shaders(const QVKUniformBuffer_t *ubo, bool render_world)
 	vkpt_prep_backend->set_q3_shaders(want, want_fog);
 }
 
+/* STAINED GLASS SHAFTS IN THE GOD RAYS MARCH (pt_fog_window_march; global_ubo.h
+   fog_window_in_march, god_rays.comp march_windows; Matt, 2026-12-11: "can we just
+   use god rays so they look more stable?"). The window lights the march shades this
+   frame, into the UBO by light_polys index as vertex_buffer.c lays the lights out -
+   the map's own first, then the model lights (map7's windows are on brush entities).
+   Those whose cluster the camera's can see; past MAX_FOG_WINDOWS the brightest for
+   their distance. The grid leaves out exactly these, so a window over the limit
+   keeps its grid fog as before. None - the old way - unless the cvar is on, fog is
+   on at cl_fog 3 (the only mode whose grid shades a window at all), the grid runs
+   (not in photo mode, whose own march samples windows unbiased), and
+   pt_fog_froxel_reflect is not 1, where the march keeps every light for the
+   reflections and must not lose its windows to this. */
+static void fog_window_list(QVKUniformBuffer_t *ubo, bool run_froxel, const vec3_t camera)
+{
+	ubo->fog_num_windows = 0;
+	if (!run_froxel || ubo->pt_fog_window_march == 0.f || ubo->fog_enable == 0 || ubo->fog_mode < 3
+	    || (int)ubo->pt_fog_froxel_reflect == 1 || !bsp_world_model)
+		return;
+
+	const bsp_mesh_t *wm = &vkpt_refdef.bsp_mesh_world;
+	// NULL: a map without vis data, or the camera outside the world - every window
+	const byte *pvs = BSP_GetPvs(bsp_world_model, ubo->fog_camera_cluster);
+	const int num_clusters = bsp_world_model->vis ? bsp_world_model->vis->numclusters : 0;
+
+	int best_index[MAX_FOG_WINDOWS];
+	float best_score[MAX_FOG_WINDOWS];
+	int n = 0;
+	for (int pass = 0; pass < 2; pass++)
+	{
+		const light_poly_t *lights = pass ? model_lights : wm->light_polys;
+		const int count = pass ? num_model_lights : wm->num_light_polys;
+		const int base = pass ? wm->num_light_polys : 0;
+		for (int i = 0; i < count && base + i < MAX_LIGHT_POLYS; i++)
+		{
+			const light_poly_t *l = lights + i;
+			if (l->type != DYNLIGHT_WINDOW)
+				continue;
+			if (pvs && (l->cluster < 0 || l->cluster >= num_clusters || !Q_IsBitSet(pvs, l->cluster)))
+				continue;
+
+			// off_center: 2 units into the room from the glass's middle
+			vec3_t d;
+			VectorSubtract(l->off_center, camera, d);
+			const float score = max(max(l->color[0], l->color[1]), l->color[2])
+			                  / (DotProduct(d, d) + 64.f * 64.f);
+
+			// kept best first: drop the weakest when full
+			int at = n;
+			while (at > 0 && best_score[at - 1] < score)
+				at--;
+			if (at >= MAX_FOG_WINDOWS)
+				continue;
+			const int last = min(n, MAX_FOG_WINDOWS - 1);
+			for (int k = last; k > at; k--)
+			{
+				best_index[k] = best_index[k - 1];
+				best_score[k] = best_score[k - 1];
+			}
+			best_index[at] = base + i;
+			best_score[at] = score;
+			n = min(n + 1, MAX_FOG_WINDOWS);
+		}
+	}
+
+	ubo->fog_num_windows = n;
+	for (int k = 0; k < n; k++)
+		ubo->fog_window_lights[k >> 2][k & 3] = (float)best_index[k];
+}
+
 /* THE FRAME'S CPU HALF, shared with the D3D12 renderer: everything
    R_RenderFrame_RTX did before its first command buffer, except what is
    Vulkan's own (cpu_bench's screen, the async-fog queue switch, NVIDIA Flow).
@@ -9047,6 +9116,9 @@ vkpt_prepare_frame(refdef_t *fd, int waterLevel, vkpt_frame_prep_t *prep)
 	// [froxel grid] the map fog's cheap path.
 	const bool run_froxel = god_rays_enabled && vkpt_froxel_enabled() && !fog_accum_march;
 
+	// the window lights the march shades instead of the grid (pt_fog_window_march)
+	fog_window_list(ubo, run_froxel, fd->vieworg);
+
 	/* THE MARCH NOBODY READS, pt_fog_march_skip (default 1; 0 = always march).
 
 	   god_rays_filter.comp throws the march away (`result = grid`) for EVERY
@@ -9068,7 +9140,8 @@ vkpt_prepare_frame(refdef_t *fd, int waterLevel, vkpt_frame_prep_t *prep)
 		&& (int)ubo->pt_fog_froxel_reflect != 1
 		&& !(ubo->temporal_blend_factor > 0.f && ubo->pt_fog_accum_march != 0.f)
 		&& ubo->environment_type != ENVIRONMENT_DYNAMIC
-		&& !ubo->map_sun_active;   // a Quake III map's sun: the march carries it too
+		&& !ubo->map_sun_active    // a Quake III map's sun: the march carries it too
+		&& ubo->fog_num_windows == 0;   // ... and the window shafts (fog_window_list)
 
 	// the pipelines with or without the Quake III code, from what this frame has
 	// (after the material table, the sky, the sun and the fog brushes are in)

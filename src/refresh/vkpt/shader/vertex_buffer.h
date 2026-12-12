@@ -79,7 +79,9 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 /* Raised from 13 for Quake 1's alternate frame set (2026-11-25): its first
    material + 1 in the low half of word 13 (animate_material); the top half is
    the next knob's. */
-#define MATERIAL_UINTS          14
+/* Raised from 14 for uv_scale (2026-12-11): its x,y as halves in word 14,
+   normal_uv_scale's in word 15 (material_uv_scale). */
+#define MATERIAL_UINTS          16
 
 /* ModelInstance.frame on a Quake 1 brush entity: the world's animation step,
    with this bit when the entity's frame is not 0 - draw the other frame set
@@ -686,6 +688,18 @@ load_triangle(uint buffer_idx, uint prim_id)
 	return t;
 }
 
+/* A MATERIAL'S UV SCALE (uv_scale, normal_uv_scale; material.h): its texture
+   coordinates times this, x and y as halves of one word of the material table.
+   A row nothing registered is all zero: no scale. */
+vec2
+material_uv_word(uint material_id, uint word)
+{
+	const uint w = light_buffer.material_table[(material_id & MATERIAL_INDEX_MASK) * MATERIAL_UINTS + word];
+	return (w == 0u) ? vec2(1) : unpackHalf2x16(w);
+}
+vec2 material_uv_scale(uint material_id)        { return material_uv_word(material_id, 14u); }
+vec2 material_normal_uv_scale(uint material_id) { return material_uv_word(material_id, 15u); }
+
 Triangle
 load_and_transform_triangle(int instance_idx, uint buffer_idx, uint prim_id)
 {
@@ -749,6 +763,18 @@ load_and_transform_triangle(int instance_idx, uint buffer_idx, uint prim_id)
 		
 		t.instance_index = ~0u;
 		t.instance_prim = prim_id;
+	}
+
+	// the material's uv_scale, on everything that reads the triangle's texture
+	// coordinates from here: the hit's maps and their mip, a mask's cut, the
+	// tint a shadow ray takes through glass. Here and not in load_triangle,
+	// whose triangles instance_geometry.comp stores back.
+	const vec2 uv_scale = material_uv_scale(t.material_id);
+	if (uv_scale != vec2(1))
+	{
+		t.tex_coords[0] *= uv_scale;
+		t.tex_coords[1] *= uv_scale;
+		t.tex_coords[2] *= uv_scale;
 	}
 
 	return t;

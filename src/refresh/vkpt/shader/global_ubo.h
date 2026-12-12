@@ -430,7 +430,12 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 	UBO_CVAR_DO(pt_caustics_photo_refine, 1) /* pt_caustics 2 IN PHOTO MODE: THE CELLS PLAY DRAWS (shader/caustics.h caustic_count_frames; Matt, 2026-12-06, enpro in photo mode: "See the glitchy pattern of light all over this metal" - small dark blocks all over the lit metal). Photo mode's mean never stops, and each cell's photon COUNT never stopped either, so every cell in view split again and again down to a pixel: millions of cells wanted of the 1M the table holds. It filled, and a cell that could not be made read as a shadow (pt_caustics_shadow) - which ones, the hash chose. 1 = the count that sizes the cells stops at pt_caustics_frames in photo mode as in play: the same cells, their light averaged without limit. 0 = the count never stops, as before. Either way a cell that could not be made no longer reads as shadow (caustic_cell_open). Live. APPENDED AT THE END. */ \
 	UBO_CVAR_DO(pt_d3_eye_keep, 0.06) /* A DOOM 3 PUPIL STAYS IN THE EYE'S OPENING (instance_geometry.comp d3_eye; Matt, 2026-12-07: "They are either all white, cross-eyed or rolling into the back of the players head"). Measured in game: your own head's scowl closes the lids to t 0.39..0.51 of the iris image and the posed gaze puts the pupil at 0.50, on the lid's edge. The iris image slides on the eyeball until its middle is at least this far (iris-image units; the iris is 0.15 round, the pupil 0.03) inside each edge of the opening, or at the opening's middle where that is narrower. 0 = Doom 3's gaze as it is. Live. APPENDED AT THE END. */ \
 	UBO_CVAR_DO(pt_fog_dyn_exact, 4) /* MOVING LIGHTS SHADED EXACTLY in the froxel fog (fog_medium.glsl fog_light_exact_count; Matt, 2026-12-11, the commoutside lift's headlamp: "The fog on this light on the lift is super noisy ... Can we do something about this so these kind of moving light sources don't look so bad?"). A light-editor light riding something or on a model's joint is on the long fog history only while it stands still; moving, it was one more candidate in the short history's random pick among every effect puff and spark, and speckled. Now up to this many such lights a froxel cell are each shaded with a visibility ray of their own - nearly noiseless on the short history, with no lag behind what carries them. Costs one ray per cell per such light where it reaches. 0 = all of them in the pick, as before. Needs pt_fog_froxel_dyn_split. Live. APPENDED AT THE END. */ \
-	UBO_CVAR_DO(pt_entity_alpha, 1) /* AN ENTITY'S ALPHA IS SEEN THROUGH (constants.h IS_REFLECT_REFRACT_KIND, reflect_refract.rgen primary_is_transparent; Matt, 2026-12-11, mg3/map7's alpha 0.2 stone windows: "should be glass ... it doesn't look like glass", against KEX drawing them nearly clear). The translucency split (primary_rays.rgen, reflect_refract.rgen) sends one field through the surface as kind TRANSP_MODEL, and since ff3ec4ef neither the reflect/refract early-out nor IS_REFLECT_REFRACT_KIND (the tile lists) named that kind: the field shaded the surface again, both fields landed on the same colour, and ANY alpha under 1 drew opaque. Every KEX map alpha brush (mg3's windows and light shafts, the rerelease's red_field and final_laser doors), cl_gunalpha, EF_PLASMA/EF_BFG and the sphere shells. 1 = that field goes straight through (no distortion, unlike a TRANS33/66 wall's 1.005 nudge) - and a GLASS surface ignores the entity's alpha: all glass, tinted by its texture times base_factor (Matt: "glass that has the texture color"). 0 = the old opaque look, for A/B. Live. APPENDED AT THE END. */
+	UBO_CVAR_DO(pt_entity_alpha, 1) /* AN ENTITY'S ALPHA IS SEEN THROUGH (constants.h IS_REFLECT_REFRACT_KIND, reflect_refract.rgen primary_is_transparent; Matt, 2026-12-11, mg3/map7's alpha 0.2 stone windows: "should be glass ... it doesn't look like glass", against KEX drawing them nearly clear). The translucency split (primary_rays.rgen, reflect_refract.rgen) sends one field through the surface as kind TRANSP_MODEL, and since ff3ec4ef neither the reflect/refract early-out nor IS_REFLECT_REFRACT_KIND (the tile lists) named that kind: the field shaded the surface again, both fields landed on the same colour, and ANY alpha under 1 drew opaque. Every KEX map alpha brush (mg3's windows and light shafts, the rerelease's red_field and final_laser doors), cl_gunalpha, EF_PLASMA/EF_BFG and the sphere shells. 1 = that field goes straight through (no distortion, unlike a TRANS33/66 wall's 1.005 nudge) - and a GLASS surface ignores the entity's alpha: all glass, tinted by its texture times base_factor (Matt: "glass that has the texture color"). 0 = the old opaque look, for A/B. Live. APPENDED AT THE END. */ \
+	UBO_CVAR_DO(pt_fog_window_march, 1) /* STAINED GLASS SHAFTS IN THE GOD RAYS MARCH (fog_window_in_march below; fog_medium.glsl THE WINDOWS IN THE MARCH; Matt, 2026-12-11: "that effect looks like it could be so cool but it's so noisy. I wonder can we just use god rays so they look more stable?" and "It looks amazing in photo mode"). A stained glass window light's fog was one random pick per froxel cell: a point on the light, the glass read almost unblurred, so each cell landed on lead or bright glass at random - noise the long history could not average away. Photo mode never had it: its fog is the per-pixel march. 1 = in gameplay the grid leaves the window lights out and the march carries them, like the sun - every few units along each pixel's ray the beams it crosses are shaded with no randomness (the point on the light the beam comes from, the glass's colour there read at the light's blur, one visibility ray per beam per stretch). 0 = in the grid, the old way, for A/B. Photo mode is the same either way. Needs cl_fog 3; not with pt_fog_froxel_reflect 1. Live. APPENDED AT THE END. */ \
+	UBO_CVAR_DO(pt_fog_window_step, 16) /* pt_fog_window_march: world units of the ray each window evaluation covers, its visibility ray included - the cost (one ray per beam per stretch, only where the ray is inside a beam) against how sharp a pillar's shadow in a shaft is along the ray. Live. APPENDED AT THE END. */ \
+	UBO_CVAR_DO(pt_fog_window_substeps, 4) /* pt_fog_window_march: points per stretch the beam's colour and edges are read at (no rays - those are one per stretch), so a beam's edge and the glass's colours do not flicker as the march's start moves each frame. 1..8. Live. APPENDED AT THE END. */ \
+	UBO_CVAR_DO(pt_fog_window_blur, 2) /* pt_fog_window_march: the least the glass's picture is blurred where a shaft is read, in world units (a radius on the glass) - next to the glass, where the light's own size blurs it hardly at all, the lead lines would otherwise shimmer from pixel to pixel. Further out the light's size blurs it more anyway. 0 = only the light's size. Live. APPENDED AT THE END. */ \
+	UBO_CVAR_DO(pt_stained_smooth, 1) /* A WINDOW'S LIGHT DOES NOT BOIL (stained_glass.h sample_window_light; Matt, 2026-12-11, the window light on mg3/map7's stairs: "it's kind of boiling"). Each light sample read the glass where its own line to a random point on the light crossed it, blurred to half the light's footprint, so on fine lead (the restyled window01_x) samples landed on bright glass or black lead by chance. 1 = every sample at a point reads the same glass: round the line to the light's centre, averaged over the light's whole footprint - what the samples converge to; only the shadow ray and the window's edge stay random. Surfaces, bounces and the grid's fog alike; not in photo mode (exact). 0 = per sample, as before, for A/B. Live. APPENDED AT THE END. */
 
 /* FIELD LAYOUT of the path-tracer screen images (pt_fullres_fields / pt_field_offset).
  *
@@ -785,6 +790,17 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 	GLOBAL_UBO_VAR_LIST_DO(int,             count_rays) \
 	GLOBAL_UBO_VAR_LIST_DO(vec4,            haze_quads[MAX_HAZE_QUADS * HAZE_QUAD_VEC4S]) \
 	\
+	/* STAINED GLASS SHAFTS IN THE GOD RAYS MARCH (pt_fog_window_march; main.c  */ \
+	/* fog_window_list): how many window lights the march shades this frame,   */ \
+	/* then their light_polys indices four to a vec4 (floats - exact this far). */ \
+	/* The froxel grid leaves exactly these out (fog_window_marched). 0 while   */ \
+	/* fog_window_in_march() is off. Full std140 slots.                         */ \
+	GLOBAL_UBO_VAR_LIST_DO(int,             fog_num_windows) \
+	GLOBAL_UBO_VAR_LIST_DO(int,             fog_window_pad0) \
+	GLOBAL_UBO_VAR_LIST_DO(int,             fog_window_pad1) \
+	GLOBAL_UBO_VAR_LIST_DO(int,             fog_window_pad2) \
+	GLOBAL_UBO_VAR_LIST_DO(vec4,            fog_window_lights[MAX_FOG_WINDOWS / 4]) \
+	\
 	UBO_CVAR_LIST // WARNING: Do not put any other members into global_ubo after this: the CVAR list is not vec4-aligned
 
 BEGIN_SHADER_STRUCT( ModelInstance )
@@ -1058,13 +1074,38 @@ bool fog_accum_march()
    main.c, pt_fog_march_skip) and the filter skips its 5x5 upsample. Keep the
    two in step: a case this returns true for that the filter does NOT replace
    would composite a stale image. */
+/*
+=================
+fog_window_in_march
+
+STAINED GLASS SHAFTS IN THE GOD RAYS MARCH (pt_fog_window_march). True when this
+frame's window lights - the fog_num_windows the UBO lists - are shaded by the
+march (god_rays.comp march_windows) instead of the froxel grid:
+  froxel_scatter.comp    leaves exactly those lights out of its pick
+                         (fog_medium.glsl fog_window_marched)
+  god_rays.comp          marches them, with no randomness; where the grid
+                         replaces the march (no sun in it) it marches ONLY them
+  god_rays_filter.comp   ADDS the march to the grid instead of replacing it
+  main.c                 dispatches the march (god_rays_march_discarded)
+main.c (fog_window_list) decides the rest and lists none otherwise: the cvar on,
+fog on at cl_fog 3, the grid running, pt_fog_froxel_reflect not 1 (the march
+then keeps every light for the reflections). Never in photo mode, whose own
+march samples them unbiased - what Matt saw looking right.
+=================
+*/
+bool fog_window_in_march()
+{
+	return global_ubo.fog_num_windows > 0 && !fog_accum_march();
+}
+
 bool fog_march_discarded()
 {
 	return global_ubo.fog_enable != 0
 	    && global_ubo.pt_fog_froxel > 0.0
 	    && int(global_ubo.pt_fog_froxel_reflect) != 1
 	    && !fog_accum_march()
-	    && !fog_sun_in_march();
+	    && !fog_sun_in_march()
+	    && !fog_window_in_march();
 }
 
 #endif

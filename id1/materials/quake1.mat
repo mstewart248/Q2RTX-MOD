@@ -1909,6 +1909,9 @@ textures/q1/metal1_4:
 #	roughness_override 1
 #	Remix metallic constant 0.87 - off, Q2RTX shades a metal map only:
 #	texture_metallic materialDev/remix/solid*M1.wal + metalness_factor 0.87
+	texture_normals materialDev/textures/q1/metal1_4_n.png
+	texture_roughness materialDev/textures/q1/metal1_4_rough.png
+	texture_metallic materialDev/textures/q1/metal1_4_metal.png
 
 # Remix mat_1DC88C85ABEBDD59: metal2_2
 textures/q1/metal2_2:
@@ -3737,12 +3740,14 @@ textures/q1/+0butn:
 textures/q1/+0butn01:
 	texture_base materialDev/textures/q1/+0butn01.png
 #	texture_normals materialDev/textures/q1/+0butn01_n.png
-#	texture_roughness materialDev/textures/q1/+0butn01_rough.png
-#	texture_metallic materialDev/textures/q1/+0butn01_metal.png
+	texture_roughness materialDev/textures/q1/+0butn01_rough.png
+	texture_metallic materialDev/textures/q1/+0butn01_metal.png
 #	texture_height materialDev/textures/q1/+0butn01_height.png
-#	texture_emissive materialDev/textures/q1/+0butn01_light.png
+	texture_emissive materialDev/textures/q1/+0butn01_emit.png
 #	6.1% of it glows (Quake's fullbright colours)
 	is_light 1
+	emissive_factor 0.25
+	light_factor 4
 
 textures/q1/+0button:
 	texture_base materialDev/textures/q1/+0button.png
@@ -3991,8 +3996,9 @@ textures/q1/+0tf_lavaflow1:
 
 textures/q1/+0tf_waterfall0:
 	texture_base materialDev/textures/q1/+0tf_waterfall0.png
+	kind WATER
 #	texture_normals materialDev/textures/q1/+0tf_waterfall0_n.png
-#	texture_roughness materialDev/textures/q1/+0tf_waterfall0_rough.png
+	texture_roughness materialDev/textures/q1/+0tf_waterfall0_rough.png
 #	texture_metallic materialDev/textures/q1/+0tf_waterfall0_metal.png
 #	texture_height materialDev/textures/q1/+0tf_waterfall0_height.png
 
@@ -4224,7 +4230,8 @@ textures/q1/+1tf_lavaflow1:
 textures/q1/+1tf_waterfall0:
 	texture_base materialDev/textures/q1/+1tf_waterfall0.png
 #	texture_normals materialDev/textures/q1/+1tf_waterfall0_n.png
-#	texture_roughness materialDev/textures/q1/+1tf_waterfall0_rough.png
+	texture_roughness materialDev/textures/q1/+1tf_waterfall0_rough.png
+	kind WATER
 #	texture_metallic materialDev/textures/q1/+1tf_waterfall0_metal.png
 #	texture_height materialDev/textures/q1/+1tf_waterfall0_height.png
 
@@ -4447,7 +4454,7 @@ textures/q1/+2tf_lavaflow1:
 textures/q1/+2tf_waterfall0:
 	texture_base materialDev/textures/q1/+2tf_waterfall0.png
 #	texture_normals materialDev/textures/q1/+2tf_waterfall0_n.png
-#	texture_roughness materialDev/textures/q1/+2tf_waterfall0_rough.png
+	texture_roughness materialDev/textures/q1/+2tf_waterfall0_rough.png
 #	texture_metallic materialDev/textures/q1/+2tf_waterfall0_metal.png
 #	texture_height materialDev/textures/q1/+2tf_waterfall0_height.png
 
@@ -4626,8 +4633,9 @@ textures/q1/+3tf_lavaflow1:
 
 textures/q1/+3tf_waterfall0:
 	texture_base materialDev/textures/q1/+3tf_waterfall0.png
+	kind WATER
 #	texture_normals materialDev/textures/q1/+3tf_waterfall0_n.png
-#	texture_roughness materialDev/textures/q1/+3tf_waterfall0_rough.png
+	texture_roughness materialDev/textures/q1/+3tf_waterfall0_rough.png
 #	texture_metallic materialDev/textures/q1/+3tf_waterfall0_metal.png
 #	texture_height materialDev/textures/q1/+3tf_waterfall0_height.png
 
@@ -4660,8 +4668,9 @@ textures/q1/+4tf_lavaflow1:
 
 textures/q1/+4tf_waterfall0:
 	texture_base materialDev/textures/q1/+4tf_waterfall0.png
+	kind WATER
 #	texture_normals materialDev/textures/q1/+4tf_waterfall0_n.png
-#	texture_roughness materialDev/textures/q1/+4tf_waterfall0_rough.png
+	texture_roughness materialDev/textures/q1/+4tf_waterfall0_rough.png
 #	texture_metallic materialDev/textures/q1/+4tf_waterfall0_metal.png
 #	texture_height materialDev/textures/q1/+4tf_waterfall0_height.png
 
@@ -4695,7 +4704,8 @@ textures/q1/+5tf_lavaflow1:
 textures/q1/+5tf_waterfall0:
 	texture_base materialDev/textures/q1/+5tf_waterfall0.png
 #	texture_normals materialDev/textures/q1/+5tf_waterfall0_n.png
-#	texture_roughness materialDev/textures/q1/+5tf_waterfall0_rough.png
+	texture_roughness materialDev/textures/q1/+5tf_waterfall0_rough.png
+	kind WATER
 #	texture_metallic materialDev/textures/q1/+5tf_waterfall0_metal.png
 #	texture_height materialDev/textures/q1/+5tf_waterfall0_height.png
 
@@ -4728,8 +4738,9 @@ textures/q1/+6tf_lavaflow1:
 
 textures/q1/+6tf_waterfall0:
 	texture_base materialDev/textures/q1/+6tf_waterfall0.png
+	kind WATER
 #	texture_normals materialDev/textures/q1/+6tf_waterfall0_n.png
-#	texture_roughness materialDev/textures/q1/+6tf_waterfall0_rough.png
+	texture_roughness materialDev/textures/q1/+6tf_waterfall0_rough.png
 #	texture_metallic materialDev/textures/q1/+6tf_waterfall0_metal.png
 #	texture_height materialDev/textures/q1/+6tf_waterfall0_height.png
 
@@ -4753,7 +4764,7 @@ textures/q1/+7tf_lavaflow1:
 textures/q1/+7tf_waterfall0:
 	texture_base materialDev/textures/q1/+7tf_waterfall0.png
 #	texture_normals materialDev/textures/q1/+7tf_waterfall0_n.png
-#	texture_roughness materialDev/textures/q1/+7tf_waterfall0_rough.png
+	texture_roughness materialDev/textures/q1/+7tf_waterfall0_rough.png
 #	texture_metallic materialDev/textures/q1/+7tf_waterfall0_metal.png
 #	texture_height materialDev/textures/q1/+7tf_waterfall0_height.png
 
@@ -6425,8 +6436,9 @@ textures/q1/cix000:
 
 textures/q1/cix046:
 	texture_base materialDev/textures/q1/cix046.png
+	kind GLASS
 #	texture_normals materialDev/textures/q1/cix046_n.png
-#	texture_roughness materialDev/textures/q1/cix046_rough.png
+	texture_roughness materialDev/textures/q1/cix046_rough.png
 #	texture_metallic materialDev/textures/q1/cix046_metal.png
 #	texture_height materialDev/textures/q1/cix046_height.png
 
@@ -10589,7 +10601,7 @@ textures/q1/mg_cwall1_1s:
 textures/q1/mg_cwall1_1t:
 	texture_base materialDev/textures/q1/mg_cwall1_1t.png
 #	texture_normals materialDev/textures/q1/mg_cwall1_1t_n.png
-#	texture_roughness materialDev/textures/q1/mg_cwall1_1t_rough.png
+	texture_roughness materialDev/textures/q1/mg_cwall1_1t_rough.png
 #	texture_metallic materialDev/textures/q1/mg_cwall1_1t_metal.png
 #	texture_height materialDev/textures/q1/mg_cwall1_1t_height.png
 #	texture_emissive materialDev/textures/q1/mg_cwall1_1t_light.png
@@ -11465,9 +11477,11 @@ textures/q1/mg_tech08_7:
 
 textures/q1/mg_tech08_7b:
 	texture_base materialDev/textures/q1/mg_tech08_7b.png
-#	texture_normals materialDev/textures/q1/mg_tech08_7b_n.png
-#	texture_roughness materialDev/textures/q1/mg_tech08_7b_rough.png
-#	texture_metallic materialDev/textures/q1/mg_tech08_7b_metal.png
+	texture_normals materialDev/textures/q1/mg_tech08_7b_n.png
+	texture_roughness materialDev/textures/q1/mg_tech08_7b_rough.png
+	texture_metallic materialDev/textures/q1/mg_tech08_7b_metal.png
+	emissive_factor 2
+	texture_emissive materialDev/textures/q1/mg_tech08_7b_emit.png
 #	texture_height materialDev/textures/q1/mg_tech08_7b_height.png
 
 textures/q1/mg_tech08_8:
@@ -13913,9 +13927,9 @@ textures/q1/tech01_8:
 
 textures/q1/tech02_1:
 	texture_base materialDev/textures/q1/tech02_1.png
-#	texture_normals materialDev/textures/q1/tech02_1_n.png
-#	texture_roughness materialDev/textures/q1/tech02_1_rough.png
-#	texture_metallic materialDev/textures/q1/tech02_1_metal.png
+	texture_normals materialDev/textures/q1/tech02_1_n.png
+	texture_roughness materialDev/textures/q1/tech02_1_rough.png
+	texture_metallic materialDev/textures/q1/tech02_1_metal.png
 #	texture_height materialDev/textures/q1/tech02_1_height.png
 
 textures/q1/tech02_2:
@@ -14185,9 +14199,10 @@ textures/q1/tech10_1c:
 #	texture_roughness materialDev/textures/q1/tech10_1c_rough.png
 #	texture_metallic materialDev/textures/q1/tech10_1c_metal.png
 #	texture_height materialDev/textures/q1/tech10_1c_height.png
-#	texture_emissive materialDev/textures/q1/tech10_1c_light.png
+	texture_emissive materialDev/textures/q1/tech10_1c_emit.png
 #	3.3% of it glows (Quake's fullbright colours)
 	is_light 1
+	emissive_factor 2
 
 textures/q1/tech10_2:
 	texture_base materialDev/textures/q1/tech10_2.png
@@ -15949,8 +15964,8 @@ textures/q1/tf_wood04:
 
 textures/q1/tf_wood04a:
 	texture_base materialDev/textures/q1/tf_wood04a.png
-#	texture_normals materialDev/textures/q1/tf_wood04a_n.png
-#	texture_roughness materialDev/textures/q1/tf_wood04a_rough.png
+	texture_normals materialDev/textures/q1/tf_wood04a_n.png
+	texture_roughness materialDev/textures/q1/tf_wood04a_rough.png
 #	texture_metallic materialDev/textures/q1/tf_wood04a_metal.png
 #	texture_height materialDev/textures/q1/tf_wood04a_height.png
 
@@ -16911,8 +16926,8 @@ textures/q1/vl_wfloor1d:
 
 textures/q1/vl_wfloor1f:
 	texture_base materialDev/textures/q1/vl_wfloor1f.png
-#	texture_normals materialDev/textures/q1/vl_wfloor1f_n.png
-#	texture_roughness materialDev/textures/q1/vl_wfloor1f_rough.png
+	texture_normals materialDev/textures/q1/vl_wfloor1f_n.png
+	texture_roughness materialDev/textures/q1/vl_wfloor1f_rough.png
 #	texture_metallic materialDev/textures/q1/vl_wfloor1f_metal.png
 #	texture_height materialDev/textures/q1/vl_wfloor1f_height.png
 
@@ -18829,9 +18844,9 @@ progs/diamond_trail_mdl_00_00:
 
 progs/dog_explosive_00_00:
 	texture_base materialDev/progs/dog_explosive_00_00.png
-#	texture_normals materialDev/progs/dog_explosive_00_00_n.png
-#	texture_roughness materialDev/progs/dog_explosive_00_00_rough.png
-#	texture_metallic materialDev/progs/dog_explosive_00_00_metal.png
+	texture_normals materialDev/progs/dog_explosive_00_00_n.png
+	texture_roughness materialDev/progs/dog_explosive_00_00_rough.png
+	texture_metallic materialDev/progs/dog_explosive_00_00_metal.png
 #	texture_height materialDev/progs/dog_explosive_00_00_height.png
 	texture_emissive materialDev/progs/dog_explosive_00_00_light.png
 
@@ -19756,6 +19771,7 @@ progs/ogre_rocket_mdl_00_00:
 #	texture_metallic materialDev/progs/ogre_rocket_mdl_00_00_metal.png
 #	texture_height materialDev/progs/ogre_rocket_mdl_00_00_height.png
 	texture_emissive materialDev/progs/ogre_rocket_mdl_00_00_light.png
+	emissive_factor 0
 
 progs/oldone_00_00:
 	texture_base materialDev/progs/oldone_00_00.png

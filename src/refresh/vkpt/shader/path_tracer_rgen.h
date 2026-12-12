@@ -3178,9 +3178,16 @@ get_material(
 
 	if (minfo.normals_texture != 0)
 	{
+		// normal_uv_scale: the normal map's coordinates on top of the material's
+		// uv_scale, which the triangle's already carry (vertex_buffer.h)
+		const vec2 normal_uv = material_normal_uv_scale(triangle.material_id);
+		const vec2 n_tc = tex_coord * normal_uv;
+		const vec2 n_tc_x = tex_coord_x * normal_uv;
+		const vec2 n_tc_y = tex_coord_y * normal_uv;
+
 		const vec4 image2 = sample_faded(minfo.normals_texture,
 			fade_look != 0u ? get_material_info(fade_look - 1u).normals_texture : 0u,
-			fade, tex_coord, tex_coord_x, tex_coord_y, mip_level);
+			fade, n_tc, n_tc_x, n_tc_y, mip_level);
 
 		float normalMapLen;
 		vec3 local_normal = rgbToNormal(image2.rgb, normalMapLen);
@@ -3246,8 +3253,8 @@ get_material(
 		if (effective_mip < 0)
 		{
 			ivec2 texSize = global_textureSize(minfo.normals_texture, 0);
-			vec2 tx = tex_coord_x * texSize;
-			vec2 ty = tex_coord_y * texSize;
+			vec2 tx = n_tc_x * texSize;
+			vec2 ty = n_tc_y * texSize;
 			float d = max(dot(tx, tx), dot(ty, ty));
 			effective_mip = 0.5 * log2(d);
 		}

@@ -5,7 +5,7 @@
 # Inherits everything from textures/q1/stone1_7; the commented lines are what
 # it inherits now. Uncomment one and change it, then 'mat reload'.
 textures/q1/stone1_7#9cf51e69:
-#	texture_base materialDev/textures/q1/stone1_7.png
+	texture_base overrides/brwind5_2.tga
 #	bump_scale 1
 #	displace_in 0.05
 #	displace_out 0
@@ -15,6 +15,7 @@ textures/q1/stone1_7#9cf51e69:
 #	emissive_factor 1
 #	light_factor 1
 	kind GLASS
+	texture_normals overrides/brwind5_2_n.tga
 #	is_light 0
 #	light_styles 1
 #	bsp_radiance 1
@@ -26,7 +27,7 @@ textures/q1/stone1_7#9cf51e69:
 # Inherits everything from textures/q1/stone1_7; the commented lines are what
 # it inherits now. Uncomment one and change it, then 'mat reload'.
 textures/q1/stone1_7#2e3ec64d:
-#	texture_base materialDev/textures/q1/stone1_7.png
+	texture_base overrides/brwind5_2.tga
 #	bump_scale 1
 #	displace_in 0.05
 #	displace_out 0
@@ -36,6 +37,7 @@ textures/q1/stone1_7#2e3ec64d:
 #	emissive_factor 1
 #	light_factor 1
 	kind GLASS
+	texture_normals overrides/brwind5_2_n.tga
 #	is_light 0
 #	light_styles 1
 #	bsp_radiance 1
@@ -47,7 +49,7 @@ textures/q1/stone1_7#2e3ec64d:
 # Inherits everything from textures/q1/stone1_7; the commented lines are what
 # it inherits now. Uncomment one and change it, then 'mat reload'.
 textures/q1/stone1_7#e87247d5:
-#	texture_base materialDev/textures/q1/stone1_7.png
+	texture_base overrides/brwind5_2.tga
 #	bump_scale 1
 #	displace_in 0.05
 #	displace_out 0
@@ -57,6 +59,7 @@ textures/q1/stone1_7#e87247d5:
 #	emissive_factor 1
 #	light_factor 1
 	kind GLASS
+	texture_normals overrides/brwind5_2_n.tga
 #	is_light 0
 #	light_styles 1
 #	bsp_radiance 1
@@ -68,7 +71,7 @@ textures/q1/stone1_7#e87247d5:
 # Inherits everything from textures/q1/stone1_7; the commented lines are what
 # it inherits now. Uncomment one and change it, then 'mat reload'.
 textures/q1/stone1_7#7b18c5f5:
-#	texture_base materialDev/textures/q1/stone1_7.png
+	texture_base overrides/brwind5_2.tga
 #	bump_scale 1
 #	displace_in 0.05
 #	displace_out 0
@@ -78,6 +81,7 @@ textures/q1/stone1_7#7b18c5f5:
 #	emissive_factor 1
 #	light_factor 1
 	kind GLASS
+	texture_normals overrides/brwind5_2_n.tga
 #	is_light 0
 #	light_styles 1
 #	bsp_radiance 1
@@ -589,3 +593,49 @@ textures/q1/window1_3#6209d262:
 #	light_styles 1
 #	bsp_radiance 1
 #	default_radiance 1
+
+# instance of textures/q1/cix046
+# map7, created at (-3242 1626 928)
+# on brush entity *226 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from textures/q1/cix046; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/cix046#1fcb7863:
+	texture_base overrides/brwind5_2.tga
+#	texture_roughness materialDev/textures/q1/cix046_rough.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind GLASS
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_normals overrides/brwind5_2_n.tga
+
+# instance of textures/q1/cix046
+# map7, created at (-3218 1942 928)
+# on brush entity *227 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from textures/q1/cix046; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/cix046#5699bfe3:
+	texture_base overrides/brwind5_2.tga
+#	texture_roughness materialDev/textures/q1/cix046_rough.png
+#	bump_scale 1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind GLASS
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_normals overrides/brwind5_2_n.tga
