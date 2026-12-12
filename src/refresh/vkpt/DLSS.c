@@ -45,6 +45,10 @@ cvar_t* cvar_pt_dlss_diff_hitdist = NULL;
 cvar_t* cvar_pt_dlss_reflected_albedo = NULL;
 cvar_t* cvar_pt_dlss_spec_motion = NULL;
 cvar_t* cvar_pt_dlss_rr_mat_yflip = NULL;
+static cvar_t* cvar_pt_dlss_vram_retry = NULL;
+/* What the last Vulkan feature create returned (ValidateDLSSFeature): DLSSApply
+   reads it to tell a feature NGX had no video memory for (#53) from other failures. */
+static NVSDK_NGX_Result dlssLastCreateResult = NVSDK_NGX_Result_Success;
 // UBO cvars, defined in main.c by the UBO_CVAR_LIST expansion.
 extern cvar_t* cvar_pt_dlss_bt_guide;
 extern cvar_t* cvar_pt_dlss_animated_responsive;
@@ -131,6 +135,11 @@ void InitDLSSCvars()
     // No effect when pt_dlss_split_fields resolves to off. Safe to change live - the field
     // layout and every image size stay the same, so no renderer reinitialization.
     cvar_pt_dlss_field_res = Cvar_Get("pt_dlss_field_res", "1", CVAR_ARCHIVE);
+
+    // GitHub #53: when the feature could not be made for want of video memory, make the
+    // screen images smaller (their photo-mode / DRS headroom, vkpt_vram_drop_headroom)
+    // and try again, instead of switching DLSS off. 0 = switch it off as before (A/B).
+    cvar_pt_dlss_vram_retry = Cvar_Get("pt_dlss_vram_retry", "1", 0);
 
     oldCvarValue = cvar_pt_dlss->integer;
     cvar_pt_dlss->changed = viewsize_changed;
@@ -896,12 +905,29 @@ qboolean ValidateDLSSFeature(VkCommandBuffer cmd, struct DLSSRenderResolution re
         res = NGX_VULKAN_CREATE_DLSSD_EXT1(dlssObj.device, cmd, creationNodeMask, visibilityNodeMask, &dlssObj.pDlssFeature, dlssObj.pParams, &denoiseParm);
     }
   
+    dlssLastCreateResult = res;
     if (NVSDK_NGX_FAILED(res))
     {
         // The NGX feature logs in the data path (DLSSTemp/) carry the actual reason,
         // e.g. "Error: HDR Color required" from NgxSwinDenoiser::CreateDldnInstance.
         Com_EPrintf("DLSS: %s feature create failed: 0x%08x - see DLSSTemp/nvngx*.log\n",
             denoiseMode ? "RayReconstruction" : "SuperSampling", (unsigned int)res);
+
+        /* A failed vkAllocateMemory inside NGX comes back as FAIL_PlatformError
+           (0xbad00002) and its logs say nothing (GitHub #53; probe 12-12) - so give the
+           memory figures, which are what tell that case apart. */
+        if (com_vram_usage) {
+            uint64_t budget = 0;
+            const uint64_t used = com_vram_usage(&budget);
+            Com_EPrintf("DLSS: video memory %.2f of %.2f GB in use, screen images %ux%u, "
+                "feature %ux%u -> %ux%u.%s\n",
+                used / 1073741824.0, budget / 1073741824.0,
+                qvk.extent_screen_images.width, qvk.extent_screen_images.height,
+                resObject.inputWidth, resObject.inputHeight,
+                resObject.outputWidth, resObject.outputHeight,
+                (res == NVSDK_NGX_Result_FAIL_PlatformError || res == NVSDK_NGX_Result_FAIL_OutOfGPUMemory)
+                ? " On Vulkan this code means NGX could not allocate video memory." : "");
+        }
 
         dlssObj.pDlssFeature = NULL;
         return qfalse;
@@ -1138,6 +1164,15 @@ void DLSSApply(VkCommandBuffer cmd,  QVK_t qvk, struct DLSSRenderResolution resO
 
     if (dlssObj.pDlssFeature == NULL)
     {
+        /* No video memory for it (#53): the screen images give back their photo-mode
+           or DRS headroom, remade at the next frame's start, and that frame tries the
+           feature again (the failed resolution is not cached). Only when there is no
+           headroom left does DLSS switch itself off. This frame goes without. */
+        if (cvar_pt_dlss_vram_retry && cvar_pt_dlss_vram_retry->integer
+            && (dlssLastCreateResult == NVSDK_NGX_Result_FAIL_PlatformError
+                || dlssLastCreateResult == NVSDK_NGX_Result_FAIL_OutOfGPUMemory)
+            && vkpt_vram_drop_headroom())
+            return;
         DLSSFeatureFailed();
         return;
     }

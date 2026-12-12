@@ -1652,6 +1652,9 @@ int vkpt_drs_update(void);
 // The largest render extent DLSS evaluates without remaking its feature (main.c;
 // DLSSFeatureResolution)
 void vkpt_dlss_input_capacity(int *width, int *height);
+// A DLSS feature found no video memory left: make the screen images for a smaller
+// render scale, if they hold headroom (main.c, vram_scale_cap; GitHub #53)
+bool vkpt_vram_drop_headroom(void);
 
 // steamaudio.c's reflections and ways round corners traced on the GPU - see sound_trace.c
 VkResult vkpt_sound_initialize(void);

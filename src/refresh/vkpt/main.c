@@ -232,6 +232,25 @@ static bool drs_last_frame_world = false;
 // pt_photo_mode_reserve: see render_scale_capacity
 static cvar_t *cvar_pt_photo_mode_reserve = NULL;
 
+/* NO ROOM LEFT FOR DLSS (GitHub #53, 12-12). The screen images are made for the
+   largest render scale reachable without a settings change (render_scale_capacity):
+   DRS's top, or photo mode's 100% under pt_photo_mode_reserve 1 - and split fields
+   double that width. At 5120x2160 in Performance that was 10240x2160, 12.3 GB of a
+   16 GB RTX 5070 Ti, and Ray Reconstruction's feature could not be made: "feature
+   create failed: 0xbad00002", DLSS off, no denoiser. On Vulkan the card's memory is
+   a hard limit - NVIDIA's driver refuses vkAllocateMemory at the heap's size (probe,
+   12-12: 15.38 of 15.62 GB) where D3D12 pages into system memory, which is why
+   vid_rtx 3 worked - and NGX reports its failed allocation as FAIL_PlatformError
+   (0xbad00002), with nothing in its logs (same probe: the RR create 2560x1080 ->
+   5120x2160 needs 626 MB; with the card full it returns 0xbad00002, and with 3 GB
+   given back it succeeds).
+     vkpt_vram_drop_headroom() then caps the scale the images are made for, for the
+   rest of the session, and DLSS tries again on the next frame: without DRS, down to
+   viewsize, with DRS 25 points lower each time, which DRS then cannot exceed.
+   Photo mode keeps to the cap as well (drs_photo_mode_scale). 0 = no cap. */
+static int vram_scale_cap = 0;
+static uint64_t vk_vram_usage(uint64_t *budget);
+
 /* DRS on both renderers (11-06: the D3D12 one through vkpt_drs_update, over its
    own PROFILER_FRAME_TIME). A step changes the render extent and nothing else:
    the images are made for the largest scale it can reach (render_scale_capacity),
@@ -239,6 +258,13 @@ static cvar_t *cvar_pt_photo_mode_reserve = NULL;
 static bool drs_on(void)
 {
 	return cvar_drs_enable->integer != 0;
+}
+
+// The top of DRS's range, under the video memory cap (vram_scale_cap)
+static int drs_max_scale(void)
+{
+	return vram_scale_cap ? min(cvar_drs_maxscale->integer, vram_scale_cap)
+	                      : cvar_drs_maxscale->integer;
 }
 
 static int drs_photo_mode_scale(void);
@@ -523,7 +549,7 @@ static VkExtent2D get_render_extent(void)
 		if(drs_on())
 		{
 			// Ensure render extent stays below get_screen_image_extent() result
-			scale = min(cvar_drs_maxscale->integer, scale);
+			scale = min(drs_max_scale(), scale);
 		}
 	}
 
@@ -543,7 +569,8 @@ static VkExtent2D get_render_extent(void)
               time (7.9 GB of G-buffer instead of 3.9 GB). pt_photo_mode_reserve 0
               (default since 11-13): they are remade on the way into photo mode and
               out, as before.
-   Never below the scale in use now. */
+   Never below the scale in use now. Capped by vram_scale_cap (#53) once DLSS found
+   no room left beside them. */
 static int render_scale_capacity(void)
 {
 	int scale;
@@ -555,9 +582,44 @@ static int render_scale_capacity(void)
 		    && (!cvar_pt_photo_mode_reserve || cvar_pt_photo_mode_reserve->integer != 0))
 			scale = max(scale, drs_photo_mode_scale());
 	}
+	/* the cap takes headroom away, never the scale in use: without DRS that is
+	   viewsize, which the console can raise past the cap (get_render_extent); with
+	   DRS, drs_effective_scale, which drs_process keeps under it */
+	if (vram_scale_cap)
+		scale = min(scale, max(vram_scale_cap, drs_on() ? 0 : scr_viewsize->integer));
 	if (drs_effective_scale)
 		scale = max(scale, drs_effective_scale);
 	return scale;
+}
+
+/* DLSS.c, when a feature could not be made for want of video memory (#53, see
+   vram_scale_cap): lowers the scale the screen images are made for, when they hold
+   more than the frame needs. True when it did - the images are remade at the next
+   frame's start, and the feature is worth trying again then; false when there is
+   no headroom left to give back. Not for photo mode, which runs without DLSS. */
+bool vkpt_vram_drop_headroom(void)
+{
+	const int capacity = render_scale_capacity();
+	int cap;
+	if (drs_on())
+		cap = max(cvar_drs_minscale->integer, capacity - 25);
+	else
+		cap = scr_viewsize->integer;
+	if (cap >= capacity)
+		return false;
+
+	vram_scale_cap = cap;
+	uint64_t budget = 0;
+	const uint64_t used = vk_vram_usage(&budget);
+	Com_WPrintf("Video memory: %.2f of %.2f GB in use, and the screen images were made for a %d%% "
+		"render scale (%s) - no room was left for DLSS. Remaking them for %d%% for the rest of "
+		"this session, then trying DLSS again.%s\n",
+		used / 1073741824.0, budget / 1073741824.0, capacity,
+		drs_on() ? "the top of the dynamic resolution range, drs_maxscale" :
+		"photo mode's, pt_photo_mode_reserve 1", cap,
+		drs_on() ? " Dynamic resolution and photo mode stay at or below it." :
+		" Photo mode renders at it too.");
+	return true;
 }
 
 /* The largest render extent DLSS evaluates without its feature being remade: the
@@ -566,7 +628,7 @@ static int render_scale_capacity(void)
    feature for this, or for the frame's own extent where that is larger. */
 void vkpt_dlss_input_capacity(int *width, int *height)
 {
-	const int scale = drs_on() ? max(cvar_drs_minscale->integer, cvar_drs_maxscale->integer)
+	const int scale = drs_on() ? max(cvar_drs_minscale->integer, drs_max_scale())
 	                           : scr_viewsize->integer;
 	const VkExtent2D e = scaled_extent(scale);
 	*width = (int)e.width;
@@ -10189,9 +10251,16 @@ static void drs_init(void)
    with DRS, the largest it allows - what the screen images are made for. */
 static int drs_photo_mode_scale(void)
 {
-	if (!drs_on())
-		return max(100, scr_viewsize->integer);
-	return max(cvar_drs_minscale->integer, cvar_drs_maxscale->integer);
+	int scale = !drs_on() ? max(100, scr_viewsize->integer)
+	                      : max(cvar_drs_minscale->integer, cvar_drs_maxscale->integer);
+	/* Under #53's video memory cap photo mode stays at it too. Its images at the full
+	   scale are what did not fit: at 5120x2160 with split fields (on while pt_dlss is,
+	   photo mode included) they are 12.3 GB again, beside the DLSS feature that now
+	   exists, and a failed screen-image allocation is a fatal error. Its DLSS bypass
+	   is a blit, so a scale under 100% is an upscale, as under drs_enable. */
+	if (vram_scale_cap)
+		scale = min(scale, vram_scale_cap);
+	return scale;
 }
 
 static void drs_process(void)
@@ -10224,13 +10293,17 @@ static void drs_process(void)
 		last_scale = cvar_drs_last_scale->integer;
 	if(!last_scale)
 		last_scale = scr_viewsize->integer;
+	/* under a new video memory cap (#53) at once, not after the next 5 frames: the
+	   images are remade for the cap, and a scale above it would remake them back */
+	if (vram_scale_cap)
+		last_scale = min(last_scale, drs_max_scale());
 
 	if (!drs_last_frame_world)
 	{
 		/* Last frame world was not rendered:
 		* Frame times wouldn't be representative, so don't adjust DRS.
 		* If DRS wasn't adjusted previously return a constrained default value */
-		drs_effective_scale = max(cvar_drs_minscale->integer, min(cvar_drs_maxscale->integer, last_scale));
+		drs_effective_scale = max(cvar_drs_minscale->integer, min(drs_max_scale(), last_scale));
 		return;
 	}
 
@@ -10274,7 +10347,7 @@ static void drs_process(void)
 		scale += f;
 	}
 
-	drs_current_scale = max(cvar_drs_minscale->integer, min(cvar_drs_maxscale->integer, scale));
+	drs_current_scale = max(cvar_drs_minscale->integer, min(drs_max_scale(), scale));
 	drs_effective_scale = drs_current_scale;
 }
 
@@ -12363,6 +12436,9 @@ R_Shutdown_RTX(bool total)
 {
 	vkpt_freecam_reset();
 	com_vram_usage = NULL;
+	// #53's cap is this device's: the next one (or D3D12's DRS, which shares
+	// drs_process) starts without it, and finds out again if it has to
+	vram_scale_cap = 0;
 
 	// cpu_bench's workers before the world mesh and the textures they read go away
 	vkpt_unregister_commands();
