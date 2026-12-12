@@ -2570,6 +2570,59 @@ draw_cat_bars(float scale, qhandle_t font, bool keys)
 	draw_key_footer(scale, font, key_x, max(gpu_end, cpu_end) + row / 2, row, &k);
 }
 
+/* PROFILER 1 <GROUP> (Matt, 2026-12-11: "profiler 1 gives the most granular break
+   down but there is too much going on to read it"): the table's rows of one group
+   only, under the two whole-frame rows - 'profiler 1 flow', 'profiler 1 fog' (the
+   froxel fog and its sub-passes), 'profiler 1 volumetric' (profiler 3's
+   "volumetrics": god rays and the froxel fog), 'profiler 1 light' (direct and
+   indirect lighting, as profiler 3 counts them). The word rides in the cvar's
+   string after the number - "1 flow" still reads as 1 everywhere else. */
+enum { PROF_ROWS_ALL, PROF_ROWS_FLOW, PROF_ROWS_FOG, PROF_ROWS_VOLUMETRIC, PROF_ROWS_LIGHT, PROF_ROWS_UNKNOWN };
+
+static const char *const prof_rows_title[] = {
+	NULL, "flow: nvidia flow's passes", "fog: the froxel fog's passes",
+	"volumetric: god rays and the froxel fog", "light: direct and indirect lighting", NULL
+};
+
+// the group named after the number, and the word itself (for an unknown one)
+static int profiler_row_group(char *word, size_t size)
+{
+	const char *s = cvar_profiler ? cvar_profiler->string : "";
+	while (*s == ' ' || *s == '\t') s++;
+	while (*s && *s != ' ' && *s != '\t') s++;		// the number
+	while (*s == ' ' || *s == '\t') s++;
+	Q_strlcpy(word, s, size);
+	if (!*s)
+		return PROF_ROWS_ALL;
+	if (!Q_strncasecmp(s, "flow", 4))
+		return PROF_ROWS_FLOW;
+	if (!Q_strncasecmp(s, "fog", 3))
+		return PROF_ROWS_FOG;
+	if (!Q_strncasecmp(s, "vol", 3))
+		return PROF_ROWS_VOLUMETRIC;
+	if (!Q_strncasecmp(s, "light", 5) || !Q_strncasecmp(s, "direct", 6) || !Q_strncasecmp(s, "indirect", 8))
+		return PROF_ROWS_LIGHT;
+	return PROF_ROWS_UNKNOWN;
+}
+
+static bool profiler_row_in_group(int group, int idx)
+{
+	switch (group)
+	{
+	case PROF_ROWS_FLOW:
+		return category_of(idx) == CAT_FLOW;
+	case PROF_ROWS_FOG:
+		return idx == PROFILER_FOG_FROXEL || idx == PROFILER_FOG_FROXEL_RESERVOIR || idx == PROFILER_FOG_FROXEL_SPATIAL
+			|| idx == PROFILER_FOG_FROXEL_SCATTER || idx == PROFILER_FOG_FROXEL_INTEGRATE;
+	case PROF_ROWS_VOLUMETRIC:
+		return category_of(idx) == CAT_VOLUMETRICS;
+	case PROF_ROWS_LIGHT:
+		return category_of(idx) == CAT_DIRECT || category_of(idx) == CAT_INDIRECT;
+	default:
+		return true;
+	}
+}
+
 void
 draw_profiler(int enable_asvgf, const char *title)
 {
@@ -2723,6 +2776,37 @@ draw_profiler(int enable_asvgf, const char *title)
 #undef PROFILER_DO
 
 	note_row_times();
+
+	// 'profiler 1 <group>': that group's rows only (PROFILER 1 <GROUP> above)
+	char group_word[64];
+	const int group = profiler_row_group(group_word, sizeof(group_word));
+	if (group != PROF_ROWS_ALL)
+	{
+		int kept = 0;
+		if (group != PROF_ROWS_UNKNOWN)
+			for (int i = 0; i < n; i++)
+				if (profiler_row_in_group(group, rows[i].idx))
+					rows[kept++] = rows[i];
+		if (group == PROF_ROWS_UNKNOWN)
+		{
+			char line[160];
+			Q_snprintf(line, sizeof(line), "profiler 1 %s: no such group - flow, fog, volumetric, light", group_word);
+			R_DrawString(x, y, 0, 128, line, font);
+			y += 10;
+		}
+		else
+		{
+			R_DrawString(x, y, 0, 128, prof_rows_title[group], font);
+			y += 10;
+			n = kept;
+			if (!n)
+			{
+				R_DrawString(x, y, 0, 128, "  (none of its passes runs now)", font);
+				y += 10;
+			}
+		}
+	}
+
 	order_rows(rows, n);
 	for (int i = 0; i < n; i++)
 	{

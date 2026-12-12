@@ -26837,3 +26837,10 @@ models/weapons/v_beamer/md5/skin1:
 	texture_metallic models/weapons/v_beamer/md5/skin_metallic.png
 	texture_roughness models/weapons/v_beamer/md5/skin_rough.png
 
+
+# players/male/md5/flag1 had no entry: written by 'mat save' / mat author
+players/male/md5/flag1:
+	is_light 1
+	texture_roughness materialDev/players/male/md5/flag1_rough.png
+	emissive_factor 1
+	light_factor 10

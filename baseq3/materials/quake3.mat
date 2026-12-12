@@ -1461,8 +1461,8 @@ models/mapobjects/skull/skull:
 models/mapobjects/slamp/slamp:
 	texture_base materialDev/models/mapobjects/slamp/slamp.jpg
 #	texture_normals materialDev/models/mapobjects/slamp/slamp_n.png
-#	texture_roughness materialDev/models/mapobjects/slamp/slamp_rough.png
-#	texture_metallic materialDev/models/mapobjects/slamp/slamp_metal.png
+	texture_roughness materialDev/models/mapobjects/slamp/slamp_rough.png
+	texture_metallic materialDev/models/mapobjects/slamp/slamp_metal.png
 #	texture_height materialDev/models/mapobjects/slamp/slamp_height.png
 #	texture_emissive materialDev/models/mapobjects/slamp/slamp_light.png
 
@@ -1475,6 +1475,7 @@ models/mapobjects/slamp/slamp2:
 	roughness_override 0
 	kind GLASS
 	specular_factor 1
+	caustic 1
 #	texture_normals materialDev/models/mapobjects/slamp/slamp2_n.png
 #	texture_roughness materialDev/models/mapobjects/slamp/slamp2_rough.png
 #	texture_metallic materialDev/models/mapobjects/slamp/slamp2_metal.png
@@ -1485,11 +1486,12 @@ models/mapobjects/slamp/slamp3:
 # scripts/models.shader
 #	stage0: map models/mapobjects/slamp/slamp3.tga; blendFunc GL_ONE GL_ONE
 	stage0_map materialDev/models/mapobjects/slamp/slamp3.jpg
+	emissive_factor 2
 #	texture_normals materialDev/models/mapobjects/slamp/slamp3_n.png
 #	texture_roughness materialDev/models/mapobjects/slamp/slamp3_rough.png
 #	texture_metallic materialDev/models/mapobjects/slamp/slamp3_metal.png
 #	texture_height materialDev/models/mapobjects/slamp/slamp3_height.png
-#	texture_emissive materialDev/models/mapobjects/slamp/slamp3_light.png
+	texture_emissive materialDev/models/mapobjects/slamp/slamp3_emit.png
 
 # === models/mapobjects/spotlamp
 
@@ -5423,9 +5425,10 @@ textures/base_floor/clangdark:
 #	stage0: map $lightmap; rgbGen identity
 #	stage1: map textures/base_floor/clangdark.tga; blendFunc GL_DST_COLOR GL_ZERO; rgbGen identity
 	stage1_map materialDev/textures/base_floor/clangdark.jpg
-#	texture_normals materialDev/textures/base_floor/clangdark_n.png
-#	texture_roughness materialDev/textures/base_floor/clangdark_rough.png
-#	texture_metallic materialDev/textures/base_floor/clangdark_metal.png
+	texture_normals materialDev/textures/base_floor/clangdark_n.png
+	texture_roughness materialDev/textures/base_floor/clangdark_rough.png
+	texture_metallic materialDev/textures/base_floor/clangdark_metal.png
+	specular_factor 0.5
 #	texture_height materialDev/textures/base_floor/clangdark_height.png
 #	texture_emissive materialDev/textures/base_floor/clangdark_light.png
 
@@ -5973,10 +5976,11 @@ textures/base_floor/proto_rustygrate:
 # scripts/base_floor.shader
 #	stage0: map textures/base_floor/proto_rustygrate.tga; blendFunc GL_ONE GL_ZERO; alphaFunc GE128; depthWrite; rgbGen identity
 	stage0_map materialDev/textures/base_floor/proto_rustygrate.tga
+	metalness_factor 1
 #	stage1: map $lightmap; rgbGen identity; blendFunc GL_DST_COLOR GL_ZERO; depthFunc equal
 #	texture_normals materialDev/textures/base_floor/proto_rustygrate_n.png
 #	texture_roughness materialDev/textures/base_floor/proto_rustygrate_rough.png
-#	texture_metallic materialDev/textures/base_floor/proto_rustygrate_metal.png
+	texture_metallic materialDev/textures/base_floor/proto_rustygrate_metal.png
 #	texture_height materialDev/textures/base_floor/proto_rustygrate_height.png
 #	texture_emissive materialDev/textures/base_floor/proto_rustygrate_light.png
 
@@ -6106,9 +6110,9 @@ textures/base_floor/tilefloor5:
 
 textures/base_floor/tilefloor7:
 	texture_base materialDev/textures/base_floor/tilefloor7.jpg
-	specular_factor 0
-#	texture_normals materialDev/textures/base_floor/tilefloor7_n.png
-#	texture_roughness materialDev/textures/base_floor/tilefloor7_rough.png
+	specular_factor 0.5
+	texture_normals materialDev/textures/base_floor/tilefloor7_n.png
+	texture_roughness materialDev/textures/base_floor/tilefloor7_rough.png
 #	texture_metallic materialDev/textures/base_floor/tilefloor7_metal.png
 #	texture_height materialDev/textures/base_floor/tilefloor7_height.png
 #	texture_emissive materialDev/textures/base_floor/tilefloor7_light.png
@@ -7955,8 +7959,8 @@ textures/base_support/z_support:
 	stage0_map materialDev/textures/base_support/z_support.tga
 #	stage1: map $lightmap; rgbGen identity; blendFunc GL_DST_COLOR GL_ZERO; depthFunc equal
 #	texture_normals materialDev/textures/base_support/z_support_n.png
-#	texture_roughness materialDev/textures/base_support/z_support_rough.png
-#	texture_metallic materialDev/textures/base_support/z_support_metal.png
+	texture_roughness materialDev/textures/base_support/z_support_rough.png
+	texture_metallic materialDev/textures/base_support/z_support_metal.png
 #	texture_height materialDev/textures/base_support/z_support_height.png
 #	texture_emissive materialDev/textures/base_support/z_support_light.png
 
@@ -8022,9 +8026,9 @@ textures/base_trim/border11light:
 
 textures/base_trim/border12:
 	texture_base materialDev/textures/base_trim/border12.jpg
-#	texture_normals materialDev/textures/base_trim/border12_n.png
-#	texture_roughness materialDev/textures/base_trim/border12_rough.png
-#	texture_metallic materialDev/textures/base_trim/border12_metal.png
+	texture_normals materialDev/textures/base_trim/border12_n.png
+	texture_roughness materialDev/textures/base_trim/border12_rough.png
+	texture_metallic materialDev/textures/base_trim/border12_metal.png
 #	texture_height materialDev/textures/base_trim/border12_height.png
 #	texture_emissive materialDev/textures/base_trim/border12_light.png
 
@@ -8149,6 +8153,7 @@ textures/base_trim/dirty_pewter:
 
 textures/base_trim/dirty_pewter_big:
 	texture_base materialDev/textures/base_trim/dirty_pewter_big.jpg
+	specular_factor 0.1
 #	texture_normals materialDev/textures/base_trim/dirty_pewter_big_n.png
 #	texture_roughness materialDev/textures/base_trim/dirty_pewter_big_rough.png
 #	texture_metallic materialDev/textures/base_trim/dirty_pewter_big_metal.png
@@ -13341,7 +13346,8 @@ textures/gothic_floor/largerblock3b4:
 	texture_base materialDev/textures/gothic_floor/largerblock3b4.jpg
 #	texture_normals materialDev/textures/gothic_floor/largerblock3b4_n.png
 #	texture_roughness materialDev/textures/gothic_floor/largerblock3b4_rough.png
-#	texture_metallic materialDev/textures/gothic_floor/largerblock3b4_metal.png
+	texture_metallic materialDev/textures/gothic_floor/largerblock3b4_metal.png
+	specular_factor 0.25
 #	texture_height materialDev/textures/gothic_floor/largerblock3b4_height.png
 #	texture_emissive materialDev/textures/gothic_floor/largerblock3b4_light.png
 
@@ -20108,6 +20114,7 @@ textures/sfx/teslacoil3:
 	stage2_map materialDev/textures/sfx/tesla1b.jpg
 	kind GLASS
 	alpha_glass 1
+	stage1_emissive_factor 1
 #	texture_normals materialDev/textures/sfx/teslacoil3_n.png
 #	texture_roughness materialDev/textures/sfx/teslacoil3_rough.png
 #	texture_metallic materialDev/textures/sfx/teslacoil3_metal.png
@@ -20433,8 +20440,8 @@ textures/sfx/xian_dm3padwall:
 	stage2_map materialDev/textures/sfx/xian_dm3padwallglow.jpg
 	light_factor 4
 #	texture_normals materialDev/textures/sfx/xian_dm3padwall_n.png
-#	texture_roughness materialDev/textures/sfx/xian_dm3padwall_rough.png
-#	texture_metallic materialDev/textures/sfx/xian_dm3padwall_metal.png
+	texture_roughness materialDev/textures/sfx/xian_dm3padwall_rough.png
+	texture_metallic materialDev/textures/sfx/xian_dm3padwall_metal.png
 #	texture_height materialDev/textures/sfx/xian_dm3padwall_height.png
 #	texture_emissive materialDev/textures/sfx/xian_dm3padwall_light.png
 
@@ -21879,6 +21886,8 @@ models/weapons/vulcan/vulcan:
 models/mapobjects/flagbase/env_red:
 	texture_metallic materialDev/models/mapobjects/flagbase/base_e_metal.png
 	texture_roughness materialDev/models/mapobjects/flagbase/base_e_rough.png
+	is_light 1
+	emissive_factor 1
 
 models/mapobjects/flagbase/env_blue:
 	texture_metallic materialDev/models/mapobjects/flagbase/base_e_metal.png
@@ -21892,6 +21901,8 @@ models/mapobjects/flagbase/env_ntrl:
 models/mapobjects/flagbase/swirl_red:
 	stage2_texture_metallic materialDev/models/mapobjects/flagbase/base_r_metal.png
 	stage2_texture_roughness materialDev/models/mapobjects/flagbase/base_r_rough.png
+	is_light 1
+	emissive_factor 1
 
 models/mapobjects/flagbase/swirl_blue:
 	stage2_texture_metallic materialDev/models/mapobjects/flagbase/base_r_metal.png
@@ -21905,6 +21916,7 @@ models/mapobjects/flagbase/swirl_ntrl:
 models/mapobjects/spawn/spawn3:
 	stage1_texture_metallic materialDev/models/mapobjects/spawn/spawn3_metal.png
 	stage1_texture_roughness materialDev/models/mapobjects/spawn/spawn3_rough.png
+	is_light 1
 
 models/mapobjects/spawn/spawn3_r:
 	stage1_texture_metallic materialDev/models/mapobjects/spawn/spawn3_metal.png
@@ -21923,6 +21935,7 @@ textures/sfx2/red_jumpad3:
 	stage1_texture_metallic materialDev/textures/sfx2/fan01_metal.png
 	stage1_texture_roughness materialDev/textures/sfx2/fan01_rough.png
 	stage3_texture_roughness materialDev/textures/sfx2/jumpad03_rough.png
+	stage2_emissive_factor 1
 
 textures/sfx2/red_jumpad05:
 	stage1_texture_metallic materialDev/textures/sfx2/fan01_metal.png
@@ -21940,6 +21953,8 @@ textures/sfx2/blue_jumpad3:
 	stage1_texture_metallic materialDev/textures/sfx2/fan01_metal.png
 	stage1_texture_roughness materialDev/textures/sfx2/fan01_rough.png
 	stage3_texture_roughness materialDev/textures/sfx2/jumpad03_rough.png
+	stage2_emissive_factor 1
+	stage0_emissive_factor 0
 
 textures/sfx2/blue_jumpad05:
 	stage1_texture_metallic materialDev/textures/sfx2/fan01_metal.png
@@ -21973,3 +21988,86 @@ textures/base_wall2/jumppad_blue_kc:
 textures/base_wall2/jumppad_ntrl_kc:
 	stage2_texture_metallic materialDev/textures/sfx2/fan01_metal.png
 	stage2_texture_roughness materialDev/textures/sfx2/fan01_rough.png
+
+# textures/proto2/lightbulb2 had no entry: written by 'mat save' / mat author
+textures/proto2/lightbulb2:
+	emissive_factor 0
+	is_light 0
+
+# models/powerups/shield/juicer had no entry: written by 'mat save' / mat author
+models/powerups/shield/juicer:
+	emissive_factor 0
+	kind WATER
+	base_factor 10
+	curved_water 1
+
+# models/mapobjects/techlamp/techlamp_pole had no entry: written by 'mat save' / mat author
+models/mapobjects/techlamp/techlamp_pole:
+	is_light 1
+
+# models/weaphits/proxmine2 had no entry: written by 'mat save' / mat author
+models/weaphits/proxmine2:
+	is_light 1
+
+# models/weaphits/proxmine had no entry: written by 'mat save' / mat author
+models/weaphits/proxmine:
+	is_light 1
+	texture_roughness materialDev/models/weaphits/proxmine_rough.png
+	texture_metallic materialDev/models/weaphits/proxmine_metal.png
+
+# models/weapons/nailgun/nail had no entry: written by 'mat save' / mat author
+models/weapons/nailgun/nail:
+	texture_roughness materialDev/models/weapons/nailgun/nail_rough.png
+	texture_metallic materialDev/models/weapons/nailgun/nail_metal.png
+
+# models/weapons/nailgun/nail2 had no entry: written by 'mat save' / mat author
+models/weapons/nailgun/nail2:
+	texture_roughness materialDev/models/weapons/nailgun/nail2_rough.png
+	texture_metallic materialDev/models/weapons/nailgun/nail2_metal.png
+
+# textures/proto2/light_nv had no entry: written by 'mat save' / mat author
+textures/proto2/light_nv:
+	is_light 1
+	emissive_factor 1
+	texture_emissive materialDev/textures/proto2/light_nv_emit.png
+	texture_roughness materialDev/textures/proto2/light_nv_rough.png
+	texture_metallic materialDev/textures/proto2/light_nv_metal.png
+	stage0_texture_roughness materialDev/textures/proto2/light_nv_rough_2.png
+	stage0_texture_metallic materialDev/textures/proto2/light_nv_metal_2.png
+	stage1_map off
+	roughness_override -1
+	metalness_factor 0
+	kind GLASS
+	base_factor 0
+	specular_factor 1
+	default_radiance 1
+	stage1_emissive_factor 0
+	light_factor 1
+
+# models/mapobjects/gratelamp/lightbulb had no entry: written by 'mat save' / mat author
+models/mapobjects/gratelamp/lightbulb:
+	caustic 1
+
+# models/mapobjects/flagbase/beam_red had no entry: written by 'mat save' / mat author
+models/mapobjects/flagbase/beam_red:
+	emissive_factor 1
+
+# models/mapobjects/gratelamp/gratelight had no entry: written by 'mat save' / mat author
+models/mapobjects/gratelamp/gratelight:
+	metalness_factor 1
+	texture_metallic materialDev/models/mapobjects/gratelamp/gratelight_metal.png
+
+# textures/proto2/grill02 had no entry: written by 'mat save' / mat author
+textures/proto2/grill02:
+	texture_roughness materialDev/textures/proto2/grill02_rough.png
+	texture_metallic materialDev/textures/proto2/grill02_metal.png
+
+# textures/proto2/bluetrim01 had no entry: written by 'mat save' / mat author
+textures/proto2/bluetrim01:
+	stage1_texture_roughness materialDev/textures/proto2/bluetrim01_rough.png
+	stage1_texture_metallic materialDev/textures/proto2/bluetrim01_metal.png
+
+# textures/ctf2/redteam01 had no entry: written by 'mat save' / mat author
+textures/ctf2/redteam01:
+	emissive_factor 1
+	kind GLASS

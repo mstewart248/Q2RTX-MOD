@@ -590,6 +590,7 @@ textures/q1/#teleport:
 	texture_emissive materialDev/remix/TextureDev/Teleport.png
 	is_light 1
 	emissive_factor 0.25
+	kind WATER
 
 # Remix mat_F39266D749A76CB9: *water0
 # NOTE: waterNormalSpriteSheet_10x12_fix_halfRes.png is a Remix sprite sheet, which this renderer cannot play: left out
@@ -1570,6 +1571,7 @@ textures/q1/ecop1_4:
 	texture_metallic materialDev/textures/q1/ecop1_4_metal.png
 	metalness_factor 0.83
 	specular_factor 0
+	texture_roughness materialDev/textures/q1/ecop1_4_rough.png
 
 # Remix mat_745D8D61A9789574: ecop1_6
 textures/q1/ecop1_6:

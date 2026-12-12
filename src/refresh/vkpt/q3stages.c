@@ -61,6 +61,7 @@ typedef struct {
     float       prop_values[4];         // roughness_override, metalness_factor, specular_factor, bump_scale
     float       glow_factor;            // stage<N>_emissive_factor, 0 = none: Q3P_PROG_STAGE_EMIT
     bool        fake_clouds;            // Quake III's fake cloud shadows: off under pt_q3_cloud_shadow
+    bool        implicit_shine;         // a reflection added over a lit colour, nothing lighting the shader: a highlight under pt_q3_env_implicit
 } q3pstage_t;
 
 static bool q3_cloud_shadows_on(void);
@@ -430,6 +431,20 @@ static bool env_is_highlight(const q3shader_t *q3, int i)
 {
     const q3stage_t *st = &q3->stages[i];
     return st->env_map && !st->lightmap && has_lightmap_stage(q3) && !lightmap_filter_after(q3, i);
+}
+
+/* An opaque colour stage before stage `i` that the light multiplies (one that
+   lays its picture down, src ONE dst ZERO, lit): what a reflection added after
+   it comes on top of (AN ADDED REFLECTION OVER A LIT COLOUR, write_stage). */
+static bool lit_colour_before(const q3program_t *p, int i)
+{
+    for (int s = 0; s < i && s < p->num_stages; s++) {
+        const q3pstage_t *ps = &p->stages[s];
+        if ((ps->flags & Q3P_STAGE_LIT) && !(ps->flags & (Q3P_STAGE_ENV | Q3P_STAGE_NO_IMAGE)) &&
+            ps->src_blend == Q3BF_ONE && ps->dst_blend == Q3BF_ZERO)
+            return true;
+    }
+    return false;
 }
 
 /* Quake III faking the shadows of clouds going over: a sky's cloud image
@@ -829,6 +844,11 @@ void vkpt_q3_build_program(pbr_material_t *mat, const q3shader_t *q3, imagetype_
             // never drawn; under pt_q3_env_shine it still says where the gloss is
             if (env_is_highlight(q3, i))
                 ps->flags |= Q3P_STAGE_HIGHLIGHT;
+            // ... and over a lit colour on a shader nothing lights, while
+            // pt_q3_env_implicit is on (AN ADDED REFLECTION OVER A LIT COLOUR)
+            else if (adds && !(ps->flags & Q3P_STAGE_ENV_EFFECT) && (p->flags & Q3P_PROG_IMPLICIT_LIT) &&
+                     lit_colour_before(p, i))
+                ps->implicit_shine = true;
         }
         if (st->clamp)
             ps->flags |= Q3P_STAGE_CLAMP;
@@ -1529,9 +1549,48 @@ static void stage_colour(const q3pstage_t *ps, float time, float out[4])
     out[3] = alpha;
 }
 
-static void write_stage(vec4 *out, const q3pstage_t *ps, float time)
+/* AN ADDED REFLECTION OVER A LIT COLOUR. env_is_highlight leaves Quake III's
+   fake shine undrawn only on a lightmapped shader. On a shader nothing lights,
+   such as Team Arena's textures/proto2/light_nv (its picture rgbGen identity,
+   then textures/effects/tinfx2b tcGen environment blendFunc add), the colour
+   stage is lit here (Q3P_PROG_IMPLICIT_LIT). The reflection added after it
+   is the same stand-in for a shine as on a lightmapped wall. It was drawn as
+   a glow instead: under pt_q3_env_shine, its average colour, the same from
+   every side, laid over the whole surface. That was a flat grey sheet that
+   painting the emissive map could not take off, and emissive_factor scaled
+   it with the rest (Matt, 2026-12-12, mpteam3: "it's still washed out",
+   "turning pixels off are having no effect", "This material had a cube map").
+   Now it is a highlight like the lightmapped kind: not drawn, still marking
+   the gloss under pt_q3_env_shine. Only a STILL reflection, added (dst ONE)
+   after an opaque lit colour stage, counts. One that is the whole look stays
+   drawn: the light bulbs, the health spheres and eerie/lightcone are nothing
+   but their reflection. So does one added over a glow (slamp2, pj_light).
+   Of the 27 Quake III and Team Arena shaders with a still reflection added
+   and nothing lighting them, this takes light_nv, sfx/kenelectric, the CTF
+   flags' red_fx/blue_fx sheen, the scan item and the grenade launcher's ring.
+   pt_q3_env_implicit 0 draws them again; live, and the light they cast
+   follows (vkpt_q3_program_key). */
+static cvar_t *cvar_pt_q3_env_implicit;
+
+static bool env_implicit_on(void)
+{
+    if (!cvar_pt_q3_env_implicit)
+        cvar_pt_q3_env_implicit = Cvar_Get("pt_q3_env_implicit", "1", 0);
+    return cvar_pt_q3_env_implicit->integer != 0;
+}
+
+// a stage's flags as this frame draws it
+static uint32_t stage_flags_now(const q3pstage_t *ps)
 {
     uint32_t flags = ps->flags;
+    if (ps->implicit_shine && env_implicit_on())
+        flags |= Q3P_STAGE_HIGHLIGHT;
+    return flags;
+}
+
+static void write_stage(vec4 *out, const q3pstage_t *ps, float time)
+{
+    uint32_t flags = stage_flags_now(ps);
     uint32_t image_index = 0;
 
     // the fake cloud shadows, while the sky casts real ones
@@ -1724,7 +1783,9 @@ void vkpt_q3_print_program(const pbr_material_t *mat)
                    (ps->flags & Q3P_STAGE_LIT) ? ", lit" : "",
                    (ps->flags & Q3P_STAGE_ONE_MINUS_LIT) ? ", 1-lit" : "",
                    (ps->flags & Q3P_STAGE_ENV) ? ", reflection map" : "",
-                   (ps->flags & Q3P_STAGE_HIGHLIGHT) ? " (highlight: not drawn)" : "",
+                   (stage_flags_now(ps) & Q3P_STAGE_HIGHLIGHT) ? (ps->implicit_shine
+                       ? " (highlight over a lit colour: not drawn, pt_q3_env_implicit)" : " (highlight: not drawn)")
+                       : ps->implicit_shine ? " (over a lit colour: drawn, pt_q3_env_implicit 0)" : "",
                    (ps->flags & Q3P_STAGE_ENV_EFFECT) ? " (moving: drawn)" : "",
                    (ps->flags & Q3P_STAGE_CLAMP) ? ", clamped" : "",
                    (ps->flags & Q3P_STAGE_GLOW) ? ", the entry's glow" : "",
@@ -2165,8 +2226,9 @@ static const q3program_t *program_of(const pbr_material_t *mat)
 uint32_t vkpt_q3_program_key(const pbr_material_t *mat)
 {
     const q3program_t *p = program_of(mat);
-    // pt_q3_env_shine changes what a reflection map stands for
-    return p ? p->build * 2 + (shine_on() ? 1 : 0) : 0;
+    // pt_q3_env_shine changes what a reflection map stands for, and
+    // pt_q3_env_implicit whether one over a lit colour is drawn
+    return p ? p->build * 4 + (shine_on() ? 1 : 0) + (env_implicit_on() ? 2 : 0) : 0;
 }
 
 bool vkpt_q3_program_glow_moves(const pbr_material_t *mat)
@@ -2197,7 +2259,7 @@ static const q3lightprog_t *set_up_light_program(const q3program_t *p, uint32_t 
         const q3pstage_t *ps = &p->stages[s];
         q3lightstage_t *ls = &lp->stages[s];
 
-        ls->flags = ps->flags;
+        ls->flags = stage_flags_now(ps);    // as write_stage draws it
         ls->src_blend = ps->src_blend;
         ls->dst_blend = ps->dst_blend;
         ls->alpha_func = ps->alpha_func;
@@ -2205,7 +2267,7 @@ static const q3lightprog_t *set_up_light_program(const q3program_t *p, uint32_t 
         ls->image = NULL;
         stage_colour(ps, time, ls->colour);
 
-        if (ps->flags & (Q3P_STAGE_HIGHLIGHT | Q3P_STAGE_NO_IMAGE | Q3P_STAGE_LIGHTMAP | Q3P_STAGE_WHITE))
+        if (ls->flags & (Q3P_STAGE_HIGHLIGHT | Q3P_STAGE_NO_IMAGE | Q3P_STAGE_LIGHTMAP | Q3P_STAGE_WHITE))
             continue;
 
         const image_t *frame = stage_frame(ps, time);

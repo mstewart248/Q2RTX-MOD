@@ -1,0 +1,25 @@
+
+# instance of textures/sfx/teslacoil3
+# mpteam1, created at (-1206 -636 144)
+# Inherits everything from textures/sfx/teslacoil3; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/sfx/teslacoil3#049e66a2:
+#	texture_base materialDev/textures/sfx/cabletest2.tga
+#	texture_emissive materialDev/textures/sfx/electricslime2.jpg
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	alpha_glass 1
+#	metalness_factor 0
+#	specular_factor 0
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+	kind REGULAR
+#	is_light 1
+	double_sided 0
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 0.1

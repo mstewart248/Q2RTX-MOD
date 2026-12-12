@@ -1,0 +1,24 @@
+
+# instance of textures/sfx2/screen01
+# mpteam3, created at (212 -1845 620)
+# Inherits everything from textures/sfx2/screen01; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/sfx2/screen01#7e82932f:
+#	texture_base textures/sfx2/screen01.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 0.08
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+	kind REGULAR
+#	is_light 0
+#	double_sided 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
