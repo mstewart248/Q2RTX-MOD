@@ -642,7 +642,8 @@ void CL_ParseConfigstring(int index)
         }
     }
 
-    if (index < 0 || index >= MAX_CONFIGSTRINGS) {
+    // CS_MODELS_EXT's block too: model indexes past 511 (#52)
+    if (!CS_VALID(index)) {
         Com_Error(ERR_DROP, "%s: bad index: %d", __func__, index);
     }
 

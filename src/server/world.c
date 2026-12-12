@@ -419,7 +419,7 @@ static mnode_t *SV_HullForEntity(edict_t *ent)
         // "*N" is usually model index N + 1, but not from "*254" on (slot 255
         // is MODELINDEX_PLAYER, see SV_SpawnServer): go by the name
         if (ent->s.modelindex > 0 && ent->s.modelindex < MAX_MODELS) {
-            const char *s = sv.configstrings[CS_MODELS + ent->s.modelindex];
+            const char *s = sv.configstrings[CS_MODEL(ent->s.modelindex)];
             if (s[0] == '*')
                 i = atoi(s + 1);
         }

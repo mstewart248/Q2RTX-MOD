@@ -205,7 +205,7 @@ int CL_KexDemo_RemapConfigstring(int index)
 
     if (index < KEX_CS_SOUNDS) {
         i = index - KEX_CS_MODELS;
-        return i < MAX_MODELS ? CS_MODELS + i : -1;
+        return i < MAX_MODELS ? CS_MODEL(i) : -1;
     }
     if (index < KEX_CS_IMAGES) {
         i = index - KEX_CS_SOUNDS;

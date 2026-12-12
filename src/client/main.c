@@ -2385,7 +2385,8 @@ static void CL_WhatIsIt_f(void)
     for (int i = 0; i < cl.frame.numEntities; i++) {
         const entity_state_t *s =
             &cl.entityStates[(cl.frame.firstEntity + i) & PARSE_ENTITIES_MASK];
-        const char *model = s->modelindex ? cl.configstrings[CS_MODELS + s->modelindex] : "";
+        const char *model = s->modelindex && s->modelindex < MAX_MODELS
+            ? cl.configstrings[CS_MODEL(s->modelindex)] : "";
         vec3_t dir;
         float dist, dot;
 
@@ -2421,7 +2422,8 @@ static void CL_WhatIsIt_f(void)
     } else if (best) {
         Com_Printf("#%d %s skin %d frame %d fx %#x rfx %#x  %.0f units\n",
                    best->number,
-                   best->modelindex ? cl.configstrings[CS_MODELS + best->modelindex]
+                   best->modelindex && best->modelindex < MAX_MODELS
+                   ? cl.configstrings[CS_MODEL(best->modelindex)]
                                     : "(no model)",
                    best->skinnum, best->frame, best->effects, best->renderfx, bestdist);
     } else {
@@ -2696,7 +2698,8 @@ static size_t CL_Armor_m(char *buffer, size_t size)
 static size_t CL_WeaponModel_m(char *buffer, size_t size)
 {
     return Q_scnprintf(buffer, size, "%s",
-                       cl.configstrings[cl.frame.ps.gunindex + CS_MODELS]);
+                       cl.frame.ps.gunindex < MAX_MODELS
+                       ? cl.configstrings[CS_MODEL(cl.frame.ps.gunindex)] : "");
 }
 
 static size_t CL_Cluster_m(char *buffer, size_t size)

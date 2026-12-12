@@ -294,7 +294,9 @@ void MOD_FreeSwapLights(model_t *model);
 // Registration may hold a whole extra map's models alive while the next map
 // loads, and a Doom 3 map alone registers ~600-1000 (models.c). Each renderer
 // sizes its per-model arrays by this, not the protocol's MAX_MODELS.
-#define MAX_RMODELS     (MAX_MODELS * 4)
+// 2048 = the old MAX_MODELS (512) * 4; kept when MAX_MODELS went to 1024 (#52), as
+// D3D12_MAX_MODELS and the Vulkan descriptor counts are this.
+#define MAX_RMODELS     2048
 
 extern model_t      r_models[MAX_RMODELS];
 extern int          r_numModels;

@@ -308,7 +308,7 @@ void SV_SpawnServer(mapcmd_t *cmd, qboolean isMguMap)
         Q_concat(sv.configstrings[CS_MODELS + 1], MAX_QPATH, "maps/", cmd->server, ".bsp");
         for (i = 1; i < sv.cm.cache->nummodels; i++) {
             int index = 1 + i + (1 + i >= MODELINDEX_PLAYER);
-            sprintf(sv.configstrings[CS_MODELS + index], "*%d", i);
+            sprintf(sv.configstrings[CS_MODEL(index)], "*%d", i);
         }
 
         entitystring = sv.entitystring ? sv.entitystring : sv.cm.cache->entitystring;
@@ -475,7 +475,8 @@ bool SV_ParseMapCmd(mapcmd_t *cmd)
 
         // every brush model needs a model index (SV_SpawnServer numbers them
         // all up front). Past MAX_MODELS they used to run on into the sound
-        // configstrings; mg3/secret2 (524 brush models) is the one map that big.
+        // configstrings. mg3/secret2 (524 brush models) is the one map past
+        // 512, which since 12-12 (MAX_MODELS 1024, GitHub #52) fits.
         if (ret >= 0) {
             int slots = SV_InlineModelSlots(cmd->cm.cache->nummodels);
             if (slots >= MAX_MODELS) {

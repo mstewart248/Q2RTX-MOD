@@ -81,7 +81,11 @@ typedef int qhandle_t;
 #define MAX_CLIENTS         256     // absolute limit
 #define MAX_EDICTS          8192    // must change protocol to increase more
 #define MAX_LIGHTSTYLES     256
-#define MAX_MODELS          512     // these are sent over the net as bytes
+#define MAX_MODELS          1024    // model indexes (16-bit on the wire); the configstrings
+                                    // of the first MAX_MODELS_BASE are at CS_MODELS, the
+                                    // rest at CS_MODELS_EXT - use CS_MODEL(), never
+                                    // CS_MODELS + index (GitHub #52)
+#define MAX_MODELS_BASE     512
 #define MODELINDEX_PLAYER   255     // "this client's player model": never a file, so its
                                     // configstring stays empty - see PF_FindIndex
 #define MAX_SOUNDS          256     // so they cannot be blindly increased
@@ -1626,13 +1630,40 @@ typedef enum {
 #define CS_MAPCHECKSUM      31      // for catching cheater maps
 
 #define CS_MODELS           32
-#define CS_SOUNDS           (CS_MODELS+MAX_MODELS)
+#define CS_SOUNDS           (CS_MODELS+MAX_MODELS_BASE)
 #define CS_IMAGES           (CS_SOUNDS+MAX_SOUNDS)
 #define CS_LIGHTS           (CS_IMAGES+MAX_IMAGES)
 #define CS_ITEMS            (CS_LIGHTS+MAX_LIGHTSTYLES)
 #define CS_PLAYERSKINS      (CS_ITEMS+MAX_ITEMS)
 #define CS_GENERAL          (CS_PLAYERSKINS+MAX_CLIENTS)
 #define MAX_CONFIGSTRINGS   (CS_GENERAL+MAX_GENERAL)
+
+/* MODEL INDEXES PAST 511 (GitHub #52, 12-12). Quake 1's mg3/secret2 has 524
+   brush models, one model index each, and is the only way to Dawn of the
+   Machine's last boss. The layout above is what saves, demos, MVD and protocol
+   3600 peers have always carried, and MAX_CONFIGSTRINGS (2336) is the end
+   marker of every configstring list they hold, so neither moves: the model
+   indexes from MAX_MODELS_BASE up have their configstrings AFTER it, from
+   CS_MODELS_EXT. Configstring tables are MAX_CONFIGSTRINGS_ALL long; their slot
+   MAX_CONFIGSTRINGS is never used, and every list still ends with it. A map
+   with 512 models or fewer writes exactly what it always did; one with more
+   needs a build that knows this block (older ones stop with "bad index"). */
+#define CS_MODELS_EXT           (MAX_CONFIGSTRINGS + 1)
+#define MAX_CONFIGSTRINGS_ALL   (CS_MODELS_EXT + MAX_MODELS - MAX_MODELS_BASE)
+
+// the configstring of model index i (0 <= i < MAX_MODELS)
+#define CS_MODEL(i) \
+    ((i) < MAX_MODELS_BASE ? CS_MODELS + (i) : CS_MODELS_EXT + ((i) - MAX_MODELS_BASE))
+
+// the model index configstring cs holds, or -1 when it is not a model's
+#define CS_MODEL_INDEX(cs) \
+    ((cs) >= CS_MODELS && (cs) < CS_MODELS + MAX_MODELS_BASE ? (cs) - CS_MODELS : \
+     (cs) >= CS_MODELS_EXT && (cs) < MAX_CONFIGSTRINGS_ALL ? \
+        (cs) - CS_MODELS_EXT + MAX_MODELS_BASE : -1)
+
+// a configstring index a table can hold (the end marker is not one)
+#define CS_VALID(cs) \
+    ((cs) >= 0 && (cs) < MAX_CONFIGSTRINGS_ALL && (cs) != MAX_CONFIGSTRINGS)
 
 // [rerelease] which switchable dynamic_lights are currently lit, as a hex
 // bitmask. The lights themselves are built on the CLIENT from the BSP entity

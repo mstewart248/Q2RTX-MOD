@@ -66,8 +66,8 @@ static void emit_gamestate(void)
     MSG_WriteString(cl.gamedir);
     MSG_WriteShort(-1);
 
-    // send configstrings
-    for (i = 0; i < MAX_CONFIGSTRINGS; i++) {
+    // send configstrings (CS_MODELS_EXT's too), ending with MAX_CONFIGSTRINGS as ever
+    for (i = 0; i < MAX_CONFIGSTRINGS_ALL; i++) {
         string = cl.configstrings[i];
         if (!string[0]) {
             continue;

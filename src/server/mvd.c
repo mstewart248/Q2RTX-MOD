@@ -624,8 +624,8 @@ static void emit_gamestate(void)
     else
         MSG_WriteShort(-1);
 
-    // send configstrings
-    for (i = 0; i < MAX_CONFIGSTRINGS; i++) {
+    // send configstrings (CS_MODELS_EXT's too)
+    for (i = 0; i < MAX_CONFIGSTRINGS_ALL; i++) {
         string = sv.configstrings[i];
         if (!string[0]) {
             continue;

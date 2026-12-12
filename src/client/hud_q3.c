@@ -342,7 +342,7 @@ static int q3_gun_ammo_index(void)
 
     if (cl.frame.ps.gunindex <= 0 || cl.frame.ps.gunindex >= MAX_MODELS)
         return -1;
-    model = cl.configstrings[CS_MODELS + cl.frame.ps.gunindex];
+    model = cl.configstrings[CS_MODEL(cl.frame.ps.gunindex)];
     if (Q_strncasecmp(model, "models/weapons2/", 16))
         return -1;
     dir = model + 16;

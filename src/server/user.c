@@ -110,7 +110,7 @@ static void write_configstrings(void)
 
     // write a packet full of data
     string = sv_client->configstrings;
-    for (i = 0; i < MAX_CONFIGSTRINGS; i++, string += MAX_QPATH) {
+    for (i = 0; i < MAX_CONFIGSTRINGS_ALL; i++, string += MAX_QPATH) {
         if (!string[0]) {
             continue;
         }
@@ -179,8 +179,9 @@ static void write_gamestate(void)
     MSG_WriteByte(svc_gamestate);
 
     // write configstrings
+    // CS_MODELS_EXT's block too (#52), before the end marker
     string = sv_client->configstrings;
-    for (i = 0; i < MAX_CONFIGSTRINGS; i++, string += MAX_QPATH) {
+    for (i = 0; i < MAX_CONFIGSTRINGS_ALL; i++, string += MAX_QPATH) {
         if (!string[0]) {
             continue;
         }

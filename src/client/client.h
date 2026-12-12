@@ -422,8 +422,9 @@ typedef struct client_state_s {
     bool        old_configstrings;
     bool        old_indices;
 
-    char        baseconfigstrings[MAX_CONFIGSTRINGS][MAX_QPATH];
-    char        configstrings[MAX_CONFIGSTRINGS][MAX_QPATH];
+    // MAX_CONFIGSTRINGS_ALL: the model indexes past 511 too (CS_MODELS_EXT)
+    char        baseconfigstrings[MAX_CONFIGSTRINGS_ALL][MAX_QPATH];
+    char        configstrings[MAX_CONFIGSTRINGS_ALL][MAX_QPATH];
     char        mapname[MAX_QPATH]; // short format - q2dm1, etc
 
 #if USE_AUTOREPLY

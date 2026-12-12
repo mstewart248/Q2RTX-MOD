@@ -32,7 +32,7 @@ PF_FindIndex
 static int PF_FindIndex(const char *name, int start, int max, const char *func)
 {
     char *string;
-    int i;
+    int i, cs;
 
     if (!name || !name[0])
         return 0;
@@ -50,7 +50,9 @@ static int PF_FindIndex(const char *name, int start, int max, const char *func)
         // left every model from 256 up unloaded (mgu6m1's invulnerability).
         if (start == CS_MODELS && i == MODELINDEX_PLAYER)
             continue;
-        string = sv.configstrings[start + i];
+        // models from 512 up have theirs at CS_MODELS_EXT (#52)
+        cs = start == CS_MODELS ? CS_MODEL(i) : start + i;
+        string = sv.configstrings[cs];
         if (!string[0]) {
             break;
         }
@@ -63,7 +65,7 @@ static int PF_FindIndex(const char *name, int start, int max, const char *func)
         Com_Error(ERR_DROP, "%s(%s): overflow", func, name);
     }
 
-    PF_configstring(i + start, name);
+    PF_configstring(start == CS_MODELS ? CS_MODEL(i) : start + i, name);
 
     return i;
 }
@@ -394,7 +396,7 @@ static void PF_configstring(int index, const char *val)
     client_t *client;
     char *dst;
 
-    if (index < 0 || index >= MAX_CONFIGSTRINGS)
+    if (!CS_VALID(index))
         Com_Error(ERR_DROP, "%s: bad index: %d", __func__, index);
 
     if (sv.state == ss_dead) {
@@ -407,7 +409,9 @@ static void PF_configstring(int index, const char *val)
 
     // error out entirely if it exceedes array bounds
     len = strlen(val);
-    maxlen = (MAX_CONFIGSTRINGS - index) * MAX_QPATH;
+    // (to the layout's end: the one string that may run on is CS_STATUSBAR's;
+    // CS_MODELS_EXT's block, after the end marker, to the table's)
+    maxlen = ((index < MAX_CONFIGSTRINGS ? MAX_CONFIGSTRINGS : MAX_CONFIGSTRINGS_ALL) - index) * MAX_QPATH;
     if (len >= maxlen) {
         Com_Error(ERR_DROP,
                   "%s: index %d overflowed: %zu > %zu",

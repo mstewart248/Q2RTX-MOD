@@ -181,8 +181,9 @@ static int write_level_file(void)
     MSG_WriteLong(SAVE_MAGIC2);
     MSG_WriteLong(SAVE_VERSION);
 
-    // write configstrings
-    for (i = 0; i < MAX_CONFIGSTRINGS; i++) {
+    // write configstrings (CS_MODELS_EXT's too; the list still ends with
+    // MAX_CONFIGSTRINGS, so a save of a map with 512 models or fewer is as it was)
+    for (i = 0; i < MAX_CONFIGSTRINGS_ALL; i++) {
         s = sv.configstrings[i];
         if (!s[0])
             continue;
@@ -516,7 +517,7 @@ static int read_level_file(void)
         if (index == MAX_CONFIGSTRINGS)
             break;
 
-        if (index < 0 || index > MAX_CONFIGSTRINGS)
+        if (!CS_VALID(index))
             Com_Error(ERR_DROP, "Bad savegame configstring index");
 
         maxlen = CS_SIZE(index);

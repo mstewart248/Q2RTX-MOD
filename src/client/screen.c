@@ -2151,10 +2151,10 @@ static int SCR_WeaponBarHeld(void)
     const char  *model;
     int         i;
 
-    if (cl.frame.ps.gunindex <= 0)
+    if (cl.frame.ps.gunindex <= 0 || cl.frame.ps.gunindex >= MAX_MODELS)
         return -1;
 
-    model = cl.configstrings[CS_MODELS + cl.frame.ps.gunindex];
+    model = cl.configstrings[CS_MODEL(cl.frame.ps.gunindex)];
     for (i = 0; i < WB_NUM_SLOTS; i++)
         if (!strcmp(model, wb_slots[i].view))
             return i;

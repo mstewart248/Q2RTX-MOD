@@ -750,7 +750,7 @@ static void CL_AddPacketEntities(void)
         // the lightning a quad player does, its chrome under it - the ring round
         // it too, below (Matt, 2026-11-17). No shell: just the lightning.
         if (cl.bsp && cl.bsp->q3 && s1->modelindex > 0 && s1->modelindex < 255
-            && !Q_strcasecmp(cl.configstrings[CS_MODELS + s1->modelindex], "models/powerups/instant/quad.md3"))
+            && !Q_strcasecmp(cl.configstrings[CS_MODEL(s1->modelindex)], "models/powerups/instant/quad.md3"))
             renderfx |= RF_Q3_QUAD;
 
         if (effects & EF_DOUBLE) {
@@ -1243,7 +1243,7 @@ static void CL_AddPacketEntities(void)
                 ent.model = cl.model_draw[s1->modelindex2];
 
             // PMM - check for the defender sphere shell .. make it translucent
-            if (!Q_strcasecmp(cl.configstrings[CS_MODELS + (s1->modelindex2)], "models/items/shell/tris.md2")) {
+            if (!Q_strcasecmp(cl.configstrings[CS_MODEL(s1->modelindex2)], "models/items/shell/tris.md2")) {
                 ent.alpha = 0.32f;
                 ent.flags = RF_TRANSLUCENT;
             }
@@ -1268,7 +1268,7 @@ static void CL_AddPacketEntities(void)
         // in place of the others)
         if (s1->modelindex3 && !q3item) {
             ent.model = cl.model_draw[s1->modelindex3];
-            if (player_model && !Q_strncasecmp(cl.configstrings[CS_MODELS + s1->modelindex3], "models/flags/", 13)) {
+            if (player_model && !Q_strncasecmp(cl.configstrings[CS_MODEL(s1->modelindex3)], "models/flags/", 13)) {
                 // Quake III's flag on a carrier (baseq2 g_ctf.c, WHOSE ART):
                 // one frame, behind the back and turned edge-on, as its
                 // cgame's CG_TrailItem held it - not on Quake II's frames
@@ -1743,7 +1743,7 @@ CL_GunModel
 
 ps->gunindex comes off the wire as a 16-bit word - see the PS_WEAPONINDEX branch
 of MSG_ParseDeltaPlayerstate, which reads it with MSG_ReadWord and clamps
-nothing - but cl.model_draw has MAX_MODELS (512) entries. Any index above that
+nothing - but cl.model_draw has MAX_MODELS (1024) entries. Any index above that
 reads PAST the array and returns whatever field of client_state_t follows it,
 reinterpreted as a qhandle_t. MOD_ForHandle then dies on a handle that
 corresponds to no model anywhere in the map, which is why the failure names the

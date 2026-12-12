@@ -120,7 +120,8 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #define MAX_PACKET_STRINGCMDS   8
 #define MAX_PACKET_USERINFOS    8
 
-#define CS_BITMAP_BYTES         (MAX_CONFIGSTRINGS / 8) // 260
+// whole longs, over every configstring slot (CS_MODELS_EXT's included)
+#define CS_BITMAP_BYTES         (((MAX_CONFIGSTRINGS_ALL + 31) / 32) * 4)
 #define CS_BITMAP_LONGS         (CS_BITMAP_BYTES / 4)
 
 #define MVD_MAGIC               MakeRawLong('M','V','D','2')

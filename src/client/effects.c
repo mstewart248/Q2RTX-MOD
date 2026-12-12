@@ -7236,7 +7236,7 @@ bool CL_IsLavaBall(int modelindex)
     if (modelindex <= 0 || modelindex >= MAX_MODELS)
         return false;
 
-    const char *model = cl.configstrings[CS_MODELS + modelindex];
+    const char *model = cl.configstrings[CS_MODEL(modelindex)];
     const size_t len = strlen(model);
     for (int i = 0; i < q_countof(names); i++) {
         const size_t n = strlen(names[i]);

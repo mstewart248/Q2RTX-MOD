@@ -414,8 +414,8 @@ static void CL_Record_f(void)
     MSG_WriteShort(cl.clientNum);
     MSG_WriteString(cl.configstrings[CS_NAME]);
 
-    // configstrings
-    for (i = 0; i < MAX_CONFIGSTRINGS; i++) {
+    // configstrings (CS_MODELS_EXT's block too; slot MAX_CONFIGSTRINGS is empty)
+    for (i = 0; i < MAX_CONFIGSTRINGS_ALL; i++) {
         s = cl.configstrings[i];
         if (!*s)
             continue;
@@ -810,7 +810,7 @@ void CL_EmitDemoSnapshot(void)
     }
 
     // write configstrings
-    for (i = 0; i < MAX_CONFIGSTRINGS; i++) {
+    for (i = 0; i < MAX_CONFIGSTRINGS_ALL; i++) {
         from = cl.baseconfigstrings[i];
         to = cl.configstrings[i];
 
@@ -981,7 +981,7 @@ static void CL_Seek_f(void)
             cls.demo.eof = false;
 
             // reset configstrings
-            for (i = 0; i < MAX_CONFIGSTRINGS; i++) {
+            for (i = 0; i < MAX_CONFIGSTRINGS_ALL; i++) {
                 from = cl.baseconfigstrings[i];
                 to = cl.configstrings[i];
 
@@ -1130,7 +1130,7 @@ demoInfo_t *CL_GetDemoInfo(const char *path, demoInfo_t *info)
                 break;
             }
             index = MSG_ReadShort();
-            if (index < 0 || index >= MAX_CONFIGSTRINGS) {
+            if (!CS_VALID(index)) {
                 goto fail;
             }
             MSG_ReadString(string, sizeof(string));
@@ -1155,7 +1155,7 @@ demoInfo_t *CL_GetDemoInfo(const char *path, demoInfo_t *info)
             if (index == MAX_CONFIGSTRINGS) {
                 break;
             }
-            if (index < 0 || index >= MAX_CONFIGSTRINGS) {
+            if (!CS_VALID(index)) {
                 goto fail;
             }
             MSG_ReadString(string, sizeof(string));

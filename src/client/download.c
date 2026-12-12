@@ -771,7 +771,7 @@ void CL_RequestNextDownload(void)
         // checking for models
         if (allow_download_models->integer) {
             for (i = 2; i < MAX_MODELS; i++) {
-                name = cl.configstrings[CS_MODELS + i];
+                name = cl.configstrings[CS_MODEL(i)];
                 if (!name[0]) {
                     if (i == MODELINDEX_PLAYER)
                         continue;   // reserved and left empty - see PF_FindIndex
@@ -796,7 +796,7 @@ void CL_RequestNextDownload(void)
             }
 
             for (i = 2; i < MAX_MODELS; i++) {
-                name = cl.configstrings[CS_MODELS + i];
+                name = cl.configstrings[CS_MODEL(i)];
                 if (!name[0]) {
                     if (i == MODELINDEX_PLAYER)
                         continue;   // reserved and left empty - see PF_FindIndex

@@ -577,7 +577,7 @@ static void demo_emit_snapshot(mvd_t *mvd)
     emit_base_frame(mvd);
 
     // write configstrings
-    for (i = 0; i < MAX_CONFIGSTRINGS; i++) {
+    for (i = 0; i < MAX_CONFIGSTRINGS_ALL; i++) {
         from = mvd->baseconfigstrings[i];
         to = mvd->configstrings[i];
 
@@ -1840,8 +1840,8 @@ static void emit_gamestate(mvd_t *mvd)
     MSG_WriteString(mvd->gamedir);
     MSG_WriteShort(mvd->clientNum);
 
-    // send configstrings
-    for (i = 0; i < MAX_CONFIGSTRINGS; i++) {
+    // send configstrings (CS_MODELS_EXT's too)
+    for (i = 0; i < MAX_CONFIGSTRINGS_ALL; i++) {
         s = mvd->configstrings[i];
         if (!*s)
             continue;
@@ -2205,7 +2205,7 @@ static void MVD_Seek_f(void)
             MVD_ClearState(mvd, false);
 
             // reset configstrings
-            for (i = 0; i < MAX_CONFIGSTRINGS; i++) {
+            for (i = 0; i < MAX_CONFIGSTRINGS_ALL; i++) {
                 from = mvd->baseconfigstrings[i];
                 to = mvd->configstrings[i];
 

@@ -161,7 +161,7 @@ typedef struct {
     cm_t        cm;
     char        *entitystring;
 
-    char        configstrings[MAX_CONFIGSTRINGS][MAX_QPATH];
+    char        configstrings[MAX_CONFIGSTRINGS_ALL][MAX_QPATH];    // CS_MODELS_EXT's too
 
     server_entity_t entities[MAX_EDICTS];
 } server_t;

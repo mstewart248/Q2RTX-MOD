@@ -293,7 +293,7 @@ static void MVD_UnicastString(mvd_t *mvd, bool reliable, mvd_player_t *player)
     index = MSG_ReadShort();
     length = MSG_ReadString(string, sizeof(string));
 
-    if (index < 0 || index >= MAX_CONFIGSTRINGS) {
+    if (!CS_VALID(index)) {
         MVD_Destroyf(mvd, "%s: bad index: %d", __func__, index);
     }
     if (index < CS_GENERAL) {
@@ -608,7 +608,7 @@ static void MVD_ParseConfigstring(mvd_t *mvd)
     char *s;
 
     index = MSG_ReadShort();
-    if (index < 0 || index >= MAX_CONFIGSTRINGS) {
+    if (!CS_VALID(index)) {
         MVD_Destroyf(mvd, "%s: bad index: %d", __func__, index);
     }
 
@@ -961,7 +961,7 @@ static void MVD_ParseServerData(mvd_t *mvd, int extrabits)
             break;
         }
 
-        if (index < 0 || index >= MAX_CONFIGSTRINGS) {
+        if (!CS_VALID(index)) {
             MVD_Destroyf(mvd, "Bad configstring index: %d", index);
         }
 

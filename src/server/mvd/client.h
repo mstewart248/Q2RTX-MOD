@@ -159,8 +159,8 @@ typedef struct mvd_s {
     vec3_t  spawnAngles;
     int     pm_type;
     byte            dcs[CS_BITMAP_BYTES];
-    char            baseconfigstrings[MAX_CONFIGSTRINGS][MAX_QPATH];
-    char            configstrings[MAX_CONFIGSTRINGS][MAX_QPATH];
+    char            baseconfigstrings[MAX_CONFIGSTRINGS_ALL][MAX_QPATH];
+    char            configstrings[MAX_CONFIGSTRINGS_ALL][MAX_QPATH];  // CS_MODELS_EXT's too
     edict_t         edicts[MAX_EDICTS];
     mvd_player_t    *players; // [maxclients]
     mvd_player_t    *dummy; // &players[clientNum]
