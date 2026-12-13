@@ -1282,6 +1282,29 @@ static char q3d_model_sex(const char *model)
     return sex;
 }
 
+/*
+Client c's look as Quake II's "model/skin" for CS_PLAYERSKINS, in its team's
+uniform (Team_DemoSkin). Quake III's demos often name a model alone - "sarge",
+"visor", "klesk" (all four of baseq3's, checked 12-13) - which cgame's
+CG_NewClientInfo reads as its "default" skin. Quake II's CL_ParsePlayerSkin
+turns a skin with no '/' into the male grunt, which took the Quake III
+model, and with it Quake III's HUD (hud_q3.c SCR_Q3HudActive), away from
+the player (Matt, 2026-12-13: "on the Q3A demos we are showing the Quake 2
+UI").
+*/
+static const char *q3d_player_skin(int c)
+{
+    static char         model[MAX_QPATH];
+    const q3d_player_t  *p = &q3d.players[c];
+
+    Q_strlcpy(model, Info_ValueForKey(q3d_cs(Q3D_CS_PLAYERS + c), "model"), sizeof(model));
+    if (!model[0])
+        Q_strlcpy(model, "sarge", sizeof(model));
+    if (!strchr(model, '/'))
+        Q_strlcat(model, "/default", sizeof(model));
+    return Team_DemoSkin(model, p->team, p->team == 2 ? q3d.blue_team : q3d.red_team);
+}
+
 // CS_PLAYERS + c: who they are, and their look into CS_PLAYERSKINS
 static void q3d_player_info(int c)
 {
@@ -1303,11 +1326,9 @@ static void q3d_player_info(int c)
     p->team = atoi(Info_ValueForKey(info, "t"));
     p->task = atoi(Info_ValueForKey(info, "tt"));
 
-    Q_strlcpy(model, Info_ValueForKey(info, "model"), sizeof(model));
-    if (!model[0])
-        Q_strlcpy(model, "sarge/default", sizeof(model));
-    skin = Team_DemoSkin(model, p->team, p->team == 2 ? q3d.blue_team : q3d.red_team);
+    skin = q3d_player_skin(c);
 
+    Q_strlcpy(model, skin, sizeof(model));
     slash = strchr(model, '/');
     if (slash)
         *slash = 0;
@@ -1919,14 +1940,9 @@ void Q3Demo_ClientBegin(edict_t *ent)
     // just watches
     if (num == 1) {
         q3d.started = true;
-        if (q3d.level_started && !q3d.broken && q3d.players[q3d.client].active) {
-            const q3d_player_t *p = &q3d.players[q3d.client];
-            const char *skin = Info_ValueForKey(q3d_cs(Q3D_CS_PLAYERS + q3d.client), "model");
-
-            skin = Team_DemoSkin(skin[0] ? skin : "sarge/default", p->team,
-                                 p->team == 2 ? q3d.blue_team : q3d.red_team);
-            gi.configstring(CS_PLAYERSKINS, va("%.15s\\%s", p->name, skin));
-        }
+        if (q3d.level_started && !q3d.broken && q3d.players[q3d.client].active)
+            gi.configstring(CS_PLAYERSKINS, va("%.15s\\%s", q3d.players[q3d.client].name,
+                                               q3d_player_skin(q3d.client)));
     }
     gi.linkentity(ent);
 }

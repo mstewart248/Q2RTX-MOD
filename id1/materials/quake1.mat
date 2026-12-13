@@ -481,6 +481,7 @@ progs/v_shot2_00_00:
 	emissive_factor 2.5
 	texture_metallic materialDev/progs/v_shot2_00_00_metal.png
 	texture_roughness materialDev/progs/v_shot2_00_00_rough.png
+	is_light 1
 
 # Remix mat_D8C61EAB8924A523: progs/v_shot_00_00.lmp
 progs/v_shot_00_00:
@@ -1293,6 +1294,7 @@ textures/q1/comp1_1:
 	specular_factor 0
 	emissive_factor 2
 	texture_emissive materialDev/textures/q1/comp1_1_emit.png
+	is_light 1
 
 # Remix mat_122E926ABC3B7FA8: comp1_2
 textures/q1/comp1_2:
@@ -1777,12 +1779,14 @@ textures/q1/light1_4:
 textures/q1/light1_5:
 	texture_base materialDev/textures/q1/light1_5.png
 #	Remix's default roughness 0.5 - off (this material did not set one):
-#	texture_roughness 0
+	texture_roughness materialDev/textures/q1/light1_5_rough.png
 #	roughness_override 0.5
 	texture_emissive materialDev/remix/TextureDev2/MetalYellowLight_emissive.png
 	is_light 1
 	emissive_factor 5
 	specular_factor 0.5
+	texture_normals materialDev/textures/q1/light1_5_n.png
+	texture_metallic materialDev/textures/q1/light1_5_metal.png
 
 # Remix mat_8930336BBD578853: light3_6
 textures/q1/light3_6:
@@ -2396,6 +2400,8 @@ textures/q1/rune_a:
 	texture_emissive materialDev/remix/TextureDev3/RuinChevronRed_emissive.png
 	is_light 1
 	emissive_factor 1.25
+	texture_roughness materialDev/textures/q1/rune_a_rough.png
+	texture_metallic materialDev/textures/q1/rune_a_metal.png
 
 # Remix mat_5C57AD424805A2E8: sfloor4_1
 textures/q1/sfloor4_1:
@@ -13222,7 +13228,7 @@ textures/q1/rune1_4:
 
 textures/q1/rune1_5:
 	texture_base materialDev/textures/q1/rune1_5.png
-#	texture_normals materialDev/textures/q1/rune1_5_n.png
+	texture_normals materialDev/textures/q1/rune1_5_n.png
 	texture_roughness materialDev/textures/q1/rune1_5_rough.png
 	texture_metallic materialDev/textures/q1/rune1_5_metal.png
 #	texture_height materialDev/textures/q1/rune1_5_height.png
@@ -13416,9 +13422,10 @@ textures/q1/slip2:
 #	texture_roughness materialDev/textures/q1/slip2_rough.png
 #	texture_metallic materialDev/textures/q1/slip2_metal.png
 #	texture_height materialDev/textures/q1/slip2_height.png
-#	texture_emissive materialDev/textures/q1/slip2_light.png
+	texture_emissive materialDev/textures/q1/slip2_emit.png
 #	8.6% of it glows (Quake's fullbright colours)
 	is_light 1
+	emissive_factor 2
 
 textures/q1/sltfr2_4:
 	texture_base materialDev/textures/q1/sltfr2_4.png
@@ -17511,6 +17518,7 @@ textures/q1/wmet2_4:
 
 textures/q1/wmet2_6:
 	texture_base materialDev/textures/q1/wmet2_6.png
+	specular_factor 0.25
 #	texture_normals materialDev/textures/q1/wmet2_6_n.png
 #	texture_roughness materialDev/textures/q1/wmet2_6_rough.png
 #	texture_metallic materialDev/textures/q1/wmet2_6_metal.png
@@ -19914,6 +19922,7 @@ progs/player_00_00:
 #	texture_height materialDev/progs/player_00_00_height.png
 	texture_emissive materialDev/progs/player_00_00_emit.png
 	emissive_factor 2
+	is_light 1
 
 progs/player_hanging_animated_mdl_00_00:
 	texture_base materialDev/progs/player_hanging_animated_mdl_00_00.png

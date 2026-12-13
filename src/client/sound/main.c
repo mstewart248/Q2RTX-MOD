@@ -491,20 +491,40 @@ qhandle_t S_RegisterSound(const char *name)
 
 /*
 ====================
+S_SexedModel
+
+The model whose voice entity entnum's "*" sound is in. An entity drawn as a
+player wears the clientinfo its skinnum names (entities.c), and that is whose
+voice it has: in a Quake III demo (game g_q3demo.c) only the recorded player
+is entity 1, the rest are past the clients' slots, so entnum - 1 gave them
+an empty slot and Quake II's male voice (Matt, 2026-12-13: "in demos the q3a
+characters are making the Quake2 player sounds"). Anyone else by their
+number, as before.
+====================
+*/
+static const char *S_SexedModel(int entnum)
+{
+    if (entnum > 0 && entnum < MAX_EDICTS && !cl.q1vm[0]) {
+        const entity_state_t *s = &cl_entities[entnum].current;
+
+        if (s->modelindex == MODELINDEX_PLAYER && (s->skinnum & 0xff) < MAX_CLIENTS
+            && cl.clientinfo[s->skinnum & 0xff].model_name[0])
+            return cl.clientinfo[s->skinnum & 0xff].model_name;
+    }
+    if (entnum > 0 && entnum <= MAX_CLIENTS)
+        return cl.clientinfo[entnum - 1].model_name;
+    return cl.baseclientinfo.model_name;
+}
+
+/*
+====================
 S_RegisterSexedSound
 ====================
 */
-static sfx_t *S_RegisterSexedSound(int entnum, const char *base)
+static sfx_t *S_RegisterSexedSound(const char *model, const char *base)
 {
     sfx_t           *sfx;
-    char            *model;
     char            buffer[MAX_QPATH];
-
-    // determine what model the client is using
-    if (entnum > 0 && entnum <= MAX_CLIENTS)
-        model = cl.clientinfo[entnum - 1].model_name;
-    else
-        model = cl.baseclientinfo.model_name;
 
     // if we can't figure it out, they're male
     if (!*model)
@@ -560,7 +580,7 @@ static void S_RegisterSexedSounds(void)
             continue;
         for (j = 0; j < total; j++) {
             sfx = &known_sfx[sounds[j]];
-            S_RegisterSexedSound(i, sfx->name);
+            S_RegisterSexedSound(i ? cl.clientinfo[i - 1].model_name : cl.baseclientinfo.model_name, sfx->name);
         }
     }
 }
@@ -1111,7 +1131,7 @@ static void S_QueueSound(const vec3_t origin, int entnum, int entchannel, qhandl
     }
 
      if (sfx->name[0] == '*') {
-        sfx = S_RegisterSexedSound(entnum, sfx->name);
+        sfx = S_RegisterSexedSound(S_SexedModel(entnum), sfx->name);
         if (!sfx)
             return;
     }

@@ -91,6 +91,12 @@ ADDITIONS = [
     ('d3d12/ContextD3D12.cpp', 'source/nvflowext/d3d12/ContextD3D12.cpp'),
     ('d3d12/ResourcesD3D12.cpp', 'source/nvflowext/d3d12/ResourcesD3D12.cpp'),
     ('d3d12/ComputePipelineD3D12.cpp', 'source/nvflowext/d3d12/ComputePipelineD3D12.cpp'),
+    # The sphere emitters of a step in two passes (see PATCHES, EmitterSphere.cpp).
+    # The shader tool recompiles a shader only when its own text changes: after
+    # a change to the .h alone, delete _generated/.../shaders/EmitterSphereBatchCS.hlsl.
+    ('EmitterSphereBatchCS.hlsl', 'source/nvflowext/shaders/EmitterSphereBatchCS.hlsl'),
+    ('EmitterSphereBatchParams.h', 'source/nvflowext/shaders/EmitterSphereBatchParams.h'),
+    ('EmitterSphereBatch.inl', 'source/nvflowext/EmitterSphereBatch.inl'),
 ]
 
 # Patches earlier versions of this script made, undone when a checkout still
@@ -492,6 +498,93 @@ PATCHES = [
      '                            // allocate yneg, ypos, zneg, zpos\n'
      '                            mask |= 0x00F0;\n'
      '                        }\n', 1),
+    # THE SPHERE EMITTERS OF A STEP IN TWO PASSES. Flow ran each sphere emitter
+    # as two dispatches of its own (EmitterSimpleCS: half the step into a
+    # temporary texture, half back), on the density and again on the velocity.
+    # A rocket's trail is three spheres a puff, so ten rockets and their blasts
+    # were 160 dispatches a frame - 0.63 ms of GPU in a 3.4 ms step, and each
+    # with 4 KB of constants to fill on the CPU (d3d12_flow_bench fight,
+    # 12-13). setup/flow/EmitterSphereBatchCS.hlsl does a run of emitters as
+    # one dispatch over the blocks they touch and one to copy the result back;
+    # EmitterSphereBatch.inl is its CPU half and says what a run is. The gas is
+    # the same bit for bit (the order of the emitters, each one's two half
+    # steps, the 16-bit texture between them, Flow's own arithmetic): the
+    # bench's dumps of an 8 s fight are identical files with it and without, at
+    # three rockets a second and at ten with the railgun, 60 and 30 fps
+    # (D3D12, 12-13). Ten rockets a second: 3.58 -> 2.98 ms of GPU a frame and
+    # 0.95 -> 0.65 ms of CPU; at 30 fps 4.60 -> 3.40 and 1.27 -> 0.71. The
+    # shader's header says what it took to get there - a driver ran the first
+    # version wrong - and how to check a change to it. An emitter with a
+    # negative traceDeltaTime is left to EmitterSimpleCS (flow.c:
+    # pt_flow_sphere_batch 0).
+    ('source/nvflowext/NvFlowExt.nfproj',
+     'computeShader("shaders/EmitterSimpleCS.hlsl");\n',
+     'computeShader("shaders/EmitterSimpleCS.hlsl");\n'
+     'computeShader("shaders/EmitterSphereBatchCS.hlsl");\n', 1),
+    ('source/nvflowext/EmitterSphere.cpp',
+     '#include "shaders/EmitterSimpleCS.hlsl.h"\n',
+     '#include "shaders/EmitterSimpleCS.hlsl.h"\n'
+     '// q2rtx: the emitters of a step together, see setup/build_flow.py\n'
+     '#include "shaders/EmitterSphereBatchParams.h"\n'
+     '#include "shaders/EmitterSphereBatchCS.hlsl.h"\n', 1),
+    ('source/nvflowext/EmitterSphere.cpp',
+     '        NvFlowUploadBuffer constantBuffer = {};\n'
+     '\n'
+     '        NvFlowArray<NvFlowFloat4x4> oldLocalToWorlds;\n'
+     '    };\n',
+     '        NvFlowUploadBuffer constantBuffer = {};\n'
+     '\n'
+     '        NvFlowArray<NvFlowFloat4x4> oldLocalToWorlds;\n'
+     '\n'
+     '        struct EmitterSphereBatch* batch = nullptr; // q2rtx: EmitterSphereBatch.inl\n'
+     '    };\n', 1),
+    ('source/nvflowext/EmitterSphere.cpp',
+     '    EmitterSphere* EmitterSphere_create(const NvFlowOpInterface* opInterface, const NvFlowEmitterSpherePinsIn* in, NvFlowEmitterSpherePinsOut* out)\n'
+     '    {\n'
+     '        auto ptr = new EmitterSphere();\n',
+     '#include "EmitterSphereBatch.inl" // q2rtx\n'
+     '\n'
+     '    EmitterSphere* EmitterSphere_create(const NvFlowOpInterface* opInterface, const NvFlowEmitterSpherePinsIn* in, NvFlowEmitterSpherePinsOut* out)\n'
+     '    {\n'
+     '        auto ptr = new EmitterSphere();\n', 1),
+    ('source/nvflowext/EmitterSphere.cpp',
+     '        NvFlowUploadBuffer_init(&ptr->contextInterface, in->context, &ptr->constantBuffer, eNvFlowBufferUsage_constantBuffer, eNvFlowFormat_unknown, 0u);\n'
+     '\n'
+     '        return ptr;\n'
+     '    }\n'
+     '\n'
+     '    void EmitterSphere_destroy(',
+     '        NvFlowUploadBuffer_init(&ptr->contextInterface, in->context, &ptr->constantBuffer, eNvFlowBufferUsage_constantBuffer, eNvFlowFormat_unknown, 0u);\n'
+     '\n'
+     '        ptr->batch = EmitterSphereBatch_create(&ptr->contextInterface, in->context); // q2rtx\n'
+     '\n'
+     '        return ptr;\n'
+     '    }\n'
+     '\n'
+     '    void EmitterSphere_destroy(', 1),
+    ('source/nvflowext/EmitterSphere.cpp',
+     '        EmitterSimpleCS_destroy(in->context, &ptr->emitterSimpleCS);\n'
+     '\n'
+     '        delete ptr;\n',
+     '        EmitterSimpleCS_destroy(in->context, &ptr->emitterSimpleCS);\n'
+     '\n'
+     '        EmitterSphereBatch_destroy(in->context, ptr->batch); // q2rtx\n'
+     '\n'
+     '        delete ptr;\n', 1),
+    ('source/nvflowext/EmitterSphere.cpp',
+     '        for (NvFlowUint velocityIdx = 0u; velocityIdx < in->velocityParamCount; velocityIdx++)\n'
+     '        {\n'
+     '            const NvFlowEmitterSphereParams* params = in->velocityParams[velocityIdx];\n'
+     '            EmitterSphere_executeSingleEmitter(ptr, velocityIdx, in, out, levelParams, velocityLevelParams, &valueTemp, params, NV_FLOW_TRUE);\n'
+     '        }\n'
+     '        for (NvFlowUint densityIdx = 0u; densityIdx < in->densityParamCount; densityIdx++)\n'
+     '        {\n'
+     '            const NvFlowEmitterSphereParams* params = in->densityParams[densityIdx];\n'
+     '            EmitterSphere_executeSingleEmitter(ptr, densityIdx, in, out, levelParams, velocityLevelParams, &valueTemp, params, NV_FLOW_FALSE);\n'
+     '        }\n',
+     '        // q2rtx: in runs, two passes a run - EmitterSphereBatch.inl\n'
+     '        EmitterSphereBatch_executeList(ptr, in, out, levelParams, velocityLevelParams, &valueTemp, in->velocityParams, in->velocityParamCount, NV_FLOW_TRUE);\n'
+     '        EmitterSphereBatch_executeList(ptr, in, out, levelParams, velocityLevelParams, &valueTemp, in->densityParams, in->densityParamCount, NV_FLOW_FALSE);\n', 1),
 ]
 
 # The functions flow.c looks up in each DLL.

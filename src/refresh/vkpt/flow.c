@@ -458,6 +458,7 @@ static cvar_t *cvar_pt_flow_rail_buoyancy;
 static cvar_t *cvar_pt_flow_rail_vorticity;
 static cvar_t *cvar_pt_flow_rail_collide;
 static cvar_t *cvar_pt_flow_lean_blocks;
+static cvar_t *cvar_pt_flow_sphere_batch;
 static cvar_t *cvar_pt_flow_rail_smoke_damping;
 static cvar_t *cvar_pt_flow_rail_smoke_fade;
 static cvar_t *cvar_pt_flow_rail_brightness;
@@ -5288,6 +5289,20 @@ static void flow_build_params(float dt)
 		}
 	}
 
+	/* THE SPHERE EMITTERS OF A STEP IN TWO PASSES (pt_flow_sphere_batch). Flow
+	   ran every sphere here as two dispatches of its own, on the density and
+	   again on the velocity: a rocket's trail is three spheres a puff, and ten
+	   rockets with their blasts were 160 dispatches a frame. Our Flow
+	   (setup/build_flow.py, EmitterSphereBatchCS) does them as one pass over
+	   the blocks they touch and one to copy the result back - the same gas,
+	   see there. 0 marks each sphere for the old way: a negative
+	   traceDeltaTime, which nothing else reads while numTraceSamples is 0, so
+	   an nvflowext.dll older than this takes no notice either way. */
+	if (!cvar_pt_flow_sphere_batch->integer) {
+		for (int i = 0; i < num_spheres; i++)
+			flow.sphere_ptrs[i]->traceDeltaTime = -1.f;
+	}
+
 	/* COLLISION ONLY WHERE THERE IS GAS (pt_flow_collision_layers 1). Flow
 	   builds the collision mesh's tree again for every layer that has
 	   physicsCollisionEnabled, every step - its bounds, an 8-pass radix sort,
@@ -7600,6 +7615,9 @@ VkResult vkpt_flow_initialize(void)
 	// the block beyond it (flow_lean_blocks, THE BLOCKS NEXT TO THE GAS). 0:
 	// Flow's rule - the four across y and z always, x's by the half.
 	cvar_pt_flow_lean_blocks = Cvar_Get("pt_flow_lean_blocks", "24", 0);
+	// 1: all of a step's sphere emitters in two passes (flow_build_params, THE
+	// SPHERE EMITTERS OF A STEP IN TWO PASSES). 0: two passes each, as Flow has it.
+	cvar_pt_flow_sphere_batch = Cvar_Get("pt_flow_sphere_batch", "1", 0);
 	// 1: print how full the block pool is, once a second (FLOWPOOL, see
 	// flow_pool_stats), and which trails went to particles for want of room.
 	cvar_pt_flow_pool_stats = Cvar_Get("pt_flow_pool_stats", "0", 0);

@@ -28,6 +28,15 @@
 //   FIGHT_RAIL_COLLIDE 1: its trail collides too, as before 12-13 (pt_flow_rail_collide)
 //   LEAN_YZ, LEAN_X   variant l's margin, in the summary's cells (layer_simulate)
 //   LEAN_ALLOC        units: the fight's emitters ask for the blocks that near their gas
+//   SPHERE_BATCH      0: every sphere emitter as two dispatches of its own, as Flow has
+//                     it (pt_flow_sphere_batch 0); any scenario. The two must dump
+//                     the same file (cmp): EmitterSphereBatchCS.hlsl's header
+//   FIGHT_PARTS       bits: 1 the trails' smoke spheres, 2 their heat, 4 what quenches
+//                     them (7) - to find which mix of emitters a difference needs
+//   FIGHT_PRINT       1: print the first frame's sphere emitters
+//   BENCH_WARP        1: Microsoft's software device instead of the GPU (slow: use
+//                     FIGHT_SECONDS 0.017 for one frame). A shader that is right
+//                     there and wrong on the GPU is the driver's doing; any scenario
 //   FIGHT_CHECK       n: every n frames, read the gas back and look for any at a
 //                     block's face with no block beyond it - gas the grid would lose
 //
@@ -533,6 +542,7 @@ static float crand(void) { return 2.f * frand() - 1.f; }
 static struct { vec3 pos, last, dir; float left; int alive; uint64_t luid; } rockets[MAX_ROCKETS];
 static struct { vec3 origin; float age; int alive; uint64_t luid; } blasts[MAX_BLASTS];
 static uint64_t fight_luid = 0x1000;
+static int fight_parts = 7;         // FIGHT_PARTS: 1 the trails' smoke, 2 their heat, 4 what quenches them (debugging)
 static float fight_alloc_margin;    // LEAN_ALLOC: the emitters ask for the blocks within this many units of their gas
 static vec3 fight_light;
 static float fight_light_age = 1e9f;
@@ -932,7 +942,7 @@ static int compare(const char *pa, const char *pb)
     fread(b, sizeof(cell_t), nb, fb);
     fclose(fa); fclose(fb);
 
-    uint64_t i = 0, j = 0, only_a = 0, only_b = 0, both = 0, differ = 0;
+    uint64_t i = 0, j = 0, only_a = 0, only_b = 0, both = 0, differ = 0, any = 0, digit = 0;
     double max_diff = 0.0, sum_a[LAYERS][4] = { 0 }, sum_b[LAYERS][4] = { 0 };
     float only_peak = 0.f;
     while (i < na || j < nb) {
@@ -952,6 +962,22 @@ static int compare(const char *pa, const char *pb)
         else {
             both++;
             double d = 0.0;
+            // a cell that differs at all, and one that differs by no more than a 16-bit
+            // float's last digit or two (one part in 1024 at most; 3 allowed here)
+            int same = 1, last_digit = 1;
+            for (int k = 0; k < 4; k++) {
+                const double va = a[i].v[k], vb = b[j].v[k];
+                if (va != vb) {
+                    same = 0;
+                    if (fabs(va - vb) > 3.0 / 1024.0 * fmax(fabs(va), fabs(vb)) + 1e-7)
+                        last_digit = 0;
+                }
+            }
+            if (!same) {
+                any++;
+                if (last_digit)
+                    digit++;
+            }
             for (int k = 0; k < 4; k++) {
                 d = fmax(d, fabs((double)a[i].v[k] - b[j].v[k]));
                 if (a[i].layer >= 0 && a[i].layer < LAYERS) {
@@ -969,6 +995,8 @@ static int compare(const char *pa, const char *pb)
            "only in one: %llu + %llu (largest value %.5f)\n",
            (unsigned long long)na, (unsigned long long)nb, (unsigned long long)both, (unsigned long long)differ, max_diff,
            (unsigned long long)only_a, (unsigned long long)only_b, only_peak);
+    printf("  cells in both that differ at all: %llu; of those, by a 16-bit float's last digit or so: %llu\n",
+           (unsigned long long)any, (unsigned long long)digit);
     for (int l = 0; l < LAYERS; l++) {
         if (sum_a[l][0] == 0 && sum_a[l][1] == 0 && sum_a[l][3] == 0 && sum_b[l][0] == 0 && sum_b[l][1] == 0 && sum_b[l][3] == 0)
             continue;
@@ -1008,6 +1036,9 @@ int main(int argc, char **argv)
     const int fight_rail_collide = (env = getenv("FIGHT_RAIL_COLLIDE")) != NULL && atoi(env);
     fight_alloc_margin = (env = getenv("LEAN_ALLOC")) != NULL ? (float)atof(env) : 0.f;
     const int fight_check = (env = getenv("FIGHT_CHECK")) != NULL ? atoi(env) : 0;   // any scenario
+    const int sphere_batch = (env = getenv("SPHERE_BATCH")) == NULL || atoi(env);   // any scenario
+    if ((env = getenv("FIGHT_PARTS")) != NULL)
+        fight_parts = atoi(env);
     char path[MAX_PATH];
 
     HMODULE d3d12 = LoadLibraryExA("d3d12.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -1024,7 +1055,15 @@ int main(int argc, char **argv)
     }
     IDXGIFactory6 *xf = NULL; mkdxgi(0, &IID_IDXGIFactory6, (void **)&xf);
     IDXGIAdapter4 *ad = NULL;
-    IDXGIFactory6_EnumAdapterByGpuPreference(xf, 0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, &IID_IDXGIAdapter4, (void **)&ad);
+    // BENCH_WARP=1: Microsoft's software device, to tell a driver's doing from the shader's
+    if (getenv("BENCH_WARP") && atoi(getenv("BENCH_WARP")))
+        IDXGIFactory6_EnumWarpAdapter(xf, &IID_IDXGIAdapter4, (void **)&ad);
+    else
+        IDXGIFactory6_EnumAdapterByGpuPreference(xf, 0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, &IID_IDXGIAdapter4, (void **)&ad);
+    if (ad && getenv("BENCH_WARP")) {
+        DXGI_ADAPTER_DESC1 add; IDXGIAdapter4_GetDesc1(ad, &add);
+        printf("adapter: %ls\n", add.Description);
+    }
     if (FAILED(ID3D12DeviceFactory_CreateDevice(f, (IUnknown *)ad, D3D_FEATURE_LEVEL_12_0, &IID_ID3D12Device, (void **)&dev))) {
         printf("CreateDevice failed\n");
         return 1;
@@ -1273,6 +1312,31 @@ int main(int argc, char **argv)
                 }
             }
         }
+
+        // FIGHT_PARTS: only some of a trail's three kinds of sphere, told apart by their luid
+        if (is_fight && fight_parts != 7) {
+            int kept = 0;
+            for (int i = 0; i < num_spheres; i++) {
+                const unsigned kind = (unsigned)((sphere_ptrs[i]->luid >> 48) & 3);   // 0 smoke, 2 heat, 1 quench
+                const int bit = kind == 0 ? 1 : kind == 2 ? 2 : 4;
+                if (sphere_ptrs[i]->layer != L_FIRE_TRAIL || (fight_parts & bit))
+                    sphere_ptrs[kept++] = sphere_ptrs[i];
+            }
+            num_spheres = kept;
+        }
+
+        if (getenv("FIGHT_PRINT") && frame == 0)
+            for (int i = 0; i < num_spheres; i++) {
+                const NvFlowGridEmitterSphereParams *sp = sphere_ptrs[i];
+                printf("SPHERE %d layer %d pos %.9g %.9g %.9g radius %.9g multisample %d target %.9g %.9g %.9g %.9g rate %.9g %.9g %.9g %.9g dt %.9g\n",
+                       i, sp->layer, sp->position.x, sp->position.y, sp->position.z, sp->radius, (int)sp->multisample,
+                       sp->temperature, sp->fuel, sp->burn, sp->smoke,
+                       sp->coupleRateTemperature, sp->coupleRateFuel, sp->coupleRateBurn, sp->coupleRateSmoke, dt);
+            }
+        // flow_build_params THE SPHERE EMITTERS OF A STEP IN TWO PASSES
+        if (!sphere_batch)
+            for (int i = 0; i < num_spheres; i++)
+                sphere_ptrs[i]->traceDeltaTime = -1.f;
 
         version++;
         NvFlowDatabaseTypeSnapshot types[5];
