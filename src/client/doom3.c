@@ -8203,8 +8203,10 @@ void CL_D3_RenderView(void)
             const d3e_entity_t *ent = &scene->entities[i];
             if (!ent->model || !Q_stristr(ent->model, "plasma_bolt"))
                 continue;
-            V_AddSphereLight(ent->origin, flash_peak * ball * (10.0f / ball_radius) * (10.0f / ball_radius),
-                             plasma[0], plasma[1], plasma[2], ball_radius);
+            // the light editor's "plasma_bolt" (lightedit.c A PROJECTILE'S LIGHT)
+            CL_ProjectileLight("plasma_bolt", ent->origin, NULL,
+                               flash_peak * ball * (10.0f / ball_radius) * (10.0f / ball_radius),
+                               ball_radius, plasma[0], plasma[1], plasma[2]);
         }
         const float canister = max(d3_plasma_canister_light->value, 0.0f);
         const float canister_radius = 2.0f;

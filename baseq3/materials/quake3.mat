@@ -3180,6 +3180,7 @@ models/players/razor/h_patriot:
 
 models/players/razor/h_razor:
 	texture_base materialDev/models/players/razor/h_razor.tga
+	specular_factor 0.25
 #	texture_normals materialDev/models/players/razor/h_razor_n.png
 #	texture_roughness materialDev/models/players/razor/h_razor_rough.png
 #	texture_metallic materialDev/models/players/razor/h_razor_metal.png
@@ -3229,9 +3230,10 @@ models/players/razor/patriot_gogs:
 
 models/players/razor/razor:
 	texture_base materialDev/models/players/razor/razor.tga
+	specular_factor 0.25
 #	texture_normals materialDev/models/players/razor/razor_n.png
-#	texture_roughness materialDev/models/players/razor/razor_rough.png
-#	texture_metallic materialDev/models/players/razor/razor_metal.png
+	texture_roughness materialDev/models/players/razor/razor_rough.png
+	texture_metallic materialDev/models/players/razor/razor_metal.png
 #	texture_height materialDev/models/players/razor/razor_height.png
 #	texture_emissive materialDev/models/players/razor/razor_light.png
 
@@ -4779,6 +4781,7 @@ models/weapons2/machinegun/f_machinegun:
 # scripts/models.shader
 #	stage0: map models/weapons2/machinegun/f_machinegun.tga; blendfunc GL_ONE GL_ONE
 	stage0_map materialDev/models/weapons2/machinegun/f_machinegun.jpg
+	emissive_factor 1
 #	texture_normals materialDev/models/weapons2/machinegun/f_machinegun_n.png
 #	texture_roughness materialDev/models/weapons2/machinegun/f_machinegun_rough.png
 #	texture_metallic materialDev/models/weapons2/machinegun/f_machinegun_metal.png
@@ -4934,10 +4937,10 @@ models/weapons2/rocketl/rocketl2:
 
 models/weapons2/shells/m_shell:
 	texture_base materialDev/models/weapons2/shells/m_shell.jpg
-	roughness_override 0.05
+	roughness_override -1
 #	texture_normals materialDev/models/weapons2/shells/m_shell_n.png
 	texture_roughness materialDev/models/weapons2/shells/m_shell_rough.jpg
-	texture_metallic materialDev/models/weapons2/shells/m_shell_metal.jpg
+	texture_metallic materialDev/models/weapons2/shells/m_shell_metal.png
 #	texture_height materialDev/models/weapons2/shells/m_shell_height.png
 #	texture_emissive materialDev/models/weapons2/shells/m_shell_light.png
 
@@ -9492,9 +9495,10 @@ textures/base_wall/dooreye:
 	stage2_map materialDev/textures/base_wall/dooreyelight.jpg
 #	texture_normals materialDev/textures/base_wall/dooreye_n.png
 #	texture_roughness materialDev/textures/base_wall/dooreye_rough.png
-#	texture_metallic materialDev/textures/base_wall/dooreye_metal.png
+	texture_metallic materialDev/textures/base_wall/dooreye_metal.png
+	emissive_factor 2
 #	texture_height materialDev/textures/base_wall/dooreye_height.png
-#	texture_emissive materialDev/textures/base_wall/dooreye_light.png
+	texture_emissive materialDev/textures/base_wall/dooreye_emit.png
 
 textures/base_wall/dooreye2:
 # scripts/base_wall.shader
@@ -9558,7 +9562,7 @@ textures/base_wall/glass01:
 	stage0_map materialDev/textures/effects/tinfx.jpg
 	specular_factor 1
 	kind GLASS
-	caustic 1
+	caustic 0
 #	stage1: map $lightmap; rgbGen identity; blendFunc filter
 #	texture_normals materialDev/textures/base_wall/glass01_n.png
 #	texture_roughness materialDev/textures/base_wall/glass01_rough.png
@@ -19832,8 +19836,10 @@ textures/sfx/proto_zzztblu3:
 # scripts/sfx.shader
 #	stage0: map textures/sfx/proto_zzztblu3.tga; tcGen environment; tcMod turb 0 0.25 0 0.5; tcmod scroll 1 1; blendfunc GL_ONE GL_ONE
 	stage0_map materialDev/textures/sfx/proto_zzztblu3.jpg
+	kind TRANSPARENT
 #	texture_normals materialDev/textures/sfx/proto_zzztblu3_n.png
-#	texture_roughness materialDev/textures/sfx/proto_zzztblu3_rough.png
+	texture_roughness materialDev/textures/sfx/proto_zzztblu3_rough.png
+	is_light 1
 #	texture_metallic materialDev/textures/sfx/proto_zzztblu3_metal.png
 #	texture_height materialDev/textures/sfx/proto_zzztblu3_height.png
 #	texture_emissive materialDev/textures/sfx/proto_zzztblu3_light.png

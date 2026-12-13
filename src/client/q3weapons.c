@@ -2591,8 +2591,9 @@ static void q3w_draw_plasma(const vec3_t origin)
 {
     entity_t e;
 
-    // cg_weapons.c: the plasma's missileDlight, 200 in its blue
-    V_AddLight(origin, 200, 0.6f, 0.6f, 1.0f);
+    // cg_weapons.c: the plasma's missileDlight, 200 in its blue - the light
+    // editor's "plasma" (lightedit.c A PROJECTILE'S LIGHT)
+    CL_ProjectileLight("plasma", origin, NULL, 200, 0, 0.6f, 0.6f, 1.0f);
 
     if (!q3w.plasma_sprite || !CL_PathTraced())
         return;
@@ -2623,7 +2624,7 @@ void CL_Q3W_AddSprite(const entity_state_t *s1, const vec3_t origin_in)
 
     q3w_dbg.balls++;
     if (s1->frame != Q3_SPRITE_PLASMA) {
-        V_AddLight(origin, 200, 0.6f, 0.6f, 1.0f);
+        CL_ProjectileLight("plasma", origin, NULL, 200, 0, 0.6f, 0.6f, 1.0f);
         return;
     }
     q3w_draw_plasma(origin);

@@ -1620,15 +1620,26 @@ uint fog_light_static_count(uint cluster_idx)
    what carries it. The rest of them, and every other dynamic light, take the
    pick as before. 0 = all of them in the pick, as before. Returns how many
    entries after the static ones are so shaded. */
-uint fog_light_exact_count(uint cluster_idx, uint n_static)
+// how many entries right after a cluster's static ones are lights main.c
+// packed there for the fog to read without drawing for them
+// (fog_num_exact_lights): the moving editor lights and, under
+// pt_fog_dyn_smooth, the client's own dynamic lights after them
+uint fog_light_group_count(uint cluster_idx, uint n_static)
 {
-	uint cap = uint(clamp(global_ubo.pt_fog_dyn_exact, 0.0, 16.0));
-	if (cap == 0u || global_ubo.fog_num_exact_lights <= 0)
+	if (global_ubo.fog_num_exact_lights <= 0)
 		return 0u;
 	uint end = fog_light_list_below(cluster_idx, uint(max(global_ubo.num_static_lights, 0))
 	                                           + uint(max(global_ubo.fog_num_bmodel_lights, 0))
 	                                           + uint(global_ubo.fog_num_exact_lights));
-	return min(end - min(end, n_static), cap);
+	return end - min(end, n_static);
+}
+
+uint fog_light_exact_count(uint cluster_idx, uint n_static)
+{
+	uint cap = uint(clamp(global_ubo.pt_fog_dyn_exact, 0.0, 16.0));
+	if (cap == 0u)
+		return 0u;
+	return min(fog_light_group_count(cluster_idx, n_static), cap);
 }
 
 FogReservoir fog_ris_initial_part(uint cluster_idx, vec3 p, vec3 view_dir, float g, uint seed,
@@ -1773,6 +1784,21 @@ vec3 fog_shade_chosen(vec3 p, vec3 view_dir, float g, vec3 rnd, uint chosen_idx,
 	if (pdfw <= 0.0)
 		return vec3(0);
 
+	/* THE FOG GLOWS WHERE THE TEXTURE GLOWS (pt_fog_light_texel, Matt,
+	   2026-12-13: "the volume fog is not conforming to the light shape").
+	   Surfaces read the emissive texel under the point the shadow ray goes to
+	   (pt_light_texel, light_sampling.h light_texel_color); the fog read the
+	   triangle's mean, so a triangle with a small bright patch lit the fog from
+	   its WHOLE area - a glow centred on the triangle, not on the patch. Same
+	   texel, same scale here; the pick still goes by the mean (as the
+	   surfaces'), so the power per light is unchanged. 0 = the mean.
+	   Read BEFORE the shadow ray: after it, the triangle stayed live across the
+	   ray query and the driver spilled 4 KB of shared memory per group
+	   (froxel_scatter 256 -> 4608 B, god_rays 3072 -> 6144 B); here, none. */
+	vec3 emit_color = light.color;
+	if (uint(light.type) == DYNLIGHT_POLYGON && global_ubo.pt_fog_light_texel != 0)
+		emit_color = light_texel_color(chosen_idx, light, pos_light);
+
 	vec3 d = pos_light - p;
 	float dist = length(d);
 	if (dist < 1e-4)
@@ -1802,7 +1828,8 @@ vec3 fog_shade_chosen(vec3 p, vec3 view_dir, float g, vec3 rnd, uint chosen_idx,
 	// because the RIS target function needs the same value.
 	float phase = ScatterPhase_HenyeyGreenstein(dot(view_dir, L), g);
 
-	vec3 contribution = light.color * emit_tint
+
+	vec3 contribution = emit_color * emit_tint
 	                  * (profile * phase * fog_light_vol_scale(light.volumetric_scale, p)
 	                     * light.light_style_scale * W / pdfw);
 
@@ -1891,12 +1918,177 @@ vec3 getVolumeLightInscatterWithSky_static(uint cluster_idx, vec3 p, vec3 view_d
 	return fog_shade_chosen(p, view_dir, g, rnd, r.y, fog_reservoir_W(r)) + sky_term;
 }
 
+/*
+=================
+fog_dynamic_smooth
+
+FLASHES AND PROJECTILES ARE NEVER MISSED (pt_fog_dyn_smooth; Matt, 2026-12-13:
+"would be awesome if we could come up with smooth that looks better for those
+fast moving lights, like for muzzle flashes and projectiles").
+
+A gun's flash, a rocket, a blaster bolt, an explosion's light, the flashlight:
+each is ONE sphere or spot light, on the short history (~2.5 frames) so its
+glow does not trail 1.7 s behind it. What made that glow grainy was never the
+light - a sphere shaded from a point is all but noiseless - but the PICK. The
+dynamic candidate loop draws pt_fog_light_samples (8) entries at random from
+every moving light the camera's cluster lists: the glowing triangles of the gun
+in the hand, of each monster that has walked, of each rocket's model, every
+beam, every puff of Flow's fire - and the flash is one entry among them. Among
+100 a cell draws it 8 frames in 100, at 12 times its brightness, which the
+firefly clamp then cuts: sparkle, and less light than there is.
+
+main.c packs the client's own dynamic lights (not a model's triangles) right
+after the fixtures, behind the moving editor lights (partition_bmodel_lights,
+fog_num_exact_lights), those worth most to this view first. A cell reads the
+first pt_fog_dyn_smooth of them EVERY frame, and with them Flow's lights - an
+explosion's, a rocket's fireball, at most FLOW_MAX_LIGHTS - which stay the last
+of the model lights (fog_num_flow_lights):
+
+  - all of them are candidates of the ONE pick, each at its true weight
+    (drawn with certainty, source pdf 1), beside the pt_fog_light_samples
+    random draws from every other moving light (source pdf 1/n, weight x n /
+    draws). A light that is nearly all of the light at a cell wins it nearly
+    every frame, at a weight near 1: no sparkle, and the same one ray;
+  - but where one of the first pt_fog_dyn_exact (at most 4) of them SHARES a
+    cell - it is between FOG_DYN_OWN_SHARE and 1 - FOG_DYN_OWN_SHARE of all
+    the moving light there - the pick would flip between it and the others
+    from frame to frame, which shows wherever one of them is in shadow and
+    the other is not. There it is taken out of the pick and shaded with a ray
+    of its own, weight 1.
+
+Unbiased: every light is either shaded outright or a candidate at its true
+weight, and the reservoir's weight divides the winner's back out; which of the
+two a light gets is decided from the estimates alone, never from its sample.
+The rays: the pick's one, as before, and one more per light only where lights
+share a cell.
+=================
+*/
+#define FOG_DYN_OWN_SHARE 0.1
+
+vec3 fog_dynamic_smooth(uint cluster_idx, vec3 p, vec3 view_dir, float g, vec3 rnd, uint seed)
+{
+	uint n_reg    = cluster_list_count(cluster_idx);
+	uint n_static = min(fog_light_static_count(cluster_idx), n_reg);
+	uint n_read   = min(fog_light_group_count(cluster_idx, n_static),
+	                    uint(clamp(global_ubo.pt_fog_dyn_smooth, 0.0, 32.0)));
+	n_read        = min(n_read, n_reg - n_static);
+	uint n_own    = min(n_read, uint(clamp(global_ubo.pt_fog_dyn_exact, 0.0, 4.0)));
+	// Flow's: the list's last entries, from the first of Flow's lights on
+	uint n_flow   = 0u;
+	if (global_ubo.fog_num_flow_lights > 0)
+	{
+		uint first_flow = uint(max(global_ubo.num_static_lights, 0))
+		                + uint(max(global_ubo.fog_num_model_lights - global_ubo.fog_num_flow_lights, 0));
+		n_flow = min(n_reg - fog_light_list_below(cluster_idx, first_flow),
+		             n_reg - n_static - n_read);
+	}
+	// every other moving light, between the two: the random draws' range
+	uint n_rest   = n_reg - n_static - n_read - n_flow;
+	uint n_sure   = n_read + n_flow;
+
+	if (n_sure == 0u && n_rest == 0u)
+		return vec3(0);
+
+	fog_rng_state = seed;
+	fog_rand();   // one step off the seed, as fog_ris_initial_part
+
+	uint  M        = (n_rest > 0u) ? uint(clamp(global_ubo.pt_fog_light_samples, 1.0, 32.0)) : 0u;
+	float per_draw = (M > 0u) ? float(n_rest) / float(M) : 0.0;
+
+	FogReservoir r = fog_reservoir_empty();
+	r.M = 1.0;   // each weight below is already per draw
+
+	// what each of the first few is worth here; they join the pick or get a
+	// ray of their own once the others' weight is known (components picked by
+	// hand: a vector indexed at run time goes to local memory on NVIDIA)
+	vec4 own_e = vec4(0);
+
+	// the lights read every frame - the client's, then Flow's - then the
+	// random draws from the rest
+	for (uint k = 0u; k < n_sure + M; k++)
+	{
+		uint  place = n_static + k;
+		float scale = 1.0;
+		if (k >= n_sure)
+		{
+			place = n_static + n_read + uint(fog_rand() * float(n_rest)) % n_rest;
+			scale = per_draw;
+		}
+		else if (k >= n_read)
+			place = n_reg - n_flow + (k - n_read);
+
+		uint  light_idx = fog_light_at(cluster_idx, place);
+		float e = fog_target(light_idx, p, view_dir, g);
+		if (!(e > 0.0))
+			continue;
+
+		if (k < n_own)
+		{
+			if (k == 0u)      own_e.x = e;
+			else if (k == 1u) own_e.y = e;
+			else if (k == 2u) own_e.z = e;
+			else              own_e.w = e;
+			continue;
+		}
+
+		float w = e * scale;
+		r.wsum += w;
+		if (fog_rand() * r.wsum <= w)
+		{
+			r.y     = light_idx;
+			r.p_hat = e;
+		}
+	}
+
+	float total  = r.wsum + own_e.x + own_e.y + own_e.z + own_e.w;
+	float own_lo = FOG_DYN_OWN_SHARE * total;
+	float own_hi = (1.0 - FOG_DYN_OWN_SHARE) * total;
+
+	// the first few, each on its own or into the pick; then the pick (i == n_own)
+	vec3 sum = vec3(0);
+	for (uint i = 0u; i <= n_own; i++)
+	{
+		uint  light_idx = r.y;
+		float W = 1.0;
+
+		if (i < n_own)
+		{
+			float e = (i == 0u) ? own_e.x : (i == 1u) ? own_e.y : (i == 2u) ? own_e.z : own_e.w;
+			if (!(e > 0.0))
+				continue;
+			light_idx = fog_light_at(cluster_idx, n_static + i);
+			if (e < own_lo || e > own_hi)
+			{
+				// faint here, or all but alone: a candidate like the others
+				r.wsum += e;
+				if (fog_rand() * r.wsum <= e)
+				{
+					r.y     = light_idx;
+					r.p_hat = e;
+				}
+				continue;
+			}
+		}
+		else
+			W = fog_reservoir_W(r);
+
+		sum += fog_shade_chosen(p, view_dir, g, rnd, light_idx, W);
+	}
+
+	return sum;
+}
+
 vec3 fog_dynamic_inscatter(uint cluster_idx, vec3 p, vec3 view_dir, vec3 rnd, uint seed)
 {
 	if (int(FOG_ISOLATE_F) == 1)
 		return vec3(0);
 
 	float g = fog_eccentricity();
+
+	// FLASHES AND PROJECTILES ARE NEVER MISSED; 0 = the pick below, as before
+	if (global_ubo.pt_fog_dyn_smooth > 0.0)
+		return (cluster_idx != ~0u) ? fog_dynamic_smooth(cluster_idx, p, view_dir, g, rnd, seed)
+		                            : vec3(0);
 
 	// MOVING LIGHTS SHADED EXACTLY: each with its own visibility ray, weight 1
 	vec3 exact = vec3(0);

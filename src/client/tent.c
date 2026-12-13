@@ -3223,6 +3223,7 @@ static void CL_Q1TempEntity(void)
             // the bolt's light only: a muzzle-flash light this shooter's flash
             // made just before (cl_q1_flash_dl) goes out
             const int e = te.entity1;
+            LE_Q1MuzzleOut(e);      // ... or the editor's (QUAKE'S FLASHES OF LIGHT)
             if (e > 0 && e < MAX_EDICTS && cl_q1_flash_dl[e]) {
                 cdlight_t *fl = cl_q1_flash_dl[e];
                 if (fl->key == e && fl->die == cl_q1_flash_die[e] && fl->die >= cl.time) {
@@ -3273,8 +3274,19 @@ static void CL_Q1TempEntity(void)
         // not while the shooter draws a bolt: that is all the light there is
         // (cl_q1_flash_dl)
         if (te.entity1 > 0 && te.entity1 < MAX_EDICTS && !CL_Q1EntityHasBolt(te.entity1)) {
+            static const vec3_t flash_color = { 1.0f, 0.85f, 0.6f };
+            const float radius = 200 + (Q_rand() & 31);
             centity_t *pl = &cl_entities[te.entity1];
             vec3_t fv;
+
+            // an editor light, one per gun, that "light debug_on" shows and
+            // "light edit" sizes, moves and dims (lightedit.c QUAKE'S FLASHES
+            // OF LIGHT; Matt, 2026-12-13); not taken (light_q1_muzzle 0, GL):
+            // this one
+            if (LE_Q1MuzzleFlash(te.entity1, radius, flash_color, cl.time + 100)) {
+                cl_q1_flash_dl[te.entity1] = NULL;
+                break;
+            }
 
             dl = CL_AllocDlight(te.entity1);
             if (te.entity1 == cl.frame.clientNum + 1)
@@ -3284,9 +3296,9 @@ static void CL_Q1TempEntity(void)
             AngleVectors(pl->current.angles, fv, NULL, NULL);
             dl->origin[2] += 16;
             VectorMA(dl->origin, 18, fv, dl->origin);
-            dl->radius = 200 + (Q_rand() & 31);
+            dl->radius = radius;
             dl->die = cl.time + 100;
-            VectorSet(dl->color, 1.0f, 0.85f, 0.6f);
+            VectorCopy(flash_color, dl->color);
             cl_q1_flash_dl[te.entity1] = dl;
             cl_q1_flash_die[te.entity1] = dl->die;
         }

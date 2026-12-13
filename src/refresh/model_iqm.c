@@ -830,6 +830,10 @@ bool R_ComputeIQMTransforms(const iqm_model_t* model, const entity_t* entity, fl
 	if (oldframe < 0)
 		oldframe += (int)model->num_frames;
 	const float backlerp = entity->backlerp;
+	// the snapping joints on a frame of their own (entity_t.snap_frame), -1 none
+	int snap = -1;
+	if (entity->snap_frame > 0 && model->jointSnap)
+		snap = (entity->snap_frame - 1) % (int)model->num_frames;
 
 	// copy or lerp animation frame pose
 	if (oldframe == frame)
@@ -871,6 +875,23 @@ bool R_ComputeIQMTransforms(const iqm_model_t* model, const entity_t* entity, fl
 		}
 	}
 
+	/* THE ARCS ON THEIR OWN CLOCK (Matt, 2026-12-13, the Thunderbolt: "the
+	   lightning between the two electrodes on the lightning gun should animate
+	   faster. The main shaft can be left alone"): the snapping joints take
+	   entity_t.snap_frame's pose, whole, while the rest keeps its frames. */
+	if (snap >= 0)
+	{
+		const iqm_transform_t* snap_pose = &model->poses[snap * model->num_poses];
+		for (uint32_t j = 0; j < model->num_poses && j < model->num_joints; j++)
+		{
+			if (!model->jointSnap[j])
+				continue;
+			VectorCopy(snap_pose[j].translate, relativeJoints[j].translate);
+			QuatCopy(snap_pose[j].rotate, relativeJoints[j].rotate);
+			VectorCopy(snap_pose[j].scale, relativeJoints[j].scale);
+		}
+	}
+
 	// multiply by inverse of bind pose and parent 'pose mat' (bind pose transform matrix)
 	relativeJoint = relativeJoints;
 	const int* jointParent = model->jointParents;
@@ -899,9 +920,9 @@ bool R_ComputeIQMTransforms(const iqm_model_t* model, const entity_t* entity, fl
 	   (model_md5.c MD5_SnapRiders). Snapped alone, v_nail2's flash held a frame's
 	   angle while the barrels turned between frames, and sat between two of them.
 	   pose x bind of the rider = its blended absolute transform. */
-	if (model->jointSnapRider && oldframe != frame)
+	if (model->jointSnapRider && (oldframe != frame || snap >= 0))
 	{
-		const int near_frame = backlerp >= 0.5f ? oldframe : frame;
+		const int near_frame = snap >= 0 ? snap : backlerp >= 0.5f ? oldframe : frame;
 		for (uint32_t j = 0; j < model->num_joints && j < model->num_poses; j++)
 		{
 			if (!model->jointSnap[j])
@@ -925,7 +946,7 @@ bool R_ComputeIQMTransforms(const iqm_model_t* model, const entity_t* entity, fl
 	   normalize. Only joints with no children ride, so nothing hangs off it. */
 	if (model->jointSnapParked && cl_md5_flash_hide && cl_md5_flash_hide->integer)
 	{
-		const int near_frame = (oldframe == frame || backlerp < 0.5f) ? frame : oldframe;
+		const int near_frame = snap >= 0 ? snap : (oldframe == frame || backlerp < 0.5f) ? frame : oldframe;
 		const byte *parked = model->jointSnapParked + (size_t)near_frame * model->num_joints;
 		for (uint32_t j = 0; j < model->num_joints && j < model->num_poses; j++)
 		{

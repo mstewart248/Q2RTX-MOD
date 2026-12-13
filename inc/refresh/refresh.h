@@ -236,6 +236,12 @@ typedef struct entity_s {
 	// d3_melt_height above it, wet blood at the edge in place of the fire
 	bool d3_melt;
 	float d3_melt_z0, d3_melt_height;
+
+	// An md5's snapping joints (model_md5.c md5_snap_joint: muzzle flames, the
+	// Thunderbolt's arcs) on a frame of their own: that frame + 1, 0 = the
+	// nearer of frame and oldframe as usual. The Thunderbolt's arcs flicker
+	// faster than its 10 Hz frames this way (entities.c cl_q1_arc_rate).
+	int snap_frame;
 } entity_t;
 
 typedef enum dlight_type_e

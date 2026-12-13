@@ -4514,9 +4514,13 @@ static void fill_model_instance(ModelInstance* instance, const entity_t* entity,
 		instance->material |= MATERIAL_FLAG_LIGHT;
 }
 
+// fog_read: the client's own lights, which the froxel fog reads every frame
+// under pt_fog_dyn_smooth (window[1] below); false for Flow's and the author's
 static void
-add_dlights(const dlight_t* dlights, int num_dlights, light_poly_t* light_list, int* num_lights, int max_lights, bsp_t* bsp, int* light_entity_ids)
+add_dlights(const dlight_t* dlights, int num_dlights, light_poly_t* light_list, int* num_lights, int max_lights, bsp_t* bsp, int* light_entity_ids, bool fog_read)
 {
+	fog_read = fog_read && cvar_pt_fog_dyn_smooth && cvar_pt_fog_dyn_smooth->value > 0.f;
+
 	for (int i = 0; i < num_dlights; i++)
 	{
 		if (*num_lights >= max_lights)
@@ -4581,9 +4585,14 @@ add_dlights(const dlight_t* dlights, int num_dlights, light_poly_t* light_list, 
 			// (dlight_t.carried, V_SetLightCarried: Doom 3's flashlight and gun
 			// flashes) - its shadow rays then skip the player's own body and gun.
 			light->window[0] = dlight->carried ? 1.f : 0.f;
-			// ... and window[1] that the froxel fog shades it exactly
-			// (dlight_t.fog_exact, partition_bmodel_lights) - read on the CPU only
-			light->window[1] = (dlight->fog_exact && !dlight->fixture) ? 1.f : 0.f;
+			// ... and window[1] that the froxel fog reads it every frame rather
+			// than drawing for it (partition_bmodel_lights) - read on the CPU
+			// only: 2 a moving editor light (dlight_t.fog_exact), 1 any other of
+			// the client's lights under pt_fog_dyn_smooth (FLASHES AND
+			// PROJECTILES ARE NEVER MISSED) - but one that gives the fog nothing
+			light->window[1] = dlight->fixture ? 0.f
+			                 : dlight->fog_exact ? 2.f
+			                 : (fog_read && dlight->volumetric_scale != 0.f) ? 1.f : 0.f;
 			light->window[2] = 0.f;
 
 			switch (dlight->light_type) {
@@ -8492,8 +8501,34 @@ static int num_bmodel_lights = 0;
    the fixtures, before every other model light, and num_exact_lights counts
    them: [fixtures][moving editor lights][the rest, Flow's last as before]. */
 static int num_exact_lights = 0;
+// how many of the last model lights are Flow's (FLASHES AND PROJECTILES ARE
+// NEVER MISSED, below): the fog reads those every frame too, where they are
+static int num_fog_flow_lights = 0;
 
-// 0 a fixture, 1 a moving light shaded exactly, 2 any other
+/* FLASHES AND PROJECTILES ARE NEVER MISSED (pt_fog_dyn_smooth, fog_medium.glsl
+   fog_dynamic_smooth; Matt, 2026-12-13: "would be awesome if we could come up
+   with smooth that looks better for those fast moving lights, like for muzzle
+   flashes and projectiles"). Under it the client's own dynamic lights - a
+   gun's flash, a rocket, a bolt, an explosion, the flashlight (add_dlights'
+   window[1] = 1; not Flow's, not a model's glowing triangles) - join that
+   group behind the moving editor lights (window[1] = 2), and a froxel cell
+   reads the first pt_fog_dyn_smooth of the group every frame instead of
+   drawing for them among every moving light. The first few get a ray of their
+   own, so they go in the order of what they are worth to this view: power
+   over the square of the distance from the eye. The order changes from frame
+   to frame; the lights are matched by hash, not by index. */
+static float
+fog_read_key(const light_poly_t *l, const float *eye)
+{
+	if (l->window[1] > 1.5f)
+		return 3.0e38f;     // a moving editor light: first, in the order they came
+	const float lum = 0.2126f * l->color[0] + 0.7152f * l->color[1] + 0.0722f * l->color[2];
+	const float radius = l->positions[3];
+	const float d2 = DistanceSquared(l->positions, eye);
+	return lum * radius * radius / max(d2, 64.f * 64.f);
+}
+
+// 0 a fixture, 1 a light the fog reads every frame, 2 any other
 static int model_light_group(int i, const int *ids)
 {
 	if (((const entity_hash_t*)&ids[i])->bsp)
@@ -8584,7 +8619,8 @@ partition_bmodel_lights(void)
 	mlight_track_time = now;
 
 	// 0 a fixture that stays put (kept), 1 a fixture that moved within the hold
-	// (split only), 2 a moving light shaded exactly, 3 any other
+	// (split only), 2 a light the fog reads every frame (a moving editor light,
+	// the client's own under pt_fog_dyn_smooth), 3 any other
 	bool in_order = true;
 	for (int i = 0; i < num_model_lights; i++)
 	{
@@ -8603,14 +8639,51 @@ partition_bmodel_lights(void)
 	num_exact_lights = count[2];
 	num_kept_lights = split ? count[0] : -1;
 
+	// FLASHES AND PROJECTILES ARE NEVER MISSED: the lights the fog reads every
+	// frame go in the order of what they are worth to this view (fog_read_key),
+	// the moving editor lights first - a cell reads only the first few
+	static int read_index[MAX_MODEL_LIGHTS];
+	static float read_key[MAX_MODEL_LIGHTS];
+	int n_read = 0;
+	bool read_in_order = true;
+	if (count[2] > 1 && cvar_pt_fog_dyn_smooth->value > 0.f && vkpt_refdef.fd)
+	{
+		for (int i = 0; i < num_model_lights; i++)
+		{
+			if (groups[i] != 2)
+				continue;
+			const float key = fog_read_key(&model_lights[i], vkpt_refdef.fd->vieworg);
+			int pos = n_read++;
+			// a stable insertion: equal keys stay in the order they came
+			for (; pos > 0 && read_key[pos - 1] < key; pos--)
+			{
+				read_key[pos] = read_key[pos - 1];
+				read_index[pos] = read_index[pos - 1];
+				read_in_order = false;
+			}
+			read_key[pos] = key;
+			read_index[pos] = i;
+		}
+	}
+
 	// already in order: no group before one it should follow
-	if (in_order)
+	if (in_order && read_in_order)
 		return;
 
 	for (int group = 0; group < 4; group++)
 	{
 		if (!count[group])
 			continue;
+		if (group == 2 && n_read > 0)
+		{
+			for (int k = 0; k < n_read; k++)
+			{
+				sorted_lights[n] = model_lights[read_index[k]];
+				sorted_ids[n] = ids[read_index[k]];
+				n++;
+			}
+			continue;
+		}
 		for (int i = 0; i < num_model_lights; i++)
 		{
 			if (groups[i] != group)
@@ -9232,6 +9305,7 @@ vkpt_prepare_frame(refdef_t *fd, int waterLevel, vkpt_frame_prep_t *prep)
 	vkpt_pt_mark_world_instances();
 	CPUPROF_DETAIL_BEGIN(ENT_PREP);	// the profiler's CPU breakdown (cpuprof.h)
 	prepare_entities(&upload_info);
+	num_fog_flow_lights = 0;
 	if (bsp_world_model && render_world)
 	{
 		vkpt_build_beam_lights(model_lights, &num_model_lights, MAX_MODEL_LIGHTS, bsp_world_model, fd->entities, fd->num_entities, prev_adapted_luminance, light_entity_ids[entity_frame_num], &num_model_lights);
@@ -9240,23 +9314,25 @@ vkpt_prepare_frame(refdef_t *fd, int waterLevel, vkpt_frame_prep_t *prep)
 		vkpt_flow_beam_lights(model_lights, &num_model_lights, MAX_MODEL_LIGHTS, bsp_world_model, light_entity_ids[entity_frame_num]);
 		// Doom 3's sparks (r_quad_t R_QUAD_EMIT, pt_spark_lights)
 		vkpt_build_quad_lights(model_lights, &num_model_lights, MAX_MODEL_LIGHTS, bsp_world_model, prev_adapted_luminance, light_entity_ids[entity_frame_num]);
-		add_dlights(vkpt_refdef.fd->dlights, vkpt_refdef.fd->num_dlights, model_lights, &num_model_lights, MAX_MODEL_LIGHTS, bsp_world_model, light_entity_ids[entity_frame_num]);
+		add_dlights(vkpt_refdef.fd->dlights, vkpt_refdef.fd->num_dlights, model_lights, &num_model_lights, MAX_MODEL_LIGHTS, bsp_world_model, light_entity_ids[entity_frame_num], true);
 		// 'mat author''s flashlight, at the free camera (moved there above, by
 		// vkpt_freecam_update); before Flow's, which must stay the last lights
 		dlight_t author_light;
 		if (MAT_AuthorCameraLight(vkpt_refdef.fd, &author_light))
-			add_dlights(&author_light, 1, model_lights, &num_model_lights, MAX_MODEL_LIGHTS, bsp_world_model, light_entity_ids[entity_frame_num]);
+			add_dlights(&author_light, 1, model_lights, &num_model_lights, MAX_MODEL_LIGHTS, bsp_world_model, light_entity_ids[entity_frame_num], false);
 
 		// What NVIDIA Flow's fire and plasma give off (pt_flow_lighting), from
 		// the glow two frames ago - see flow_lights_collect.
 		dlight_t flow_lights[FLOW_MAX_LIGHTS];
 		const int num_flow_lights = vkpt_flow_lights(flow_lights, FLOW_MAX_LIGHTS);
 		const int first_flow_light = num_model_lights;
-		add_dlights(flow_lights, num_flow_lights, model_lights, &num_model_lights, MAX_MODEL_LIGHTS, bsp_world_model, light_entity_ids[entity_frame_num]);
+		add_dlights(flow_lights, num_flow_lights, model_lights, &num_model_lights, MAX_MODEL_LIGHTS, bsp_world_model, light_entity_ids[entity_frame_num], false);
 		// The smoke's probes of the world's light leave these out - the smoke
 		// has them already. They are the last of the model lights, and stay so:
 		// partition_bmodel_lights moves only the BSP-bound ones, to the front.
 		vkpt_flow_set_env(bsp_world_model, vkpt_refdef.bsp_mesh_world.num_light_polys + first_flow_light, num_model_lights - first_flow_light);
+		// ... and the froxel fog reads them every frame (pt_fog_dyn_smooth)
+		num_fog_flow_lights = num_model_lights - first_flow_light;
 	}
 	else if (!render_world)
 	{
@@ -9265,7 +9341,7 @@ vkpt_prepare_frame(refdef_t *fd, int waterLevel, vkpt_frame_prep_t *prep)
 		// to run only with a world, so the menu model got none and showed nothing
 		// but its own emissives. Without a BSP they all go into list 0, which
 		// fill_model_instance gives every no-world instance.
-		add_dlights(vkpt_refdef.fd->dlights, vkpt_refdef.fd->num_dlights, model_lights, &num_model_lights, MAX_MODEL_LIGHTS, NULL, light_entity_ids[entity_frame_num]);
+		add_dlights(vkpt_refdef.fd->dlights, vkpt_refdef.fd->num_dlights, model_lights, &num_model_lights, MAX_MODEL_LIGHTS, NULL, light_entity_ids[entity_frame_num], false);
 	}
 	CPUPROF_DETAIL_END(ENT_PREP);
 
@@ -9287,6 +9363,7 @@ vkpt_prepare_frame(refdef_t *fd, int waterLevel, vkpt_frame_prep_t *prep)
 	ubo->fog_num_model_lights = num_model_lights;
 	ubo->fog_num_bmodel_lights = num_bmodel_lights;
 	ubo->fog_num_exact_lights = num_exact_lights;
+	ubo->fog_num_flow_lights = num_fog_flow_lights;
 	// Doom 3's heat haze, for the eye's rays to bend through (pt_heat_haze)
 	vkpt_haze_fill_ubo(ubo);
 
@@ -9503,7 +9580,8 @@ vkpt_prepare_frame(refdef_t *fd, int waterLevel, vkpt_frame_prep_t *prep)
 	ubo->count_rays = ray_count_wanted() ? 1 : 0;
 	// the arcade machine's screen through its tube (material.c THE ARCADE MACHINE'S TUBE)
 	vkpt_d3_gui_crt_ubo(&ubo->crt_screen_texture, &ubo->crt_screen_mode);
-	ubo->crt_screen_pad2 = 0;	// (the slot before it is fog_num_exact_lights, set with the fog's counts)
+	// (the two slots after them are fog_num_exact_lights and fog_num_flow_lights,
+	// set with the fog's counts)
 
 	// Photo mode fog (fog_accum_march in global_ubo.h): the march runs at
 	// full resolution and the filter reads it per pixel, so the froxel grid

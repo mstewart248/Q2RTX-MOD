@@ -250,6 +250,17 @@ int vkpt_q3_paint_stage_count(const pbr_material_t *mat);
 bool vkpt_q3_stage_paint_info(const pbr_material_t *mat, int stage, const image_t **picture, bool *clamp,
                               float tc[6], const char **why);
 
+/* 'mat author' painting a stage's glow - the brightness of its own picture.
+   vkpt_q3_stage_glows: whether stage `stage` of `mat`'s program is light of its
+   own (added with no light at the surface, not a colour the light multiplies);
+   false with *why. vkpt_q3_glow_stage: the first such stage, -1 none.
+   vkpt_q3_draws_image: whether any stage of the program draws `image` - a .mat
+   entry's texture_emissive is not drawn when a stage<N>_map replaces the glow
+   stage's picture. */
+bool vkpt_q3_stage_glows(const pbr_material_t *mat, int stage, const char **why);
+int vkpt_q3_glow_stage(const pbr_material_t *mat);
+bool vkpt_q3_draws_image(const pbr_material_t *mat, const image_t *image);
+
 /* QUAKE III SKY. R_SetSky_RTX hands over the map's sky shader (NULL for a map
    without one). Its cloud layers are drawn per ray, moving (shader/q3_sky.glsl),
    unless pt_q3_sky_clouds is 0; its q3map_sun is the map's sun under its own

@@ -783,6 +783,35 @@ static bool stage_info(const image_t **picture, const char **why)
 	return vkpt_q3_stage_paint_info(au.mat, au.stage, picture, &au.stage_clamp, au.stage_tc, why);
 }
 
+/* A stage paints its own roughness, metallic and normal maps, and - when it
+   glows (vkpt_q3_stage_glows) - its picture's brightness as its emissive (A
+   STAGE'S GLOW). False, with (why), for the rest. */
+static bool stage_slot_ok(int stage, int slot, const char **why)
+{
+	const char *dummy;
+	if (!why)
+		why = &dummy;
+	*why = "";
+	if (slot <= SLOT_NORMAL)
+		return true;
+	if (slot == SLOT_EMISSIVE)
+		return au.mat && vkpt_q3_stage_glows(au.mat, stage, why);
+	*why = "a stage has no map of that kind: 'material' in the maps row paints the material's";
+	return false;
+}
+
+/* The stage whose picture is the glow a Quake III material shows, when the
+   material's own emissive map is not drawn at all - its glow stage keeps a
+   picture of its own (a stage<N>_map line); else -1. Painting the material's
+   emissive then changes nothing seen (A STAGE'S GLOW; dooreye, 12-13). */
+static int glow_drawn_by_stage(void)
+{
+	if (!material_ok() || !au.mat->q3_program || au.mat->multiply_decal
+		|| vkpt_q3_draws_image(au.mat, au.mat->image_emissive))
+		return -1;
+	return vkpt_q3_glow_stage(au.mat);
+}
+
 /* An emissive map this tool painted: <base>_emit[_N].png, its alpha the
    brightness, its colours the albedo's times it (texel_put). Any other emissive
    map - none, a _light, one made from the base's bright texels, a solid colour
@@ -855,9 +884,10 @@ static image_t *author_image(void)
 	if (au.stage >= 0)
 	{
 		const char *file;
-		if (au.slot > SLOT_NORMAL || !stage_info(NULL, NULL))
+		if (!stage_info(NULL, NULL) || !stage_slot_ok(au.stage, au.slot, NULL))
 			return NULL;
-		return (image_t *)vkpt_q3_stage_image(au.mat, au.stage, au.slot + 1, &file);
+		// a stage's emissive is its own picture (A STAGE'S GLOW)
+		return (image_t *)vkpt_q3_stage_image(au.mat, au.stage, au.slot == SLOT_EMISSIVE ? 0 : au.slot + 1, &file);
 	}
 	image_t *img = slot_image(au.mat, au.slot);
 	if (au.slot == SLOT_EMISSIVE)
@@ -1452,6 +1482,139 @@ static void emit_scale(const image_t *img, const byte px[3], const float k[3], b
 	}
 }
 
+/* A STAGE'S GLOW (Matt, 2026-12-13, textures/base_wall/dooreye: "The actual
+   emissive part is stage2. But I have no way to set the brightness of the
+   pixels on this stage. Can we add emissive to the options to modify on
+   texture stages?"). A Quake III stage that glows (vkpt_q3_stage_glows: added
+   over the lit surface, like dooreye's blendFunc GL_ONE GL_ONE eye) has no
+   emissive map: its own picture is the light. So a stage's emissive paints
+   that picture's brightness, texel by texel - 100% the picture as it was when
+   mat author first read it this run (glow_ref: up to GLOW_REFS pictures, kept
+   until the game quits, a Save's new file taking its old one's), 0% black, up to 200% - in
+   light, all three channels alike, so a texel keeps its hue until one of them
+   reaches white. Black stays black at any brightness. The .mat entry's
+   texture_emissive is not what such a shader draws when a stage<N>_map
+   replaces the glow stage's picture (dooreye's dooreye_emit.png: painted, and
+   nothing changed). Save points the stage at the painted picture: its
+   stage<N>_map, a new PNG for a JPG or a pak's. */
+#define GLOW_REFS 8
+
+typedef struct {
+	int image;              // r_images index; 0 = none
+	char name[MAX_QPATH];
+	int w, h;
+	byte *rgba;             // the picture as it was: its 100%
+	unsigned used;
+} glow_ref_t;
+
+static glow_ref_t glow_refs[GLOW_REFS];
+static unsigned glow_ref_clock;
+
+// a Quake III stage's emissive: its own picture's brightness (A STAGE'S GLOW)
+static bool painting_stage_glow(void)
+{
+	return au.stage >= 0 && au.slot == SLOT_EMISSIVE;
+}
+
+// (img)'s 100% (A STAGE'S GLOW): its pixels the first time it is asked for
+static const byte *glow_ref(const image_t *img)
+{
+	if (!img)
+		return NULL;
+	const int idx = image_index(img);
+	glow_ref_t *slot = NULL;
+	for (int i = 0; i < GLOW_REFS; i++)
+	{
+		glow_ref_t *r = &glow_refs[i];
+		if (r->rgba && r->image == idx)
+		{
+			if (r->w == img->upload_width && r->h == img->upload_height && !strcmp(r->name, img->name))
+			{
+				r->used = ++glow_ref_clock;
+				return r->rgba;
+			}
+			slot = r;       // another picture in that slot since: made again
+			break;
+		}
+		if (!slot || (slot->rgba && (!r->rgba || r->used < slot->used)))
+			slot = r;
+	}
+	if (!img->pix_data || img->pixel_format != PF_R8G8B8A8_UNORM || img->upload_width <= 0 || img->upload_height <= 0)
+		return NULL;
+	const size_t bytes = (size_t)img->upload_width * img->upload_height * 4;
+	Z_Free(slot->rgba);
+	slot->rgba = Z_Malloc(bytes);
+	memcpy(slot->rgba, img->pix_data, bytes);
+	slot->image = idx;
+	Q_strlcpy(slot->name, img->name, sizeof(slot->name));
+	slot->w = img->upload_width;
+	slot->h = img->upload_height;
+	slot->used = ++glow_ref_clock;
+	return slot->rgba;
+}
+
+// Save put the painted picture in a new file, loaded as (to): its 100% goes with it
+static void glow_ref_remap(int from, const image_t *to)
+{
+	for (int i = 0; i < GLOW_REFS; i++)
+	{
+		glow_ref_t *r = &glow_refs[i];
+		if (r->rgba && r->image == from && r->w == to->upload_width && r->h == to->upload_height)
+		{
+			r->image = image_index(to);
+			Q_strlcpy(r->name, to->name, sizeof(r->name));
+		}
+	}
+}
+
+static float glow_channel(const image_t *img, byte v)
+{
+	const float f = (float)v / 255.f;
+	return img->is_srgb ? srgb_to_linear(f) : f;
+}
+
+// texel (at) of (pix), (img)'s pixels: its brightness over its 100%, 0..1 = 0..200%
+static float glow_brightness(const image_t *img, const byte *pix, size_t at)
+{
+	const byte *ref = glow_ref(img);
+	if (!ref)
+		return 0.5f;
+	const byte *p = pix + at * 4, *q = ref + at * 4;
+	float a[3], b[3];
+	for (int c = 0; c < 3; c++)
+	{
+		a[c] = glow_channel(img, p[c]);
+		b[c] = glow_channel(img, q[c]);
+	}
+	const float lb = luminance(b);
+	if (lb < 1e-6f)
+		return 0.5f;        // black at any brightness: read as 100%
+	return Q_clipf(luminance(a) / lb * 0.5f, 0.f, 1.f);
+}
+
+// texel (at)'s colour at brightness (v), 0..1 = 0..200% of its 100%
+static void glow_colour(const image_t *img, size_t at, float v, const byte was[3], byte out[3])
+{
+	const byte *ref = glow_ref(img);
+	if (!ref)
+	{
+		memcpy(out, was, 3);
+		return;
+	}
+	const byte *q = ref + at * 4;
+	const float k = Q_clipf(v, 0.f, 1.f) * 2.f;
+	if (k == 1.f)
+	{
+		memcpy(out, q, 3);      // 100%: the picture's own bytes, no rounding drift
+		return;
+	}
+	for (int c = 0; c < 3; c++)
+	{
+		const float lin = glow_channel(img, q[c]) * k;
+		out[c] = to_byte(img->is_srgb ? linear_to_srgb(lin) : lin);
+	}
+}
+
 // texel (at) of (pix) - pixels in (img)'s format - painted as (slot), in paint terms
 static void texel_get(const image_t *img, const byte *pix, size_t at, int slot, float v[3])
 {
@@ -1478,8 +1641,9 @@ static void texel_get(const image_t *img, const byte *pix, size_t at, int slot, 
 		v[2] = (float)px[2] / 255.f;
 		break;
 	case SLOT_EMISSIVE:
-		// a painted map's brightness is its alpha (emit_bake)
-		v[0] = v[1] = v[2] = (float)px[3] / 255.f;
+		// a painted map's brightness is its alpha (emit_bake); a stage's
+		// picture's, its colour over what it was (A STAGE'S GLOW)
+		v[0] = v[1] = v[2] = au.stage >= 0 ? glow_brightness(img, pix, at) : (float)px[3] / 255.f;
 		break;
 	default:
 		for (int c = 0; c < 3; c++)
@@ -1531,6 +1695,13 @@ static bool texel_put(image_t *img, int x, int y, int slot, const float v[3])
 			break;
 		case SLOT_EMISSIVE:
 		{
+			// a stage's own picture: its colour as it was, times the brightness
+			// (A STAGE'S GLOW); its alpha - the blend's - kept
+			if (au.stage >= 0)
+			{
+				glow_colour(img, at, v[0], px, rgb);
+				break;
+			}
 			// its colour made again only as its brightness changes, and from
 			// the albedo only where this tool made it (THE GLOW THAT WAS STAYS)
 			// (a kept texel next to dark - under 3% - is not scaled up: its
@@ -2094,6 +2265,9 @@ static void stroke_touch(image_t *img)
 	if (au.stroke_before && au.stroke_image == idx)
 		return;
 	stroke_end();
+	// a stage's glow: its 100% read before the first stroke changes it
+	if (painting_stage_glow())
+		glow_ref(img);
 
 	const size_t bytes = (size_t)img->upload_width * img->upload_height * image_bpp(img);
 	au.stroke_before = Z_Malloc(bytes);
@@ -2776,6 +2950,19 @@ static image_t *create_map(void)
 	pbr_material_t *mat = au.mat;
 	if (au.slot == SLOT_EMISSIVE && au.stage < 0)
 		return create_emit_map();
+	if (au.stage >= 0 && !stage_slot_ok(au.stage, au.slot, NULL))
+	{
+		// a stage's emissive is its picture, never a map made here (A STAGE'S GLOW)
+		const char *why = "";
+		stage_slot_ok(au.stage, au.slot, &why);
+		author_status("stage%d has no %s to paint: %s", au.stage, slot_word[au.slot], why);
+		return NULL;
+	}
+	if (au.stage >= 0 && au.slot == SLOT_EMISSIVE)
+	{
+		author_status("stage%d's picture isn't in memory: its glow can't be painted", au.stage);
+		return NULL;
+	}
 
 	const image_t *base = author_base();
 	int W, H;
@@ -2891,13 +3078,26 @@ static image_t *create_map(void)
 /* SAVE                                                                      */
 /* ------------------------------------------------------------------------- */
 
+// a Quake III stage's (slot) map: the stage<N>_ setting it is, and vkpt_q3_stage_image's
+// (which) - its emissive is its own picture, stage<N>_map (A STAGE'S GLOW)
+static const char *stage_attribute(int slot)
+{
+	return slot == SLOT_EMISSIVE ? "map" : slot_attribute[slot];
+}
+
+static int stage_which(int slot)
+{
+	return slot == SLOT_EMISSIVE ? 0 : slot + 1;
+}
+
 // (mat) draws (img) as its (slot) map - in its Quake III stage (stage) when that is >= 0
 static bool material_draws(const pbr_material_t *mat, const image_t *img, int slot, int stage)
 {
 	if (stage >= 0)
 	{
 		const char *file;
-		return slot <= SLOT_NORMAL && vkpt_q3_stage_image(mat, stage, slot + 1, &file) == img;
+		return (slot <= SLOT_NORMAL || slot == SLOT_EMISSIVE)
+			&& vkpt_q3_stage_image(mat, stage, stage_which(slot), &file) == img;
 	}
 	return slot_image(mat, slot) == img;
 }
@@ -3022,8 +3222,8 @@ static void author_save(void)
 				const char *file;
 				if (!material_draws(m2, img, slot, stage))
 					continue;
-				MAT_CommandFor(m2, va("stage%d %s \"%s\"", stage, slot_attribute[slot], new_path));
-				const image_t *now = vkpt_q3_stage_image(m2, stage, slot + 1, &file);
+				MAT_CommandFor(m2, va("stage%d %s \"%s\"", stage, stage_attribute(slot), new_path));
+				const image_t *now = vkpt_q3_stage_image(m2, stage, stage_which(slot), &file);
 				if (now && now != img)
 				{
 					loaded = now;
@@ -3045,6 +3245,7 @@ static void author_save(void)
 		if (loaded)
 		{
 			undo_remap(i, loaded);
+			glow_ref_remap(i, loaded);
 			au.attr_changed = true;
 		}
 		saved++;
@@ -5091,7 +5292,7 @@ static void author_start(pbr_material_t *mat, int slot)
 	}
 	au.mat = mat;
 	Q_strlcpy(au.mat_name, mat->name, sizeof(au.mat_name));
-	if (slot >= 0 && !(au.stage >= 0 && slot > SLOT_NORMAL) && slot_offered(mat, slot))
+	if (slot >= 0 && !(au.stage >= 0 && !stage_slot_ok(au.stage, slot, NULL)) && slot_offered(mat, slot))
 		au.slot = slot;
 	else if (slot == SLOT_GLASS)
 		Com_Printf("mat author: %s isn't stained glass - the glass map is its mask "
@@ -5151,7 +5352,11 @@ static void author_start(pbr_material_t *mat, int slot)
 		Q_snprintf(whose, sizeof(whose), "%s stage%d", mat->name, au.stage);
 	else
 		Q_strlcpy(whose, mat->name, sizeof(whose));
-	if (img)
+	const int glow_stage = (au.slot == SLOT_EMISSIVE && au.stage < 0) ? glow_drawn_by_stage() : -1;
+	if (glow_stage >= 0)
+		author_status("%s's glow is stage%d's picture - its emissive map isn't drawn: 'maps' row %d, then "
+			"emissive, paints the glow", mat->name, glow_stage, glow_stage);
+	else if (img)
 		author_status("painting %s's %s map, %s (%dx%d)", whose, slot_word[au.slot],
 			img->filepath[0] ? img->filepath : img->name, img->upload_width, img->upload_height);
 	else
@@ -5183,11 +5388,11 @@ static void set_slot(int slot)
 				"('mat stained_glass 1' or 'kind STAINEDGLASS' first)", au.mat ? au.mat->name : "this");
 		return;
 	}
-	if (au.stage >= 0 && slot > SLOT_NORMAL)
+	const char *why;
+	if (au.stage >= 0 && !stage_slot_ok(au.stage, slot, &why))
 	{
 		if (slot == SLOT_EMISSIVE)
-			author_status("a stage has no emissive map of its own: its glow is stage%d_emissive_factor "
-				"('mat stage%d emissive_factor <n>')", au.stage, au.stage);
+			author_status("stage%d doesn't glow - %s", au.stage, why);
 		else
 			author_status("a stage has no %s map of its own: 'material' in the maps row paints the "
 				"material's", slot_word[slot]);
@@ -5197,7 +5402,17 @@ static void set_slot(int slot)
 	au.slot = slot;
 	au.v2_fit_image = -2;
 	image_t *img = author_image();
-	if (img)
+	const int glow_stage = (slot == SLOT_EMISSIVE && au.stage < 0) ? glow_drawn_by_stage() : -1;
+	if (img && painting_stage_glow())
+	{
+		glow_ref(img);
+		author_status("stage%d's glow: the brightness of its picture, %s (%dx%d) - 100%% = the picture as it "
+			"was", au.stage, img->filepath[0] ? img->filepath : img->name, img->upload_width, img->upload_height);
+	}
+	else if (glow_stage >= 0)
+		author_status("%s's glow is stage%d's picture - its emissive map isn't drawn: 'maps' row %d, then "
+			"emissive, paints the glow", au.mat->name, glow_stage, glow_stage);
+	else if (img)
 		author_status("%s map: %s (%dx%d)", slot_word[slot], img->filepath[0] ? img->filepath : img->name,
 			img->upload_width, img->upload_height);
 	else if (au.stage >= 0)
@@ -5228,7 +5443,8 @@ static void set_stage(int stage)
 	stroke_end();
 	au.stage = stage;
 	au.line_active = au.line_have = au.line_commit = false;
-	if (stage >= 0 && au.slot > SLOT_NORMAL)
+	// emissive stays on a stage that glows: its picture's brightness (A STAGE'S GLOW)
+	if (stage >= 0 && !stage_slot_ok(stage, au.slot, NULL))
 		au.slot = SLOT_ROUGH;
 	au.v2_fit_image = -2;
 	if (lk.on)
@@ -5243,7 +5459,13 @@ static void set_stage(int stage)
 	const image_t *pic = NULL;
 	stage_info(&pic, NULL);
 	image_t *img = author_image();
-	if (img)
+	if (img && painting_stage_glow())
+	{
+		glow_ref(img);
+		author_status("stage%d's glow: the brightness of its picture, %s (%dx%d) - 100%% = the picture as it "
+			"was", stage, img->filepath[0] ? img->filepath : img->name, img->upload_width, img->upload_height);
+	}
+	else if (img)
 		author_status("stage%d (%s): its %s map %s (%dx%d)", stage, pic ? COM_SkipPath(pic->name) : "$whiteimage",
 			slot_word[au.slot], img->filepath[0] ? img->filepath : img->name, img->upload_width, img->upload_height);
 	else
@@ -6393,12 +6615,15 @@ static float panel_rows(float x0, float y0, const under_t *under, qhandle_t font
 		}
 	}
 
-	// a stage has no emissive or height map: their buttons are left out, and
-	// the glass mask's (last) is there only for stained glass (slot_offered).
-	// Each button its label's width, the room left over shared out evenly; with
-	// all six, emissive's says "emit" so the row fits the panel.
-	const int slots = au.stage >= 0 || !slot_offered(au.mat, SLOT_EMISSIVE) ? SLOT_NORMAL + 1
+	// a stage has no height map: its button is left out, and the glass mask's
+	// (last) is there only for stained glass (slot_offered). A stage's emissive
+	// is its picture's brightness (A STAGE'S GLOW): dim on one that doesn't glow,
+	// a click says why. Each button its label's width, the room left over shared
+	// out evenly; with all six, emissive's says "emit" so the row fits the panel.
+	const int slots = !slot_offered(au.mat, SLOT_EMISSIVE) ? SLOT_NORMAL + 1
+		: au.stage >= 0 ? SLOT_EMISSIVE + 1
 		: slot_offered(au.mat, SLOT_GLASS) ? NUM_SLOTS : SLOT_GLASS;
+	const bool stage_glow_ok = au.stage >= 0 && stage_slot_ok(au.stage, SLOT_EMISSIVE, NULL);
 	const char *labels[NUM_SLOTS];
 	int label_chars = 0;
 	for (int i = 0; i < slots; i++)
@@ -6411,7 +6636,15 @@ static float panel_rows(float x0, float y0, const under_t *under, qhandle_t font
 	for (int i = 0; i < slots; i++)
 	{
 		const float bw = (float)strlen(labels[i]) * CHAR_WIDTH + spare;
-		ui_button(W_SLOT0 + i, slot_x, y, bw, labels[i], au.slot == i, font);
+		if (i == SLOT_EMISSIVE && au.stage >= 0 && !stage_glow_ok && au.slot != i)
+		{
+			const int n = (int)strlen(labels[i]);
+			ui_fill(slot_x, y, bw, 11.f, MakeColor(32, 32, 32, 240));
+			ui_text(slot_x + (bw - n * CHAR_WIDTH) * 0.5f, y + 2.f, UI_ALTCOLOR, labels[i], n, font);
+			add_widget(W_SLOT0 + i, slot_x, y, bw, 11.f);
+		}
+		else
+			ui_button(W_SLOT0 + i, slot_x, y, bw, labels[i], au.slot == i, font);
 		slot_x += bw + 4.f;
 	}
 	y += line + 6.f;
@@ -6486,8 +6719,28 @@ static float panel_rows(float x0, float y0, const under_t *under, qhandle_t font
 		y += line;
 		ui_slider_num(W_VALUE, x + 3.f, y, iw - 3.f, font);
 		y += line + 2.f;
+		if (au.stage >= 0)
+		{
+			// a stage's glow: its own picture, brighter or darker (A STAGE'S GLOW)
+			ui_text(x, y, 0, "100% = the picture as it was", max_chars, font);
+			y += line;
+			ui_text(x, y, UI_ALTCOLOR, "0% black; over 100% stops at white", max_chars, font);
+			y += line + 4.f;
+			break;
+		}
 		ui_text(x, y, 0, "100% = as bright as the texture", max_chars, font);
 		y += line + 4.f;
+		{
+			// a Quake III shader whose glow is a stage's picture: this map isn't drawn
+			const int gs = glow_drawn_by_stage();
+			if (gs >= 0)
+			{
+				ui_text(x, y, UI_ALTCOLOR, va("not drawn: the glow is stage%d's", gs), max_chars, font);
+				y += line;
+				ui_text(x, y, UI_ALTCOLOR, va("picture - maps %d, then emissive", gs), max_chars, font);
+				y += line + 4.f;
+			}
+		}
 
 		static const char *const names[3] = { "red", "green", "blue" };
 		const float sw = 30.f;
@@ -6509,8 +6762,9 @@ static float panel_rows(float x0, float y0, const under_t *under, qhandle_t font
 
 	/* roughness, metallic, emissive: the map drawn 1..4x its size, nearest-neighbour
 	   (rough_scale & co) - crisp texels up close with texture filtering on. What is
-	   painted stays the map's own size; the line under says what the GPU draws. */
-	if (slot_upscale_attr(au.slot))
+	   painted stays the map's own size; the line under says what the GPU draws.
+	   Not a stage's glow: its picture isn't the material's emissive map. */
+	if (slot_upscale_attr(au.slot) && !painting_stage_glow())
 	{
 		const int up = slot_upscale(au.mat, au.slot);
 		const float lw = 11 * CHAR_WIDTH;
@@ -6751,6 +7005,8 @@ static float panel_rows(float x0, float y0, const under_t *under, qhandle_t font
 	y += line - 2.f;
 	ui_text(x, y, UI_ALTCOLOR, slot_offered(au.mat, SLOT_GLASS) ? "1-6 map  X glass/wall  T tool  G fill"
 		: !slot_offered(au.mat, SLOT_EMISSIVE) ? "1-3 map  T tool  G fill  Tab 2D  O"
+		: au.stage >= 0 ? (stage_slot_ok(au.stage, SLOT_EMISSIVE, NULL) ? "1-4 map  T tool  G fill  Tab 2D  O"
+			: "1-3 map  T tool  G fill  Tab 2D  O")
 		: "1-5 map  T tool  G fill  Tab 2D  O", max_chars, font);
 	y += line - 2.f;
 	ui_text(x, y, UI_ALTCOLOR, "L line  R rectangle  F face  P piece", max_chars, font);
@@ -7210,9 +7466,11 @@ static void draw_view2d(qhandle_t font)
 		if (au.slot == SLOT_EMISSIVE && img && img->pix_data && img->pixel_format == PF_R8G8B8A8_UNORM
 			&& img->upload_width > 0 && img->upload_height > 0)
 		{
+			// (a painted map's alpha; a stage's picture over its 100%, A STAGE'S GLOW)
 			const int gx = Q_clip((int)tu, 0, img->upload_width - 1), gy = Q_clip((int)tv, 0, img->upload_height - 1);
-			const byte a = img->pix_data[((size_t)gy * img->upload_width + gx) * 4 + 3];
-			Q_snprintf(glow_at, sizeof(glow_at), "  glows %d%%", (int)(a * 200.f / 255.f + 0.5f));
+			float g[3];
+			texel_get(img, img->pix_data, (size_t)gy * img->upload_width + gx, SLOT_EMISSIVE, g);
+			Q_snprintf(glow_at, sizeof(glow_at), "  glows %d%%", (int)(g[0] * 200.f + 0.5f));
 		}
 		Q_snprintf(caption, sizeof(caption), "%s %dx%d  zoom %d%%  texel %d,%d%s", what, W, H,
 			(int)(au.v2_ppt / ui_scale() * 100.f + 0.5f), (int)tu, (int)tv, glow_at);

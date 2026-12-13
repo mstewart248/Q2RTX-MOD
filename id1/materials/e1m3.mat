@@ -15,6 +15,7 @@ id1/id1/progs/flame2_mdl_00_00#3b5db4ee:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 8
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -37,6 +38,7 @@ id1/id1/progs/flame2_mdl_00_00#a9306d96:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 8
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -59,6 +61,7 @@ id1/id1/progs/flame2_mdl_00_00#12c4d696:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 8
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -80,7 +83,8 @@ id1/id1/progs/flame2_mdl_00_00#0fe14f45:
 #	specular_factor 1
 #	base_factor 1
 #	emissive_factor 1
-	light_factor 8
+	light_factor 16
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -103,6 +107,7 @@ id1/id1/progs/flame_mdl_00_00#33cd4a80:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 8
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -125,6 +130,7 @@ id1/id1/progs/flame_mdl_00_00#4e45688c:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 8
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -145,13 +151,14 @@ id1/id1/progs/flame_mdl_00_00#aa93b6e7:
 #	metalness_factor 1
 #	specular_factor 1
 #	base_factor 1
-	emissive_factor 1.5
-	light_factor 8
+	emissive_factor 1
+	light_factor 16
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
 #	bsp_radiance 1
 	default_radiance 2
+	volumetric_scale 1
 
 # instance of id1/id1/progs/flame_mdl_00_00
 # e1m3, created at (-1670 -587 -308)
@@ -191,6 +198,7 @@ id1/id1/progs/flame2_mdl_00_00#b5bf6f04:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 4
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -213,6 +221,7 @@ id1/id1/progs/flame_mdl_00_00#e59bb6d2:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 4
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -235,6 +244,7 @@ id1/id1/progs/flame_mdl_00_00#f2065af6:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 4
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -257,6 +267,7 @@ id1/id1/progs/flame_mdl_00_00#62bbb806:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 2
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -279,6 +290,7 @@ id1/id1/progs/flame_mdl_00_00#4711c61b:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 2
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -301,6 +313,7 @@ id1/id1/progs/flame2_mdl_00_00#e4578a7f:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 4
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -323,6 +336,7 @@ id1/id1/progs/flame2_mdl_00_00#aaea93ed:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 4
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -345,6 +359,7 @@ id1/id1/progs/flame2_mdl_00_00#3361c28c:
 #	base_factor 1
 	emissive_factor 4
 	light_factor 4
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -367,6 +382,7 @@ id1/id1/progs/flame_mdl_00_00#7ee8111f:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 4
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -387,7 +403,7 @@ id1/id1/progs/flame2_mdl_00_00#a9c1abc0:
 #	metalness_factor 1
 #	specular_factor 1
 #	base_factor 1
-	emissive_factor 4
+	emissive_factor 1
 	light_factor 4
 #	kind REGULAR
 #	is_light 1
@@ -409,8 +425,9 @@ id1/id1/progs/flame2_mdl_00_00#d32970e7:
 #	metalness_factor 1
 #	specular_factor 1
 #	base_factor 1
-	emissive_factor 4
-	light_factor 4
+	emissive_factor 1
+	light_factor 16
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -455,6 +472,7 @@ id1/id1/progs/flame2_mdl_00_00#52d9ef95:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 4
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -477,6 +495,7 @@ id1/id1/progs/flame_mdl_00_00#793a821c:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 4
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -499,6 +518,7 @@ id1/id1/progs/flame_mdl_00_00#6a6d6bfe:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 4
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -563,6 +583,7 @@ id1/id1/progs/flame2_mdl_00_00#8abad01b:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 4
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -585,6 +606,7 @@ id1/id1/progs/flame2_mdl_00_00#bb893659:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 4
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -605,6 +627,7 @@ textures/q1/dem5_3#1cf6173c:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 1
+	volumetric_scale 1
 #	light_factor 1
 #	kind REGULAR
 #	is_light 1
@@ -628,6 +651,7 @@ id1/id1/progs/flame2_mdl_00_00#1ab0af90:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 4
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -694,6 +718,7 @@ id1/id1/progs/flame2_mdl_00_00#79c29e05:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 4
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -716,6 +741,7 @@ id1/id1/progs/flame_mdl_00_00#bf164a57:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 4
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -738,6 +764,7 @@ id1/id1/progs/flame_mdl_00_00#98f5330b:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 4
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -760,6 +787,7 @@ id1/id1/progs/flame2_mdl_00_00#5a5a3f5f:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 4
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -782,6 +810,7 @@ id1/id1/progs/flame2_mdl_00_00#021a5f8d:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 4
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -804,6 +833,7 @@ id1/id1/progs/flame_mdl_00_00#1665d3ce:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 4
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -826,6 +856,7 @@ id1/id1/progs/flame_mdl_00_00#ceaa3165:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 4
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -846,7 +877,8 @@ textures/q1/dem5_3#06fd3f46:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 1
-#	light_factor 1
+	volumetric_scale 1
+	light_factor 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -867,7 +899,8 @@ textures/q1/dem5_3#e5e3092e:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 1
-#	light_factor 1
+	volumetric_scale 1
+	light_factor 4
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -888,7 +921,8 @@ textures/q1/dem5_3#33629b2e:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 1
-#	light_factor 1
+	volumetric_scale 1
+	light_factor 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -910,7 +944,8 @@ id1/id1/progs/flame_mdl_00_00#c1a8b177:
 #	specular_factor 1
 #	base_factor 1
 #	emissive_factor 1
-	light_factor 4
+	light_factor 1
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -977,6 +1012,7 @@ id1/id1/progs/flame2_mdl_00_00#5edad550:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 2
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -999,6 +1035,7 @@ id1/id1/progs/flame2_mdl_00_00#ec7ddae9:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 2
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -1021,6 +1058,7 @@ id1/id1/progs/flame2_mdl_00_00#e2f075d6:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 2
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -1043,6 +1081,7 @@ id1/id1/progs/flame2_mdl_00_00#8f6583db:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 2
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -1065,6 +1104,7 @@ id1/id1/progs/flame2_mdl_00_00#b9e75333:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 2
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -1087,6 +1127,7 @@ id1/id1/progs/flame2_mdl_00_00#0d72452e:
 #	base_factor 1
 #	emissive_factor 1
 	light_factor 2
+	volumetric_scale 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1

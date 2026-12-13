@@ -29,6 +29,7 @@ cvar_t  *cl_timeout;
 cvar_t  *cl_predict;
 cvar_t  *cl_demosmooth;
 cvar_t  *cl_gunalpha;
+cvar_t  *cl_q1_arc_rate;
 cvar_t  *cl_muzzleflash_models;
 cvar_t  *cl_muzzleflash_scale;
 // Where YOUR player model holds its gun, for the mirror-only muzzle flash.
@@ -3192,6 +3193,9 @@ static void CL_InitLocal(void)
     // register our variables
     //
     cl_gunalpha = Cvar_Get("cl_gunalpha", "1", 0);
+    // the Thunderbolt's electrode arcs, changes a second while it fires
+    // (entities.c THE ARCS FLICKER); 10 or less = Quake's, one per 10 Hz frame
+    cl_q1_arc_rate = Cvar_Get("cl_q1_arc_rate", "30", CVAR_ARCHIVE);
     // Rerelease muzzle flashes: a starburst model at the muzzle rather than
     // just a dynamic light. Set to 0 for the classic look.
     cl_muzzleflash_models = Cvar_Get("cl_muzzleflash_models", "1", CVAR_ARCHIVE);

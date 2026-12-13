@@ -1930,6 +1930,83 @@ done:
     return false;
 }
 
+/* A STAGE THAT GLOWS: its picture is light of its own, not a colour the light
+   multiplies - what 'mat author' paints the brightness of as the stage's
+   emissive (Matt, 2026-12-13, textures/base_wall/dooreye: "The actual emissive
+   part is stage2. But I have no way to set the brightness of the pixels on
+   this stage"). program_emits' rule for one stage: it brings its own colour
+   (not the light, not lit, not a filter of what is under it) and no lit stage
+   after it wipes it out - or the entry's glow (Q3P_STAGE_GLOW), or every stage
+   of a q3map_surfacelight shader the light multiplies (Q3P_PROG_SELF_LIT). */
+bool vkpt_q3_stage_glows(const pbr_material_t *mat, int stage, const char **why)
+{
+    static char reason[160];
+    const image_t *pic = NULL;
+    bool clamp;
+    float tc[6];
+
+    if (!vkpt_q3_stage_paint_info(mat, stage, &pic, &clamp, tc, why))
+        return false;
+    *why = reason;
+    reason[0] = 0;
+
+    const q3program_t *p = &programs[mat->q3_program - 1];
+    const q3pstage_t *ps = &p->stages[stage];
+    if (!pic) {
+        Q_strlcpy(reason, "$whiteimage: no picture - its colour is its rgbGen", sizeof(reason));
+        return false;
+    }
+    if ((ps->flags & Q3P_STAGE_GLOW) || (p->flags & Q3P_PROG_SELF_LIT))
+        return true;
+    if (ps->flags & (Q3P_STAGE_LIT | Q3P_STAGE_ONE_MINUS_LIT)) {
+        Q_strlcpy(reason, "the light multiplies it: its colour is what the surface reflects, not a glow",
+                  sizeof(reason));
+        return false;
+    }
+    if (ps->src_blend == Q3BF_ZERO || ps->src_blend == Q3BF_DST_COLOR) {
+        Q_strlcpy(reason, "it filters what is under it (blendFunc GL_DST_COLOR / GL_ZERO): no light of its own",
+                  sizeof(reason));
+        return false;
+    }
+    for (int s = stage + 1; s < p->num_stages; s++) {
+        const q3pstage_t *after = &p->stages[s];
+        if (after->flags & (Q3P_STAGE_HIGHLIGHT | Q3P_STAGE_NO_IMAGE))
+            continue;
+        if ((after->flags & (Q3P_STAGE_LIGHTMAP | Q3P_STAGE_LIT)) &&
+            (after->dst_blend == Q3BF_ZERO || after->dst_blend == Q3BF_SRC_COLOR)) {
+            Q_snprintf(reason, sizeof(reason), "stage%d multiplies it by the light: it is lit, not a glow", s);
+            return false;
+        }
+    }
+    return true;
+}
+
+int vkpt_q3_glow_stage(const pbr_material_t *mat)
+{
+    const char *why;
+    const int n = vkpt_q3_paint_stage_count(mat);
+    for (int s = 0; s < n; s++)
+        if (vkpt_q3_stage_glows(mat, s, &why))
+            return s;
+    return -1;
+}
+
+bool vkpt_q3_draws_image(const pbr_material_t *mat, const image_t *image)
+{
+    if (!image || !mat || !mat->q3_program || mat->q3_program > MAX_Q3_PROGRAMS ||
+        !programs[mat->q3_program - 1].in_use)
+        return false;
+    const q3program_t *p = &programs[mat->q3_program - 1];
+    for (int s = 0; s < p->num_stages; s++) {
+        if (p->off & (1u << s))
+            continue;
+        for (int f = 0; f < p->stages[s].num_images; f++)
+            if (p->stages[s].images[f] == image)
+                return true;
+    }
+    return false;
+}
+
 /*
 ===============================================================================
 

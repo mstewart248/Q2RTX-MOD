@@ -704,6 +704,7 @@ extern char        cl_cmdbuf_text[MAX_STRING_CHARS];
 // cvars
 //
 extern cvar_t    *cl_gunalpha;
+extern cvar_t    *cl_q1_arc_rate;
 extern cvar_t    *cl_muzzleflash_models;
 extern cvar_t    *cl_muzzleflash_scale;
 extern cvar_t    *cl_muzzleflash_view_size;
@@ -1263,6 +1264,7 @@ void CL_MuzzleOffset_f(void);
 void CL_ViewMuzzleFlash(void);
 void CL_PlayerModelMuzzleFlash(void);
 bool CL_OtherPlayerMuzzleFlash(int entnum);
+clientinfo_t *CL_EntityClientinfo(int entnum);  // whose look entnum is drawn in, or NULL
 void CL_AddPlayerModelFlash(void);
 
 void CL_RegisterTEntSounds(void);
@@ -1556,7 +1558,7 @@ void CL_GrenadeTrail(const vec3_t start, const vec3_t end, centity_t *old);
 bool CL_IsLavaBall(int modelindex);
 void CL_LavaBallTrail(const vec3_t start, const vec3_t end, centity_t *old);
 bool CL_RocketUnderwater(const vec3_t origin);
-void CL_RocketWaterLight(const vec3_t origin);
+void CL_RocketWaterLight(const char *kind, const vec3_t origin, const vec3_t angles);
 void CL_DiminishingTrail(const vec3_t start, const vec3_t end, centity_t *old, int flags);
 void CL_DiminishingTrailCount(const vec3_t start, const vec3_t end, int *trailcount, int flags);
 void CL_DiminishingTrailDrops(const vec3_t start, const vec3_t end, int *trailcount, int flags, int drops);
@@ -1767,6 +1769,16 @@ void LE_AddLightsToScene(void);
 // Doom 3's gun's flash of light, each frame the gun is up (doom3.c): an editor light
 bool LE_D3Muzzle(const char *weapon, const vec3_t anchor, const vec3_t axis[3], const vec3_t shade,
                  float game_radius);
+// Quake's EF_MUZZLEFLASH (tent.c) as an editor light until cl.time die; false: light it the old way
+bool LE_Q1MuzzleFlash(int entnum, float game_radius, const vec3_t color, int die);
+void LE_Q1MuzzleOut(int entnum);
+// a projectile's light, each frame it is in flight, as an editor light of its kind
+// (angles NULL: the world's axes; game_size 0: V_AddLight's emitter); false: add it the old way
+bool LE_ProjectileLight(const char *kind, const vec3_t origin, const vec3_t angles, float game_radius,
+                        float game_size, const vec3_t color);
+// ... and with the old way done here: V_AddLight (game_size 0) or V_AddSphereLight
+void CL_ProjectileLight(const char *kind, const vec3_t origin, const vec3_t angles, float radius,
+                        float size, float r, float g, float b);
 
 
 //

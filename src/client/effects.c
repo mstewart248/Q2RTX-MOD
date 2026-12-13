@@ -287,9 +287,11 @@ void CL_MuzzleFlash(void)
     // the bot match's Quake III guns flash on their own tag_flash
     // (q3weapons.c): in the view, and in a Quake III body's hand. A Quake II
     // body holds Quake II's counterpart, which flashes as Quake II's do.
+    // Whose body is by the look it is drawn in (CL_EntityClientinfo): a Quake
+    // III demo's players are past the clients' numbers.
     const bool q3gun = mz.weapon >= MZ_Q3_GAUNTLET && mz.weapon <= MZ_Q3_CHAINGUN;
-    const bool q3body = q3gun && mz.entity >= 1 && mz.entity <= MAX_CLIENTS &&
-                        cl.clientinfo[mz.entity - 1].q3.q3;
+    const clientinfo_t *shooter = CL_EntityClientinfo(mz.entity);
+    const bool q3body = q3gun && shooter && shooter->q3.q3;
 
     // Rerelease: the flash model, at the same place the dlight was just put.
     // Our own gun in first person is handled separately - CL_AddViewWeapon is
@@ -7020,11 +7022,12 @@ lost its red to the water within a few metres. 2.2 times it was not enough to
 notice.
 =================
 */
-void CL_RocketWaterLight(const vec3_t origin)
+void CL_RocketWaterLight(const char *kind, const vec3_t origin, const vec3_t angles)
 {
     const float strength = cl_rocket_water_light->value;
+    // the rocket's editor light, as above water (lightedit.c A PROJECTILE'S LIGHT)
     if (strength > 0)
-        V_AddLight(origin, 500 * strength, 1.0f, 0.75f, 0.4f);
+        CL_ProjectileLight(kind, origin, angles, 500 * strength, 0, 1.0f, 0.75f, 0.4f);
 }
 
 /*

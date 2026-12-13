@@ -1,0 +1,97 @@
+
+# instance of textures/q1/metal4_5
+# e3m2, created at (364 -728 -18)
+# on brush entity *60 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from textures/q1/metal4_5; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/metal4_5#dbdbd8fc:
+#	texture_base materialDev/textures/q1/metal4_5.png
+#	texture_roughness materialDev/textures/q1/metal4_5_rough.png
+#	texture_metallic materialDev/textures/q1/metal4_5_metal.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+	specular_factor 0.25
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/rune2_4
+# e3m2, created at (798 -805 -114)
+# Inherits everything from textures/q1/rune2_4; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/rune2_4#d8cb480c:
+#	texture_base materialDev/remix/TextureDev2/rune2_4.png
+#	texture_normals materialDev/remix/TextureDev2/rune2_4_n.png
+#	texture_roughness materialDev/remix/TextureDev2/rune2_4_rough.png
+#	texture_metallic materialDev/remix/TextureDev2/rune2_4_metal.png
+#	texture_emissive materialDev/remix/TextureDev2/rune2_4_emissive.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.25
+	light_factor 0.25
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/metal6_3
+# e3m2, created at (324 -744 -210)
+# Inherits everything from textures/q1/metal6_3; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/metal6_3#0febaa92:
+#	texture_base materialDev/textures/q1/metal6_3.png
+#	texture_emissive materialDev/remix/TextureDev3/RedRuinBlock_Emissive.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.5
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/metal6_3
+# e3m2, created at (315 -681 -210)
+# Inherits everything from textures/q1/metal6_3; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/metal6_3#add0a0c0:
+#	texture_base materialDev/textures/q1/metal6_3.png
+#	texture_emissive materialDev/remix/TextureDev3/RedRuinBlock_Emissive.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.5
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1

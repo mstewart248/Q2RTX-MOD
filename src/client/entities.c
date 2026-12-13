@@ -567,9 +567,45 @@ static int adjust_shell_fx(int renderfx)
 static entity_t cl_client_gun_ent[MAX_CLIENTS];
 static int      cl_client_gun_drawn[MAX_CLIENTS];
 
+/*
+WHOSE LOOK AN ENTITY WEARS. An entity drawn as a player (modelindex 255,
+outside Quake's VM) wears the clientinfo its skinnum's low byte names - the
+rule CL_AddPacketEntities draws it by; a client's own entity is otherwise its
+number - 1. In a Quake III demo, or on a Quake III server (game g_q3demo.c),
+only the recorded player is entity 1: everyone else is past the clients'
+numbers, so `entnum - 1` found an empty or wrong slot. Their flashes then
+took them for Quake II bodies and spawned Quake II's flash in the air 18
+forward and 16 right of them on top of their Quake III gun's own (Matt,
+2026-12-13: "the Q2/Q3A muzzle flashes in the Q3A demos/game"). NULL for
+anything else.
+*/
+clientinfo_t *CL_EntityClientinfo(int entnum)
+{
+    if (entnum > 0 && entnum < MAX_EDICTS && !cl.q1vm[0]) {
+        const entity_state_t *s = &cl_entities[entnum].current;
+
+        if (s->modelindex == MODELINDEX_PLAYER)
+            return &cl.clientinfo[s->skinnum & 0xff];
+    }
+    if (entnum > 0 && entnum <= MAX_CLIENTS)
+        return &cl.clientinfo[entnum - 1];
+    return NULL;
+}
+
+// whether entnum's gun and flash are kept here, by number: a client's, or
+// anything drawn as a player within the clients' range of numbers (a Quake
+// III demo's players)
+static bool CL_KeepsPlayerGun(int entnum)
+{
+    if (entnum < 1 || entnum > MAX_CLIENTS)
+        return false;
+    return entnum <= cl.maxclients ||
+           (cl_entities[entnum].current.modelindex == MODELINDEX_PLAYER && !cl.q1vm[0]);
+}
+
 static void CL_RecordClientGun(int entnum, const entity_t *gun)
 {
-    if (entnum < 1 || entnum > cl.maxclients || entnum > MAX_CLIENTS)
+    if (!CL_KeepsPlayerGun(entnum))
         return;
     cl_client_gun_ent[entnum - 1] = *gun;
     cl_client_gun_drawn[entnum - 1] = cls.framecount + 1;
@@ -603,6 +639,45 @@ static void CL_RecordQ1Body(int entnum, const entity_t *body)
 
 /*
 ===============
+CL_ProjectileLight
+
+A projectile's light, each frame it is in flight: the light editor's light of
+its kind (lightedit.c A PROJECTILE'S LIGHT - Matt, 2026-12-13: "lights from
+projectiles modifiable in the light system"), else as before - V_AddLight, or a
+sphere of (size) when the game gave it one.
+===============
+*/
+void CL_ProjectileLight(const char *kind, const vec3_t origin, const vec3_t angles, float radius,
+                        float size, float r, float g, float b)
+{
+    const vec3_t color = { r, g, b };
+
+    if (LE_ProjectileLight(kind, origin, angles, radius, size, color))
+        return;
+    if (size > 0)
+        V_AddSphereLight(origin, radius, r, g, b, size);
+    else
+        V_AddLight(origin, radius, r, g, b);
+}
+
+// a Quake entity's light that rides a projectile: the enforcer's laser, a
+// mission pack's laser or plasma bolt - its model's name, "" none
+static const char *CL_Q1ProjectileKind(const entity_state_t *s1)
+{
+    static char kind[MAX_QPATH];
+    const char  *model;
+
+    if (s1->modelindex <= 0 || s1->modelindex == MODELINDEX_PLAYER)
+        return "";
+    model = cl.configstrings[CS_MODEL(s1->modelindex)];
+    if (!Q_stristr(model, "laser") && !Q_stristr(model, "lasr") && !Q_stristr(model, "plasma"))
+        return "";
+    COM_StripExtension(kind, COM_SkipPath(model), sizeof(kind));
+    return kind;
+}
+
+/*
+===============
 CL_AddQ1EntityLights
 
 A Quake 1 entity's light effects, on a level its own progs run (CS_Q1VM):
@@ -611,11 +686,25 @@ rerelease's coloured ones. Quake's field of particles (EF_BRIGHTFIELD) is not
 drawn; nothing the shipped episodes do sets it.
 ===============
 */
-static void CL_AddQ1EntityLights(const entity_state_t *s1, const vec3_t origin)
+static void CL_AddQ1EntityLights(const entity_state_t *s1, const vec3_t origin, const vec3_t angles)
 {
     const int   lights = s1->modelindex4;
     const float flicker = CL_FrameRand(s1->number + 0x20000) & 31;
+    const char  *kind = CL_Q1ProjectileKind(s1);
     vec3_t      org;
+
+    // a projectile's (the enforcer's laser): the light editor's, by its model
+    if (kind[0] && (lights & (Q1_LIGHT_BRIGHT | Q1_LIGHT_DIM)) &&
+        !(lights & (Q1_LIGHT_QUAD | Q1_LIGHT_PENTA | Q1_LIGHT_CANDLE))) {
+        if (lights & Q1_LIGHT_BRIGHT) {
+            VectorCopy(origin, org);
+            org[2] += 16;
+            CL_ProjectileLight(kind, org, angles, 400 + flicker, 0, 1.0f, 1.0f, 1.0f);
+        }
+        if (lights & Q1_LIGHT_DIM)
+            CL_ProjectileLight(kind, origin, angles, 200 + flicker, 0, 1.0f, 1.0f, 1.0f);
+        return;
+    }
 
     if (lights & Q1_LIGHT_BRIGHT) {
         VectorCopy(origin, org);
@@ -1303,7 +1392,7 @@ static void CL_AddPacketEntities(void)
 
         if (s1->modelindex4 && cl.q1vm[0]) {
             // Quake 1's lights (Q1_LIGHT_*), not a model
-            CL_AddQ1EntityLights(s1, ent.origin);
+            CL_AddQ1EntityLights(s1, ent.origin, ent.angles);
         } else if (s1->modelindex4) {
             ent.model = cl.model_draw[s1->modelindex4];
             V_AddEntity(&ent);
@@ -1338,32 +1427,34 @@ static void CL_AddPacketEntities(void)
                 }
                 // under water yellower and stronger: the water takes the red
                 // first (CL_RocketTrail)
+                // (each kind's light is the light editor's: CL_ProjectileLight)
+                const char *kind = CL_IsLavaBall(s1->modelindex) ? "lavaball" : "rocket";
                 if (CL_RocketUnderwater(ent.origin))
-                    CL_RocketWaterLight(ent.origin);
+                    CL_RocketWaterLight(kind, ent.origin, ent.angles);
                 else if (cl_dlight_hacks->integer & DLHACK_ROCKET_COLOR)
-                    V_AddLight(ent.origin, 200, 1, 0.23f, 0);
+                    CL_ProjectileLight(kind, ent.origin, ent.angles, 200, 0, 1, 0.23f, 0);
                 else
-                    V_AddLight(ent.origin, 200, 0.6f, 0.4f, 0.12f);
+                    CL_ProjectileLight(kind, ent.origin, ent.angles, 200, 0, 0.6f, 0.4f, 0.12f);
             } else if (effects & EF_BLASTER) {
                 if (effects & EF_TRACKER) {
                     CL_BlasterTrail2(cent->lerp_origin, ent.origin);
-                    V_AddLight(ent.origin, 200, 0.1f, 0.4f, 0.12f);
+                    CL_ProjectileLight("blaster2", ent.origin, ent.angles, 200, 0, 0.1f, 0.4f, 0.12f);
                 } else {
                     CL_BlasterTrail(cent->lerp_origin, ent.origin);
                     if (cl_blaster_color->integer)
-                        V_AddLight(ent.origin, 200, 0.9f, 0.7f, 0.9f);
+                        CL_ProjectileLight("blaster", ent.origin, ent.angles, 200, 0, 0.9f, 0.7f, 0.9f);
                     else
-                        V_AddLight(ent.origin, 200, 0.6f, 0.4f, 0.12f);
+                        CL_ProjectileLight("blaster", ent.origin, ent.angles, 200, 0, 0.6f, 0.4f, 0.12f);
                 }
             } else if (effects & EF_HYPERBLASTER) {
 				if (effects & EF_TRACKER) {
 					CL_BlasterTrail2(cent->lerp_origin, ent.origin);
-					V_AddLight(ent.origin, 200, 0.1f, 0.4f, 0.12f);
+					CL_ProjectileLight("hyperblaster2", ent.origin, ent.angles, 200, 0, 0.1f, 0.4f, 0.12f);
 				}
 				else {
                     CL_HyoerBlasterTrail(cent->lerp_origin, ent.origin);
 
-					V_AddLight(ent.origin, 200, 0.6f, 0.4f, 0.12f);
+					CL_ProjectileLight("hyperblaster", ent.origin, ent.angles, 200, 0, 0.6f, 0.4f, 0.12f);
 				}
             } else if (cl_ludicrous_gibs->integer && (effects == EF_GIB || effects == EF_GIBSCALE)) {
                 // heavy blood trail: many more particles, and they linger
@@ -1382,7 +1473,8 @@ static void CL_AddPacketEntities(void)
             } else if (effects & EF_FLIES) {
                 CL_FlyEffect(cent, ent.origin);
             } else if (effects & EF_BFG) {
-                if (effects & EF_ANIM_ALLFAST) {
+                const bool flying = (effects & EF_ANIM_ALLFAST) != 0;
+                if (flying) {
                     CL_BfgParticles(&ent);
                     i = 100;
                 } else {
@@ -1394,7 +1486,8 @@ static void CL_AddPacketEntities(void)
 				const vec3_t nvgreen = { 0.2716f, 0.5795f, 0.04615f };
 				// Flow's blast lights the scene itself (pt_flow_lighting)
 				if (!(flow_bfg & R_FLOW_LIT))
-					V_AddSphereLight(ent.origin, i, nvgreen[0], nvgreen[1], nvgreen[2], 20.f);
+					CL_ProjectileLight(flying ? "bfg" : "bfg_explosion", ent.origin, ent.angles, i, 20.f,
+					                   nvgreen[0], nvgreen[1], nvgreen[2]);
             } else if (effects & EF_TRAP) {
                 ent.origin[2] += 32;
                 CL_TrapParticles(cent, ent.origin);
@@ -1482,16 +1575,16 @@ static void CL_AddPacketEntities(void)
                 CL_DiminishingTrail(cent->lerp_origin, ent.origin, cent, effects);
             } else if (effects & EF_IONRIPPER) {
                 CL_IonripperTrail(cent->lerp_origin, ent.origin);
-                V_AddLight(ent.origin, 100, 1, 0.5f, 0.5f);
+                CL_ProjectileLight("ionripper", ent.origin, ent.angles, 100, 0, 1, 0.5f, 0.5f);
             } else if (effects & EF_BLUEHYPERBLASTER) {
                 // See BLUEBLASTER_LIGHT_R in client.h - this was (0, 0, 1).
-                V_AddLight(ent.origin, 200, BLUEBLASTER_LIGHT_R,
-                           BLUEBLASTER_LIGHT_G, BLUEBLASTER_LIGHT_B);
+                CL_ProjectileLight("blueblaster", ent.origin, ent.angles, 200, 0, BLUEBLASTER_LIGHT_R,
+                                   BLUEBLASTER_LIGHT_G, BLUEBLASTER_LIGHT_B);
             } else if (effects & EF_PLASMA) {
                 if (effects & EF_ANIM_ALLFAST) {
                     CL_BlasterTrail(cent->lerp_origin, ent.origin);
                 }
-                V_AddLight(ent.origin, 130, 1, 0.5f, 0.5f);
+                CL_ProjectileLight("plasma", ent.origin, ent.angles, 130, 0, 1, 0.5f, 0.5f);
             }
         }
 
@@ -1934,8 +2027,7 @@ static float cl_client_flash_roll[MAX_CLIENTS];
 // player, and the caller spawns the old world-space flash
 bool CL_OtherPlayerMuzzleFlash(int entnum)
 {
-    if (entnum < 1 || entnum > cl.maxclients || entnum > MAX_CLIENTS ||
-        entnum == cl.frame.clientNum + 1)
+    if (!CL_KeepsPlayerGun(entnum) || entnum == cl.frame.clientNum + 1)
         return false;
 
     cl_client_flash_time[entnum - 1] = cl.time;
@@ -2284,7 +2376,7 @@ static void CL_AddOtherPlayerFlashes(void)
             continue;
         // same staleness rules as yours, including cl.time going backwards
         if (cl.time < cl_client_flash_time[i] || cl.time - cl_client_flash_time[i] >= window ||
-            entnum > cl.maxclients || entnum == cl.frame.clientNum + 1) {
+            !CL_KeepsPlayerGun(entnum) || entnum == cl.frame.clientNum + 1) {
             cl_client_flash_time[i] = 0;
             continue;
         }
@@ -2748,6 +2840,25 @@ static void CL_AddViewWeapon(void)
 	model_t* model = MOD_ForHandle(gun.model);
 	if (model && strstr(model->name, "v_flareg"))
 		gun.scale = 0.3f;
+
+    /* THE ARCS FLICKER (Matt, 2026-12-13: "the lightning between the two
+       electrodes on the lightning gun should animate faster. The main shaft
+       can be left alone"). v_light's firing frames 1-4 each put one pair of
+       arcs (joint bolt_N) out at the electrodes, stepped at Quake's 10 Hz.
+       While it fires, the arcs alone take a frame of their own, a different
+       one cl_q1_arc_rate times a second, picked at random so it never repeats;
+       the gun's body and recoil keep their frames (entity_t.snap_frame). On
+       game time, so a paused photo holds still. */
+    if (model && strstr(model->name, "v_light") && gun.frame >= 1 && gun.frame <= 4 &&
+        cl_q1_arc_rate->value > 10.0f) {
+        static int arc_step = -1, arc_frame = 1;
+        const int step = (int)((int64_t)cl.time * (int)cl_q1_arc_rate->value / 1000);
+        if (step != arc_step) {
+            arc_frame = 1 + (arc_frame + (int)(Q_rand() % 3)) % 4;    // any of the other three
+            arc_step = step;
+        }
+        gun.snap_frame = arc_frame + 1;     // frame + 1
+    }
 
     // [Q2RTX] Publish it before drawing, so the beam can hang off the barrel.
     VectorCopy(gun.origin, cl_view_gun_origin);
