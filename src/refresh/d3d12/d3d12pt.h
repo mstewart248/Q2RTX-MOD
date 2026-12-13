@@ -490,7 +490,7 @@ typedef struct {
     uint32_t            slice_width;        // both fields (qvk.gpu_slice_width, one GPU)
     uint32_t            taa_output_width, taa_output_height;
     uint32_t            num_light_regions;  // what to copy of this frame's light staging
-    uint64_t            light_offsets[3], light_sizes[3];   // VKPT_LIGHT_UPLOAD_REGIONS
+    uint64_t            light_offsets[4], light_sizes[4];   // VKPT_LIGHT_UPLOAD_REGIONS
     // vkpt_prepare_frame's reference mode and the switches vkpt reads from cvars
     bool                enable_denoiser;    // A-SVGF; else plain compositing
     float               num_bounce_rays;    // 0, 0.5 (half-height), 1..8

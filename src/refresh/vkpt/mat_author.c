@@ -34,7 +34,9 @@ memory, with undo, until Save - which overwrites a loose PNG/TGA in place, keepi
 a .bak, and writes anything else (a pak's, a JPG, a map that did not exist) as a
 new PNG under materialDev/, pointing the material's .mat entry at it. That
 materialDev/ is the game directory's (rerelease/ for the rerelease's Quake II
-textures), or baseq3/'s for a Quake III material (MAT_IsQuake3; Matt, 11-21).
+textures), or baseq3/'s for a Quake III material (MAT_IsQuake3; Matt, 11-21), or
+id1/'s for a Quake 1 material (MAT_IsQuake1; 12-12 - under rerelease/ a release
+never found them: it plays Quake 1 from the default game).
 
 HOW THE PIECES FIT
 - `mat author [map]` (material.c hands it here with the crosshair's material):
@@ -2450,10 +2452,20 @@ static void dev_png_path(const char *from, const char *suffix, char *out, size_t
    material's, Quake III's own baseq3/, beside quake3.mat and the rest of its
    materialDev (Matt, 2026-11-21). baseq3 is searched after every Quake II
    directory (files.c add_quake3_paths), so a game-path name still finds it. */
-static bool game_path_to_os(const char *game_path, bool quake3, char *out, size_t size)
+// where a new map goes: the game directory, Quake III's or Quake 1's
+typedef enum { MAP_HOME_GAME, MAP_HOME_QUAKE3, MAP_HOME_QUAKE1 } map_home_t;
+
+static map_home_t material_map_home(const pbr_material_t *mat)
 {
-	const size_t n = quake3
+	return MAT_IsQuake3(mat) ? MAP_HOME_QUAKE3 : MAT_IsQuake1(mat) ? MAP_HOME_QUAKE1 : MAP_HOME_GAME;
+}
+
+static bool game_path_to_os(const char *game_path, map_home_t home, char *out, size_t size)
+{
+	const size_t n = home == MAP_HOME_QUAKE3
 		? Q_snprintf(out, size, "%s/baseq3/%s", Cvar_VariableString("basedir"), game_path)
+		: home == MAP_HOME_QUAKE1
+		? Q_snprintf(out, size, "%s/id1/%s", Cvar_VariableString("basedir"), game_path)
 		: Q_snprintf(out, size, "%s/%s", fs_gamedir, game_path);
 	if (n >= size)
 		return false;
@@ -2543,10 +2555,10 @@ static float height_surface_level(const pbr_material_t *mat)
 /* (rgba), W x H, as a new PNG under materialDev/ named after (from) + (suffix) -
    never over an older file of that name: it may be work the material forgot. Its
    game path in (path). Always the material being authored's (au.mat): a Quake
-   III one's goes into baseq3/. */
+   III one's goes into baseq3/, a Quake 1 one's into id1/. */
 static bool write_new_map(const byte *rgba, int W, int H, const char *from, const char *suffix, char *path, size_t size)
 {
-	const bool quake3 = MAT_IsQuake3(au.mat);
+	const map_home_t home = material_map_home(au.mat);
 	dev_png_path(from, suffix, path, size);
 	for (int n = 2; n < 100; n++)
 	{
@@ -2561,7 +2573,7 @@ static bool write_new_map(const byte *rgba, int W, int H, const char *from, cons
 	char ospath[MAX_OSPATH];
 	membuf_t m = { 0 };
 	bool backed_up;
-	const bool ok = encode_rgba(rgba, W, H, false, &m) && game_path_to_os(path, quake3, ospath, sizeof(ospath))
+	const bool ok = encode_rgba(rgba, W, H, false, &m) && game_path_to_os(path, home, ospath, sizeof(ospath))
 		&& write_with_backup(ospath, &m, &backed_up);
 	Z_Free(m.data);
 	return ok;
@@ -2891,15 +2903,22 @@ static bool material_draws(const pbr_material_t *mat, const image_t *img, int sl
 }
 
 // A material that draws (img) is a Quake III one: its new PNG goes into baseq3/
-static bool image_for_quake3(const image_t *img, int slot, int stage)
+// where (img)'s new copy goes: Quake III's when a Quake III material draws it,
+// else Quake 1's when a Quake 1 one does, else the game directory
+static map_home_t image_map_home(const image_t *img, int slot, int stage)
 {
+	map_home_t home = MAP_HOME_GAME;
 	for (int k = 0; k < MAX_PBR_MATERIALS; k++)
 	{
 		const pbr_material_t *m2 = MAT_ForIndex(k);
-		if (m2 && m2->registration_sequence && material_draws(m2, img, slot, stage) && MAT_IsQuake3(m2))
-			return true;
+		if (!m2 || !m2->registration_sequence || !material_draws(m2, img, slot, stage))
+			continue;
+		if (MAT_IsQuake3(m2))
+			return MAP_HOME_QUAKE3;
+		if (MAT_IsQuake1(m2))
+			home = MAP_HOME_QUAKE1;
 	}
-	return false;
+	return home;
 }
 
 static void author_save(void)
@@ -2971,7 +2990,7 @@ static void author_save(void)
 		char new_path[MAX_OSPATH];
 		dev_png_path(from, suffix, new_path, sizeof(new_path));
 		const bool ok = encode_image(img, false, &m)
-			&& game_path_to_os(new_path, image_for_quake3(img, slot, stage), ospath, sizeof(ospath))
+			&& game_path_to_os(new_path, image_map_home(img, slot, stage), ospath, sizeof(ospath))
 			&& write_with_backup(ospath, &m, &backed_up);
 		Z_Free(m.data);
 		if (!ok)
@@ -2984,7 +3003,8 @@ static void author_save(void)
 			loose ? "not a PNG or TGA" : *suffix ? "made by Doom 3's material" : "in a pack", ospath);
 		{
 			// baseq3 is searched last: an older copy of that name higher up (one
-			// saved into rerelease/ before 11-21) is what the material would load
+			// saved into rerelease/ before 11-21, or a Quake 1 one before 12-12)
+			// is what the material would load
 			char found[MAX_OSPATH];
 			if (FS_RealPath(new_path, 0, found, sizeof(found)) == FS_REALPATH_DISK && Q_stricmp(found, ospath))
 				Com_WPrintf("mat author: %s is hidden by %s - move or delete that one\n", ospath, found);

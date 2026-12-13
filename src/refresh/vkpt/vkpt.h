@@ -934,9 +934,10 @@ void vkpt_compute_extents(void);
    VkAccelerationStructureInstanceKHR - and so as D3D12_RAYTRACING_INSTANCE_DESC. */
 const void *vkpt_pt_instance_list(uint32_t *count);
 /* The ranges of the light staging buffer an upload copies (WHAT THE LIGHT AND IQM
-   UPLOADS COPY, vertex_buffer.c): 1 to 3, at the same offset in both buffers.
-   Call once per upload - the first after a reset is the whole buffer. */
-#define VKPT_LIGHT_UPLOAD_REGIONS   3
+   UPLOADS COPY, vertex_buffer.c): 1 to 4, at the same offset in both buffers.
+   Call once per upload - the first after a reset is the whole buffer. The 4th is
+   this frame's part of the light lists (THE KEPT LISTS AND THIS FRAME'S). */
+#define VKPT_LIGHT_UPLOAD_REGIONS   4
 uint32_t vkpt_light_upload_regions(uint64_t offsets[VKPT_LIGHT_UPLOAD_REGIONS], uint64_t sizes[VKPT_LIGHT_UPLOAD_REGIONS]);
 /* The light and IQM staging buffers were (re)created: the next uploads are whole. */
 void vkpt_upload_ranges_reset(void);
@@ -1218,6 +1219,11 @@ VkResult vkpt_vertex_buffer_upload_models(void);
 void vkpt_light_buffer_reset_counts(void);
 int vkpt_light_list_size(int cluster);   // a cluster's light list, as last built; -1 not known
 void vkpt_light_pins(int* base, int* slots); // LIGHT PINS (pt_light_pin): this frame's table, for the UBO
+/* THE KEPT LISTS AND THIS FRAME'S (pt_light_list_split, vertex_buffer.c): how many
+   of the model lights main.c passes next to vkpt_light_buffer_upload_to_staging
+   go in the kept lists - the first `kept`, which main.c puts first - and the rest
+   into this frame's; -1 = all of them kept, the one list as it was. */
+void vkpt_light_lists_split(int kept);
 VkResult vkpt_light_buffer_upload_to_staging(bool render_world, bsp_mesh_t *bsp_mesh, bsp_t* bsp, int num_model_lights, light_poly_t* transformed_model_lights, const float* sky_radiance);
 
 // caustics.c - pt_caustics 2's emitters (shader/caustics.h)

@@ -550,18 +550,19 @@ float getSkyVisibility(vec3 p)
 // The fog's view of a cluster's lights: the regular list, then the fog-only
 // lights (lava, see collect_fog_lava_lights) the path tracer never sees, walked
 // as one list.
+// (The regular list is its kept part and this frame's, as one: vertex_buffer.h
+// cluster_list.)
 uint fog_light_count(uint cluster_idx)
 {
-	return light_buffer.light_list_offsets[cluster_idx + 1] - light_buffer.light_list_offsets[cluster_idx]
+	return cluster_list_count(cluster_idx)
 	     + light_buffer.fog_light_list_offsets[cluster_idx + 1] - light_buffer.fog_light_list_offsets[cluster_idx];
 }
 
 uint fog_light_at(uint cluster_idx, uint i)
 {
-	uint start = light_buffer.light_list_offsets[cluster_idx];
-	uint n     = light_buffer.light_list_offsets[cluster_idx + 1] - start;
-	return (i < n) ? light_buffer.light_list_lights[start + i]
-	               : light_buffer.fog_light_list_lights[light_buffer.fog_light_list_offsets[cluster_idx] + (i - n)];
+	const ClusterList cl = cluster_list(cluster_idx);
+	return (i < cl.count) ? cluster_list_light(cl, i)
+	                      : light_buffer.fog_light_list_lights[light_buffer.fog_light_list_offsets[cluster_idx] + (i - cl.count)];
 }
 
 // In-scatter at a point from the map's own lights.
@@ -1581,14 +1582,15 @@ them addable - a neighbour has no way to know the count its source cell used.
 // below `bound` (the list is in index order)
 uint fog_light_list_below(uint cluster_idx, uint bound)
 {
-	uint start = light_buffer.light_list_offsets[cluster_idx];
+	// the kept part and this frame's are one list in index order (cluster_list)
+	const ClusterList cl = cluster_list(cluster_idx);
 	uint lo = 0;
-	uint hi = light_buffer.light_list_offsets[cluster_idx + 1] - start;
+	uint hi = cl.count;
 
 	while (lo < hi)
 	{
 		uint mid = (lo + hi) >> 1;
-		if (light_buffer.light_list_lights[start + mid] < bound)
+		if (cluster_list_light(cl, mid) < bound)
 			lo = mid + 1;
 		else
 			hi = mid;
@@ -1640,8 +1642,7 @@ FogReservoir fog_ris_initial_part(uint cluster_idx, vec3 p, vec3 view_dir, float
 	/* The list this loop draws from, as a sub-range of fog_light_at's indexing:
 	   [0, n_static) of the regular list, then the dynamic tail [n_static, n_reg),
 	   then the fog-only list. STATIC skips the tail, DYNAMIC takes only it. */
-	uint n_reg = light_buffer.light_list_offsets[cluster_idx + 1]
-	           - light_buffer.light_list_offsets[cluster_idx];
+	uint n_reg = cluster_list_count(cluster_idx);
 	uint n_static = (part == FOG_LIGHTS_ALL) ? n_reg : fog_light_static_count(cluster_idx);
 	uint n_dyn = n_reg - n_static;
 	// the dynamic pick leaves out the moving lights shaded exactly

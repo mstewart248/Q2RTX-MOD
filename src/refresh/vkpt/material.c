@@ -1721,6 +1721,41 @@ bool MAT_IsQuake3(const pbr_material_t* mat)
 	return path[0] && found_in_quake3(path, FS_RealPath(path, 0, real, sizeof(real)), real);
 }
 
+// the same for Quake 1's data: an "id1/" read (files.c FS_SEARCH_QUAKE1) finds
+// that same file first
+static bool found_in_quake1(const char* game_path, int where, const char* real)
+{
+	char q1[MAX_OSPATH];
+	return where != FS_REALPATH_NONE
+		&& FS_RealPath(va("id1/%s", game_path), 0, q1, sizeof(q1)) == where
+		&& !Q_stricmp(q1, real);
+}
+
+/* Whether (mat) is a Quake 1 material: one of the names images.c's Quake 1
+   loaders answer to (textures/q1/, progs/, id1/ - an instance's too), or its .mat
+   entry is in Quake 1's data (quake1.mat, a map's maps/q1/<map>.mat or its
+   instances' materials/<map>.mat, all in <basedir>/id1). The mat author's new
+   maps go into id1/materialDev for these, beside quake1.mat: the rerelease's
+   directory is searched only when the game is "rerelease", and the release
+   starts Quake 1 from the default game (Matt, 2026-12-12: a user's shots without
+   his weapon maps and glows - they were all under rerelease/). */
+bool MAT_IsQuake1(const pbr_material_t* mat)
+{
+	if (!mat)
+		return false;
+	if (!Q_strncasecmp(mat->name, "textures/q1/", 12) || !Q_strncasecmp(mat->name, "progs/", 6)
+		|| !Q_strncasecmp(mat->name, "id1/", 4))
+		return true;
+	char real[MAX_OSPATH];
+	if (mat->source_matfile[0])
+	{
+		const int where = material_file_real_path(mat->source_matfile, real, sizeof(real));
+		if (where != FS_REALPATH_NONE)
+			return found_in_quake1(mat->source_matfile, where, real);
+	}
+	return false;
+}
+
 // (path) from the install folder down - "baseq3/materials/quake3.mat" - for
 // messages; the full path when it is somewhere else (a home directory)
 static const char* material_short_path(const char* path)
@@ -7480,10 +7515,14 @@ static void material_create_instance(const pbr_material_t* mat)
 		return;
 	}
 
-	// a Quake III map's into baseq3/materials, beside its data (files.c)
+	// a Quake III map's into baseq3/materials, beside its data (files.c), and a
+	// Quake 1 map's into id1/materials, beside quake1.mat: the rerelease's
+	// directory is searched only in the rerelease game (MAT_IsQuake1)
+	const bool world = vkpt_refdef.bsp_mesh_world_loaded;
 	char file_name[MAX_QPATH];
 	Q_snprintf(file_name, sizeof(file_name), "%smaterials/%s.mat",
-		vkpt_refdef.bsp_mesh_world_loaded && vkpt_refdef.bsp_mesh_world.q3 ? "baseq3/" : "", map_base);
+		world && vkpt_refdef.bsp_mesh_world.q3 ? "baseq3/" : world && vkpt_refdef.bsp_mesh_world.q1 ? "id1/" : "",
+		map_base);
 
 	qhandle_t file = 0;
 	int err = FS_OpenFile(file_name, &file, FS_MODE_APPEND);

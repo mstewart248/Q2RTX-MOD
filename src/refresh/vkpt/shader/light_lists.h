@@ -210,6 +210,7 @@ uint light_stats_find(uint cluster, uint light, uint side)
 	uint first, count;
 	if (!light_stats_cluster(cluster, first, count))
 		return ~0u;
+	// the static entries are at the head of the kept part (cluster_list)
 	uint base = light_buffer.light_list_offsets[cluster];
 	uint lo = 0, hi = count;
 	while (lo < hi)
@@ -398,11 +399,14 @@ sample_lights(
 	if (list_idx == ~0u)
 		return;
 
-	uint list_start = light_buffer.light_list_offsets[list_idx];
-	uint list_end = light_buffer.light_list_offsets[list_idx + 1];
+	// places in the cluster's list, its kept part and this frame's as one
+	// (vertex_buffer.h cluster_list)
+	const ClusterList cl = cluster_list(list_idx);
+	uint list_start = 0;
+	uint list_end = cl.count;
 
 	// the static entries' counts (THE LIGHT STATISTICS, ONE SLOT PER LIST ENTRY)
-	const uint list_base = list_start;
+	const uint list_base = 0;
 	const uint stats_side = get_primary_direction(n);
 	uint stats_first, stats_count;
 	const bool stats = global_ubo.pt_light_stats != 0 && light_stats_cluster(list_idx, stats_first, stats_count);
@@ -426,7 +430,7 @@ sample_lights(
 		if (n_idx >= list_end)
 			break;
 
-		uint current_idx = light_buffer.light_list_lights[n_idx];
+		uint current_idx = cluster_list_light(cl, n_idx);
 
 		if (current_idx == ~0u || light_is_pinned(pins, current_idx))
 		{
@@ -543,7 +547,7 @@ sample_lights(
 	if (current_pos >= 0) {
 		if (stats)
 			light_stats_addr = light_stats_entry(stats_first, stats_count, uint(current_pos) - list_base, stats_side);
-		current_idx = int(light_buffer.light_list_lights[current_pos]);
+		current_idx = int(cluster_list_light(cl, uint(current_pos)));
 	}
 
 	// assert: current_idx >= 0?

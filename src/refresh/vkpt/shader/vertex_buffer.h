@@ -198,6 +198,12 @@ BEGIN_SHADER_STRUCT( LightBuffer )
 	uint cluster_debug_mask[MAX_LIGHT_LISTS / 32];
 	uint sky_visibility[MAX_LIGHT_LISTS / 32];
 	uint sky_cluster_mask[MAX_LIGHT_LISTS / 32];
+	// THIS FRAME'S PART OF EVERY CLUSTER'S LIST (pt_light_list_split, vertex_buffer.c
+	// THE KEPT LISTS AND THIS FRAME'S): cluster c's lights are light_list_lights
+	// [light_list_offsets[c], [c + 1]) - the kept build - and then [light_list_dyn_offsets
+	// [c], [c + 1]), read as one list (cluster_list_* below). All equal (no entries) when
+	// the split is off. In the light upload's always-copied tail.
+	uint light_list_dyn_offsets[MAX_LIGHT_LISTS];
 	// pt_caustics 2 (caustics.c): x = emitters in caustic_emitters, y = photons
 	// this frame, z = 1 when the photon pass runs and its grid is to be read.
 	// Inside the light upload's always-copied tail (vkpt_light_upload_regions).
@@ -570,6 +576,42 @@ layout(set = VERTEX_BUFFER_DESC_SET_IDX, binding = POSITION_BUFFER_BINDING_IDX) 
 layout(set = VERTEX_BUFFER_DESC_SET_IDX, binding = LIGHT_BUFFER_BINDING_IDX) readonly buffer LIGHT_BUFFER {
 	LightBuffer light_buffer;
 };
+
+/* A CLUSTER'S LIGHTS: THE KEPT LIST, THEN THIS FRAME'S (pt_light_list_split;
+   vertex_buffer.c THE KEPT LISTS AND THIS FRAME'S). Every reader of a cluster's
+   list goes through these, so the two parts are one list to it: the same lights,
+   in the same order - light index order, the kept part's all below this frame's -
+   so a pick's odds, the fog's binary searches and the statistics' places (the
+   kept part comes first) are what they were with one list. */
+struct ClusterList
+{
+	uint start;     // the kept part, in light_list_lights
+	uint kept;      // its length
+	uint dyn;       // this frame's part, in light_list_lights
+	uint count;     // both
+};
+
+ClusterList cluster_list(uint cluster)
+{
+	ClusterList l;
+	l.start = light_buffer.light_list_offsets[cluster];
+	l.kept = light_buffer.light_list_offsets[cluster + 1] - l.start;
+	l.dyn = light_buffer.light_list_dyn_offsets[cluster];
+	l.count = l.kept + (light_buffer.light_list_dyn_offsets[cluster + 1] - l.dyn);
+	return l;
+}
+
+// the light at place i of the list, i < l.count
+uint cluster_list_light(ClusterList l, uint i)
+{
+	return light_buffer.light_list_lights[i < l.kept ? l.start + i : l.dyn + (i - l.kept)];
+}
+
+uint cluster_list_count(uint cluster)
+{
+	return light_buffer.light_list_offsets[cluster + 1] - light_buffer.light_list_offsets[cluster]
+	     + light_buffer.light_list_dyn_offsets[cluster + 1] - light_buffer.light_list_dyn_offsets[cluster];
+}
 
 /* History of light count in cluster, used for sampling.
  * This is used to make gradient estimation work correctly:

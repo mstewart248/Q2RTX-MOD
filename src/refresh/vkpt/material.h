@@ -441,6 +441,11 @@ bool MAT_RoughnessIsWhole(const pbr_material_t* mat);
 // new maps into baseq3/materialDev for these.
 bool MAT_IsQuake3(const pbr_material_t* mat);
 
+// A Quake 1 material: a Quake 1 name (textures/q1/, progs/, id1/) or its .mat
+// entry is in Quake 1's data (id1/). The mat author writes its new maps into
+// id1/materialDev for these.
+bool MAT_IsQuake1(const pbr_material_t* mat);
+
 // returns a material by index, if it's valid - NULL otherwise
 pbr_material_t* MAT_ForIndex(int index);
 

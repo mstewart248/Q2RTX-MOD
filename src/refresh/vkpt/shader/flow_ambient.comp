@@ -465,8 +465,9 @@ void main()
 		const int cluster = flow_params.env_first.w;
 		if (cluster >= 0)
 		{
-			const uint list_start = light_buffer.light_list_offsets[cluster];
-			const uint list_count = light_buffer.light_list_offsets[cluster + 1] - list_start;
+			// its kept part and this frame's as one (vertex_buffer.h cluster_list)
+			const ClusterList cl = cluster_list(uint(cluster));
+			const uint list_count = cl.count;
 
 			for (int s = 0; s < light_samples && list_count > 0u; s++)
 			{
@@ -477,7 +478,7 @@ void main()
 				for (int c = 0; c < candidates; c++)
 				{
 					const uint i = min(uint(flow_env_rand() * float(list_count)), list_count - 1u);
-					const uint light_idx = light_buffer.light_list_lights[list_start + i];
+					const uint light_idx = cluster_list_light(cl, i);
 					// sampled on its own above
 					if (light_idx == kept[0] || light_idx == kept[1] || light_idx == kept[2])
 						continue;

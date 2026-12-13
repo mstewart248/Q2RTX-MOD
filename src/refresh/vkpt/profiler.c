@@ -347,9 +347,16 @@ blood_count_text(char *line1, char *line2, size_t size, const uint32_t *c)
 static void
 lights_count_text(char *line1, char *line2, size_t size, const uint32_t *c)
 {
-	Q_snprintf(line1, size, "lights: %u (%u model); lists %u entries, built %u / staged %u of the last 64 frames",
-		c[CPUPROF_C_LIGHT_POLYS], c[CPUPROF_C_LIGHT_MODEL], c[CPUPROF_C_LIGHT_NODES], c[CPUPROF_C_LIST_BUILDS],
-		c[CPUPROF_C_LIST_STAGED]);
+	// split (pt_light_list_split): the kept lists, and this frame's part after them
+	if (c[CPUPROF_C_LIST_SPLIT])
+		Q_snprintf(line1, size, "lights: %u (%u model); kept lists %u entries, built %u / staged %u of the last 64 frames; "
+			"this frame's %u lights, %u entries",
+			c[CPUPROF_C_LIGHT_POLYS], c[CPUPROF_C_LIGHT_MODEL], c[CPUPROF_C_LIGHT_NODES], c[CPUPROF_C_LIST_BUILDS],
+			c[CPUPROF_C_LIST_STAGED], c[CPUPROF_C_LIST_FRAME_LIGHTS], c[CPUPROF_C_LIST_FRAME_NODES]);
+	else
+		Q_snprintf(line1, size, "lights: %u (%u model); lists %u entries, built %u / staged %u of the last 64 frames",
+			c[CPUPROF_C_LIGHT_POLYS], c[CPUPROF_C_LIGHT_MODEL], c[CPUPROF_C_LIGHT_NODES], c[CPUPROF_C_LIST_BUILDS],
+			c[CPUPROF_C_LIST_STAGED]);
 	Q_snprintf(line2, size, "q3 glow: %u runs, %u on workers (%u samples), %u inline, %u images made",
 		c[CPUPROF_C_GLOW_RUNS], c[CPUPROF_C_GLOW_EVALS], c[CPUPROF_C_GLOW_SAMPLES], c[CPUPROF_C_GLOW_INLINE],
 		c[CPUPROF_C_GLOW_IMAGES]);

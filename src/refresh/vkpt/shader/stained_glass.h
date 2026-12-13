@@ -261,6 +261,10 @@ stained_tile_frame(mat3 positions, mat3x2 tex_coords, vec3 p, vec2 uv, out vec3 
                          part of its tile, or run a little over its edge); the
                          light is let through there only, not through the wall
                          round it
+     positions[2].z      a broken window's glass (pt_stained_holes): the index
+                         of a picture over that extent, white where its faces
+                         are (bsp_mesh.c stained_window_coverage); 0 = the
+                         faces fill it
      window.z            the glass's plane: dot(x, n) = window.z, n facing the room
      spot_emission_profile  material index x 2, + 1 if n = -(S x T)
      color               the irradiance on the glass at the middle of the tile
@@ -273,6 +277,7 @@ struct WindowLight
 	vec3 window;      // u offset, v offset, the glass's plane distance
 	vec4 rect;        // u0, v0, u1, v1
 	uint material;
+	uint coverage;    // a broken window's glass over rect (an image index), 0 = all glass
 };
 
 float
@@ -296,7 +301,35 @@ get_window_light(LightPolygon light)
 	uint rv = uint(light.positions[2].y + 0.5);
 	w.rect = vec4(window_rect_unpack(ru & 0xfffu), window_rect_unpack(rv & 0xfffu),
 	              window_rect_unpack(ru >> 12), window_rect_unpack(rv >> 12));
+	w.coverage = global_ubo.pt_stained_holes != 0 ? uint(light.positions[2].z + 0.5) : 0u;
 	return w;
+}
+
+/* THE GLASS A BROKEN WINDOW STILL HAS (pt_stained_holes; Matt, 2026-12-12,
+   mg3/map4: "This stained glass window is broken however the projection on
+   floor is projecting the whole window"). The light is let through its
+   rectangle, and the shadow ray stops short of the glass - so a pane knocked
+   out of the window, or the stone round an arched one, let the light through
+   as if it were glass. Where the faces do not fill the rectangle, bsp_mesh.c
+   draws them into a picture over it (w.coverage): 1 on glass, 0 in a hole,
+   soft across a world unit at an edge. Read at (lod), a mip at the size of a
+   light's footprint for the pick; 1 with no picture. */
+float
+window_coverage(WindowLight w, vec2 uv, float lod)
+{
+	if (w.coverage == 0u)
+		return 1.0;
+	vec2 c = (uv - w.rect.xy) / max(w.rect.zw - w.rect.xy, vec2(1e-6));
+	return global_textureLod(w.coverage, c, lod).r;
+}
+
+// the mip of a coverage picture that averages a footprint r_uv (half-width, in the tile)
+float
+window_coverage_lod(WindowLight w, vec2 r_uv)
+{
+	ivec2 size = global_textureSize(w.coverage, 0);
+	vec2 texels = 2.0 * r_uv * vec2(size) / max(w.rect.zw - w.rect.xy, vec2(1e-6));
+	return clamp(log2(max(max(texels.x, texels.y), 1.0)), 0.0, 8.0);
 }
 
 // the light behind the window, from its record
@@ -418,7 +451,12 @@ window_light_mass_volume(LightPolygon light, vec3 p, out vec3 dir)
 	if (cover <= 0.0)
 		return 0.0;
 
-	return mass * cover * stained_mean_through(m, clamp(uv, w.rect.xy, w.rect.zw), r_uv);
+	// and a broken window's glass there (never quite 0: the pick stays unbiased)
+	vec2 uv_in = clamp(uv, w.rect.xy, w.rect.zw);
+	if (w.coverage != 0u)
+		cover *= max(window_coverage(w, uv_in, window_coverage_lod(w, r_uv)), 1.0 / 256.0);
+
+	return mass * cover * stained_mean_through(m, uv_in, r_uv);
 }
 
 // the same at a surface with normal n, which must face the light
@@ -490,6 +528,16 @@ sample_window_light(vec3 p, LightPolygon light, vec2 rnd, out vec3 tint, out flo
 		return p;
 	}
 
+	// a hole in a broken window: nothing (window_coverage) - at this sample's
+	// own crossing, which the shadow ray goes through, so the hole's edge is as
+	// sharp as the light's size makes it
+	float holes = window_coverage(w, uv, 0.0);
+	if (holes <= 0.0)
+	{
+		pdfw = 0.0;
+		return p;
+	}
+
 	float cos_g = -denom;
 
 	/* THE SAME GLASS FOR EVERY SAMPLE (pt_stained_smooth; Matt, 2026-12-11, the
@@ -539,7 +587,7 @@ sample_window_light(vec3 p, LightPolygon light, vec2 rnd, out vec3 tint, out flo
 			T_s = clamp(T_s * m.base_factor, vec3(0), vec3(1));
 
 			tint = stained_thick_transmit(T_s, cos_g) * (stained_face_transmit(cos_g) * stained_face_transmit(cos_g))
-				* (s.radiance * (1.0 - m.stained_scatter) * glass_s / pdfw);
+				* (s.radiance * (1.0 - m.stained_scatter) * glass_s * holes / pdfw);
 			return g - dir * 0.5;
 		}
 	}
@@ -578,7 +626,7 @@ sample_window_light(vec3 p, LightPolygon light, vec2 rnd, out vec3 tint, out flo
 	T = clamp(T * m.base_factor, vec3(0), vec3(1));
 
 	tint = stained_thick_transmit(T, cos_g) * (stained_face_transmit(cos_g) * stained_face_transmit(cos_g))
-		* (s.radiance * (1.0 - m.stained_scatter) * glass / pdfw);
+		* (s.radiance * (1.0 - m.stained_scatter) * glass * holes / pdfw);
 
 	return g - dir * 0.5;
 }

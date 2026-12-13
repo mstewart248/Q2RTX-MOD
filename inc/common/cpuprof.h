@@ -139,7 +139,10 @@ typedef enum {
     CPUPROF_DC(TEX_MADE)            /* textures made new (D3D12: a resource each) */ \
     CPUPROF_DC(TEX_MADE_KB)         /* their level 0s, KB */ \
     CPUPROF_DC(TEX_EDITED)          /* textures rewritten in place (D3D12) */ \
-    CPUPROF_DC(TEX_EDITED_KB)       /* their level 0s, KB */
+    CPUPROF_DC(TEX_EDITED_KB)       /* their level 0s, KB */ \
+    CPUPROF_DC(LIST_SPLIT)          /* 1: the light lists are split, kept and this frame's (pt_light_list_split) */ \
+    CPUPROF_DC(LIST_FRAME_LIGHTS)   /* this frame's part: its model lights */ \
+    CPUPROF_DC(LIST_FRAME_NODES)    /* this frame's part: its entries (and the pin table) */
 
 typedef enum {
 #define CPUPROF_DC(id) CPUPROF_C_##id,

@@ -1916,7 +1916,7 @@ get_polygon_light_mis_weight(float roughness, vec3 N, vec3 V, vec3 L, uint clust
 	float partitions = 1.0;
 	if (cluster_idx != ~0u)
 	{
-		uint list_len = light_buffer.light_list_offsets[cluster_idx + 1] - light_buffer.light_list_offsets[cluster_idx];
+		uint list_len = cluster_list_count(cluster_idx);
 		partitions = max(1.0, ceil(float(list_len) / float(MAX_BRUTEFORCE_SAMPLING)));
 	}
 

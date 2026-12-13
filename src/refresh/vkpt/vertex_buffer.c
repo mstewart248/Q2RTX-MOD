@@ -735,6 +735,64 @@ static struct {
 static void lcache_invalidate(void);
 static uint32_t lcache_staged_build(void);
 
+/* THE KEPT LISTS AND THIS FRAME'S (pt_light_list_split, main.c; Matt, 2026-12-12,
+   mg3/map5: frame set-up past 20 ms in spikes, "I don't understand why the
+   uploading of the lights is such a bottle neck and why it needs to be done on
+   every frame", then "is there a way to only load the lights that a play has the
+   possibility of seeing?"). The kept lists (THE LIGHT LISTS ARE KEPT) held every
+   model light, and a model light that changed cluster - a muzzle flash, a rocket,
+   a monster with a glowing part, one more light coming or going - built them all
+   again: on map5 6.5 million entries, 12-15 ms, uploaded whole, 3 to 5 frames of
+   every 64. The PVS does not cut it: two hops of it keep 96% of map5's entries
+   (scratchpad pvshops.py).
+
+   So the model lights come in two parts. main.c puts first the ones that stay
+   put - its fixtures (torches, braziers, brush models' glows, placed lights) that
+   have not changed cluster for pt_light_list_split_hold seconds - and those go in
+   the kept lists, built again only when THEY change. The rest - flashes,
+   projectiles, monsters, a lift's lamp while it rides - get small lists of their
+   own every frame, built here (dlist_frame), past the kept lists and copied up
+   every frame (vkpt_light_upload_regions' 4th region), cluster c's at
+   light_list_dyn_offsets[c] .. [c + 1]. The shaders read a cluster's kept part
+   and then this frame's as one list (vertex_buffer.h cluster_list), and every
+   kept light's index is below every one of this frame's, so the one list is the
+   one it was: the same lights in the same order - the same odds for each, the
+   fog's searches and the light statistics' places as before. The light pins
+   (pt_light_pin) are made every frame from the kept lights' best of each
+   cluster (found with the kept lists) and this frame's lights.
+   main.c says how many are kept (vkpt_light_lists_split); -1 = no split, the
+   lists as before, and light_list_dyn_offsets all 0. */
+#define DLIST_RESERVE (1 << 20)     // at most this much of the kept lists' room kept for this frame's
+static int dlist_kept = -1;
+
+void vkpt_light_lists_split(int kept)
+{
+	dlist_kept = kept;
+}
+
+static struct {
+	// this frame's runs: consecutive lights in one cluster, of one kind (lcache's rules)
+	int*      run_first;
+	int*      run_count;        // 0 = left out (no room)
+	int*      run_cluster;
+	uint8_t*  run_poly;
+	float*    run_box;
+	int*      run_reached;
+	int       runs_allocated;
+	int*      dest_runs;        // the runs each cluster sees, cluster by cluster
+	size_t    dest_runs_allocated;
+	int*      dest_start;       // num_clusters + 1
+	int*      dest_fill;
+	int*      counts;           // each cluster's entries
+	int       clusters_allocated;
+
+	bool      on;               // this frame's lists are split
+	uint32_t  base, end;        // this frame's in light_list_lights: the pin table, then the lists
+	uint32_t  pin_base;
+	int       pin_slots;        // 0 = no table
+	int       lights;           // this frame's lights
+} dlist;
+
 static void reset_upload_ranges(void)
 {
 	memset(&upload_ranges, 0, sizeof(upload_ranges));
@@ -827,6 +885,20 @@ vkpt_light_upload_regions(uint64_t offsets[VKPT_LIGHT_UPLOAD_REGIONS], uint64_t 
 	}
 	offsets[n] = tail_start;
 	sizes[n++] = tail_end - tail_start;
+
+	// this frame's part of the lists (THE KEPT LISTS AND THIS FRAME'S), past what
+	// the head copied
+	if (dlist.on)
+	{
+		uint32_t from = dlist.base;
+		if (!lists_held)
+			from = max(from, min(upload_ranges.light_list_hw, (uint32_t)MAX_LIGHT_LIST_NODES));
+		if (dlist.end > from)
+		{
+			offsets[n] = offsetof(LightBuffer, light_list_lights) + (uint64_t)from * sizeof(uint32_t);
+			sizes[n++] = (uint64_t)(dlist.end - from) * sizeof(uint32_t);
+		}
+	}
 	return n;
 }
 
@@ -1357,6 +1429,15 @@ static struct {
 	uint32_t  pin_base;
 	int       pinned_clusters;  // clusters with at least one
 
+	// THE KEPT LISTS AND THIS FRAME'S: built for a split (lists hold only the kept
+	// model lights, no pin table); then each cluster's best pin_want of the kept
+	// sphere and spot lights, best first (-1 = none), and their scores, for this
+	// frame's pins (dlist_pins) - every cluster, long list or short
+	bool      split;
+	int*      pin_cand;
+	float*    pin_cand_score;
+	size_t    pin_cand_allocated;
+
 	uint64_t  built_history, staged_history;    // a bit a frame, newest lowest (the profiler's counts)
 } lcache;
 
@@ -1366,11 +1447,15 @@ static int lcache_dest_fill[MAX_LIGHT_LISTS];
 // LIGHT PINS for the UBO (main.c, after vkpt_light_buffer_upload_to_staging):
 // where this frame's table starts in light_list_lights, and its slots a cluster;
 // 0 slots = none (pins off, or this frame's lists did not come from the kept build)
+static void dlist_pins_ubo(int* base, int* slots);
+
 void vkpt_light_pins(int* base, int* slots)
 {
 	*base = 0;
 	*slots = 0;
-	if (lcache_staged_this_frame && lcache.built && lcache.pin_slots > 0)
+	if (lcache_staged_this_frame && lcache.built && lcache.split)
+		dlist_pins_ubo(base, slots);    // this frame's table (THE KEPT LISTS AND THIS FRAME'S)
+	else if (lcache_staged_this_frame && lcache.built && lcache.pin_slots > 0)
 	{
 		*base = (int)lcache.pin_base;
 		*slots = lcache.pin_slots;
@@ -1436,10 +1521,10 @@ static void* lcache_grow(void* p, size_t* allocated, size_t needed, size_t elem)
 // whether the kept lists are this frame's
 static bool
 lcache_current(const bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, const light_poly_t* lights,
-               int model_light_offset, bool inject)
+               int model_light_offset, bool inject, bool split)
 {
 	const int nc = bsp_mesh->num_clusters;
-	if (!lcache.built || lcache.injected != inject || lcache.num_clusters != nc ||
+	if (!lcache.built || lcache.injected != inject || lcache.num_clusters != nc || lcache.split != split ||
 		lcache.static_lists != bsp_mesh->cluster_lights ||
 		lcache.static_total != (uint32_t)bsp_mesh->cluster_light_offsets[nc] ||
 		lcache.model_light_offset != model_light_offset ||
@@ -1482,17 +1567,20 @@ light_pin_score(const light_poly_t* l, const aabb_t* box)
 	return lum * r * r / (d2 + r * r);
 }
 
-// LIGHT PINS: each cluster's table at lcache.lists[at + cluster * slots], from the
-// model part of its own list (after the static entries); how many clusters got one
+// LIGHT PINS: each cluster's table at out_base[cluster * slots], from the model
+// part of its own list (after the static entries); how many clusters got one.
+// score_base: the pins' scores there too (NULL: not kept); short: a list of 8 or
+// fewer gets none (the split's candidates are found for every list - this frame's
+// part may make it long)
 static int
 lcache_build_pins(const bsp_mesh_t* bsp_mesh, int num_model_lights, const light_poly_t* lights,
-                  int model_light_offset, int slots, uint32_t at)
+                  int model_light_offset, int slots, int* out_base, float* score_base, bool skip_short)
 {
 	const int nc = bsp_mesh->num_clusters;
 	int pinned = 0;
 	for (int c = 0; c < nc; c++)
 	{
-		int* out = lcache.lists + at + (size_t)c * slots;
+		int* out = out_base + (size_t)c * slots;
 		float best[LIGHT_PIN_MAX];
 		int n_best = 0;
 		for (int k = 0; k < slots; k++)
@@ -1501,7 +1589,7 @@ lcache_build_pins(const bsp_mesh_t* bsp_mesh, int num_model_lights, const light_
 		const int start = lcache.offsets[c];
 		const int end = lcache.offsets[c + 1];
 		// a list the samplers take whole (light_lists.h MAX_BRUTEFORCE_SAMPLING) needs none
-		if (end - start <= 8)
+		if (skip_short && end - start <= 8)
 			continue;
 
 		const aabb_t* box = bsp_mesh->cluster_aabbs ? bsp_mesh->cluster_aabbs + c : NULL;
@@ -1542,6 +1630,9 @@ lcache_build_pins(const bsp_mesh_t* bsp_mesh, int num_model_lights, const light_
 					n_best++;
 			}
 		}
+		if (score_base)
+			for (int k = 0; k < slots; k++)
+				score_base[(size_t)c * slots + k] = k < n_best ? best[k] : 0.f;
 		if (n_best > 0)
 			pinned++;
 	}
@@ -1599,14 +1690,13 @@ lcache_make_runs(int nc, int num_model_lights, const light_poly_t* lights, const
 // whether run r's lights go into cluster c's list, under the reach (reach2:
 // squared units; 0 = not cut, every cluster of the run's PVS)
 static inline bool
-lcache_run_reaches(const bsp_mesh_t* bsp_mesh, int r, int c, float reach2)
+run_box_reaches(const bsp_mesh_t* bsp_mesh, bool poly, const float* rb, int c, float reach2)
 {
-	if (reach2 <= 0.f || !lcache.run_poly[r] || !bsp_mesh->cluster_aabbs)
+	if (reach2 <= 0.f || !poly || !bsp_mesh->cluster_aabbs)
 		return true;
 	const aabb_t* box = bsp_mesh->cluster_aabbs + c;
 	if (box->mins[0] > box->maxs[0])
 		return true;    // no faces, no box: as it was
-	const float* rb = lcache.run_box + (size_t)r * 6;
 	float d2 = 0.f;
 	for (int k = 0; k < 3; k++)
 	{
@@ -1616,9 +1706,15 @@ lcache_run_reaches(const bsp_mesh_t* bsp_mesh, int r, int c, float reach2)
 	return d2 <= reach2;
 }
 
+static inline bool
+lcache_run_reaches(const bsp_mesh_t* bsp_mesh, int r, int c, float reach2)
+{
+	return run_box_reaches(bsp_mesh, lcache.run_poly[r] != 0, lcache.run_box + (size_t)r * 6, c, reach2);
+}
+
 static void
 lcache_build(const bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, const light_poly_t* lights,
-             int model_light_offset, bool inject)
+             int model_light_offset, bool inject, bool split)
 {
 	const int nc = bsp_mesh->num_clusters;
 	const int* soff = bsp_mesh->cluster_light_offsets;
@@ -1648,11 +1744,16 @@ lcache_build(const bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, const
 	lcache.static_total = static_total;
 	lcache.num_clusters = nc;
 	lcache.model_light_offset = model_light_offset;
+	lcache.split = split;
 
 	// past the lists' room (MODEL LIGHTS PAST THE LISTS' ROOM), with room left
 	// for the light pins: first only as far as they reach, then the nearest
 	const uint32_t reserved = static_total + (uint32_t)light_pins_wanted() * (uint32_t)nc;
-	const uint32_t room = reserved < MAX_LIGHT_LIST_NODES ? MAX_LIGHT_LIST_NODES - reserved : 0;
+	uint32_t room = reserved < MAX_LIGHT_LIST_NODES ? MAX_LIGHT_LIST_NODES - reserved : 0;
+	// split: an eighth of it (at most 1M entries) left for this frame's part, so a
+	// map whose kept lights fill the array still has its monsters' and flashes'
+	if (split)
+		room -= min(room / 8, (uint32_t)DLIST_RESERVE);
 	const uint8_t* keep = NULL;
 	float reach2 = 0.f;
 	lcache.trim_mode = trim_mode();
@@ -1820,13 +1921,34 @@ lcache_build(const bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, const
 	lcache.pin_base = tail;
 	lcache.pinned_clusters = 0;
 	const int slots = lcache.pin_want;
-	if (slots > 0 && inject && num_model_lights > 0 &&
+	if (split)
+	{
+		// the kept lights' best of each cluster: this frame's table is made from
+		// them and this frame's lights (dlist_pins); none in the kept lists
+		if (slots > 0)
+		{
+			const size_t need = (size_t)nc * slots;
+			size_t pa = lcache.pin_cand_allocated;
+			lcache.pin_cand = lcache_grow(lcache.pin_cand, &pa, need, sizeof(int));
+			pa = lcache.pin_cand_allocated;
+			lcache.pin_cand_score = lcache_grow(lcache.pin_cand_score, &pa, need, sizeof(float));
+			lcache.pin_cand_allocated = pa;
+			if (inject && num_model_lights > 0)
+				lcache_build_pins(bsp_mesh, num_model_lights, lights, model_light_offset, slots,
+				                  lcache.pin_cand, lcache.pin_cand_score, false);
+			else
+				for (size_t k = 0; k < need; k++)
+					lcache.pin_cand[k] = -1;
+		}
+	}
+	else if (slots > 0 && inject && num_model_lights > 0 &&
 		(size_t)tail + (size_t)nc * slots <= MAX_LIGHT_LIST_NODES)
 	{
 		la = lcache.lists_allocated;
 		lcache.lists = lcache_grow(lcache.lists, &la, (size_t)tail + (size_t)nc * slots, sizeof(int));
 		lcache.lists_allocated = la;
-		lcache.pinned_clusters = lcache_build_pins(bsp_mesh, num_model_lights, lights, model_light_offset, slots, tail);
+		lcache.pinned_clusters = lcache_build_pins(bsp_mesh, num_model_lights, lights, model_light_offset, slots,
+		                                           lcache.lists + tail, NULL, true);
 		if (lcache.pinned_clusters > 0)
 		{
 			lcache.pin_slots = slots;
@@ -1843,14 +1965,14 @@ lcache_build(const bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, const
 // the light lists into this frame's staging, from the kept build; returns the entries
 static uint32_t
 lcache_lists(const bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, const light_poly_t* lights,
-             int model_light_offset, bool inject, LightBuffer* lbo)
+             int model_light_offset, bool inject, bool split, LightBuffer* lbo)
 {
 	const int nc = bsp_mesh->num_clusters;
-	const bool build = !lcache_current(bsp_mesh, bsp, num_model_lights, lights, model_light_offset, inject);
+	const bool build = !lcache_current(bsp_mesh, bsp, num_model_lights, lights, model_light_offset, inject, split);
 	if (build)
 	{
 		CPUPROF_DETAIL_BEGIN(LIST_BUILD);
-		lcache_build(bsp_mesh, bsp, num_model_lights, lights, model_light_offset, inject);
+		lcache_build(bsp_mesh, bsp, num_model_lights, lights, model_light_offset, inject, split);
 		CPUPROF_DETAIL_END(LIST_BUILD);
 	}
 
@@ -1874,6 +1996,254 @@ lcache_lists(const bsp_mesh_t* bsp_mesh, bsp_t* bsp, int num_model_lights, const
 	lcache.built_history = (lcache.built_history << 1) | (build ? 1 : 0);
 	lcache.staged_history = (lcache.staged_history << 1) | (stage ? 1 : 0);
 	return lcache.tail;
+}
+
+/* THE KEPT LISTS AND THIS FRAME'S: this frame's runs (lcache_make_runs' rules,
+   over model lights first .. first + count) */
+static int
+dlist_make_runs(int nc, int first, int count, const light_poly_t* lights)
+{
+	if (count > dlist.runs_allocated)
+	{
+		dlist.runs_allocated = max(count, dlist.runs_allocated * 2);
+		dlist.run_first = Z_Realloc(dlist.run_first, sizeof(int) * dlist.runs_allocated);
+		dlist.run_count = Z_Realloc(dlist.run_count, sizeof(int) * dlist.runs_allocated);
+		dlist.run_cluster = Z_Realloc(dlist.run_cluster, sizeof(int) * dlist.runs_allocated);
+		dlist.run_poly = Z_Realloc(dlist.run_poly, dlist.runs_allocated);
+		dlist.run_box = Z_Realloc(dlist.run_box, sizeof(float) * 6 * dlist.runs_allocated);
+		dlist.run_reached = Z_Realloc(dlist.run_reached, sizeof(int) * dlist.runs_allocated);
+	}
+
+	int num_runs = 0;
+	for (int n = first; n < first + count; n++)
+	{
+		const int c = lights[n].cluster;
+		if (c < 0 || c >= nc)
+			continue;   // main.c drops these; never in a list
+		const uint8_t poly = lights[n].type == DYNLIGHT_POLYGON;
+		const int last = num_runs - 1;
+		if (num_runs == 0 || dlist.run_cluster[last] != c || dlist.run_poly[last] != poly ||
+			dlist.run_first[last] + dlist.run_count[last] != n)
+		{
+			dlist.run_first[num_runs] = n;
+			dlist.run_count[num_runs] = 0;
+			dlist.run_cluster[num_runs] = c;
+			dlist.run_poly[num_runs] = poly;
+			float* rb = dlist.run_box + (size_t)num_runs * 6;
+			rb[0] = rb[1] = rb[2] = FLT_MAX;
+			rb[3] = rb[4] = rb[5] = -FLT_MAX;
+			num_runs++;
+		}
+		const int r = num_runs - 1;
+		dlist.run_count[r]++;
+		if (poly)
+		{
+			float* rb = dlist.run_box + (size_t)r * 6;
+			for (int v = 0; v < 9; v++)
+			{
+				const float x = lights[n].positions[v];
+				rb[v % 3] = min(rb[v % 3], x);
+				rb[3 + v % 3] = max(rb[3 + v % 3], x);
+			}
+		}
+	}
+	return num_runs;
+}
+
+// the clusters of run r's PVS it reaches; visit(c) for each, or only counted
+#define DLIST_FOR_REACHED(bsp_mesh, bsp, nc, r, reach2, visit) \
+	do { \
+		const byte* mask_ = BSP_GetPvs((bsp), dlist.run_cluster[r]); \
+		const float* rb_ = dlist.run_box + (size_t)(r) * 6; \
+		for (int j_ = 0; j_ < (bsp)->visrowsize; j_++) \
+		{ \
+			if (!mask_[j_]) \
+				continue; \
+			for (int k_ = 0; k_ < 8; k_++) \
+			{ \
+				const int c = j_ * 8 + k_; \
+				if ((mask_[j_] & (1 << k_)) && c < (nc) && \
+					run_box_reaches((bsp_mesh), dlist.run_poly[r] != 0, rb_, c, (reach2))) \
+				{ visit; } \
+			} \
+		} \
+	} while (0)
+
+/* This frame's light pins, at table[cluster * slots]: the kept lights' best of
+   each cluster (lcache.pin_cand, as the build scored them), then this frame's
+   sphere and spot lights in the cluster's part, in list order - the table one
+   walk of the whole list in index order would make. A list of 8 or fewer, both
+   parts, has none (lcache_build_pins). How many clusters got one. */
+static int
+dlist_pins(const bsp_mesh_t* bsp_mesh, const light_poly_t* lights, int model_light_offset, int slots, uint32_t* table)
+{
+	const int nc = bsp_mesh->num_clusters;
+	int pinned = 0;
+	for (int c = 0; c < nc; c++)
+	{
+		int out[LIGHT_PIN_MAX];
+		float best[LIGHT_PIN_MAX];
+		int n_best = 0;
+
+		const int kept_len = lcache.offsets[c + 1] - lcache.offsets[c];
+		if (kept_len + dlist.counts[c] > 8)
+		{
+			for (int k = 0; k < slots && lcache.pin_cand[(size_t)c * slots + k] >= 0; k++)
+			{
+				out[n_best] = lcache.pin_cand[(size_t)c * slots + k];
+				best[n_best] = lcache.pin_cand_score[(size_t)c * slots + k];
+				n_best++;
+			}
+
+			const aabb_t* box = bsp_mesh->cluster_aabbs ? bsp_mesh->cluster_aabbs + c : NULL;
+			for (int i = dlist.dest_start[c]; i < dlist.dest_start[c + 1]; i++)
+			{
+				const int r = dlist.dest_runs[i];
+				if (dlist.run_poly[r])
+					continue;
+				for (int n = dlist.run_first[r]; n < dlist.run_first[r] + dlist.run_count[r]; n++)
+				{
+					const light_poly_t* l = lights + n;
+					if (l->type != DYNLIGHT_SPHERE && l->type != DYNLIGHT_SPOT)
+						continue;
+					const float score = light_pin_score(l, box);
+					if (!(score > 0.f))
+						continue;
+					int pos = n_best;
+					while (pos > 0 && best[pos - 1] < score)
+						pos--;
+					if (pos >= slots)
+						continue;
+					for (int k = (n_best < slots ? n_best : slots - 1); k > pos; k--)
+					{
+						best[k] = best[k - 1];
+						out[k] = out[k - 1];
+					}
+					best[pos] = score;
+					out[pos] = model_light_offset + n;
+					if (n_best < slots)
+						n_best++;
+				}
+			}
+		}
+
+		for (int k = 0; k < slots; k++)
+			table[(size_t)c * slots + k] = k < n_best ? (uint32_t)out[k] : ~0u;
+		if (n_best > 0)
+			pinned++;
+	}
+	return pinned;
+}
+
+static void dlist_pins_ubo(int* base, int* slots)
+{
+	if (dlist.on && dlist.pin_slots > 0)
+	{
+		*base = (int)dlist.pin_base;
+		*slots = dlist.pin_slots;
+	}
+}
+
+/* This frame's part of every cluster's list: model lights first .. first + count,
+   into this frame's staging past the kept lists (lcache.tail) - the pin table,
+   then the lists - and light_list_dyn_offsets. Called after lcache_lists. */
+static void
+dlist_frame(const bsp_mesh_t* bsp_mesh, bsp_t* bsp, int first, int count, const light_poly_t* lights,
+            int model_light_offset, LightBuffer* lbo)
+{
+	const int nc = bsp_mesh->num_clusters;
+	if (nc + 1 > dlist.clusters_allocated)
+	{
+		dlist.clusters_allocated = nc + 1;
+		dlist.dest_start = Z_Realloc(dlist.dest_start, sizeof(int) * (nc + 1));
+		dlist.dest_fill = Z_Realloc(dlist.dest_fill, sizeof(int) * (nc + 1));
+		dlist.counts = Z_Realloc(dlist.counts, sizeof(int) * (nc + 1));
+	}
+	memset(dlist.counts, 0, sizeof(int) * nc);
+	memset(dlist.dest_fill, 0, sizeof(int) * nc);
+
+	const int slots = (lcache.pin_cand && lcache.pin_want > 0) ? lcache.pin_want : 0;
+	uint32_t at = lcache.tail;
+	const uint32_t pins_size = (uint32_t)nc * (uint32_t)slots;
+	const uint32_t room = (uint64_t)at + pins_size < MAX_LIGHT_LIST_NODES ? MAX_LIGHT_LIST_NODES - at - pins_size : 0;
+
+	dlist.on = true;
+	dlist.base = at;
+	dlist.end = at;
+	dlist.pin_base = at;
+	dlist.pin_slots = 0;
+	dlist.lights = max(count, 0);
+
+	const int num_runs = count > 0 ? dlist_make_runs(nc, first, count, lights) : 0;
+
+	// their whole PVS; past the room only as far as they reach (the kept lists'
+	// rule), and then a run that does not fit is left out
+	float reach2 = 0.f;
+	if (num_runs > 0)
+	{
+		uint64_t need = 0;
+		for (int r = 0; r < num_runs; r++)
+			need += (uint64_t)dlist.run_count[r] * (uint64_t)trim_pvs_size(bsp, nc, dlist.run_cluster[r]);
+		if (need > room && reach_units() > 0)
+			reach2 = (float)reach_units() * (float)reach_units();
+	}
+	uint64_t total = 0;
+	size_t total_dest = 0;
+	for (int r = 0; r < num_runs; r++)
+	{
+		int reached = 0;
+		DLIST_FOR_REACHED(bsp_mesh, bsp, nc, r, reach2, reached++);
+		if (total + (uint64_t)dlist.run_count[r] * (uint64_t)reached > room)
+		{
+			dlist.run_count[r] = 0;
+			continue;
+		}
+		total += (uint64_t)dlist.run_count[r] * (uint64_t)reached;
+		total_dest += (size_t)reached;
+		const int run_count = dlist.run_count[r];
+		DLIST_FOR_REACHED(bsp_mesh, bsp, nc, r, reach2, { dlist.counts[c] += run_count; dlist.dest_fill[c]++; });
+	}
+
+	dlist.dest_start[0] = 0;
+	for (int c = 0; c < nc; c++)
+		dlist.dest_start[c + 1] = dlist.dest_start[c] + dlist.dest_fill[c];
+	if (total_dest > 0)
+	{
+		dlist.dest_runs = lcache_grow(dlist.dest_runs, &dlist.dest_runs_allocated, total_dest, sizeof(int));
+		memcpy(dlist.dest_fill, dlist.dest_start, sizeof(int) * nc);
+		for (int r = 0; r < num_runs; r++)
+		{
+			if (dlist.run_count[r] == 0)
+				continue;
+			DLIST_FOR_REACHED(bsp_mesh, bsp, nc, r, reach2, dlist.dest_runs[dlist.dest_fill[c]++] = r);
+		}
+	}
+
+	// the pin table
+	if (slots > 0 && pins_size > 0 && (uint64_t)at + pins_size <= MAX_LIGHT_LIST_NODES)
+	{
+		if (dlist_pins(bsp_mesh, lights, model_light_offset, slots, lbo->light_list_lights + at) > 0)
+		{
+			dlist.pin_slots = slots;
+			at += pins_size;
+		}
+	}
+
+	// the lists
+	uint32_t* out = lbo->light_list_lights;
+	for (int c = 0; c < nc; c++)
+	{
+		lbo->light_list_dyn_offsets[c] = at;
+		for (int i = dlist.dest_start[c]; i < dlist.dest_start[c + 1]; i++)
+		{
+			const int r = dlist.dest_runs[i];
+			const uint32_t idx = (uint32_t)(model_light_offset + dlist.run_first[r]);
+			for (int n = 0; n < dlist.run_count[r]; n++)
+				out[at++] = idx + (uint32_t)n;
+		}
+	}
+	lbo->light_list_dyn_offsets[nc] = at;
+	dlist.end = at;
 }
 
 // the shader clock this frame's lights are worked out at (Quake III programs)
@@ -2381,6 +2751,7 @@ vkpt_light_buffer_upload_to_staging(bool render_world, bsp_mesh_t *bsp_mesh, bsp
 	// IQM UPLOADS COPY.
 	uint32_t lists_written = 0;
 	lcache_staged_this_frame = false;   // LIGHT PINS: set below when the kept lists are used
+	dlist.on = false;                   // THE KEPT LISTS AND THIS FRAME'S: set below when split
 	uint32_t fog_lists_written = 0;
 	// and of light_polys: from 0 up, and the fog-only lights' first (top) index
 	uint32_t polys_written = 0;
@@ -2414,10 +2785,17 @@ vkpt_light_buffer_upload_to_staging(bool render_world, bsp_mesh_t *bsp_mesh, bsp
 		CPUPROF_DETAIL_BEGIN(LIGHT_LISTS);
 		if (lcache_on())
 		{
-			// THE LIGHT LISTS ARE KEPT: built again only when they change
-			lists_written = lcache_lists(bsp_mesh, bsp, num_model_lights, transformed_model_lights, model_light_offset,
-			                             max_model_lights > 0, lbo);
+			// THE LIGHT LISTS ARE KEPT: built again only when they change - split,
+			// only the first dlist_kept model lights, and the rest this frame's
+			// (THE KEPT LISTS AND THIS FRAME'S)
+			const bool split = dlist_kept >= 0;
+			const int kept = split ? min(dlist_kept, num_model_lights) : num_model_lights;
+			lists_written = lcache_lists(bsp_mesh, bsp, kept, transformed_model_lights, model_light_offset,
+			                             max_model_lights > 0, split, lbo);
 			lcache_staged_this_frame = true;
+			if (split)
+				dlist_frame(bsp_mesh, bsp, kept, num_model_lights - kept, transformed_model_lights,
+				            model_light_offset, lbo);
 		}
 		else if (max_model_lights > 0)
 		{
@@ -2528,6 +2906,13 @@ vkpt_light_buffer_upload_to_staging(bool render_world, bsp_mesh_t *bsp_mesh, bsp
 		CPUPROF_COUNT_SET(LIGHT_POLYS, max(n, 0));
 		CPUPROF_COUNT_SET(LIGHT_MODEL, max(n, 0));
 	}
+
+	// no part of this frame's: every cluster's is empty (vertex_buffer.h cluster_list)
+	if (!dlist.on)
+		memset(lbo->light_list_dyn_offsets, 0, sizeof(lbo->light_list_dyn_offsets));
+	CPUPROF_COUNT_SET(LIST_FRAME_LIGHTS, dlist.on ? dlist.lights : 0);
+	CPUPROF_COUNT_SET(LIST_FRAME_NODES, dlist.on ? dlist.end - dlist.base : 0);
+	CPUPROF_COUNT_SET(LIST_SPLIT, dlist.on ? 1 : 0);
 
 	CPUPROF_COUNT_SET(LIGHT_NODES, lists_written);
 	CPUPROF_COUNT_SET(LIST_BUILDS, popcount64(lcache.built_history));

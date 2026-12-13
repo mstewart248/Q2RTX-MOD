@@ -1,0 +1,46 @@
+
+# instance of textures/q1/#lava1
+# map2b, created at (-129 -483 -500)
+# Inherits everything from textures/q1/#lava1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/#lava1#451b3f32:
+#	texture_base materialDev/textures/q1/#lava1.png
+#	texture_emissive materialDev/remix/TextureDev/Lava.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 0.25
+#	kind LAVA
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/rn_light1
+# map2b, created at (315 484 -366)
+# Inherits everything from textures/q1/rn_light1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/rn_light1#a725b581:
+#	texture_base materialDev/textures/q1/rn_light1.png
+#	texture_emissive materialDev/textures/q1/rn_light1_emit.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 2
+	light_factor 8
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1

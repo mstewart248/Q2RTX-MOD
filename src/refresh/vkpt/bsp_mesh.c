@@ -2572,7 +2572,20 @@ typedef struct {
 	float area;         // to place the cluster point on the biggest face
 	vec3_t centre;      // the biggest face's middle
 	bool on_glass;      // rect is the glass its faces are on (stained_face_glass)
+	const mface_t **faces;      // the faces it is made of (stained_window_coverage)
+	int num_faces, allocated_faces;
 } stained_window_t;
+
+static void
+stained_window_add_face(stained_window_t *w, const mface_t *surf)
+{
+	if (w->num_faces == w->allocated_faces)
+	{
+		w->allocated_faces = max(w->allocated_faces * 2, 4);
+		w->faces = Z_Realloc((void *)w->faces, w->allocated_faces * sizeof(*w->faces));
+	}
+	w->faces[w->num_faces++] = surf;
+}
 
 /* Is the texel (x, y) of a w x h image glass, by the material's stained glass
    mask (texture_stained_mask)? Read at the same place on the mask, whatever
@@ -3035,6 +3048,7 @@ collect_stained_face(bsp_t *bsp, mface_t *surf, mtexinfo_t *texinfo, pbr_materia
 			o->area = w.area;
 			VectorCopy(w.centre, o->centre);
 		}
+		stained_window_add_face(o, surf);
 		return;
 	}
 
@@ -3043,7 +3057,199 @@ collect_stained_face(bsp_t *bsp, mface_t *surf, mtexinfo_t *texinfo, pbr_materia
 		*allocated_windows = max(*allocated_windows * 2, 16);
 		*windows = Z_Realloc(*windows, *allocated_windows * sizeof(stained_window_t));
 	}
+	stained_window_add_face(&w, surf);
 	(*windows)[(*num_windows)++] = w;
+}
+
+/* THE GLASS A BROKEN WINDOW STILL HAS (pt_stained_holes; Matt, 2026-12-12,
+   mg3/map4: "This stained glass window is broken however the projection on
+   floor is projecting the whole window"). A window light is a rectangle - the
+   box round the faces of one tile of glass - and the shader lets the light
+   through wherever the line to it crosses that box: the shadow ray stops short
+   of the glass, so it cannot tell a pane from a hole. map4's window02_1 at
+   (2260 706 449) has faces over 47% of its box, the rest knocked out, and the
+   floor still got the whole window's picture; so did the stone round an
+   arched or slanted pane (mg1's mge4m2 windows: faces over 16-29%).
+
+   Where the faces do not fill the rectangle, the window gets a picture of
+   them over the rectangle exactly as the shader reads it (the packed extent,
+   stained_pack_extent), white where there is glass, 2 x 2 samples a texel so
+   an edge is soft, about a texel a world unit (at most 128 a side). Its image
+   index rides in positions[8], which a window light did not use (0 = none,
+   the glass fills its box); sample_window_light lets nothing through where
+   it is black. Made once as the map loads, like the rest of the window. */
+static float
+stained_unpack_extent(int q)
+{
+	return (float)q * (3.f / 4095.f) - 1.f;
+}
+
+// the u-extent of a convex face (corners uv, n of them) along the line v; false if it misses
+static bool
+stained_face_span(const float (*uv)[2], int n, float v, float *u0, float *u1)
+{
+	float lo = FLT_MAX, hi = -FLT_MAX;
+	for (int i = 0; i < n; i++)
+	{
+		const float *a = uv[i], *b = uv[(i + 1) % n];
+		const float da = a[1] - v, db = b[1] - v;
+		if ((da > 0.f && db > 0.f) || (da < 0.f && db < 0.f))
+			continue;
+		if (da == db)   // along the line
+		{
+			lo = min(lo, min(a[0], b[0]));
+			hi = max(hi, max(a[0], b[0]));
+			continue;
+		}
+		const float u = a[0] + (b[0] - a[0]) * (da / (da - db));
+		lo = min(lo, u);
+		hi = max(hi, u);
+	}
+	*u0 = lo;
+	*u1 = hi;
+	return hi >= lo;
+}
+
+// twice the area of polygon (p, n corners) cut to the box lo..hi
+static float
+stained_clipped_area2(const float (*p)[2], int n, const float lo[2], const float hi[2])
+{
+	float a[MAX_FACE_VERTS + 4][2], b[MAX_FACE_VERTS + 4][2];
+	int na = n;
+	memcpy(a, p, n * sizeof(a[0]));
+	for (int side = 0; side < 4 && na >= 3; side++)
+	{
+		const int axis = side & 1;
+		const float sign = side < 2 ? 1.f : -1.f;
+		const float edge = side < 2 ? lo[axis] : hi[axis];
+		int nb = 0;
+		for (int i = 0; i < na; i++)
+		{
+			const float *s = a[i], *e = a[(i + 1) % na];
+			const float ds = (s[axis] - edge) * sign, de = (e[axis] - edge) * sign;
+			if (ds >= 0.f)
+			{
+				b[nb][0] = s[0];
+				b[nb][1] = s[1];
+				nb++;
+			}
+			if ((ds >= 0.f) != (de >= 0.f) && nb < MAX_FACE_VERTS + 4)
+			{
+				const float t = ds / (ds - de);
+				b[nb][0] = s[0] + (e[0] - s[0]) * t;
+				b[nb][1] = s[1] + (e[1] - s[1]) * t;
+				nb++;
+			}
+		}
+		memcpy(a, b, nb * sizeof(a[0]));
+		na = nb;
+	}
+	float area2 = 0.f;
+	for (int i = 0; na >= 3 && i < na; i++)
+	{
+		const float *s = a[i], *e = a[(i + 1) % na];
+		area2 += s[0] * e[1] - e[0] * s[1];
+	}
+	return fabsf(area2);
+}
+
+// the coverage picture's image index for window (w) over (rect), or 0
+static float
+stained_window_coverage(const stained_window_t *w, const float rect[4])
+{
+	static unsigned serial;
+	if (w->num_faces <= 0)
+		return 0.f;
+
+	// every face's corners in the tile, as collect_stained_face mapped them
+	float (*uv)[MAX_FACE_VERTS][2] = Z_Malloc(w->num_faces * sizeof(*uv));
+	int *corners = Z_Malloc(w->num_faces * sizeof(*corners));
+	const float lo[2] = { rect[0], rect[1] }, hi[2] = { rect[2], rect[3] };
+	float covered2 = 0.f;
+	for (int f = 0; f < w->num_faces; f++)
+	{
+		const mface_t *surf = w->faces[f];
+		corners[f] = min(surf->numsurfedges, MAX_FACE_VERTS);
+		for (int i = 0; i < corners[f]; i++)
+		{
+			const msurfedge_t *se = surf->firstsurfedge + i;
+			const float *p = se->edge->v[se->vert]->point;
+			uv[f][i][0] = DotProduct(p, w->S) + w->off[0];
+			uv[f][i][1] = DotProduct(p, w->T) + w->off[1];
+		}
+		covered2 += stained_clipped_area2((const float (*)[2])uv[f], corners[f], lo, hi);
+	}
+
+	// the faces fill the box (they do not overlap on one plane): no picture
+	const float box2 = 2.f * (rect[2] - rect[0]) * (rect[3] - rect[1]);
+	float result = 0.f;
+	if (box2 > 0.f && covered2 < 0.995f * box2)
+	{
+		// the box as the shader unpacks it (stained_pack_extent rounds outwards)
+		const uint32_t pu = (uint32_t)stained_pack_extent(rect[0], rect[2]);
+		const uint32_t pv = (uint32_t)stained_pack_extent(rect[1], rect[3]);
+		const float u0 = stained_unpack_extent(pu & 0xfff), u1 = stained_unpack_extent(pu >> 12);
+		const float v0 = stained_unpack_extent(pv & 0xfff), v1 = stained_unpack_extent(pv >> 12);
+
+		// about a texel a world unit: S and T are tiles a unit
+		const float su = VectorLength(w->S), sv = VectorLength(w->T);
+		const int W = max(8, min(128, (int)ceilf((u1 - u0) / max(su, 1e-6f))));
+		const int H = max(8, min(128, (int)ceilf((v1 - v0) / max(sv, 1e-6f))));
+		byte *count = Z_Mallocz(W * H);
+		for (int y = 0; y < 2 * H; y++)
+		{
+			const float v = v0 + (v1 - v0) * ((float)y + 0.5f) / (float)(2 * H);
+			for (int f = 0; f < w->num_faces; f++)
+			{
+				float a, b;
+				if (!stained_face_span((const float (*)[2])uv[f], corners[f], v, &a, &b))
+					continue;
+				// sample x at u0 + (u1 - u0) (x + 0.5) / 2W, inside a - eps .. b + eps
+				const float eps = 1e-5f;
+				const float scale = (float)(2 * W) / (u1 - u0);
+				const int x0 = max(0, (int)ceilf((a - eps - u0) * scale - 0.5f));
+				const int x1 = min(2 * W - 1, (int)floorf((b + eps - u0) * scale - 0.5f));
+				for (int x = x0; x <= x1; x++)
+				{
+					byte *c = count + (y >> 1) * W + (x >> 1);
+					if (*c < 4)
+						(*c)++;
+				}
+			}
+		}
+
+		bool full = true;
+		byte *pixels = Z_Malloc(W * H * 4);
+		for (int i = 0; i < W * H; i++)
+		{
+			const byte c = (byte)min(255, count[i] * 64);
+			full = full && count[i] >= 4;
+			pixels[i * 4 + 0] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = c;
+			pixels[i * 4 + 3] = 255;
+		}
+		Z_Free(count);
+
+		if (full)
+			Z_Free(pixels);
+		else
+		{
+			// a new name every time: a map's pictures are its own, and the last
+			// map's go when the registration ends (IMG_FreeUnused)
+			const qhandle_t handle = R_RegisterRawImage(va("**stainedcov[%u]**", ++serial), W, H, pixels, IT_WALL, IF_NONE);
+			image_t *image = handle ? IMG_ForHandle(handle) : NULL;
+			if (!image || image->pix_data != pixels)
+				Z_Free(pixels);
+			if (image && image != R_NOTEXTURE)
+			{
+				result = (float)handle;
+				Com_DPrintf("Stained glass: window at (%.0f %.0f %.0f) has glass over %.0f%% of its box: coverage %dx%d\n",
+				            w->centre[0], w->centre[1], w->centre[2], 100.f * covered2 / box2, W, H);
+			}
+		}
+	}
+	Z_Free(uv);
+	Z_Free(corners);
+	return result;
 }
 
 // the windows collect_stained_face gathered, as DYNLIGHT_WINDOW lights - for
@@ -3081,7 +3287,7 @@ stained_emit_windows(bsp_t *bsp, int model_idx, const stained_window_t *windows,
 		VectorCopy(w->T, light.positions + 3);
 		light.positions[6] = stained_pack_extent(rect[0], rect[2]);
 		light.positions[7] = stained_pack_extent(rect[1], rect[3]);
-		light.positions[8] = 0.f;
+		light.positions[8] = 0.f;    // a broken window's glass, below
 		light.window[0] = w->off[0];
 		light.window[1] = w->off[1];
 		light.window[2] = w->d;
@@ -3114,6 +3320,8 @@ stained_emit_windows(bsp_t *bsp, int model_idx, const stained_window_t *windows,
 			if (light.cluster < 0)
 				continue;
 		}
+
+		light.positions[8] = stained_window_coverage(w, rect);
 
 		*append_light_poly(num_lights, allocated_lights, lights) = light;
 	}
@@ -3315,6 +3523,8 @@ collect_light_polys(bsp_mesh_t *wm, bsp_t *bsp, int model_idx, int* num_lights, 
 		stained_emit_windows(bsp, model_idx, windows, num_windows, &stained_infos, num_lights, allocated_lights, lights);
 		Com_DPrintf("Stained glass: %d window lights\n", *num_lights - before);
 	}
+	for (int k = 0; k < num_windows; k++)
+		Z_Free((void *)windows[k].faces);
 	Z_Free(windows);
 	stained_infos_free(&stained_infos);
 }

@@ -367,7 +367,7 @@ process_selected_light_restir(
 	float w_limit = global_ubo.pt_restir_max_w;
 	if (cluster_idx != ~0u)
 	{
-		uint list_len = light_buffer.light_list_offsets[cluster_idx + 1] - light_buffer.light_list_offsets[cluster_idx];
+		uint list_len = cluster_list_count(cluster_idx);
 		w_limit *= float(max(list_len, 1u));
 	}
 	contrib_polygonal *= min(weight, w_limit);
@@ -538,12 +538,15 @@ get_direct_illumination_restir(
 
 	float rng, p_hat;
 
-	uint list_start = light_buffer.light_list_offsets[cluster_idx];
-	uint list_end = light_buffer.light_list_offsets[cluster_idx + 1];
+	// places in the cluster's list, its kept part and this frame's as one
+	// (vertex_buffer.h cluster_list)
+	const ClusterList cl = cluster_list(cluster_idx);
+	uint list_start = 0;
+	uint list_end = cl.count;
 
 	// the static entries' counts, for the prior (light_lists.h's THE LIGHT
 	// STATISTICS, ONE SLOT PER LIST ENTRY; the sun's place past the list has none)
-	const uint list_base = list_start;
+	const uint list_base = 0;
 	const uint stats_side = get_primary_direction(normal);
 	uint stats_first, stats_count;
 	const bool stats = global_ubo.pt_light_stats != 0 && light_stats_cluster(cluster_idx, stats_first, stats_count);
@@ -619,7 +622,7 @@ get_direct_illumination_restir(
 
 		++num_drawn;
 
-		current_light_idx = n_idx != sun_idx ? light_buffer.light_list_lights[n_idx] : RESTIR_ENV_ID;
+		current_light_idx = n_idx != sun_idx ? cluster_list_light(cl, n_idx) : RESTIR_ENV_ID;
 
 		if (current_light_idx == ~0u || light_is_pinned(pins, current_light_idx)) continue;
 

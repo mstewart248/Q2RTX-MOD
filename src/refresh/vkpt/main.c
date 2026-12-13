@@ -3965,6 +3965,9 @@ static ModelInstance model_instances_prev[MAX_MODEL_INSTANCES];
 
 static int num_model_lights = 0;
 static light_poly_t model_lights[MAX_MODEL_LIGHTS];
+// each model light's identity, for THE KEPT LISTS AND THIS FRAME'S (instance_model_lights;
+// 0 = none, for every other kind of light). Zeroed again once partition_bmodel_lights read it.
+static uint32_t model_light_ident[MAX_MODEL_LIGHTS];
 
 /*
 =================
@@ -4380,6 +4383,43 @@ static int entity_origin_cluster(const entity_t* entity)
 		VectorAdd(entity->origin, probe_offsets[i], probe);
 		cluster = BSP_PointLeaf(bsp_world_model->nodes, probe)->cluster;
 	}
+
+	/* A MODEL PLANTED DEEP (Matt, 2026-12-12: Dawn of the Machine's map5 tree at
+	   -2293 571 106 drew solid black - its origin and every probe above are in the
+	   ground, which starts 132 units up; three more of map5's 33 trees are 44-192
+	   units down). Up the model itself, then: its first frame's box, placed and
+	   turned as the entity is, along the box's centre column and then the origin's,
+	   bottom to top, until a point is open. The first frame's, so an animated
+	   model's cluster does not change with its frames. */
+	if (cluster < 0 && !(entity->model & 0x80000000))
+	{
+		const model_t* model = MOD_ForHandle(entity->model);
+		if (model && model->frames && model->numframes > 0)
+		{
+			const maliasframe_t* fr = model->frames;
+			vec3_t axis[3];
+			AnglesToAxis(entity->angles, axis);
+			const float scale = (entity->scale != 0.f) ? entity->scale : 1.f;
+			const float lo = fr->bounds[0][2], hi = fr->bounds[1][2];
+			const float columns[2][2] = {
+				{ (fr->bounds[0][0] + fr->bounds[1][0]) * 0.5f, (fr->bounds[0][1] + fr->bounds[1][1]) * 0.5f },
+				{ 0.f, 0.f },
+			};
+			enum { STEPS = 16 };
+			for (int c = 0; cluster < 0 && c < 2; c++)
+			{
+				for (int s = 0; cluster < 0 && s <= STEPS; s++)
+				{
+					const float local[3] = { columns[c][0], columns[c][1], lo + (hi - lo) * (float)s / STEPS };
+					vec3_t probe;
+					VectorCopy(entity->origin, probe);
+					for (int a = 0; a < 3; a++)
+						VectorMA(probe, local[a] * scale, axis[a], probe);
+					cluster = BSP_PointLeaf(bsp_world_model->nodes, probe)->cluster;
+				}
+			}
+		}
+	}
 	return cluster;
 }
 
@@ -4697,9 +4737,182 @@ static cvar_t* cvar_pt_light_d3_remap;
    11.4 ms). Frame 0 too. 0 = the drawn frame's always, as before. */
 static cvar_t* cvar_pt_light_frame0_cluster;
 
-static void instance_model_lights(int num_light_polys, const light_poly_t* light_polys, const float* transform, entity_hash_t hash,
-	const entity_t* entity, bool remap, const light_poly_t* cluster_polys)
+/* ONE LIGHT PER GLOWING PATCH OF A MODEL (pt_model_light_merge, live; units,
+   0 = off). A model casts its glow as one light poly per glowing triangle, and
+   Quake's torch flame (progs/flame.mdl) glows on 86 of its 122: Call of the
+   Machine's map5 has 156 torches, 13,416 lights, light lists of 6.5 million
+   entries - and every light that comes or goes (a muzzle flash, an explosion,
+   a rocket: dlights are model lights) builds them all again, 12-15 ms of CPU,
+   and stages 26 MB of them to the GPU, the "frame setup" row (Matt, 2026-12-12:
+   built 57 of the last 64 frames, light lists 14.65 ms, frame setup 3.24 ms,
+   volumetrics 4.4 ms under an explosion).
+   The model's light polys are grouped by where they are - a grid of this many
+   units laid from the lowest of them - by which of the six axis directions they
+   face, and by material and style, all taken from the model's FIRST frame
+   (model->light_polys), so the groups and the one each keeps do not change as a
+   flame flickers or a monster walks (no list rebuilds, the same light ids for
+   ReSTIR). Each group keeps its largest triangle, which shines the group's
+   whole power: its colour becomes the sum of area x colour over the group in
+   the drawn frame, over its own area. Polygon lights shine from one face, so
+   the facing in the key keeps a flame lighting all round. The glow drawn on
+   the model is its material's, as before - only the light cast changes, and
+   only in where across a group it comes from. A torch: 12 lights at 32.
+   OFF BY DEFAULT (Matt, 2026-12-12: "the torch lights don't look right ... like a
+   spinning light in a cop car"; "I don't want to hurt the look of the lighting").
+   The kept triangle turns with the flame's frames, so its one-sided glow swept
+   round the room: offline on flame.mdl's 6 frames, the wall in front swung 198%
+   frame to frame, against 28% from all 86 triangles. A triangle averaged from
+   the group's first frame stops the sweep (29%), but is still 0.67-1.20x the
+   true light round a torch - a different look, so not built. Kept for A/B. */
+static cvar_t* cvar_pt_model_light_merge;
+
+typedef struct {
+	int cell[3];
+	int facing;
+	const pbr_material_t* material;
+	uint32_t style;
+	int rep;            // the poly that shines for the group
+	float rep_size;     // its area x brightness in the first frame
+	vec3_t power;       // area x colour, summed over the group in the drawn frame
+} model_light_group_t;
+
+static int* mlm_group_of;               // per light poly: its group, -1 = shines as itself
+static model_light_group_t* mlm_groups;
+static int* mlm_table;
+static int mlm_alloc, mlm_table_size;
+
+static float mlm_triangle_area(const float* p)
 {
+	vec3_t e1, e2, n;
+	VectorSubtract(p + 3, p + 0, e1);
+	VectorSubtract(p + 6, p + 0, e2);
+	CrossProduct(e1, e2, n);
+	return 0.5f * VectorLength(n);
+}
+
+static bool mlm_mergeable(const light_poly_t* l)
+{
+	return l->type == DYNLIGHT_POLYGON && l->color[0] >= 0.f && !l->q3_glow;
+}
+
+/* Fills mlm_group_of for (num) polys drawn as (drawn), keyed on (key), the
+   model's first frame; false when nothing merges (the caller shines each). */
+static bool model_light_groups(int num, const light_poly_t* drawn, const light_poly_t* key, float cell)
+{
+	if (num < 2 || !(cell > 0.f))
+		return false;
+
+	if (num > mlm_alloc)
+	{
+		mlm_alloc = max(num, mlm_alloc * 2);
+		Z_Free(mlm_group_of);
+		Z_Free(mlm_groups);
+		mlm_group_of = Z_Malloc(sizeof(int) * mlm_alloc);
+		mlm_groups = Z_Malloc(sizeof(model_light_group_t) * mlm_alloc);
+	}
+	int table_size = 64;
+	while (table_size < num * 2)
+		table_size *= 2;
+	if (table_size > mlm_table_size)
+	{
+		Z_Free(mlm_table);
+		mlm_table = Z_Malloc(sizeof(int) * table_size);
+		mlm_table_size = table_size;
+	}
+	for (int k = 0; k < table_size; k++)
+		mlm_table[k] = -1;
+
+	// the grid starts at the lowest centre, so a small model is not cut by the origin
+	vec3_t lo = { 1e30f, 1e30f, 1e30f };
+	for (int i = 0; i < num; i++)
+	{
+		if (!mlm_mergeable(key + i))
+			continue;
+		for (int a = 0; a < 3; a++)
+		{
+			const float c = (key[i].positions[a] + key[i].positions[3 + a] + key[i].positions[6 + a]) * (1.f / 3.f);
+			lo[a] = min(lo[a], c);
+		}
+	}
+
+	int num_groups = 0;
+	const float inv_cell = 1.f / cell;
+	for (int i = 0; i < num; i++)
+	{
+		mlm_group_of[i] = -1;
+		const light_poly_t* k = key + i;
+		if (!mlm_mergeable(k) || !mlm_mergeable(drawn + i))
+			continue;
+
+		vec3_t e1, e2, n;
+		VectorSubtract(k->positions + 3, k->positions + 0, e1);
+		VectorSubtract(k->positions + 6, k->positions + 0, e2);
+		CrossProduct(e1, e2, n);
+		int axis = 0;
+		if (fabsf(n[1]) > fabsf(n[axis])) axis = 1;
+		if (fabsf(n[2]) > fabsf(n[axis])) axis = 2;
+		const int facing = axis * 2 + (n[axis] > 0.f ? 1 : 0);
+
+		int c[3];
+		for (int a = 0; a < 3; a++)
+		{
+			const float centre = (k->positions[a] + k->positions[3 + a] + k->positions[6 + a]) * (1.f / 3.f);
+			c[a] = (int)floorf((centre - lo[a]) * inv_cell);
+		}
+
+		uint32_t h = (uint32_t)c[0] * 73856093u ^ (uint32_t)c[1] * 19349663u ^ (uint32_t)c[2] * 83492791u
+			^ (uint32_t)facing * 2654435761u ^ (uint32_t)(uintptr_t)k->material * 40503u ^ k->style * 9973u;
+		int slot = (int)(h & (uint32_t)(table_size - 1));
+		int g;
+		for (;;)
+		{
+			g = mlm_table[slot];
+			if (g < 0)
+			{
+				g = num_groups++;
+				model_light_group_t* ng = mlm_groups + g;
+				memcpy(ng->cell, c, sizeof(c));
+				ng->facing = facing;
+				ng->material = k->material;
+				ng->style = k->style;
+				ng->rep = -1;
+				ng->rep_size = -1.f;
+				VectorClear(ng->power);
+				mlm_table[slot] = g;
+				break;
+			}
+			const model_light_group_t* og = mlm_groups + g;
+			if (og->cell[0] == c[0] && og->cell[1] == c[1] && og->cell[2] == c[2] && og->facing == facing
+				&& og->material == k->material && og->style == k->style)
+				break;
+			slot = (slot + 1) & (table_size - 1);
+		}
+		mlm_group_of[i] = g;
+
+		model_light_group_t* grp = mlm_groups + g;
+		// which one shines: the largest in the first frame, so it stays the same one
+		const float size = 0.5f * VectorLength(n) * (k->color[0] + k->color[1] + k->color[2]);
+		if (size > grp->rep_size)
+		{
+			grp->rep_size = size;
+			grp->rep = i;
+		}
+		// and the power it carries: the group's, as drawn now
+		const float area = mlm_triangle_area(drawn[i].positions);
+		VectorMA(grp->power, area, drawn[i].color, grp->power);
+	}
+
+	return num_groups > 0 && num_groups < num;
+}
+
+static void instance_model_lights(int num_light_polys, const light_poly_t* light_polys, const float* transform, entity_hash_t hash,
+	const entity_t* entity, bool remap, const light_poly_t* cluster_polys, const light_poly_t* merge_polys)
+{
+	if (!cvar_pt_model_light_merge)
+		cvar_pt_model_light_merge = Cvar_Get("pt_model_light_merge", "0", 0);
+	const bool merge = merge_polys &&
+		model_light_groups(num_light_polys, light_polys, merge_polys, cvar_pt_model_light_merge->value);
+
 	if (!cvar_pt_light_d3_remap)
 		cvar_pt_light_d3_remap = Cvar_Get("pt_light_d3_remap", "1", 0);
 	remap = remap && entity && entity->material_remap && cvar_pt_light_d3_remap->integer;
@@ -4717,6 +4930,11 @@ static void instance_model_lights(int num_light_polys, const light_poly_t* light
 			assert(!"Model light count overflow");
 			break;
 		}
+
+		// ONE LIGHT PER GLOWING PATCH OF A MODEL: only each group's own
+		const int group = merge ? mlm_group_of[nlight] : -1;
+		if (group >= 0 && mlm_groups[group].rep != nlight)
+			continue;
 
 		const light_poly_t* src_light = light_polys + nlight;
 		light_poly_t* dst_light = model_lights + num_model_lights;
@@ -4760,6 +4978,13 @@ static void instance_model_lights(int num_light_polys, const light_poly_t* light
 
 		// Copy the other light properties
 		VectorCopy(src_light->color, dst_light->color);
+		// ... the whole group's power, from this one triangle
+		if (group >= 0)
+		{
+			const float area = mlm_triangle_area(src_light->positions);
+			if (area > 1e-6f)
+				VectorScale(mlm_groups[group].power, 1.f / area, dst_light->color);
+		}
 		dst_light->material = src_light->material;
 		// the material the entity draws there now, and its glow (SWAPPED LIGHTS)
 		if (remap && src_light->material)
@@ -4769,6 +4994,15 @@ static void instance_model_lights(int num_light_polys, const light_poly_t* light
 			{
 				if (!MAT_RemappedLight(src_light->material, swapped, src_light->color, dst_light->color))
 					continue;
+				// a merged group's power on the swapped colour, by brightness
+				if (group >= 0)
+				{
+					const float own = src_light->color[0] + src_light->color[1] + src_light->color[2];
+					const float area = mlm_triangle_area(src_light->positions);
+					const vec_t* p = mlm_groups[group].power;
+					if (own > 1e-6f && area > 1e-6f)
+						VectorScale(dst_light->color, (p[0] + p[1] + p[2]) / (area * own), dst_light->color);
+				}
 				dst_light->material = (pbr_material_t*)swapped;
 			}
 		}
@@ -4802,6 +5036,17 @@ static void instance_model_lights(int num_light_polys, const light_poly_t* light
 
 		hash.mesh = nlight; //More a light index than a mesh
 		light_entity_ids[entity_frame_num][num_model_lights] = *(uint32_t*)&hash;
+		// which light of which entity: the entity's own id (the client's, kept while
+		// it stays in view; a brush model's hash has it), not its index this frame
+		{
+			uint32_t h = (uint32_t)(entity ? entity->id : (int)hash.entity) * 0x9E3779B1u;
+			h ^= (uint32_t)hash.model * 0x85EBCA77u;
+			h ^= (uint32_t)nlight * 0xC2B2AE3Du;
+			h ^= h >> 15;
+			h *= 0x2C1B3C6Du;
+			h ^= h >> 12;
+			model_light_ident[num_model_lights] = h ? h : 1u;
+		}
 
 		num_model_lights++;
 	}
@@ -4912,7 +5157,7 @@ static void d3_screen_model_lights(const entity_t *entity, const model_t *model,
 	hash.model = (~entity->model) ^ 0x100;  // apart from the model's own light polys
 	hash.mesh = 0;
 	hash.bsp = 0;
-	instance_model_lights(count, polys, transform, hash, entity, false, NULL);
+	instance_model_lights(count, polys, transform, hash, entity, false, NULL, NULL);
 }
 
 /* DOOM 3'S FLASHLIGHT AS A GLOWING LENS (refdef_t.d3_lens_glow: client
@@ -4983,7 +5228,7 @@ static void d3_lens_lights(const entity_t *entity, const model_t *model, int ent
 	hash.mesh = 0;
 	hash.bsp = 0;
 	const int first = num_model_lights;
-	instance_model_lights(count, polys, transform, hash, NULL, false, NULL);
+	instance_model_lights(count, polys, transform, hash, NULL, false, NULL, NULL);
 
 	// in the world: each one facing along the beam, and the glow shared out by area
 	float area = 0.f;
@@ -5169,7 +5414,7 @@ static void process_bsp_entity(const entity_t* entity, int* instance_count)
 	mi->fade_amount = 0.f;
 
 	const int first_model_light = num_model_lights;
-	instance_model_lights(model->num_light_polys, model->light_polys, transform, hash, NULL, false, NULL);
+	instance_model_lights(model->num_light_polys, model->light_polys, transform, hash, NULL, false, NULL, NULL);
 	// and the light its "colored" glows cast, in its colour
 	if (mi->texture_flags & TEXTURE_FLAG_D3_TINT)
 	{
@@ -5672,7 +5917,7 @@ static void d3_skin_model_lights(const entity_t *entity, const model_t *model, i
 	hash.mesh = 0;
 	hash.bsp = (!is_viewer_weapon && model_light_is_fixture(entity)) ? 1 : 0;
 	const int first = num_model_lights;
-	instance_model_lights(count, scratch, transform, hash, entity, false, NULL);
+	instance_model_lights(count, scratch, transform, hash, entity, false, NULL, NULL);
 	d3_model_light_styles(entity, first);
 }
 
@@ -5786,7 +6031,8 @@ prepare_entities(EntityUploadInfo* upload_info)
 					const light_poly_t *cluster_polys = (!model->light_poly_verts && !model->iqmData && model->numframes > 1 &&
 						cvar_pt_light_frame0_cluster->integer) ? model->light_polys : NULL;
 					const int first_model_light = num_model_lights;
-					instance_model_lights(model->num_light_polys, polys, transform, hash, entity, true, cluster_polys);
+					instance_model_lights(model->num_light_polys, polys, transform, hash, entity, true, cluster_polys,
+						model->light_polys);    // ONE LIGHT PER GLOWING PATCH OF A MODEL
 					d3_model_light_styles(entity, first_model_light);
 				}
 			}
@@ -8258,28 +8504,116 @@ static int model_light_group(int i, const int *ids)
 	return 2;
 }
 
+/* THE KEPT LISTS AND THIS FRAME'S (vertex_buffer.c, where the whole of it is
+   told): which model lights go in the kept light lists - built again only when
+   they change - and which into the small lists made every frame. Kept: the
+   fixtures above (torches, braziers, brush models' glows, placed lights) that
+   have not changed cluster for pt_light_list_split_hold seconds. This frame's:
+   every other light - flashes, projectiles, monsters - and a fixture that moved
+   to another cluster within the hold (Matt, 2026-12-12: "what happens with a map
+   light that moves? ... Like a light fixture on an elevator"): a lift's lamp
+   costs the kept lists one build as it starts to move and one when it has
+   stood the hold. The shaders read the two as one list, so the lights and
+   their odds are the same either way. 1 = split, 0 = one list as before. Live. */
+static cvar_t *cvar_pt_light_list_split;
+static cvar_t *cvar_pt_light_list_split_hold;
+static int num_kept_lights = -1;    // the first this many model lights are kept; -1 = not split
+
+// where each fixture light was, by model_light_ident: its cluster, and when it
+// last changed (the renderer's clock, fd->time); open addressing, 0 = empty
+#define MLIGHT_TRACK_BITS 15
+static struct {
+	uint32_t ident;
+	int      cluster;
+	float    changed;
+} mlight_track[1 << MLIGHT_TRACK_BITS];
+static int mlight_track_count;
+static float mlight_track_time;
+
+// whether the light changed cluster within the last `hold` seconds
+static bool
+mlight_moved(uint32_t ident, int cluster, float now, float hold)
+{
+	const uint32_t mask = (1u << MLIGHT_TRACK_BITS) - 1;
+	for (uint32_t s = (ident * 2654435761u) >> (32 - MLIGHT_TRACK_BITS);; s = (s + 1) & mask)
+	{
+		if (mlight_track[s].ident == 0)
+		{
+			// first seen: where it is, never moved
+			mlight_track[s].ident = ident;
+			mlight_track[s].cluster = cluster;
+			mlight_track[s].changed = -1e30f;
+			mlight_track_count++;
+			return false;
+		}
+		if (mlight_track[s].ident != ident)
+			continue;
+		if (mlight_track[s].cluster != cluster)
+		{
+			mlight_track[s].cluster = cluster;
+			mlight_track[s].changed = now;
+		}
+		return now - mlight_track[s].changed < hold;
+	}
+}
+
 static void
 partition_bmodel_lights(void)
 {
 	static light_poly_t sorted_lights[MAX_MODEL_LIGHTS];
 	static int sorted_ids[MAX_MODEL_LIGHTS];
+	static uint8_t groups[MAX_MODEL_LIGHTS];
 	int *ids = light_entity_ids[entity_frame_num];
-	int n = 0, count[3] = { 0, 0, 0 };
+	int n = 0, count[4] = { 0, 0, 0, 0 };
 
+	if (!cvar_pt_light_list_split)
+	{
+		cvar_pt_light_list_split = Cvar_Get("pt_light_list_split", "1", 0);
+		cvar_pt_light_list_split_hold = Cvar_Get("pt_light_list_split_hold", "1", 0);
+	}
+	const bool split = cvar_pt_light_list_split->integer != 0;
+	const float now = vkpt_refdef.fd ? vkpt_refdef.fd->time : 0.f;
+	const float hold = cvar_pt_light_list_split_hold->value;
+	// a new map, a demo started again (the clock went back), or the table full of
+	// entities long gone: start the table again - each light where it is, unmoved
+	if (split && (now < mlight_track_time || mlight_track_count > (3 << MLIGHT_TRACK_BITS) / 4))
+	{
+		memset(mlight_track, 0, sizeof(mlight_track));
+		mlight_track_count = 0;
+	}
+	mlight_track_time = now;
+
+	// 0 a fixture that stays put (kept), 1 a fixture that moved within the hold
+	// (split only), 2 a moving light shaded exactly, 3 any other
+	bool in_order = true;
 	for (int i = 0; i < num_model_lights; i++)
-		count[model_light_group(i, ids)]++;
-	num_bmodel_lights = count[0];
-	num_exact_lights = count[1];
+	{
+		int g = model_light_group(i, ids);
+		if (g > 0)
+			g++;
+		else if (split && model_light_ident[i] && mlight_moved(model_light_ident[i], model_lights[i].cluster, now, hold))
+			g = 1;
+		groups[i] = (uint8_t)g;
+		count[g]++;
+		if (i > 0 && g < groups[i - 1])
+			in_order = false;
+	}
+	memset(model_light_ident, 0, sizeof(uint32_t) * num_model_lights);    // for the next frame's
+	num_bmodel_lights = count[0] + count[1];
+	num_exact_lights = count[2];
+	num_kept_lights = split ? count[0] : -1;
 
 	// already in order: no group before one it should follow
-	if ((count[0] == 0 || count[0] == num_model_lights) && count[1] == 0)
+	if (in_order)
 		return;
 
-	for (int group = 0; group < 3; group++)
+	for (int group = 0; group < 4; group++)
 	{
+		if (!count[group])
+			continue;
 		for (int i = 0; i < num_model_lights; i++)
 		{
-			if (model_light_group(i, ids) != group)
+			if (groups[i] != group)
 				continue;
 			sorted_lights[n] = model_lights[i];
 			sorted_ids[n] = ids[i];
@@ -9124,6 +9458,8 @@ vkpt_prepare_frame(refdef_t *fd, int waterLevel, vkpt_frame_prep_t *prep)
 		for (int i = 0; i < 3; i++)
 			sky_radiance[i] *= tint[i];
 	}
+	// THE KEPT LISTS AND THIS FRAME'S: how many of them are kept (partition_bmodel_lights)
+	vkpt_light_lists_split(num_kept_lights);
 	vkpt_light_buffer_upload_to_staging(render_world, &vkpt_refdef.bsp_mesh_world, bsp_world_model, num_model_lights, model_lights, sky_radiance);
 	// LIGHT PINS (vertex_buffer.c): where the table the lists were staged with is
 	vkpt_light_pins(&ubo->light_pin_base, &ubo->light_pin_slots);
