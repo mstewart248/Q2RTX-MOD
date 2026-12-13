@@ -1,0 +1,27 @@
+# Material overrides for Quake 1's r1m3 only - loaded by MAT_ChangeMap on map load
+# (maps/q1/rogue/r1m3.bsp -> maps/q1/rogue/r1m3.mat). An entry here replaces materials/
+# quake1.mat's entry of the same name on this map.
+#
+# WINDOW03 IS ANOTHER PICTURE HERE (Matt, 2026-12-12: "it looks like a glass mask
+# from a different texture got applied to this material"). id gave the name to two
+# windows: the red oval with lead lines (e1m2, e5m4) and a bigger oval with a
+# pentagram (e4m2, e4m3, r1m3). The stained-glass mask is a file, shared by name,
+# and on 12-10 the one made here (e4m2) overwrote the e1m2 window's - so e1m2 drew
+# this window's leading. Each picture has its mask now: quake1.mat keeps
+# window03_glassmask.png (the red oval's, restored), and the pentagram maps name
+# window03_e4_glassmask.png. The rest is quake1.mat's entry as it stood.
+
+textures/q1/window03:
+#	texture_base materialDev/textures/q1/window03.png
+	texture_normals materialDev/remix/TextureDev2/Red_window_normal.png
+	metalness_factor 0
+	texture_roughness materialDev/remix/TextureDev2/Red_window_rough.png
+	texture_emissive 0
+	is_light 1
+	emissive_factor 1
+	kind REGULAR
+	stained_glass 1
+	texture_stained_mask materialDev/textures/q1/window03_e4_glassmask.png
+	stained_light_height 1
+	stained_light_sun 1
+	volumetric_scale 2

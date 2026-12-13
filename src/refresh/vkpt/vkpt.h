@@ -663,6 +663,11 @@ typedef struct bsp_mesh_s {
 		float gate_normal[2];
 		float gate_half_width, gate_half_thick, gate_height;
 		int dest_cluster;
+		// the gate's window at the destination, shrunk and moved so it sits
+		// in the open there (q1_gate_fit; pt_q1_teleport_fit): its size, 1
+		// the gate's, and how far it moved (world units, added to dest)
+		float gate_fit_scale;
+		vec3_t gate_fit_shift;
 	} cameras[MAX_CAMERAS];
 	int num_cameras;
 

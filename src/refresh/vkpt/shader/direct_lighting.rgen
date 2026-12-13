@@ -147,7 +147,11 @@ add_portal_light(ivec2 ipos, inout vec3 high_freq, inout vec3 o_specular)
 	float turn = gate[1].w - atan(into.y, into.x);
 	float c = cos(turn), s = sin(turn);
 	mat3 R = mat3(c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0);
-	vec3 far_position = gate[1].xyz + R * (position - gate[0].xyz + vec3(into * gate[3].w, 0.0));
+	// the window there is `scale` times the gate (cameras.c q1_gate_fit), and so is
+	// everything across: this point stands that much nearer it, and a length on
+	// this side is that much shorter there
+	float scale = portal_window_scale(gate);
+	vec3 far_position = gate[1].xyz + scale * (R * (position - gate[0].xyz + vec3(into * gate[3].w, 0.0)));
 
 	float alpha = square(roughness);
 	float phong_exp = RoughnessSquareToSpecPower(alpha);
@@ -184,7 +188,7 @@ add_portal_light(ivec2 ipos, inout vec3 high_freq, inout vec3 o_specular)
 	ray.origin = position - view_direction * 0.01;
 	ray.direction = dir;
 	ray.t_min = 0;
-	ray.t_max = dist;
+	ray.t_max = dist / scale;
 	trace_geometry_ray(ray, false, shadow_cull_mask);
 	if (!found_intersection(ray_payload_geometry))
 		return;     // missed the gate, or the light is nearer than it - behind the destination's plane
@@ -193,7 +197,7 @@ add_portal_light(ivec2 ipos, inout vec3 high_freq, inout vec3 o_specular)
 		return;
 
 	// the far side's leg, from the matching point at the destination
-	vec3 far_hit = far_position + far_dir * ray_payload_geometry.hit_distance;
+	vec3 far_hit = far_position + far_dir * (scale * ray_payload_geometry.hit_distance);
 	if (trace_shadow_ray(get_shadow_ray(far_hit, pos_on_light, 0), shadow_cull_mask) == 0.0)
 		return;
 

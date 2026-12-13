@@ -456,6 +456,8 @@ static cvar_t *cvar_pt_flow_rail_burst;
 static cvar_t *cvar_pt_flow_rail_cooling;
 static cvar_t *cvar_pt_flow_rail_buoyancy;
 static cvar_t *cvar_pt_flow_rail_vorticity;
+static cvar_t *cvar_pt_flow_rail_collide;
+static cvar_t *cvar_pt_flow_lean_blocks;
 static cvar_t *cvar_pt_flow_rail_smoke_damping;
 static cvar_t *cvar_pt_flow_rail_smoke_fade;
 static cvar_t *cvar_pt_flow_rail_brightness;
@@ -1787,10 +1789,20 @@ static void flow_gas_box(int *count, const vec3_t mins, const vec3_t maxs, float
 	}
 }
 
+// The railgun's trail's two layers - not on a Doom 3 map, where they are the
+// vents' steam's and the fire jets' (DOOM 3'S LAYERS).
+static bool flow_rail_layer(int l)
+{
+	return (l == FLOW_LAYER_RAIL || l == FLOW_LAYER_RAIL_FAR) && !flow_doom3();
+}
+
 // A layer whose gas goes through the walls: Doom 3's vents' steam with
-// pt_flow_d3_steam_collide 0 (flow_layer_params).
+// pt_flow_d3_steam_collide 0 (flow_layer_params), and the railgun's trail
+// (pt_flow_rail_collide 0, THE RAILGUN'S TRAIL NEEDS NO WALLS).
 static bool flow_layer_passes_walls(int l)
 {
+	if (flow_rail_layer(l) && !cvar_pt_flow_rail_collide->integer)
+		return true;
 	return flow_doom3() && l == FLOW_LAYER_D3_STEAM && !cvar_pt_flow_d3_steam_collide->integer;
 }
 
@@ -2108,6 +2120,9 @@ static bool flow_collision_update(void)
 		const flow_emitter_t *e = &flow.emitters[i];
 		// a vent's steam goes through the walls (pt_flow_d3_steam_collide 0)
 		if (e->kind == R_FLOW_STEAM && !cvar_pt_flow_d3_steam_collide->integer)
+			continue;
+		// and so does a railgun's trail (pt_flow_rail_collide 0)
+		if (e->kind == R_FLOW_BEAM && flow_layer_passes_walls(e->layer))
 			continue;
 		const float reach = 128.f * e->scale + FLOW_MESH_PAD;
 		if (e->kind == R_FLOW_BEAM) {
@@ -2722,12 +2737,85 @@ static int flow_substeps(void)
 }
 
 // How one layer's gas behaves, starting from Flow's defaults.
+/* THE BLOCKS NEXT TO THE GAS (pt_flow_lean_blocks). Every pass of a step is by
+   the block, so what a step costs is how many blocks there are - and most of
+   them hold nothing. A block with gas in it asks for the blocks next to it, for
+   the gas to have somewhere to go: Flow asks along x only on the side of the
+   half of the block the gas is in, but along y and z for all four, wherever in
+   the block the gas is. Of a rocket fight's 1180 blocks 441 held smoke over
+   Flow's threshold (d3d12_flow_bench fight, 12-13); the rest were that margin.
+
+   With pt_flow_lean_blocks a layer asks for each of the six only when it has
+   gas within that many units of the face (setup/build_flow.py, SummaryCS: by
+   Flow's own test, of the cells that near), and for no fewer than Flow's rule
+   gives. On the fire's 3-unit cells, whose block is 96 x 48 x 48, 24 units is
+   half the block across and a quarter along. On the fine layers - the plasma
+   beam's 1, Doom 3's steam at 1.5 - it is more than the block: Flow's rule,
+   nothing changes. The railgun's trail hardly moves (THE RAILGUN'S TRAIL NEEDS
+   NO WALLS), and is held to half its block across whatever the units: 383
+   blocks -> 251 on the bench's shot, and no gas at an open face either way.
+
+   What the gas needs of a margin is how far it gets before the block it asked
+   for is there, two or three frames on. Gas that drifts is slow enough. Gas an
+   emitter lays is not: a rocket's trail is laid 11 units further on every
+   frame, and with it right at a face the block beyond came too late - as it
+   sometimes did under Flow's rule too. So the emitters ask for the margin
+   themselves (flow_build_params), and then nothing is lost at all. Counted
+   every third frame of the bench's fight (FIGHT_CHECK), the cells with smoke
+   over Flow's threshold at a face with no block beyond:
+
+     ten rockets a second     Flow's rule   lean 24   lean 24 + emitters
+     60 frames a second         34 + 42     34 + 62        0
+     40                         19 + 49                    0
+     30                         32 + 130                   0
+     blocks, 60 a second         2457        1735        1784
+     Flow's passes, ms           4.35        3.35        3.43   (4.67 before the
+                                                         search's fix, build_flow.py)
+
+   (the fire's layer + the trails'). Three rockets a second: 943 blocks -> 643,
+   1.63 ms -> 1.20, none lost. Half the margin (12 units) took another 90
+   blocks of the 943 and is not worth what it risks. The gas is not the same
+   cell for cell - the air round it has less room, and the curls go their own
+   way from there - but its smoke sums to within 1.2%.
+
+   0: Flow's rule, as before. An nvflow.dll older than this reads any value
+   as that. */
+// The margin, in units. 0: Flow's rule.
+static float flow_lean_margin(void)
+{
+	return max(cvar_pt_flow_lean_blocks->value, 0.f);
+}
+
+// The same in the summary's cells, which are the velocity's - two of the
+// density's, 16 x 8 x 8 of them to a block: along x, and across (y and z). 8 is
+// the whole block across and half of it along, which is Flow's rule.
+static void flow_lean_cells(int layer, float cell_size, int *along, int *across)
+{
+	const float margin = flow_lean_margin();
+	*along = *across = 8;
+	if (margin <= 0.f || cell_size <= 0.f)
+		return;
+	*along = *across = max(min((int)ceilf(margin / (2.f * cell_size)), 8), 1);
+	if (flow_rail_layer(layer))
+		*across = min(*across, 4);
+}
+
+static NvFlowBool32 flow_lean_blocks(int layer, float cell_size)
+{
+	int along, across;
+	if (flow_lean_margin() <= 0.f)
+		return NV_FLOW_TRUE;
+	flow_lean_cells(layer, cell_size, &along, &across);
+	return 2u | ((NvFlowUint)across << 8) | ((NvFlowUint)along << 16);
+}
+
 static void flow_layer_simulate(NvFlowGridSimulateLayerParams *simulate, int layer, bool collide)
 {
 	*simulate = NvFlowGridSimulateLayerParams_default;
 	simulate->luid = 1 + layer;
 	simulate->layer = layer;
 	simulate->densityCellSize = flow_layer_cell_size(layer);
+	simulate->summaryAllocate.enableNeighborAllocation = flow_lean_blocks(layer, simulate->densityCellSize);
 	// Below pt_flow_rate frames a second every frame steps by its own time,
 	// so the gas keeps up with the game; flow_simulate caps how big a step
 	// gets. Above it, Flow's own stepper steps pt_flow_rate times a second,
@@ -2936,6 +3024,16 @@ static void flow_layer_simulate(NvFlowGridSimulateLayerParams *simulate, int lay
 		// a second shot right after fell back to the classic particles (Matt,
 		// 10-27).
 		simulate->summaryAllocate.speedThresholdMinSmoke = simulate->summaryAllocate.smokeThreshold;
+		/* THE RAILGUN'S TRAIL NEEDS NO WALLS (Matt, 12-13). It is laid where
+		   the shot went, which is through open air, and is gone in a second or
+		   two of curling a few units: the walls it could meet are the one it
+		   ends at and whatever it grazes. Colliding it cost what colliding the
+		   fire does, cell for cell: the closest-face search over its blocks -
+		   the costliest pass of a step - on its two layers, and the walls along
+		   the whole shot cut into the mesh for Flow to sort (flow_gas_boxes_
+		   update, flow_collision_update). pt_flow_rail_collide 1: as before. */
+		if (!cvar_pt_flow_rail_collide->integer)
+			simulate->physicsCollisionEnabled = NV_FLOW_FALSE;
 		// And gone at pt_flow_rail_life, stretched as the rest
 		// (flow_rail_fade, which slows pt_flow_rail_smoke_fade too).
 		advection->smoke.fade = flow.rail_smoke_fade;
@@ -5167,6 +5265,28 @@ static void flow_build_params(float dt)
 
 	if (flow.warm_now)
 		flow_warm_emitters(&num_spheres, &num_boxes, cell_size);
+
+	/* THE BLOCKS NEXT TO THE GAS, an emitter's own (flow_lean_blocks). What a
+	   layer's gas asks for it gets two or three frames on, and gas an emitter
+	   lays this step right at a block's face has had no time to ask: a
+	   rocket's trail, laid 11 units further on every frame. So where a layer's
+	   margin is less than Flow's rule gives, an emitter that allocates asks
+	   for the margin itself: the blocks within it of the sphere, not just the
+	   ones the sphere is in. With it the bench's fight has no gas at a face
+	   with no block beyond; without, more than under Flow's rule, which had
+	   some itself. */
+	const float lean_margin = flow_lean_margin();
+	if (lean_margin > 0.f) {
+		for (int i = 0; i < num_spheres; i++) {
+			NvFlowGridEmitterSphereParams *sp = flow.sphere_ptrs[i];
+			if (sp->allocationScale <= 0.f || sp->radius <= 0.f || sp->layer < 0 || sp->layer >= FLOW_LAYERS)
+				continue;
+			int along, across;
+			flow_lean_cells(sp->layer, flow.simulate[sp->layer].densityCellSize, &along, &across);
+			if (along < 8)
+				sp->allocationScale *= 1.f + lean_margin / sp->radius;
+		}
+	}
 
 	/* COLLISION ONLY WHERE THERE IS GAS (pt_flow_collision_layers 1). Flow
 	   builds the collision mesh's tree again for every layer that has
@@ -7476,6 +7596,10 @@ VkResult vkpt_flow_initialize(void)
 	cvar_pt_flow_profile = Cvar_Get("pt_flow_profile", "0", 0);
 	// collision only on the layers with gas (flow_build_params); 0 = on every layer, as before
 	cvar_pt_flow_collision_layers = Cvar_Get("pt_flow_collision_layers", "1", 0);
+	// How near a block's face gas must be, in units, for the layer to ask for
+	// the block beyond it (flow_lean_blocks, THE BLOCKS NEXT TO THE GAS). 0:
+	// Flow's rule - the four across y and z always, x's by the half.
+	cvar_pt_flow_lean_blocks = Cvar_Get("pt_flow_lean_blocks", "24", 0);
 	// 1: print how full the block pool is, once a second (FLOWPOOL, see
 	// flow_pool_stats), and which trails went to particles for want of room.
 	cvar_pt_flow_pool_stats = Cvar_Get("pt_flow_pool_stats", "0", 0);
@@ -7603,6 +7727,9 @@ VkResult vkpt_flow_initialize(void)
 	cvar_pt_flow_rail_cooling = Cvar_Get("pt_flow_rail_cooling", "2.5", 0);
 	cvar_pt_flow_rail_buoyancy = Cvar_Get("pt_flow_rail_buoyancy", "0.5", 0);
 	cvar_pt_flow_rail_vorticity = Cvar_Get("pt_flow_rail_vorticity", "2", 0);
+	// 0: the railgun's trail goes through the walls, and costs no collision
+	// (flow_layer_simulate, THE RAILGUN'S TRAIL NEEDS NO WALLS). 1: they hold it.
+	cvar_pt_flow_rail_collide = Cvar_Get("pt_flow_rail_collide", "0", 0);
 	cvar_pt_flow_rail_smoke_damping = Cvar_Get("pt_flow_rail_smoke_damping", "0.8", 0);
 	cvar_pt_flow_rail_smoke_fade = Cvar_Get("pt_flow_rail_smoke_fade", "0.4", 0);
 	// Seconds after the last shot that nothing is left, and over how many

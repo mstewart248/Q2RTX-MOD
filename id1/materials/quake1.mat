@@ -1573,8 +1573,10 @@ textures/q1/ecop1_4:
 #	roughness_override 0.8
 	texture_metallic materialDev/textures/q1/ecop1_4_metal.png
 	metalness_factor 0.83
-	specular_factor 0
+	specular_factor 1
 	texture_roughness materialDev/textures/q1/ecop1_4_rough.png
+	texture_normals materialDev/textures/q1/ecop1_4_n.png
+	texture_height materialDev/textures/q1/ecop1_4_height.png
 
 # Remix mat_745D8D61A9789574: ecop1_6
 textures/q1/ecop1_6:
@@ -3185,6 +3187,8 @@ textures/q1/wizwood1_4:
 # Remix mat_18E969BC38B18B89: wizwood1_5
 textures/q1/wizwood1_5:
 	texture_base materialDev/textures/q1/wizwood1_5.png
+	specular_factor 0.25
+	texture_height materialDev/textures/q1/wizwood1_5_height.png
 #	Remix roughness constant 1 - off, Q2RTX roughness = the maps: texture_roughness 0
 #	roughness_override 1
 
@@ -9006,6 +9010,9 @@ textures/q1/light03_8:
 
 textures/q1/light1_1:
 	texture_base materialDev/textures/q1/light1_1.png
+	emissive_factor 2
+	texture_emissive materialDev/textures/q1/light1_1_emit.png
+	is_light 1
 #	texture_normals materialDev/textures/q1/light1_1_n.png
 #	texture_roughness materialDev/textures/q1/light1_1_rough.png
 #	texture_metallic materialDev/textures/q1/light1_1_metal.png

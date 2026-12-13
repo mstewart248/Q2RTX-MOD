@@ -13,8 +13,23 @@
 //   cl /nologo /O2 /W3 /D_CRT_SECURE_NO_WARNINGS /I extern/agility-sdk/include
 //      /I extern/flow/include/nvflow /I extern/flow/include/nvflowext
 //      src/refresh/d3d12/tests/d3d12_flow_bench.c /Fe:build/tools/ /Fo:build/tools/
-//   build/tools/d3d12_flow_bench.exe C:/Q2RTX/ beam|beamfire|rail [variant] [dump.bin]
+//   build/tools/d3d12_flow_bench.exe C:/Q2RTX/ beam|beamfire|rail|fight [variant] [dump.bin]
 //   build/tools/d3d12_flow_bench.exe --compare a.bin b.bin
+//
+// fight (12-13): a rocket fight in a room - rockets' trails on the fire trail
+// layer, their blasts on the fire layer, the walls as flow.c's collision mesh
+// (flow_collision_update, collision only on the layers with gas), the shadow
+// pass toward the newest blast (flow_build_offscreen). Environment:
+//   FLOW_DLL_DIR      where nvflow.dll and nvflowext.dll are (default: the root)
+//   FIGHT_INTERVAL    seconds between rockets (0.35)
+//   FIGHT_FPS         frames a second (60: a step a frame; above, Flow's 60 Hz stepper)
+//   FIGHT_SECONDS     how long (8)
+//   FIGHT_RAIL        1: a railgun shot every 1.5 s as well (two more layers)
+//   FIGHT_RAIL_COLLIDE 1: its trail collides too, as before 12-13 (pt_flow_rail_collide)
+//   LEAN_YZ, LEAN_X   variant l's margin, in the summary's cells (layer_simulate)
+//   LEAN_ALLOC        units: the fight's emitters ask for the blocks that near their gas
+//   FIGHT_CHECK       n: every n frames, read the gas back and look for any at a
+//                     block's face with no block beyond it - gas the grid would lose
 //
 // variant letters (none = the game as it is):
 //   a  plasma beam layers: no blocks kept by Flow's summary (emitters only)
@@ -22,6 +37,12 @@
 //   c  plasma beam layers: no core simulation, density faded only
 //   p  plasma beam layers: no pressure or vorticity
 //   r  rail layers: no neighbour blocks (NOT lossless - for scale only)
+//   k  fight: fire layers keep no block for speed alone (speedThresholdMinSmoke)
+//   s  fight: no shadow pass
+//   x  fight: no collision
+//   h  fight: on the frames Flow's stepper takes no step, Flow is not run at all
+//   l  every layer asks for the blocks next to its gas only on the side the gas
+//      is on, along y and z as Flow does along x (enableNeighborAllocation 2)
 #define COBJMACROS
 #include <windows.h>
 #include <initguid.h>
@@ -51,7 +72,7 @@
 #define IS_RAIL(l)          ((l) == L_RAIL || (l) == L_RAIL_FAR)
 
 #define MAX_BOXES           1024
-#define MAX_SPHERES         64
+#define MAX_SPHERES         2048
 #define CHORDS              8
 
 // Matt's rerelease/q2config.cfg (11-12)
@@ -423,6 +444,243 @@ static void rail_piece(const vec3 origin, const vec3 dir, float from, float to, 
     }
 }
 
+// ---------------------------------------------------------------- fight
+
+#define ROOM_HALF       504.f
+#define ROOM_HALF_Z     156.f
+#define ROOM_TESS       24.f
+#define MAX_ROOM_TRIS   32768
+static NvFlowFloat3 room_positions[MAX_ROOM_TRIS * 3];
+static int room_indices[MAX_ROOM_TRIS * 3];
+static int room_counts[MAX_ROOM_TRIS];
+static int room_tris;
+
+// p0 p1 p2 p3 round a quad; wound so that cross(p1 - p0, p2 - p0) is along `out`
+static void room_quad(const vec3 p0, const vec3 p1, const vec3 p2, const vec3 p3, const vec3 out)
+{
+    if (room_tris + 2 > MAX_ROOM_TRIS)
+        return;
+    vec3 e1 = { p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2] }, e2 = { p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2] }, n;
+    vcross(e1, e2, n);
+    const int flip = vdot(n, out) < 0.f;
+    const float *t[2][3] = { { p0, flip ? p2 : p1, flip ? p1 : p2 }, { p0, flip ? p3 : p2, flip ? p2 : p3 } };
+    for (int k = 0; k < 2; k++) {
+        for (int v = 0; v < 3; v++) {
+            const int i = room_tris * 3 + v;
+            room_positions[i].x = t[k][v][0]; room_positions[i].y = t[k][v][1]; room_positions[i].z = t[k][v][2];
+            room_indices[i] = i;
+        }
+        room_counts[room_tris++] = 3;
+    }
+}
+
+// a wall: from `corner` along u and v, in ROOM_TESS squares, facing `out`
+static void room_wall(const vec3 corner, const vec3 u, float ulen, const vec3 v, float vlen, const vec3 out)
+{
+    const int nu = (int)ceilf(ulen / ROOM_TESS), nv = (int)ceilf(vlen / ROOM_TESS);
+    for (int j = 0; j < nv; j++)
+        for (int i = 0; i < nu; i++) {
+            const float u0 = ulen * i / nu, u1 = ulen * (i + 1) / nu, v0 = vlen * j / nv, v1 = vlen * (j + 1) / nv;
+            vec3 a, b, c, d;
+            vma(corner, u0, u, a); vma(a, v0, v, a);
+            vma(corner, u1, u, b); vma(b, v0, v, b);
+            vma(corner, u1, u, c); vma(c, v1, v, c);
+            vma(corner, u0, u, d); vma(d, v1, v, d);
+            room_quad(a, b, c, d, out);
+        }
+}
+
+// a box's six sides, facing out of it (a pillar) or into it (the room)
+static void room_box(const vec3 lo, const vec3 hi, int inward)
+{
+    static const vec3 X = { 1, 0, 0 }, Y = { 0, 1, 0 }, Z = { 0, 0, 1 };
+    const float sx = hi[0] - lo[0], sy = hi[1] - lo[1], sz = hi[2] - lo[2], s = inward ? -1.f : 1.f;
+    vec3 o, c;
+    vset(o, -s, 0, 0); room_wall(lo, Y, sy, Z, sz, o);
+    vset(o, 0, -s, 0); room_wall(lo, X, sx, Z, sz, o);
+    vset(o, 0, 0, -s); room_wall(lo, X, sx, Y, sy, o);
+    vset(c, hi[0], lo[1], lo[2]); vset(o, s, 0, 0); room_wall(c, Y, sy, Z, sz, o);
+    vset(c, lo[0], hi[1], lo[2]); vset(o, 0, s, 0); room_wall(c, X, sx, Z, sz, o);
+    vset(c, lo[0], lo[1], hi[2]); vset(o, 0, 0, s); room_wall(c, X, sx, Y, sy, o);
+}
+
+static void room_build(void)
+{
+    vec3 lo, hi;
+    vset(lo, -ROOM_HALF, -ROOM_HALF, -ROOM_HALF_Z);
+    vset(hi, ROOM_HALF, ROOM_HALF, ROOM_HALF_Z);
+    room_box(lo, hi, 1);
+    for (int j = -1; j <= 1; j++)
+        for (int i = -1; i <= 1; i++) {
+            if (!i && !j)
+                continue;
+            vset(lo, 252.f * i - 36.f, 252.f * j - 36.f, -ROOM_HALF_Z);
+            vset(hi, 252.f * i + 36.f, 252.f * j + 36.f, ROOM_HALF_Z);
+            room_box(lo, hi, 0);
+        }
+}
+
+static uint32_t rng_state = 20261213u;
+static float frand(void)
+{
+    rng_state = rng_state * 1664525u + 1013904223u;
+    return (float)(rng_state >> 8) * (1.f / 16777216.f);
+}
+static float crand(void) { return 2.f * frand() - 1.f; }
+
+#define MAX_ROCKETS 64
+#define MAX_BLASTS  64
+static struct { vec3 pos, last, dir; float left; int alive; uint64_t luid; } rockets[MAX_ROCKETS];
+static struct { vec3 origin; float age; int alive; uint64_t luid; } blasts[MAX_BLASTS];
+static uint64_t fight_luid = 0x1000;
+static float fight_alloc_margin;    // LEAN_ALLOC: the emitters ask for the blocks within this many units of their gas
+static vec3 fight_light;
+static float fight_light_age = 1e9f;
+
+static void fight_spawn(void)
+{
+    for (int i = 0; i < MAX_ROCKETS; i++) {
+        if (rockets[i].alive)
+            continue;
+        vec3 p, d;
+        vset(p, (ROOM_HALF - 64.f) * crand(), (ROOM_HALF - 64.f) * crand(), -100.f + 160.f * frand());
+        vset(d, crand(), crand(), 0.3f * crand());
+        if (vnorm(d) < 0.01f)
+            vset(d, 1, 0, 0);
+        // to the room's walls (the pillars are flown through: the gas is what is measured)
+        const float half[3] = { ROOM_HALF, ROOM_HALF, ROOM_HALF_Z };
+        float t = 1e9f;
+        for (int k = 0; k < 3; k++)
+            if (fabsf(d[k]) > 1e-4f)
+                t = fminf(t, ((d[k] > 0.f ? half[k] : -half[k]) - p[k]) / d[k]);
+        memcpy(rockets[i].pos, p, sizeof(vec3));
+        memcpy(rockets[i].last, p, sizeof(vec3));
+        memcpy(rockets[i].dir, d, sizeof(vec3));
+        rockets[i].left = fmaxf(t - 13.f, 32.f);
+        rockets[i].alive = 1;
+        rockets[i].luid = fight_luid++ << 8;
+        return;
+    }
+}
+
+// flow.c flow_rocket_spheres and the blast's sphere of flow_build_params, at their defaults
+static void fight_emit(float dt, int stepping, float step_time)
+{
+    const float cell = CELL_FIRE;
+    for (int i = 0; i < MAX_ROCKETS; i++) {
+        if (!rockets[i].alive)
+            continue;
+        const float fly = fminf(650.f * dt, rockets[i].left);
+        vma(rockets[i].pos, fly, rockets[i].dir, rockets[i].pos);
+        rockets[i].left -= fly;
+
+        const float radius = 8.f;
+        vec3 path = { rockets[i].pos[0] - rockets[i].last[0], rockets[i].pos[1] - rockets[i].last[1], rockets[i].pos[2] - rockets[i].last[2] };
+        const float dist = sqrtf(vdot(path, path));
+        int puffs = (int)ceilf(dist / (0.5f * radius));
+        puffs = puffs < 1 ? 1 : puffs > 8 ? 8 : puffs;
+        const float r = radius * fmaxf(1.f + 0.4f * crand(), 0.2f);
+        vec3 offset;
+        vset(offset, 0.3f * radius * crand(), 0.3f * radius * crand(), 0.3f * radius * crand());
+        const float divergence = 3.f * 120.f * (2.f * cell) / r;
+        const float rate = 5.f * COUPLE_RATE;
+        const float heat_rate = 0.75f / fmaxf(step_time, 1e-3f);
+        const float flame = r * 0.65f;
+        for (int k = 0; k < puffs; k++) {
+            const float f = (float)(k + 1) / puffs;
+            vec3 p;
+            vma(rockets[i].last, f, path, p);
+            p[0] += offset[0]; p[1] += offset[1]; p[2] += offset[2];
+            NvFlowGridEmitterSphereParams *sp = sphere(rockets[i].luid | ((uint64_t)k << 40), L_FIRE_TRAIL, p, r);
+            if (!sp)
+                return;
+            if (fight_alloc_margin > 0.f)
+                sp->allocationScale = 1.f + fight_alloc_margin / r;
+            sp->divergence = divergence;
+            sp->temperature = 3.f;
+            sp->fuel = 0.f;
+            sp->burn = 0.f;
+            sp->smoke = 4.f;
+            sp->coupleRateVelocity = 0.f;
+            sp->coupleRateDivergence = rate;
+            sp->coupleRateTemperature = 0.f;
+            sp->coupleRateFuel = rate;
+            sp->coupleRateBurn = 0.f;
+            sp->coupleRateSmoke = rate;
+            NvFlowGridEmitterSphereParams *heat = sphere(rockets[i].luid | (2ull << 48) | ((uint64_t)k << 40), L_FIRE_TRAIL, p, flame);
+            if (!heat)
+                return;
+            const NvFlowUint64 heat_luid = heat->luid;
+            *heat = *sp;
+            heat->luid = heat_luid;
+            heat->radius = flame;
+            heat->allocationScale = 0.f;
+            heat->coupleRateDivergence = 0.f;
+            heat->coupleRateTemperature = heat_rate;
+            heat->coupleRateFuel = 0.f;
+            heat->coupleRateSmoke = 0.f;
+        }
+        const float qr = 2.f * radius, spacing = fmaxf(dist / puffs, 1.f);
+        const float quench_rate = logf(fmaxf(3.f * (16.f / 1.5f), 2.f)) * spacing / (2.f * qr * fmaxf(step_time, 1e-3f));
+        for (int k = 0; k < puffs; k++) {
+            const float f = (float)(k + 1) / puffs;
+            vec3 p;
+            vma(rockets[i].last, f, path, p);
+            vma(p, -12.f, rockets[i].dir, p);
+            NvFlowGridEmitterSphereParams *q = sphere(rockets[i].luid | (1ull << 48) | ((uint64_t)k << 40), L_FIRE_TRAIL, p, qr);
+            if (!q)
+                return;
+            q->multisample = NV_FLOW_FALSE;
+            q->allocationScale = 0.f;
+            q->divergence = 0.f;
+            q->temperature = q->fuel = q->burn = q->smoke = 0.f;
+            q->coupleRateVelocity = q->coupleRateDivergence = 0.f;
+            q->coupleRateTemperature = quench_rate;
+            q->coupleRateFuel = q->coupleRateBurn = q->coupleRateSmoke = 0.f;
+        }
+        if (stepping)
+            memcpy(rockets[i].last, rockets[i].pos, sizeof(vec3));
+
+        if (rockets[i].left <= 0.f) {
+            rockets[i].alive = 0;
+            for (int b = 0; b < MAX_BLASTS; b++)
+                if (!blasts[b].alive) {
+                    memcpy(blasts[b].origin, rockets[i].pos, sizeof(vec3));
+                    blasts[b].age = 0.f;
+                    blasts[b].alive = 1;
+                    blasts[b].luid = fight_luid++ << 8;
+                    memcpy(fight_light, rockets[i].pos, sizeof(vec3));
+                    fight_light_age = 0.f;
+                    break;
+                }
+        }
+    }
+    for (int b = 0; b < MAX_BLASTS; b++) {
+        if (!blasts[b].alive)
+            continue;
+        if (blasts[b].age >= 0.12f) {
+            blasts[b].alive = 0;
+            continue;
+        }
+        NvFlowGridEmitterSphereParams *sp = sphere(blasts[b].luid, L_FIRE, blasts[b].origin, 24.f);
+        if (!sp)
+            return;
+        sp->multisample = NV_FLOW_FALSE;
+        if (fight_alloc_margin > 0.f)
+            sp->allocationScale = 1.f + fight_alloc_margin / 24.f;
+        sp->divergence = 3.f * 350.f * (2.f * cell) / 24.f;
+        sp->temperature = 1.f;
+        sp->fuel = 1.f;
+        sp->burn = 0.f;
+        sp->smoke = 0.3f;
+        sp->coupleRateVelocity = 0.f;
+        sp->coupleRateDivergence = sp->coupleRateTemperature = sp->coupleRateFuel = sp->coupleRateSmoke = COUPLE_RATE;
+        sp->coupleRateBurn = 0.f;
+        blasts[b].age += dt;
+    }
+    fight_light_age += dt;
+}
+
 // ---------------------------------------------------------------- layers
 
 static NvFlowGridSimulateLayerParams sim[LAYERS];
@@ -456,8 +714,12 @@ static void layer_simulate(int l, int every_frame, float rail_age, const char *v
     if (l == L_FIRE || l == L_FIRE_TRAIL) {
         a->buoyancyPerTemp = 2.f;
         a->coolingRate = 1.3f;
+        a->smokePerBurn = 3.f;
         a->smoke.damping = 0.5f;
+        a->smoke.fade = l == L_FIRE_TRAIL ? 1.25f : 0.65f;
         a->fuel.fade = 0.25f;
+        if (strchr(variant, 'k'))
+            s->summaryAllocate.speedThresholdMinSmoke = s->summaryAllocate.smokeThreshold;
     }
     else if (IS_RAIL(l)) {
         a->buoyancyPerTemp = 0.5f;
@@ -496,6 +758,11 @@ static void layer_simulate(int l, int every_frame, float rail_age, const char *v
             s->pressure.enabled = NV_FLOW_FALSE;
             s->vorticity.enabled = NV_FLOW_FALSE;
         }
+    }
+    // LEAN_YZ, LEAN_X: the margin in the summary's cells (two of the density's); 0 = half the block
+    if (strchr(variant, 'l') && s->summaryAllocate.enableNeighborAllocation) {
+        const char *yz = getenv("LEAN_YZ"), *x = getenv("LEAN_X");
+        s->summaryAllocate.enableNeighborAllocation = 2u | ((yz ? (unsigned)atoi(yz) : 0u) << 8) | ((x ? (unsigned)atoi(x) : 0u) << 16);
     }
 }
 
@@ -582,6 +849,74 @@ static void *read_back(ID3D12CommandQueue *queue, ID3D12Resource *res, D3D12_RES
     return p;
 }
 
+// ---------------------------------------------------------------- gas at the grid's edge
+
+// Gas in the last cells of a block, at a face with no block beyond: what the
+// advection carries across that face is lost. Flow drops a block whose most
+// smoke is under 0.02 (smokeThreshold) and all in it, so that much is nothing
+// to see; more than that at such a face is gas the grid is too small for.
+typedef struct { int32_t x, y, z, w; } loc_t;
+
+static int loc_cmp(const void *a, const void *b)
+{
+    return memcmp(a, b, sizeof(loc_t));
+}
+
+static struct {
+    int checks;
+    uint64_t open_faces, cells, over[LAYERS], hot[LAYERS];
+    float max_smoke[LAYERS], max_temp[LAYERS];
+} edge;
+
+static void edge_check(const uint8_t *texels, const D3D12_PLACED_SUBRESOURCE_FOOTPRINT *fp, const uint32_t *words,
+                       const NvFlowSparseLevelParams *level)
+{
+    const int dim[3] = { 1 << level->blockDimBits.x, 1 << level->blockDimBits.y, 1 << level->blockDimBits.z };
+    const NvFlowUint n = level->numLocations;
+    loc_t *sorted = malloc(sizeof(loc_t) * n);
+    memcpy(sorted, words + level->locationOffset, sizeof(loc_t) * n);
+    qsort(sorted, n, sizeof(loc_t), loc_cmp);
+    edge.checks++;
+    for (NvFlowUint i = 0; i < n; i++) {
+        loc_t loc;
+        memcpy(&loc, words + level->locationOffset + 4 * i, sizeof(loc));
+        const int layer = loc.w & 0x00FFFFFF;
+        if (layer < 0 || layer >= LAYERS)
+            continue;
+        const uint32_t alloc = words[level->allocationOffset + i];
+        const int a[3] = { (int)(alloc & 0x3FF) * (dim[0] + 2) + 1, (int)((alloc >> 10) & 0x3FF) * (dim[1] + 2) + 1,
+                           (int)((alloc >> 20) & 0x3FF) * (dim[2] + 2) + 1 };
+        for (int axis = 0; axis < 3; axis++)
+            for (int side = 0; side < 2; side++) {
+                loc_t nb = loc;
+                (&nb.x)[axis] += side ? 1 : -1;
+                if (bsearch(&nb, sorted, n, sizeof(loc_t), loc_cmp))
+                    continue;
+                edge.open_faces++;
+                const int u = (axis + 1) % 3, v = (axis + 2) % 3;
+                int c[3];
+                c[axis] = side ? dim[axis] - 1 : 0;
+                for (c[v] = 0; c[v] < dim[v]; c[v]++)
+                    for (c[u] = 0; c[u] < dim[u]; c[u]++) {
+                        const uint16_t *row = (const uint16_t *)(texels + fp->Offset +
+                            ((uint64_t)(a[2] + c[2]) * fp->Footprint.Height + (a[1] + c[1])) * fp->Footprint.RowPitch);
+                        const uint16_t *px = row + (a[0] + c[0]) * 4;
+                        const float temp = half_to_float(px[0]), smoke = half_to_float(px[3]);
+                        edge.cells++;
+                        if (smoke > 0.02f)
+                            edge.over[layer]++;
+                        if (temp > 0.05f)
+                            edge.hot[layer]++;
+                        if (smoke > edge.max_smoke[layer])
+                            edge.max_smoke[layer] = smoke;
+                        if (temp > edge.max_temp[layer])
+                            edge.max_temp[layer] = temp;
+                    }
+            }
+    }
+    free(sorted);
+}
+
 static int compare(const char *pa, const char *pb)
 {
     FILE *fa = fopen(pa, "rb"), *fb = fopen(pb, "rb");
@@ -659,10 +994,20 @@ int main(int argc, char **argv)
     const int is_beam = !strncmp(scenario, "beam", 4);
     const int with_fire = !strcmp(scenario, "beamfire");
     const int is_rail = !strcmp(scenario, "rail");
-    if (!is_beam && !is_rail) {
-        printf("scenario: beam, beamfire or rail\n");
+    const int is_fight = !strcmp(scenario, "fight");
+    if (!is_beam && !is_rail && !is_fight) {
+        printf("scenario: beam, beamfire, rail or fight\n");
         return 2;
     }
+    const char *env;
+    const float fight_interval = (env = getenv("FIGHT_INTERVAL")) != NULL ? (float)atof(env) : 0.35f;
+    const float fight_fps = (env = getenv("FIGHT_FPS")) != NULL ? (float)atof(env) : 60.f;
+    const float fight_seconds = (env = getenv("FIGHT_SECONDS")) != NULL ? (float)atof(env) : 8.f;
+    const char *dll_dir = (env = getenv("FLOW_DLL_DIR")) != NULL ? env : root;
+    const int fight_rail = is_fight && (env = getenv("FIGHT_RAIL")) != NULL && atoi(env);
+    const int fight_rail_collide = (env = getenv("FIGHT_RAIL_COLLIDE")) != NULL && atoi(env);
+    fight_alloc_margin = (env = getenv("LEAN_ALLOC")) != NULL ? (float)atof(env) : 0.f;
+    const int fight_check = (env = getenv("FIGHT_CHECK")) != NULL ? atoi(env) : 0;   // any scenario
     char path[MAX_PATH];
 
     HMODULE d3d12 = LoadLibraryExA("d3d12.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -693,9 +1038,9 @@ int main(int argc, char **argv)
     ID3D12Device_CreateCommandQueue(dev, &qd, &IID_ID3D12CommandQueue, (void **)&queue);
     ID3D12Device_SetStablePowerState(dev, FALSE);
 
-    snprintf(path, sizeof(path), "%snvflow.dll", root);
+    snprintf(path, sizeof(path), "%snvflow.dll", dll_dir);
     HMODULE lib = LoadLibraryExA(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
-    snprintf(path, sizeof(path), "%snvflowext.dll", root);
+    snprintf(path, sizeof(path), "%snvflowext.dll", dll_dir);
     HMODULE ext = lib ? LoadLibraryExA(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH) : NULL;
     if (!lib || !ext) {
         printf("could not load %s (error %lu)\n", path, GetLastError());
@@ -749,9 +1094,26 @@ int main(int argc, char **argv)
     // Beam: Matt firing at ~90 fps (one Flow step a frame, flow_every_frame)
     // at a wall 900 units off, for 3 s; rail: a shot every 1.5 s, three of
     // them, at 90 fps with Flow's 60 Hz stepper.
-    const float dt = 1.f / 90.f;
-    const int frames = is_beam ? 270 : 405;
-    const int warmup = is_beam ? 45 : 0;
+    const float dt = is_fight ? 1.f / fight_fps : 1.f / 90.f;
+    const int frames = is_fight ? (int)(fight_seconds * fight_fps) : is_beam ? 270 : 405;
+    const int warmup = is_fight ? (int)(2.f * fight_fps) : is_beam ? 45 : 0;
+    // a step a frame at 60 fps and under (flow_layer_simulate), Flow's 60 Hz stepper above
+    const int fight_every = fight_fps <= 60.f;
+    float step_error = 0.f, held_dt = 0.f, fight_next = 0.f;
+    int held_frames = 0;
+    uint64_t layer_sum[LAYERS] = { 0 };
+    NvFlowUint layer_last[LAYERS] = { 0 };
+    static NvFlowGridEmitterMeshParams mesh;
+    NvFlowGridEmitterMeshParams *mesh_ptr = &mesh;
+    static NvFlowGridOffscreenLayerParams off[LAYERS];
+    static NvFlowGridOffscreenLayerParams *off_ptrs[LAYERS];
+    static const float x_points[2] = { 0.f, 1.f };
+    static const NvFlowFloat4 rgba_points[2] = { { 1.f, 1.f, 1.f, 1.f }, { 1.f, 1.f, 1.f, 1.f } };
+    static const float color_scale_points[2] = { 1.f, 1.f };
+    if (is_fight) {
+        room_build();
+        printf("fight: %d collision triangles, a rocket every %.2f s, %.0f fps, %.0f s\n", room_tris, fight_interval, fight_fps, fight_seconds);
+    }
     vec3 beam_dir; vset(beam_dir, 1.f, 0.25f, -0.08f); vnorm(beam_dir);
     vec3 rail_dir; vset(rail_dir, 1.f, -0.2f, 0.05f); vnorm(rail_dir);
     vec3 fwd_right, fwd_up;
@@ -804,7 +1166,7 @@ int main(int argc, char **argv)
                 }
             }
         }
-        else {
+        else if (is_rail || fight_rail) {
             rail_age = fmodf(t, 1.5f);
             if (rail_age < 0.05f) {
                 vec3 o;
@@ -813,19 +1175,119 @@ int main(int argc, char **argv)
                 rail_piece(o, rail_dir, 256.f, 1500.f, 2, L_RAIL_FAR, CELL_RAIL_FAR);
             }
         }
+        int shadow_pass = 0, collide = 0, hold = 0;
+        float frame_dt = dt;
+        if (is_fight) {
+            // flow.c flow_step_mirror
+            int stepping = 1;
+            float step_time = dt;
+            if (!fight_every) {
+                step_error += dt;
+                const int steps = (int)floorf(step_error * 60.f) > 0 ? 1 : 0;
+                step_error = fminf(step_error - steps / 60.f, 4.f / 60.f);
+                stepping = steps;
+                step_time = 1.f / 60.f;
+            }
+            if (t >= fight_next) {
+                fight_spawn();
+                fight_next += fight_interval;
+            }
+            fight_emit(dt, stepping, step_time);
+            // variant h: a frame with no step is not given to Flow at all; its
+            // time goes into the next frame's
+            if (strchr(variant, 'h') && !stepping) {
+                hold = 1;
+                held_dt += dt;
+                held_frames++;
+            }
+            else {
+                frame_dt = dt + held_dt;
+                held_dt = 0.f;
+            }
+        }
         for (int l = 0; l < LAYERS; l++)
-            layer_simulate(l, is_beam, rail_age, variant);
+            layer_simulate(l, is_fight ? fight_every : is_beam, rail_age, variant);
+
+        if (is_fight) {
+            // flow_build_params COLLISION ONLY WHERE THERE IS GAS
+            int active[LAYERS];
+            for (int l = 0; l < LAYERS; l++)
+                active[l] = layer_last[l] > 0;
+            for (int i = 0; i < num_spheres; i++)
+                active[sphere_ptrs[i]->layer] = 1;
+            if (!strchr(variant, 'x'))
+                for (int l = 0; l < LAYERS; l++)
+                    if (active[l] && !IS_HEATBEAM(l) && (fight_rail_collide || !IS_RAIL(l))) {
+                        sim[l].physicsCollisionEnabled = NV_FLOW_TRUE;
+                        collide = 1;
+                    }
+            // flow_collision_update
+            mesh = NvFlowEmitterMeshParams_default;
+            mesh.luid = 0x300;
+            mesh.minDistance = -12.f;
+            mesh.maxDistance = 3.f;
+            mesh.allocateMask = NV_FLOW_FALSE;
+            mesh.velocityIsWorldSpace = NV_FLOW_TRUE;
+            mesh.velocity.x = mesh.velocity.y = mesh.velocity.z = 0.f;
+            mesh.divergence = 0.f;
+            mesh.coupleRateVelocity = 1000.f;
+            mesh.coupleRateDivergence = 1000.f;
+            mesh.coupleRateTemperature = mesh.coupleRateFuel = mesh.coupleRateBurn = mesh.coupleRateSmoke = 0.f;
+            mesh.meshPositions = room_positions;
+            mesh.meshPositionCount = (NvFlowUint64)room_tris * 3;
+            mesh.meshPositionVersion = 1;
+            mesh.meshFaceVertexIndices = room_indices;
+            mesh.meshFaceVertexIndexCount = (NvFlowUint64)room_tris * 3;
+            mesh.meshFaceVertexIndexVersion = 1;
+            mesh.meshFaceVertexCounts = room_counts;
+            mesh.meshFaceVertexCountCount = (NvFlowUint64)room_tris;
+            mesh.meshFaceVertexCountVersion = 1;
+            mesh.applyPostPressure = NV_FLOW_TRUE;
+            mesh.isPhysicsCollision = NV_FLOW_TRUE;
+            // flow_build_offscreen: the fire's layers toward the newest blast, while it lights
+            for (int l = 0; l < LAYERS; l++) {
+                off[l] = NvFlowGridOffscreenLayerParams_default;
+                off[l].luid = 0x200 + l;
+                off[l].layer = l;
+                off[l].level = 0;
+                off[l].colormap.resolution = 2;
+                off[l].colormap.xPoints = x_points;
+                off[l].colormap.xPointCount = 2;
+                off[l].colormap.rgbaPoints = rgba_points;
+                off[l].colormap.rgbaPointCount = 2;
+                off[l].colormap.colorScalePoints = color_scale_points;
+                off[l].colormap.colorScalePointCount = 2;
+                off[l].colormap.colorScale = 1.f;
+                off[l].debugVolume.enabled = NV_FLOW_FALSE;
+                off[l].shadow.enabled = NV_FLOW_FALSE;
+                off_ptrs[l] = &off[l];
+                if ((l == L_FIRE || l == L_FIRE_TRAIL) && fight_light_age < 1.2f && !strchr(variant, 's')) {
+                    off[l].shadow.enabled = NV_FLOW_TRUE;
+                    off[l].shadow.isPointLight = NV_FLOW_TRUE;
+                    off[l].shadow.lightPosition.x = fight_light[0];
+                    off[l].shadow.lightPosition.y = fight_light[1];
+                    off[l].shadow.lightPosition.z = fight_light[2];
+                    off[l].shadow.attenuation = 0.01f / CELL_FIRE;
+                    off[l].shadow.minIntensity = 0.15f;
+                    shadow_pass = 1;
+                }
+            }
+        }
 
         version++;
-        NvFlowDatabaseTypeSnapshot types[3];
+        NvFlowDatabaseTypeSnapshot types[5];
         types[0] = (NvFlowDatabaseTypeSnapshot) { version, &NvFlowGridSimulateLayerParams_NvFlowReflectDataType, (NvFlowUint8 **)sim_ptrs, LAYERS };
         types[1] = (NvFlowDatabaseTypeSnapshot) { version, &NvFlowGridEmitterSphereParams_NvFlowReflectDataType, (NvFlowUint8 **)sphere_ptrs, (NvFlowUint64)num_spheres };
         types[2] = (NvFlowDatabaseTypeSnapshot) { version, &NvFlowGridEmitterBoxParams_NvFlowReflectDataType, (NvFlowUint8 **)box_ptrs, (NvFlowUint64)num_boxes };
-        sim_time += dt;
-        NvFlowGridParamsDescSnapshot snap = { { version, types, 3 }, sim_time, dt, NV_FLOW_FALSE };
+        types[3] = (NvFlowDatabaseTypeSnapshot) { version, &NvFlowGridEmitterMeshParams_NvFlowReflectDataType, (NvFlowUint8 **)&mesh_ptr, collide ? 1u : 0u };
+        types[4] = (NvFlowDatabaseTypeSnapshot) { version, &NvFlowGridOffscreenLayerParams_NvFlowReflectDataType, (NvFlowUint8 **)off_ptrs, LAYERS };
+        if (!hold)
+            sim_time += frame_dt;
+        NvFlowGridParamsDescSnapshot snap = { { version, types, is_fight ? 5 : 3 }, sim_time, frame_dt, NV_FLOW_FALSE };
 
         QueryPerformanceCounter(&q0);
-        pi->commitParams(params, &snap);
+        if (!hold)
+            pi->commitParams(params, &snap);
         NvFlowGridParamsSnapshot *snapshot = pi->getParamsSnapshot(params, sim_time, 0);
         NvFlowGridParamsDesc pd = { 0 };
         NvFlowTextureAcquire *density_acquire = NULL;
@@ -833,11 +1295,20 @@ int main(int argc, char **argv)
         NvFlowUint num = 0;
         if (pi->mapParamsDesc(params, snapshot, &pd)) {
             NvFlowGridRenderData rd = { 0 };
-            gi->simulate(ctx, grid, &pd, NV_FLOW_FALSE);
+            if (!hold) {
+                gi->simulate(ctx, grid, &pd, NV_FLOW_FALSE);
+                if (shadow_pass)
+                    gi->offscreen(ctx, grid, &pd);
+            }
             gi->getRenderData(ctx, grid, &rd);
             if (rd.densityTexture && rd.sparseBuffer && rd.sparseParams.levelCount > 0) {
                 num = rd.sparseParams.levels[0].numLocations;
-                if (frame == frames - 1 && num > 0) {
+                memset(layer_last, 0, sizeof(layer_last));
+                for (NvFlowUint i = 0; i < rd.sparseParams.layerCount; i++)
+                    for (int l = 0; l < LAYERS; l++)
+                        if (rd.sparseParams.layers[i].layerAndLevel == NvFlow_packLayerAndLevel(l, 0))
+                            layer_last[l] = rd.sparseParams.layers[i].numLocations;
+                if ((frame == frames - 1 || (fight_check && frame % fight_check == 0)) && num > 0) {
                     level = rd.sparseParams.levels[0];
                     density_acquire = ci->enqueueAcquireTexture(ctx, rd.densityTexture);
                     table_acquire = ci->enqueueAcquireBuffer(ctx, rd.sparseBuffer);
@@ -855,6 +1326,8 @@ int main(int argc, char **argv)
             cpu_sim += (double)(q1.QuadPart - q0.QuadPart) / qf.QuadPart;
             block_sum += num;
             block_frames++;
+            for (int l = 0; l < LAYERS; l++)
+                layer_sum[l] += layer_last[l];
         }
         if (num > max_blocks)
             max_blocks = num;
@@ -864,6 +1337,28 @@ int main(int argc, char **argv)
         if (density_acquire) {
             ci->getAcquiredTexture(ctx, density_acquire, &density);
             ci->getAcquiredBuffer(ctx, table_acquire, &table);
+            if (fight_check && density && table) {
+                NvFlowD3D12ExternalTexture tex = { 0 };
+                NvFlowD3D12ExternalBuffer buf = { 0 };
+                get_texture(density, &tex);
+                get_buffer(table, &buf);
+                D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp;
+                ID3D12Resource *rb_tex = NULL, *rb_buf = NULL;
+                const uint8_t *texels = read_back(queue, (ID3D12Resource *)tex.resource, (D3D12_RESOURCE_STATES)tex.state, 1, &fp, &rb_tex);
+                const uint32_t *words = read_back(queue, (ID3D12Resource *)buf.resource, (D3D12_RESOURCE_STATES)buf.state, 0, NULL, &rb_buf);
+                edge_check(texels, &fp, words, &level);
+                D3D12_RANGE none = { 0, 0 };
+                ID3D12Resource_Unmap(rb_tex, 0, &none);
+                ID3D12Resource_Unmap(rb_buf, 0, &none);
+                ID3D12Resource_Release(rb_tex);
+                ID3D12Resource_Release(rb_buf);
+                if (frame != frames - 1) {
+                    ci->destroyTexture(ctx, density);
+                    ci->destroyBuffer(ctx, table);
+                    density = NULL;
+                    table = NULL;
+                }
+            }
         }
     }
     di->waitIdle(dq);
@@ -886,6 +1381,21 @@ int main(int argc, char **argv)
     const double per = block_frames ? 1000.0 / block_frames : 0.0;
     printf("Flow GPU %.3f ms a frame, Flow CPU (commit + simulate + flush) %.3f ms a frame; %llu captures\n",
            gpu_total * per, cpu_sim * per, (unsigned long long)captures);
+    {
+        printf("blocks a frame by layer:");
+        for (int l = 0; l < LAYERS; l++)
+            if (layer_sum[l])
+                printf(" %d: %.0f", l, (double)layer_sum[l] / block_frames);
+        printf("; frames held back from Flow: %d\n", held_frames);
+        if (edge.checks) {
+            printf("gas at a face with no block beyond (%d checks, %llu such faces, %llu cells):\n", edge.checks,
+                   (unsigned long long)edge.open_faces, (unsigned long long)edge.cells);
+            for (int l = 0; l < LAYERS; l++)
+                if (layer_sum[l])
+                    printf("  layer %d: most smoke %.4f, cells over 0.02: %llu; most temperature %.4f, cells over 0.05: %llu\n", l,
+                           edge.max_smoke[l], (unsigned long long)edge.over[l], edge.max_temp[l], (unsigned long long)edge.hot[l]);
+        }
+    }
     for (int k = 0; k < num_labels && k < 24; k++) {
         const int i = (int)order[k][0];
         if (labels[i].gpu * per < 0.001)

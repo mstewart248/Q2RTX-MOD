@@ -3558,12 +3558,25 @@ vec3 portal_transform_vector(mat4 portal, vec3 v)
    -1.5): the ray goes on from the destination, turned so that "into the gate" is the
    way the destination faces - by the face it met, so either side of a gate looks where
    walking in from that side sends you. The gate's floor is the destination's floor,
-   and a point on the gate is the same point across the destination's view. Then it
-   wavers, as Quake's water does. Column 0: the gate's floor; 1: the destination's, and
-   its yaw; 2: the waver's size (radians) and speed.
+   and a point on the gate is the same point across the destination's view - in a
+   window there scaled by portal_window_scale and moved into the open (cameras.c,
+   q1_gate_fit: e1m1's 80-unit gate opens on a corridor 65 tall), the ray's way kept.
+   Then it wavers, as Quake's water does. Column 0: the gate's floor; 1: the window's
+   floor at the destination, and its yaw; 2: the waver's size (radians), the window's
+   size.
 
    A Quake III portal: the ray goes on from the matching point of the far side, turned
    as the portal turns it - Quake III's R_MirrorPoint and R_MirrorVector. */
+#define PORTAL_WAVER_SPEED 2.0      // radians a second
+
+// A Quake 1 gate's window at its destination, 1 the gate's size (column 2's .y,
+// cameras.c q1_gate_fit); anything else - an older game - 1.
+float portal_window_scale(mat4 camera_data)
+{
+	float scale = camera_data[2].y;
+	return scale > 0.0 && scale <= 1.0 ? scale : 1.0;
+}
+
 void portal_carry_ray(mat4 camera_data, vec3 normal, inout vec3 position, inout vec3 direction)
 {
 	if(camera_data[0].w < -1.5)
@@ -3578,7 +3591,7 @@ void portal_carry_ray(mat4 camera_data, vec3 normal, inout vec3 position, inout 
 		rel.xy -= into * dot(rel.xy, into);     // onto the gate's plane
 		float along = dot(rel.xy, across);
 
-		position = camera_data[1].xyz + vec3(c * rel.x - s * rel.y, s * rel.x + c * rel.y, rel.z);
+		position = camera_data[1].xyz + portal_window_scale(camera_data) * vec3(c * rel.x - s * rel.y, s * rel.x + c * rel.y, rel.z);
 		direction = vec3(c * direction.x - s * direction.y, s * direction.x + c * direction.y, direction.z);
 
 		float waver = camera_data[2].x;
@@ -3588,7 +3601,7 @@ void portal_carry_ray(mat4 camera_data, vec3 normal, inout vec3 position, inout 
 			// Quake's water, sines across the surface moving with time: one
 			// wave a 64-unit tile, along the gate and up it
 			const float k = 6.2831853 / 64.0;
-			float t = global_ubo.time * camera_data[2].y;
+			float t = global_ubo.time * PORTAL_WAVER_SPEED;
 			side = normalize(side);
 			vec3 up = cross(side, direction);
 			vec2 w = waver * vec2(sin(rel.z * k + t), sin(along * k + 1.3 * t + 1.7));

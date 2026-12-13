@@ -407,7 +407,8 @@ point across the destination's view.
 pt_q1_teleport_portals 0 (map load) keeps the textures; pt_q1_teleport_warp is
 the waver, 0 none, 1 Quake's; pt_q1_teleport_clearance (map load, 8) raises a
 gate whose bottom edge would look out from under the destination's floor
-(q1_gate_shapes).
+(q1_gate_shapes); pt_q1_teleport_fit (live, 1) shrinks and moves the gate's
+window at the destination into the open there (q1_gate_fit).
 
 ==============================================================================
 */
@@ -415,8 +416,9 @@ gate whose bottom edge would look out from under the destination's floor
 static cvar_t *cvar_pt_q1_teleport_portals;
 static cvar_t *cvar_pt_q1_teleport_warp;
 static cvar_t *cvar_pt_q1_teleport_clearance;
+static cvar_t *cvar_pt_q1_teleport_fit;
 
-#define Q1_GATE_REACH       72.0f       // the farthest a gate face stands from its trigger
+#define Q1_GATE_REACH      72.0f       // the farthest a gate face stands from its trigger
 #define Q1_GATE_BEHIND      4.0f        // the trigger is behind the face: the other side's
 #define Q1_GATE_INHIBITED   1000.0f     // a trigger Quake does not spawn in this mode and skill
 
@@ -549,6 +551,142 @@ static bool q1_dest_floor(const bsp_t* bsp, const vec3_t dest, float lowest, flo
 	return false;
 }
 
+/* A GATE WIDER OR TALLER THAN THE ROOM IT OPENS ON (Matt 12-12, e1m1: "this
+   portal looks glitchy... the portal is larger than the sector where the
+   camera is"). A point on the gate is the same point across the destination's
+   view (portal_carry_ray), so the gate's window there is as big as the gate:
+   e1m1's is 80 x 80 and its destination a corridor 65 tall and 68 wide, so the
+   window's top and one side stood inside the ceiling and the wall, and the
+   rays that started there showed the backs of the walls and the sky outside
+   the map. So the window is shrunk - its size `scale` times the gate's - and
+   moved, until it sits in the open. The ray's way is kept: through a smaller
+   window from proportionally nearer, the gate shows the same spread of the
+   room.
+
+   Done on the destination's plane (the way it faces is the gate's "into"),
+   in 2-unit cells: open where the point is not solid (Quake's sky is solid
+   too) and joined to the player's origin there - a cell beyond a wall is
+   another room. The biggest scale, in steps of 0.01 down to Q1_FIT_MIN, at
+   which a window with Q1_FIT_MARGIN all round fits; at that, the place
+   nearest where it would shrink to round eye height (a player looking through
+   at eye height still sees the far room from eye height), moved at most half
+   the gate's size. A gate that fits as it is keeps scale 1 and no move.
+   Survey of every gate (scratch fitsurvey.py, 12-12): e1m1 0.74, r1m4 0.64,
+   r2m6 0.68, a few deathmatch pads (mgdm3) 0.4-0.6, most 1 or 0.8-0.99. */
+#define Q1_FIT_CELL     2.0f
+#define Q1_FIT_MARGIN   2.0f
+#define Q1_FIT_MIN      0.25f
+#define Q1_GATE_EYE     46.0f       // Quake's eye over the feet: 24 to the origin, 22 more
+
+static void q1_gate_fit(bsp_mesh_t* wm, const bsp_t* bsp, int g, float half_width, float bottom, float top)
+{
+	const float height = top - bottom;
+	const float mid = 0.5f * (bottom + top);
+	float yaw = DEG2RAD(wm->cameras[g].dest_yaw);
+	const vec3_t left = { -sinf(yaw), cosf(yaw), 0 };    // where the gate's "across" lands
+	const float *dest = wm->cameras[g].dest;
+
+	wm->cameras[g].gate_fit_scale = 1.0f;
+	VectorClear(wm->cameras[g].gate_fit_shift);
+	if (half_width <= 0 || height <= 0)
+		return;
+
+	// the cells: across -2..2 half widths, up a gate's height past where the
+	// window can go either way (its middle is between `mid` and eye height)
+	const float a0 = -2.0f * half_width - 4.0f;
+	const float h0 = min(mid, Q1_GATE_EYE) - height - 4.0f;
+	const int na = (int)ceilf((4.0f * half_width + 8.0f) / Q1_FIT_CELL) + 1;
+	const int nh = (int)ceilf((max(mid, Q1_GATE_EYE) + height + 4.0f - h0) / Q1_FIT_CELL) + 1;
+	if (na <= 0 || nh <= 0 || na * nh > 1 << 20)
+		return;
+
+	byte *cell = Z_Mallocz(na * nh);        // 1 open, 2 open and reached
+	for (int j = 0; j < nh; j++) {
+		for (int i = 0; i < na; i++) {
+			const float a = a0 + i * Q1_FIT_CELL, h = h0 + j * Q1_FIT_CELL;
+			vec3_t p = { dest[0] + a * left[0], dest[1] + a * left[1], dest[2] + h };
+			const mleaf_t *leaf = BSP_PointLeaf(bsp->nodes, p);
+			cell[j * na + i] = leaf && !(leaf->contents & CONTENTS_SOLID);
+		}
+	}
+
+	// from the player's origin there (dest + 24), through open cells
+	const int si = (int)floorf(-a0 / Q1_FIT_CELL + 0.5f), sj = (int)floorf((24.0f - h0) / Q1_FIT_CELL + 0.5f);
+	if (si < 0 || si >= na || sj < 0 || sj >= nh || cell[sj * na + si] != 1) {
+		Z_Free(cell);
+		return;     // the destination is in the solid: nothing to fit to
+	}
+	int *stack = Z_Malloc(sizeof(int) * na * nh);
+	int depth = 0;
+	stack[depth++] = sj * na + si;
+	cell[sj * na + si] = 2;
+	while (depth > 0) {
+		const int c = stack[--depth], i = c % na, j = c / na;
+		const int next[4][2] = { { i + 1, j }, { i - 1, j }, { i, j + 1 }, { i, j - 1 } };
+		for (int k = 0; k < 4; k++) {
+			const int ni = next[k][0], nj = next[k][1];
+			if (ni >= 0 && ni < na && nj >= 0 && nj < nh && cell[nj * na + ni] == 1) {
+				cell[nj * na + ni] = 2;
+				stack[depth++] = nj * na + ni;
+			}
+		}
+	}
+
+	// how many cells are shut in each rectangle from (0, 0): one lookup a window
+	const int sw = na + 1;
+	int *shut = Z_Mallocz(sizeof(int) * sw * (nh + 1));
+	for (int j = 0; j < nh; j++)
+		for (int i = 0; i < na; i++)
+			shut[(j + 1) * sw + i + 1] = shut[j * sw + i + 1] + shut[(j + 1) * sw + i] - shut[j * sw + i]
+			                           + (cell[j * na + i] != 2);
+
+	const int move_a = (int)(half_width / Q1_FIT_CELL), move_h = (int)(0.5f * height / Q1_FIT_CELL);
+	for (int step = 0; ; step++) {
+		const float scale = 1.0f - 0.01f * step;
+		if (scale < Q1_FIT_MIN - 0.001f)
+			break;
+		const float ra = scale * half_width + Q1_FIT_MARGIN, rh = scale * 0.5f * height + Q1_FIT_MARGIN;
+		const float home_h = Q1_GATE_EYE + scale * (mid - Q1_GATE_EYE);
+		int best = -1;
+		float best_a = 0, best_h = 0;
+
+		for (int kh = -move_h; kh <= move_h; kh++) {
+			for (int ka = -move_a; ka <= move_a; ka++) {
+				const float ca = ka * Q1_FIT_CELL, ch = home_h + kh * Q1_FIT_CELL;
+				const int ilo = (int)ceilf((ca - ra - a0) / Q1_FIT_CELL), ihi = (int)floorf((ca + ra - a0) / Q1_FIT_CELL);
+				const int jlo = (int)ceilf((ch - rh - h0) / Q1_FIT_CELL), jhi = (int)floorf((ch + rh - h0) / Q1_FIT_CELL);
+				if (ilo < 0 || jlo < 0 || ihi >= na || jhi >= nh)
+					continue;
+				if (shut[(jhi + 1) * sw + ihi + 1] - shut[jlo * sw + ihi + 1] - shut[(jhi + 1) * sw + ilo] + shut[jlo * sw + ilo])
+					continue;
+				const int d = ka * ka + kh * kh;
+				if (best < 0 || d < best) {
+					best = d;
+					best_a = ca;
+					best_h = ch;
+				}
+			}
+		}
+		if (best < 0)
+			continue;
+
+		/* The window's point (a, h) lands at dest + shift + scale * (a, h), so its
+		   middle (0, mid) at (best_a, best_h). */
+		const float up = best_h - scale * mid;
+		wm->cameras[g].gate_fit_scale = scale;
+		VectorScale(left, best_a, wm->cameras[g].gate_fit_shift);
+		wm->cameras[g].gate_fit_shift[2] = up;
+		if (step > 0 || best > 0)
+			Com_DPrintf("Teleporter %d: window at its destination %.2f the gate's size, moved %.0f across and %.0f up\n",
+			            g, scale, best_a, up);
+		break;
+	}
+
+	Z_Free(shut);
+	Z_Free(stack);
+	Z_Free(cell);
+}
+
 /* THE SHAPE OF EACH GATE, for the light through it (pt_portal_light): direct
    light is sampled through a gate from the point mirrored to its far side
    (direct_lighting.rgen, add_portal_light), which needs to know how big each
@@ -569,6 +707,8 @@ static void q1_gate_shapes(bsp_mesh_t* wm, const bsp_t* bsp)
 		if (!wm->cameras[g].q1_gate)
 			continue;
 		wm->cameras[g].gate_height = 0;
+		wm->cameras[g].gate_fit_scale = 1.0f;
+		VectorClear(wm->cameras[g].gate_fit_shift);
 
 		for (int i = 0; i < bsp->numfaces; i++) {
 			const mface_t *surf = bsp->faces + i;
@@ -638,6 +778,10 @@ static void q1_gate_shapes(bsp_mesh_t* wm, const bsp_t* bsp)
 			            g, floor_z + clearance - bottom_there);
 			wm->cameras[g].dest[2] += floor_z + clearance - bottom_there;
 		}
+
+		// the window there, into the open (after the raise: dest is final)
+		if (any)
+			q1_gate_fit(wm, bsp, g, width, bottom - wm->cameras[g].gate_mins[2], height);
 
 		// the cluster at the player's origin there (dest is the floor, which a
 		// point could sit on and so test as solid): Quake's marker + 27
@@ -754,6 +898,7 @@ void vkpt_cameras_load_q1(bsp_mesh_t* wm, const bsp_t* bsp)
 			wm->cameras[n].portal = true;       // so the portal code is in (main.c)
 			wm->cameras[n].placed = true;
 			wm->cameras[n].q1_gate = true;
+			wm->cameras[n].gate_fit_scale = 1.0f;
 			VectorCopy(tr->mins, wm->cameras[n].gate_mins);
 			VectorCopy(tr->maxs, wm->cameras[n].gate_maxs);
 			VectorCopy(tr->dest->origin, wm->cameras[n].dest);
@@ -787,16 +932,21 @@ void vkpt_cameras_q1_gate(const bsp_mesh_t* wm, int index, float data[16])
 
 	// reflect_refract.rgen: column 0 the gate's floor, -2 in its .w to say
 	// "Quake 1" (less than 0: a portal, path_tracer_rgen.h); column 1 the
-	// destination's floor and its yaw; column 2's .xy the waver
+	// destination's floor and its yaw - the window's place there, moved by
+	// q1_gate_fit; column 2's .x the waver, .y the window's size (q1_gate_fit,
+	// 1 the gate's)
+	const bool fit = !cvar_pt_q1_teleport_fit || cvar_pt_q1_teleport_fit->integer;
 	memset(data, 0, sizeof(float) * 16);
 	data[0] = 0.5f * ((*mins)[0] + (*maxs)[0]);
 	data[1] = 0.5f * ((*mins)[1] + (*maxs)[1]);
 	data[2] = (*mins)[2];
 	data[3] = -2.0f;
 	VectorCopy(wm->cameras[index].dest, data + 4);
+	if (fit)
+		VectorAdd(data + 4, wm->cameras[index].gate_fit_shift, data + 4);
 	data[7] = DEG2RAD(wm->cameras[index].dest_yaw);
 	data[8] = cvar_pt_q1_teleport_warp ? 0.03f * max(0.f, cvar_pt_q1_teleport_warp->value) : 0.03f;    // radians
-	data[9] = 2.0f;                                                 // radians a second
+	data[9] = fit && wm->cameras[index].gate_fit_scale > 0 ? wm->cameras[index].gate_fit_scale : 1.0f;
 
 	// direct_lighting.rgen, add_portal_light (q1_gate_shapes): column 2's .z the
 	// destination's cluster, .w the gate's height (0: no light through it);
@@ -830,6 +980,9 @@ void vkpt_cameras_init(void)
 	// map load: how far over the destination's floor a gate's bottom edge has
 	// to look out from - a gate that would look out lower is raised to it
 	cvar_pt_q1_teleport_clearance = Cvar_Get("pt_q1_teleport_clearance", "8", CVAR_ARCHIVE);
+	// live: 1 a gate's window at its destination is shrunk and moved into the
+	// open there (q1_gate_fit), 0 it is the gate's size, where the gate puts it
+	cvar_pt_q1_teleport_fit = Cvar_Get("pt_q1_teleport_fit", "1", CVAR_ARCHIVE);
 }
 
 void vkpt_cameras_shutdown(void)

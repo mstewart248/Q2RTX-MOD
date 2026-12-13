@@ -367,6 +367,131 @@ PATCHES = [
      '                passParams.bounds3Out = bounds2Buffer;\n',
      '                passParams.bounds2In = bounds2Buffer; // q2rtx: was bounds1Buffer, see setup/build_flow.py\n'
      '                passParams.bounds3Out = bounds3Buffer; // q2rtx: was bounds2Buffer\n', 1),
+
+    # EmitterMeshClosestCS - the collision mesh's closest-face search, the
+    # costliest pass of a step - ran for each layer that collides over every
+    # block of the grid, whatever layer the block is of. Only EmitterMeshApplyCS
+    # reads what it writes, and that takes the blocks of the pass's own layer
+    # alone (its location.w test, before it reads closestIn): the search in
+    # every other layer's blocks was thrown away. It was not cheap, either: the
+    # cells' places come from the pass's layer's cell size, which for the layers
+    # that share one (explosions, rocket trails, BFG, bubbles - and the far
+    # railgun trail at Matt's 3) are the block's real ones, among the same
+    # walls. So with L such layers holding gas the search was done L times over.
+    # The same test, here: the same gas, bit for bit (the bench's dump, byte
+    # for byte). d3d12_flow_bench fight (12-13): rockets and their blasts, 943
+    # blocks on two layers - the search 0.45 -> 0.27 ms, Flow's passes 1.81 ->
+    # 1.63; with a railgun's two layers colliding as well, 0.79 -> 0.35 and
+    # 2.61 -> 2.17; ten rockets a second, 0.72 -> 0.39 and 4.67 -> 4.35.
+    ('source/nvflowext/shaders/EmitterMeshClosestCS.hlsl',
+     '        return;\n'
+     '    }\n'
+     '\n'
+     '    float closestDistance = gParams.emptyMin.x;\n',
+     '        return;\n'
+     '    }\n'
+     '    // q2rtx: only this layer\'s blocks - EmitterMeshApplyCS reads no others, see setup/build_flow.py\n'
+     '    if (location.w != gParams.layerAndLevel)\n'
+     '    {\n'
+     '        return;\n'
+     '    }\n'
+     '\n'
+     '    float closestDistance = gParams.emptyMin.x;\n', 1),
+
+    # THE BLOCKS NEXT TO THE GAS (summaryAllocate.enableNeighborAllocation >= 2).
+    # A block that holds gas asks for the blocks next to it, for its gas to
+    # have somewhere to go. Along x Flow asks only on the side of the half
+    # of the block the gas is in; along y and z it asks for all four,
+    # wherever in the block the gas is. Those empty blocks are simulated as
+    # the full ones are - every pass of a step is by the block - and they are
+    # most of the grid: of a rocket fight's 1180 blocks 441 held smoke over
+    # the threshold (d3d12_flow_bench fight, 12-13).
+    #
+    # From 2 up a layer asks for each of the six only when it has gas within a
+    # margin of that face - gas by Flow's own test of a half, of the cells
+    # within the margin: their most smoke over the threshold, or any with
+    # speed. The margin is in the summary's cells (the velocity's, two of the
+    # density's; a block is 16 x 8 x 8 of them), in the value's bits: 8-15
+    # along y and z, 16-23 along x; none given is half the block. So 2 alone
+    # is Flow's rule for x, used for y and z too; 2 | 4 << 8 | 4 << 16 is four
+    # cells from every face (half a block of y or z, a quarter of x); and
+    # 2 | 8 << 8 | 8 << 16 - the whole block across, half of it along - is
+    # Flow's rule again. 1 (Flow's TRUE) is as it was, and so is every layer
+    # that does not ask for more (flow.c pt_flow_lean_blocks). An older DLL
+    # reads any of them as TRUE.
+    ('source/nvflow/shaders/SummaryCS.hlsl',
+     '            uint halfBlockDimX = (1u << gParams.table.blockDimBits.x) >> 1u;\n',
+     '            uint halfBlockDimX = (1u << gParams.table.blockDimBits.x) >> 1u;\n'
+     '            // q2rtx: the most speed and smoke within a margin of each face (low side\'s, high side\'s), see setup/build_flow.py\n'
+     '            float4 q2MaxX = float4(0.f, 0.f, 0.f, 0.f);\n'
+     '            float4 q2MaxY = float4(0.f, 0.f, 0.f, 0.f);\n'
+     '            float4 q2MaxZ = float4(0.f, 0.f, 0.f, 0.f);\n'
+     '            uint q2Lean = gLayerParams[layerParamIdx].enableNeighborAllocation;\n'
+     '            uint3 q2Dim = uint3(1u << gParams.table.blockDimBits.x, 1u << gParams.table.blockDimBits.y, 1u << gParams.table.blockDimBits.z);\n'
+     '            uint3 q2Margin = uint3((q2Lean >> 16u) & 255u, (q2Lean >> 8u) & 255u, (q2Lean >> 8u) & 255u);\n'
+     '            if (q2Margin.x == 0u) { q2Margin.x = q2Dim.x >> 1u; }\n'
+     '            if (q2Margin.y == 0u) { q2Margin.y = q2Dim.y >> 1u; }\n'
+     '            if (q2Margin.z == 0u) { q2Margin.z = q2Dim.z >> 1u; }\n'
+     '            q2Margin = min(q2Margin, q2Dim);\n', 1),
+    ('source/nvflow/shaders/SummaryCS.hlsl',
+     '                else\n'
+     '                {\n'
+     '                    maxSpeedSmoke.z = max(maxSpeedSmoke.z, speed);\n'
+     '                    maxSpeedSmoke.w = max(maxSpeedSmoke.w, smoke);\n'
+     '                }\n'
+     '            }\n'
+     '\n'
+     '            maxSpeedSmoke = reduceMax4(sthreadIdx, maxSpeedSmoke);\n',
+     '                else\n'
+     '                {\n'
+     '                    maxSpeedSmoke.z = max(maxSpeedSmoke.z, speed);\n'
+     '                    maxSpeedSmoke.w = max(maxSpeedSmoke.w, smoke);\n'
+     '                }\n'
+     '                float2 q2SpeedSmoke = float2(speed, smoke);\n'
+     '                uint3 q2Idx = uint3(threadIdx);\n'
+     '                if (q2Idx.x < q2Margin.x) { q2MaxX.xy = max(q2MaxX.xy, q2SpeedSmoke); }\n'
+     '                if (q2Idx.x >= q2Dim.x - q2Margin.x) { q2MaxX.zw = max(q2MaxX.zw, q2SpeedSmoke); }\n'
+     '                if (q2Idx.y < q2Margin.y) { q2MaxY.xy = max(q2MaxY.xy, q2SpeedSmoke); }\n'
+     '                if (q2Idx.y >= q2Dim.y - q2Margin.y) { q2MaxY.zw = max(q2MaxY.zw, q2SpeedSmoke); }\n'
+     '                if (q2Idx.z < q2Margin.z) { q2MaxZ.xy = max(q2MaxZ.xy, q2SpeedSmoke); }\n'
+     '                if (q2Idx.z >= q2Dim.z - q2Margin.z) { q2MaxZ.zw = max(q2MaxZ.zw, q2SpeedSmoke); }\n'
+     '            }\n'
+     '\n'
+     '            maxSpeedSmoke = reduceMax4(sthreadIdx, maxSpeedSmoke);\n'
+     '            q2MaxX = reduceMax4(sthreadIdx, q2MaxX);\n'
+     '            q2MaxY = reduceMax4(sthreadIdx, q2MaxY);\n'
+     '            q2MaxZ = reduceMax4(sthreadIdx, q2MaxZ);\n', 1),
+    ('source/nvflow/shaders/SummaryCS.hlsl',
+     '                    if (gLayerParams[layerParamIdx].enableNeighborAllocation != 0u)\n'
+     '                    {\n'
+     '                        if ((mask & 3) != 0u)\n'
+     '                        {\n'
+     '                            // allocate yneg, ypos, zneg, zpos\n'
+     '                            mask |= 0x00F0;\n'
+     '                        }\n',
+     '                    if (q2Lean >= 2u)\n'
+     '                    {\n'
+     '                        // q2rtx: each of the six, for gas within the margin of its face\n'
+     '                        if ((mask & 3) != 0u)\n'
+     '                        {\n'
+     '                            float q2Smoke = gLayerParams[layerParamIdx].smokeThreshold;\n'
+     '                            float q2MinSmoke = gLayerParams[layerParamIdx].speedThresholdMinSmoke;\n'
+     '                            float q2Speed = gLayerParams[layerParamIdx].speedThreshold;\n'
+     '                            if (q2MaxX.y > q2Smoke || (q2MaxX.y > q2MinSmoke && q2MaxX.x > q2Speed)) { mask |= 0x0004; }\n'
+     '                            if (q2MaxX.w > q2Smoke || (q2MaxX.w > q2MinSmoke && q2MaxX.z > q2Speed)) { mask |= 0x0008; }\n'
+     '                            if (q2MaxY.y > q2Smoke || (q2MaxY.y > q2MinSmoke && q2MaxY.x > q2Speed)) { mask |= 0x0010; }\n'
+     '                            if (q2MaxY.w > q2Smoke || (q2MaxY.w > q2MinSmoke && q2MaxY.z > q2Speed)) { mask |= 0x0020; }\n'
+     '                            if (q2MaxZ.y > q2Smoke || (q2MaxZ.y > q2MinSmoke && q2MaxZ.x > q2Speed)) { mask |= 0x0040; }\n'
+     '                            if (q2MaxZ.w > q2Smoke || (q2MaxZ.w > q2MinSmoke && q2MaxZ.z > q2Speed)) { mask |= 0x0080; }\n'
+     '                        }\n'
+     '                    }\n'
+     '                    else if (gLayerParams[layerParamIdx].enableNeighborAllocation != 0u)\n'
+     '                    {\n'
+     '                        if ((mask & 3) != 0u)\n'
+     '                        {\n'
+     '                            // allocate yneg, ypos, zneg, zpos\n'
+     '                            mask |= 0x00F0;\n'
+     '                        }\n', 1),
 ]
 
 # The functions flow.c looks up in each DLL.
