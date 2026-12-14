@@ -258,6 +258,12 @@ typedef struct model_s {
 	int q1_md5_skins;
 	qhandle_t q1_skin_model;
 
+	// Quake III's rocket without its own flame cards ("flash" and "flare"), a
+	// model of its own: drawn while NVIDIA Flow burns at the rocket's tail
+	// (refresh/models.c A QUAKE III ROCKET WITHOUT ITS FLAME CARDS, client
+	// entities.c). 0: none.
+	qhandle_t flame_free_model;
+
 	iqm_model_t* iqmData;
 
 	int num_light_polys;

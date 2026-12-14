@@ -1,0 +1,201 @@
+
+# instance of d3xp/textures/common/entitygui2@256
+# erebus1, created at (-194 -689 103)
+# the model standing at (-189 -972 0) - keyed on that spot
+# Inherits everything from d3xp/textures/common/entitygui2@256; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+d3xp/textures/common/entitygui2@256#20b5ea78:
+#	texture_base d3gui/black*K.wal
+#	texture_emissive **d3gui_256**
+#	texture_mask **d3guimask_256**
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 0.3
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of d3xp/textures/caves/s_egg
+# erebus1, created at (-217 853 330)
+# Inherits everything from d3xp/textures/caves/s_egg; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+d3xp/textures/caves/s_egg#01f47a84:
+#	texture_base d3xp/textures/caves/s_egg.tga
+#	texture_normals d3prog/20a781b8.tga
+#	texture_roughness d3prog/6b87548c.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 2
+#	light_factor 1
+#	kind REGULAR
+	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_emissive materialDev/d3xp/textures/caves/s_egg_emit.png
+
+# instance of d3xp/particles/intro_heartjuice/pfiresmall2
+# erebus1, created at (-233 1222 164)
+# Inherits everything from d3xp/particles/intro_heartjuice/pfiresmall2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+d3xp/particles/intro_heartjuice/pfiresmall2#9b902fbd:
+#	texture_base d3xp/textures/particles/pfiresmall2.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 0
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of d3xp/textures/base_light/striplight3
+# erebus1, created at (4264 6863 444)
+# the model standing at (4336 6961 384) - keyed on that spot
+# Inherits everything from d3xp/textures/base_light/striplight3; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+d3xp/textures/base_light/striplight3#d369e281:
+#	texture_base d3xp/textures/base_light/striplight3_d.tga
+#	texture_normals d3xp/textures/base_light/striplight3_local.tga
+#	texture_roughness d3prog/81a1acea.tga
+#	texture_emissive d3xp/textures/base_light/striplight3_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 5
+	light_factor 4
+#	kind REGULAR
+	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of d3xp/textures/base_light/striplight3
+# erebus1, created at (2661 6138 452)
+# the model standing at (2604 6074 384) - keyed on that spot
+# Inherits everything from d3xp/textures/base_light/striplight3; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+d3xp/textures/base_light/striplight3#887ccb48:
+#	texture_base d3xp/textures/base_light/striplight3_d.tga
+#	texture_normals d3xp/textures/base_light/striplight3_local.tga
+#	texture_roughness d3prog/81a1acea.tga
+#	texture_emissive d3xp/textures/base_light/striplight3_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 2
+	light_factor 4
+#	kind REGULAR
+	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of d3xp/textures/base_light/gottubelight#ffc56e
+# erebus1, created at (1613 5920 650)
+# Inherits everything from d3xp/textures/base_light/gottubelight#ffc56e; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+d3xp/textures/base_light/gottubelight#ffc56e#d6456599:
+#	texture_base d3xp/textures/base_light/gottubelight_d.tga
+#	texture_normals d3xp/textures/base_light/gottubelight_local.tga
+#	texture_roughness d3prog/abc7bbab.tga
+#	texture_emissive d3xp/textures/base_light/gottubelight_add*G50*Cffc56e.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 1
+	light_factor 8
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of d3xp/textures/base_light/striplight3
+# erebus1, created at (1268 6193 438)
+# the model standing at (1308 6250 376) - keyed on that spot
+# Inherits everything from d3xp/textures/base_light/striplight3; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+d3xp/textures/base_light/striplight3#7c64d114:
+#	texture_base d3xp/textures/base_light/striplight3_d.tga
+#	texture_normals d3xp/textures/base_light/striplight3_local.tga
+#	texture_roughness d3prog/81a1acea.tga
+#	texture_emissive d3xp/textures/base_light/striplight3_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 2
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of d3xp/textures/base_light/gottubelight#ffd7bb
+# erebus1, created at (407 4814 2044)
+# Inherits everything from d3xp/textures/base_light/gottubelight#ffd7bb; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+d3xp/textures/base_light/gottubelight#ffd7bb#f389810d:
+#	texture_base d3xp/textures/base_light/gottubelight_d.tga
+#	texture_normals d3xp/textures/base_light/gottubelight_local.tga
+#	texture_roughness d3prog/abc7bbab.tga
+#	texture_emissive d3xp/textures/base_light/gottubelight_add*G50*Cffd7bb.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 2
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1

@@ -40,6 +40,19 @@
 //   FIGHT_CHECK       n: every n frames, read the gas back and look for any at a
 //                     block's face with no block beyond it - gas the grid would lose
 //
+// jets (12-13): Doom 3's fire jets, standing in the fight's room - flow.c
+// flow_jet_spheres (A FIRE JET ROARS) on the jets' own layer and 1.25-unit
+// cells, burning all the time, with the walls and the shadow pass toward the
+// first jet's light (a jet keeps a light, so its layer has one every frame).
+// FIGHT_FPS, FIGHT_SECONDS, FIGHT_CHECK, LEAN_*, SPHERE_BATCH as the fight's.
+//   JETS              how many (4; up to 8): sideways out of the pillars, and up
+//   JET_SMOKE_MIN     the jets' layer's smokeThreshold (0.02, Flow's): a block
+//                     with no more smoke than this anywhere in it is let go
+//   JET_SHADOW        0: no shadow pass (variant s as well)
+//   JET_SMOKE_FADE, JET_SMOKE_DAMPING   pt_flow_d3_jet_smoke_fade (0.5), _damping (0.4)
+//   SOULS             lost souls flying circles (0; up to 16), each with its fire
+//                     jet on the souls' own layer; SOUL_SPEED units a second (250)
+//
 // variant letters (none = the game as it is):
 //   a  plasma beam layers: no blocks kept by Flow's summary (emitters only)
 //   n  plasma beam layers: no neighbour blocks
@@ -691,6 +704,215 @@ static void fight_emit(float dt, int stepping, float step_time)
     fight_light_age += dt;
 }
 
+// ---------------------------------------------------------------- jets
+
+// On a Doom 3 map the railgun's near layer is the fire jets' (flow.c
+// FLOW_LAYER_D3_FIRE), on cells of pt_flow_d3_jet_cell_size.
+#define L_D3_FIRE       L_RAIL
+#define CELL_D3_JET     1.25f
+#define MAX_JETS        8
+
+static int is_d3;       // the jets scenario: the layers are Doom 3's
+static float jet_smoke_min = 0.02f;
+static float jet_smoke_fade = 0.5f, jet_smoke_damping = 0.4f;   // pt_flow_d3_jet_smoke_fade, _damping
+// On a Doom 3 map the plasma beam's layer is the lost souls' fire's (flow.c
+// FLOW_LAYER_D3_SOUL): a fire jet out of the back of each skull, on a grid of
+// its own.
+#define L_D3_SOUL       L_HEATBEAM
+#define MAX_SOULS       16
+static int num_souls;
+
+typedef struct {
+    vec3 origin, axis[3];
+    float half[3];      // its length, its nozzle's half width, its tip's
+    float speed;
+    uint32_t luid;
+    int soul;           // a lost soul's: its layer, its heat and flame, pushed up
+} jet_t;
+static jet_t jets[MAX_JETS];
+static int num_jets;
+
+// flow.c flow_wind_hash, flow_steam_noise
+static uint32_t wind_hash(uint32_t x)
+{
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return x;
+}
+
+static float steam_noise(uint32_t seed, float t)
+{
+    const float f = floorf(t);
+    const uint32_t n = (uint32_t)(int32_t)f;
+    const float a = (float)(wind_hash(seed ^ (n * 0x9e3779b9u)) & 0xffffu) * (1.f / 65535.f);
+    const float b = (float)(wind_hash(seed ^ ((n + 1u) * 0x9e3779b9u)) & 0xffffu) * (1.f / 65535.f);
+    const float u = t - f;
+    return a + (b - a) * u * u * (3.f - 2.f * u);
+}
+
+// client/doom3.c d3_fire_jet's firejet (ktest.prt: 128 long, 5 to 24 wide, some
+// 123 units a second) and firejet_small (caverns.prt: 197 long, 4 to 15, 208)
+static void jet_add(float x, float y, float z, float dx, float dy, float dz, int thin)
+{
+    if (num_jets >= MAX_JETS)
+        return;
+    jet_t *j = &jets[num_jets];
+    vset(j->origin, x, y, z);
+    vset(j->axis[0], dx, dy, dz);
+    vnorm(j->axis[0]);
+    vec3 up;
+    make_normals(j->axis[0], j->axis[1], up);
+    vcross(j->axis[0], j->axis[1], j->axis[2]);
+    j->half[0] = thin ? 197.f : 128.f;
+    j->half[1] = thin ? 4.f : 5.f;
+    j->half[2] = thin ? 15.f : 24.f;
+    j->speed = thin ? 208.f : 123.f;
+    j->luid = 0x40 + (uint32_t)num_jets;
+    num_jets++;
+}
+
+static void jets_build(int count)
+{
+    // out of the pillars' sides (mc_underground's blow sideways), up from the
+    // floor (comm1's fire room), and one of the long thin ones
+    jet_add(288.f, 0.f, -60.f, 1.f, 0.f, 0.f, 0);
+    jet_add(-288.f, 0.f, -100.f, -1.f, 0.f, 0.f, 0);
+    jet_add(0.f, 0.f, -150.f, 0.f, 0.f, 1.f, 0);
+    jet_add(0.f, 288.f, 20.f, 0.f, 1.f, 0.f, 1);
+    jet_add(0.f, -288.f, -120.f, 0.f, -1.f, 0.2f, 0);
+    jet_add(140.f, 140.f, -150.f, 0.f, 0.f, 1.f, 1);
+    jet_add(-288.f, 252.f, 0.f, -1.f, 0.f, 0.f, 0);
+    jet_add(252.f, -288.f, -40.f, 0.f, -1.f, 0.f, 0);
+    if (num_jets > count)
+        num_jets = count;
+}
+
+// A lost soul's fire (client/doom3.c LOST SOULS' FIRE at the d3_soul_fire_*
+// defaults): soul `i` flies a circle at SOUL_SPEED units a second, its jet out
+// of the back of its skull
+static float soul_speed = 250.f;
+static void soul_at(int i, float t, jet_t *j)
+{
+    const float radius = 120.f + 45.f * (float)(i % 4);
+    const float turn = (i & 1 ? -1.f : 1.f) * soul_speed / radius;
+    const float a = turn * t + 2.39996f * (float)i;
+    vec3 pos, fwd, up;
+    vset(pos, radius * cosf(a), radius * sinf(a), -90.f + 30.f * (float)(i % 5) + 20.f * sinf(0.7f * t + (float)i));
+    vset(fwd, -sinf(a) * (turn < 0.f ? -1.f : 1.f), cosf(a) * (turn < 0.f ? -1.f : 1.f), 0.f);
+    memset(j, 0, sizeof(*j));
+    vset(j->axis[0], -fwd[0], -fwd[1], -fwd[2]);
+    vma(pos, 6.f, j->axis[0], j->origin);
+    make_normals(j->axis[0], j->axis[1], up);
+    vcross(j->axis[0], j->axis[1], j->axis[2]);
+    j->half[0] = 17.4f;
+    j->half[1] = 2.175f;
+    j->half[2] = 5.8f;
+    j->speed = 60.f;
+    j->luid = 0x80 + (uint32_t)i;
+    j->soul = 1;
+}
+
+// flow.c flow_jet_spheres, roaring, at the pt_flow_d3_jet_* defaults
+static void jet_spheres(const jet_t *e, float age, float step_time)
+{
+    const float cell = CELL_D3_JET;
+    const int tongues = 6;
+    const float length = fmaxf(e->half[0], 1.f);
+    const float hold = length * 0.6f;
+    const int layer = e->soul ? L_D3_SOUL : L_D3_FIRE;
+    // pt_flow_d3_soul_flame, _temperature, _rise; d3_soul_fire_amount
+    const float lumps = 1.f, couple = 20.f, flame = e->soul ? 1.f : 0.6f, slow = 0.5f, sway = 0.8f;
+    const float rise = e->soul ? 57.f : 0.f, much = e->soul ? 0.85f : 1.f;
+    const float heat_rate = 0.75f / fmaxf(step_time, 1e-3f);
+    const float t = age * 7.f;
+    const uint32_t jet_seed = wind_hash(e->luid * 2654435761u ^ 0x5d37f1e5u);
+    const float surge = 1.f + 0.4f * (2.f * steam_noise(jet_seed, 0.45f * t) - 1.f);
+    const float temperature = (e->soul ? 1.19f : 1.5f) * much;
+    const float fuel = 0.5f * much * surge;
+    const float speed = e->speed * 2.5f * surge;
+
+    // the root
+    {
+        const float r = fmaxf(e->half[1], cell);
+        vec3 centre;
+        vma(e->origin, 0.5f * r, e->axis[0], centre);
+        NvFlowGridEmitterSphereParams *sp = sphere((0x5D39ull << 48) | ((uint64_t)e->luid << 5), layer, centre, r);
+        if (!sp)
+            return;
+        sp->velocity.x = e->axis[0][0] * speed;
+        sp->velocity.y = e->axis[0][1] * speed;
+        sp->velocity.z = e->axis[0][2] * speed + rise;
+        sp->divergence = 0.f;
+        sp->temperature = temperature;
+        sp->fuel = fuel;
+        sp->burn = 0.f;
+        sp->smoke = 0.f;
+        sp->coupleRateVelocity = couple;
+        sp->coupleRateDivergence = 0.f;
+        sp->coupleRateTemperature = heat_rate;
+        sp->coupleRateFuel = couple;
+        sp->coupleRateBurn = 0.f;
+        sp->coupleRateSmoke = 0.f;
+    }
+
+    for (int i = 0; i < tongues; i++) {
+        const uint32_t seed = wind_hash(jet_seed + (uint32_t)i * 0x632be5abu);
+        const float n_along = 2.f * steam_noise(seed, t) - 1.f;
+        const float n_side = 2.f * steam_noise(seed ^ 0xa3b1c5u, 0.8f * t + 0.71f) - 1.f;
+        const float n_up = 2.f * steam_noise(seed ^ 0x7f4a7cu, 0.8f * t + 0.13f) - 1.f;
+        const float n_size = 2.f * steam_noise(seed ^ 0x51ed27u, 1.3f * t + 0.37f) - 1.f;
+
+        const float f = fminf(fmaxf(((float)i + 0.5f + 0.4f * lumps * n_along) / (float)tongues, 0.f), 1.f);
+        const float along = hold * f;
+        const float width = e->half[1] + (e->half[2] - e->half[1]) * (along / length);
+        const float r = fmaxf(width * fmaxf(1.f + 0.35f * lumps * n_size, 0.3f), cell);
+        const float off = sway * width * f;
+        vec3 centre, velocity;
+        vma(e->origin, along, e->axis[0], centre);
+        vma(centre, off * n_side, e->axis[1], centre);
+        vma(centre, off * n_up, e->axis[2], centre);
+        vset(velocity, 0.f, 0.f, 0.f);
+        vma(velocity, speed * (1.f - slow * f), e->axis[0], velocity);
+        vma(velocity, 0.4f * sway * speed * f * n_side, e->axis[1], velocity);
+        vma(velocity, 0.4f * sway * speed * f * n_up, e->axis[2], velocity);
+        velocity[2] += rise;
+
+        NvFlowGridEmitterSphereParams *sp = sphere((0x5D38ull << 48) | ((uint64_t)e->luid << 5) | (uint64_t)(2 * i), layer, centre, r);
+        if (!sp)
+            return;
+        sp->velocity.x = velocity[0];
+        sp->velocity.y = velocity[1];
+        sp->velocity.z = velocity[2];
+        sp->divergence = 0.f;
+        sp->temperature = temperature;
+        sp->fuel = fuel;
+        sp->burn = 0.f;
+        sp->smoke = 0.f;
+        sp->coupleRateVelocity = couple;
+        sp->coupleRateDivergence = 0.f;
+        sp->coupleRateTemperature = 0.f;
+        sp->coupleRateFuel = couple;
+        sp->coupleRateBurn = 0.f;
+        sp->coupleRateSmoke = 0.f;
+
+        // the flame, in the ball's middle
+        const NvFlowGridEmitterSphereParams tongue = *sp;
+        NvFlowGridEmitterSphereParams *hot = sphere(tongue.luid | 1ull, layer, centre, fmaxf(r * flame, 0.5f * cell));
+        if (!hot)
+            return;
+        const float hot_radius = hot->radius;
+        *hot = tongue;
+        hot->luid = tongue.luid | 1ull;
+        hot->radius = hot_radius;
+        hot->allocationScale = 0.f;
+        hot->coupleRateTemperature = heat_rate;
+        hot->coupleRateFuel = 0.f;
+    }
+}
+
 // ---------------------------------------------------------------- layers
 
 static NvFlowGridSimulateLayerParams sim[LAYERS];
@@ -698,6 +920,8 @@ static NvFlowGridSimulateLayerParams *sim_ptrs[LAYERS];
 
 static float cell_size(int l)
 {
+    if (is_d3 && (l == L_D3_FIRE || l == L_D3_SOUL))
+        return CELL_D3_JET;
     return l == L_RAIL ? CELL_RAIL : l == L_RAIL_FAR ? CELL_RAIL_FAR : IS_HEATBEAM(l) ? CELL_HEATBEAM : CELL_FIRE;
 }
 
@@ -721,7 +945,20 @@ static void layer_simulate(int l, int every_frame, float rail_age, const char *v
     s->vorticity.forceScale = 0.6f;
     s->physicsCollisionEnabled = NV_FLOW_FALSE;
     NvFlowAdvectionCombustionParams *a = &s->advection;
-    if (l == L_FIRE || l == L_FIRE_TRAIL) {
+    if (is_d3 && (l == L_D3_FIRE || l == L_D3_SOUL)) {
+        // flow_layer_simulate, a fire jet's flame, at the pt_flow_d3_jet_* defaults
+        a->buoyancyPerTemp = 2.f;
+        a->coolingRate = 2.8f;
+        a->smokePerBurn = 1.5f;
+        a->divergencePerBurn = 0.25f;
+        a->smoke.damping = jet_smoke_damping;
+        a->smoke.fade = jet_smoke_fade;
+        a->fuel.fade = 0.25f;
+        s->vorticity.forceScale = 3.5f;
+        s->summaryAllocate.smokeThreshold = jet_smoke_min;
+        s->summaryAllocate.speedThresholdMinSmoke = s->summaryAllocate.smokeThreshold;
+    }
+    else if (l == L_FIRE || l == L_FIRE_TRAIL) {
         a->buoyancyPerTemp = 2.f;
         a->coolingRate = 1.3f;
         a->smokePerBurn = 3.f;
@@ -872,10 +1109,17 @@ static int loc_cmp(const void *a, const void *b)
     return memcmp(a, b, sizeof(loc_t));
 }
 
+// ...and what the blocks hold (the same readback): how many by the most smoke
+// anywhere in them, and of each lot how many glow (heat over 0.3 somewhere,
+// well under where the fire's colour map starts). A block under the layer's
+// smokeThreshold is one Flow keeps only as a neighbour, or for its emitter.
+#define SMOKE_BINS 7
+static const float smoke_bin[SMOKE_BINS] = { 0.02f, 0.05f, 0.1f, 0.2f, 0.5f, 1.f, 1e9f };
 static struct {
     int checks;
     uint64_t open_faces, cells, over[LAYERS], hot[LAYERS];
     float max_smoke[LAYERS], max_temp[LAYERS];
+    uint64_t blocks[LAYERS][SMOKE_BINS], glowing[LAYERS][SMOKE_BINS];
 } edge;
 
 static void edge_check(const uint8_t *texels, const D3D12_PLACED_SUBRESOURCE_FOOTPRINT *fp, const uint32_t *words,
@@ -896,6 +1140,24 @@ static void edge_check(const uint8_t *texels, const D3D12_PLACED_SUBRESOURCE_FOO
         const uint32_t alloc = words[level->allocationOffset + i];
         const int a[3] = { (int)(alloc & 0x3FF) * (dim[0] + 2) + 1, (int)((alloc >> 10) & 0x3FF) * (dim[1] + 2) + 1,
                            (int)((alloc >> 20) & 0x3FF) * (dim[2] + 2) + 1 };
+        {
+            float most_smoke = 0.f, most_temp = 0.f;
+            for (int z = 0; z < dim[2]; z++)
+                for (int y = 0; y < dim[1]; y++) {
+                    const uint16_t *row = (const uint16_t *)(texels + fp->Offset +
+                        ((uint64_t)(a[2] + z) * fp->Footprint.Height + (a[1] + y)) * fp->Footprint.RowPitch) + a[0] * 4;
+                    for (int x = 0; x < dim[0]; x++) {
+                        most_temp = fmaxf(most_temp, half_to_float(row[x * 4]));
+                        most_smoke = fmaxf(most_smoke, half_to_float(row[x * 4 + 3]));
+                    }
+                }
+            int bin = 0;
+            while (bin < SMOKE_BINS - 1 && most_smoke > smoke_bin[bin])
+                bin++;
+            edge.blocks[layer][bin]++;
+            if (most_temp > 0.3f)
+                edge.glowing[layer][bin]++;
+        }
         for (int axis = 0; axis < 3; axis++)
             for (int side = 0; side < 2; side++) {
                 loc_t nb = loc;
@@ -913,7 +1175,7 @@ static void edge_check(const uint8_t *texels, const D3D12_PLACED_SUBRESOURCE_FOO
                         const uint16_t *px = row + (a[0] + c[0]) * 4;
                         const float temp = half_to_float(px[0]), smoke = half_to_float(px[3]);
                         edge.cells++;
-                        if (smoke > 0.02f)
+                        if (smoke > (is_d3 && (layer == L_D3_FIRE || layer == L_D3_SOUL) ? jet_smoke_min : 0.02f))
                             edge.over[layer]++;
                         if (temp > 0.05f)
                             edge.hot[layer]++;
@@ -1023,10 +1285,13 @@ int main(int argc, char **argv)
     const int with_fire = !strcmp(scenario, "beamfire");
     const int is_rail = !strcmp(scenario, "rail");
     const int is_fight = !strcmp(scenario, "fight");
-    if (!is_beam && !is_rail && !is_fight) {
-        printf("scenario: beam, beamfire, rail or fight\n");
+    const int is_jets = !strcmp(scenario, "jets");
+    const int is_room = is_fight || is_jets;    // in the fight's room: its walls, its frame rates
+    if (!is_beam && !is_rail && !is_room) {
+        printf("scenario: beam, beamfire, rail, fight or jets\n");
         return 2;
     }
+    is_d3 = is_jets;
     const char *env;
     const float fight_interval = (env = getenv("FIGHT_INTERVAL")) != NULL ? (float)atof(env) : 0.35f;
     const float fight_fps = (env = getenv("FIGHT_FPS")) != NULL ? (float)atof(env) : 60.f;
@@ -1039,6 +1304,18 @@ int main(int argc, char **argv)
     const int sphere_batch = (env = getenv("SPHERE_BATCH")) == NULL || atoi(env);   // any scenario
     if ((env = getenv("FIGHT_PARTS")) != NULL)
         fight_parts = atoi(env);
+    const int jet_count = (env = getenv("JETS")) != NULL ? atoi(env) : 4;
+    const int jet_shadow = (env = getenv("JET_SHADOW")) == NULL || atoi(env);
+    if ((env = getenv("JET_SMOKE_MIN")) != NULL)
+        jet_smoke_min = (float)atof(env);
+    if ((env = getenv("JET_SMOKE_FADE")) != NULL)
+        jet_smoke_fade = (float)atof(env);
+    if ((env = getenv("JET_SMOKE_DAMPING")) != NULL)
+        jet_smoke_damping = (float)atof(env);
+    if ((env = getenv("SOULS")) != NULL)
+        num_souls = atoi(env) < 0 ? 0 : atoi(env) > MAX_SOULS ? MAX_SOULS : atoi(env);
+    if ((env = getenv("SOUL_SPEED")) != NULL)
+        soul_speed = (float)atof(env);
     char path[MAX_PATH];
 
     HMODULE d3d12 = LoadLibraryExA("d3d12.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -1133,9 +1410,10 @@ int main(int argc, char **argv)
     // Beam: Matt firing at ~90 fps (one Flow step a frame, flow_every_frame)
     // at a wall 900 units off, for 3 s; rail: a shot every 1.5 s, three of
     // them, at 90 fps with Flow's 60 Hz stepper.
-    const float dt = is_fight ? 1.f / fight_fps : 1.f / 90.f;
-    const int frames = is_fight ? (int)(fight_seconds * fight_fps) : is_beam ? 270 : 405;
-    const int warmup = is_fight ? (int)(2.f * fight_fps) : is_beam ? 45 : 0;
+    const float dt = is_room ? 1.f / fight_fps : 1.f / 90.f;
+    const int frames = is_room ? (int)(fight_seconds * fight_fps) : is_beam ? 270 : 405;
+    // the jets' smoke takes some seconds to get as far as it goes
+    const int warmup = is_jets ? (int)(fminf(4.f, 0.5f * fight_seconds) * fight_fps) : is_fight ? (int)(2.f * fight_fps) : is_beam ? 45 : 0;
     // a step a frame at 60 fps and under (flow_layer_simulate), Flow's 60 Hz stepper above
     const int fight_every = fight_fps <= 60.f;
     float step_error = 0.f, held_dt = 0.f, fight_next = 0.f;
@@ -1149,9 +1427,13 @@ int main(int argc, char **argv)
     static const float x_points[2] = { 0.f, 1.f };
     static const NvFlowFloat4 rgba_points[2] = { { 1.f, 1.f, 1.f, 1.f }, { 1.f, 1.f, 1.f, 1.f } };
     static const float color_scale_points[2] = { 1.f, 1.f };
-    if (is_fight) {
+    if (is_room)
         room_build();
+    if (is_fight)
         printf("fight: %d collision triangles, a rocket every %.2f s, %.0f fps, %.0f s\n", room_tris, fight_interval, fight_fps, fight_seconds);
+    if (is_jets) {
+        jets_build(jet_count);
+        printf("jets: %d fire jets, %d lost souls, %d collision triangles, %.0f fps, %.0f s\n", num_jets, num_souls, room_tris, fight_fps, fight_seconds);
     }
     vec3 beam_dir; vset(beam_dir, 1.f, 0.25f, -0.08f); vnorm(beam_dir);
     vec3 rail_dir; vset(rail_dir, 1.f, -0.2f, 0.05f); vnorm(rail_dir);
@@ -1244,10 +1526,28 @@ int main(int argc, char **argv)
                 held_dt = 0.f;
             }
         }
+        if (is_jets) {
+            // flow.c flow_step_mirror
+            float step_time = dt;
+            if (!fight_every)
+                step_time = 1.f / 60.f;
+            for (int j = 0; j < num_jets; j++)
+                jet_spheres(&jets[j], t, step_time);
+            for (int j = 0; j < num_souls; j++) {
+                jet_t soul;
+                soul_at(j, t, &soul);
+                jet_spheres(&soul, t, step_time);
+            }
+            // flow_build_params THE BLOCKS NEXT TO THE GAS, an emitter's own
+            if (fight_alloc_margin > 0.f)
+                for (int i = 0; i < num_spheres; i++)
+                    if (sphere_ptrs[i]->allocationScale > 0.f)
+                        sphere_ptrs[i]->allocationScale *= 1.f + fight_alloc_margin / sphere_ptrs[i]->radius;
+        }
         for (int l = 0; l < LAYERS; l++)
-            layer_simulate(l, is_fight ? fight_every : is_beam, rail_age, variant);
+            layer_simulate(l, is_room ? fight_every : is_beam, rail_age, variant);
 
-        if (is_fight) {
+        if (is_room) {
             // flow_build_params COLLISION ONLY WHERE THERE IS GAS
             int active[LAYERS];
             for (int l = 0; l < LAYERS; l++)
@@ -1256,7 +1556,7 @@ int main(int argc, char **argv)
                 active[sphere_ptrs[i]->layer] = 1;
             if (!strchr(variant, 'x'))
                 for (int l = 0; l < LAYERS; l++)
-                    if (active[l] && !IS_HEATBEAM(l) && (fight_rail_collide || !IS_RAIL(l))) {
+                    if (active[l] && (!IS_HEATBEAM(l) || (is_d3 && l == L_D3_SOUL)) && (fight_rail_collide || !IS_RAIL(l) || is_d3)) {
                         sim[l].physicsCollisionEnabled = NV_FLOW_TRUE;
                         collide = 1;
                     }
@@ -1300,7 +1600,17 @@ int main(int argc, char **argv)
                 off[l].debugVolume.enabled = NV_FLOW_FALSE;
                 off[l].shadow.enabled = NV_FLOW_FALSE;
                 off_ptrs[l] = &off[l];
-                if ((l == L_FIRE || l == L_FIRE_TRAIL) && fight_light_age < 1.2f && !strchr(variant, 's')) {
+                // a jet keeps a light (flow_jet_light), so its layer has one every
+                // frame (flow_lights_collect's layer_shadow): the first jet's, at its middle
+                const int jet_lit = is_jets && jet_shadow && ((l == L_D3_FIRE && num_jets > 0) || (l == L_D3_SOUL && num_souls > 0));
+                if (jet_lit && l == L_D3_FIRE)
+                    vma(jets[0].origin, 0.5f * jets[0].half[0], jets[0].axis[0], fight_light);
+                if (jet_lit && l == L_D3_SOUL) {
+                    jet_t soul;
+                    soul_at(0, t, &soul);
+                    vma(soul.origin, 0.5f * soul.half[0], soul.axis[0], fight_light);
+                }
+                if ((((l == L_FIRE || l == L_FIRE_TRAIL) && fight_light_age < 1.2f && is_fight) || jet_lit) && !strchr(variant, 's')) {
                     off[l].shadow.enabled = NV_FLOW_TRUE;
                     off[l].shadow.isPointLight = NV_FLOW_TRUE;
                     off[l].shadow.lightPosition.x = fight_light[0];
@@ -1347,7 +1657,7 @@ int main(int argc, char **argv)
         types[4] = (NvFlowDatabaseTypeSnapshot) { version, &NvFlowGridOffscreenLayerParams_NvFlowReflectDataType, (NvFlowUint8 **)off_ptrs, LAYERS };
         if (!hold)
             sim_time += frame_dt;
-        NvFlowGridParamsDescSnapshot snap = { { version, types, is_fight ? 5 : 3 }, sim_time, frame_dt, NV_FLOW_FALSE };
+        NvFlowGridParamsDescSnapshot snap = { { version, types, is_room ? 5 : 3 }, sim_time, frame_dt, NV_FLOW_FALSE };
 
         QueryPerformanceCounter(&q0);
         if (!hold)
@@ -1372,7 +1682,7 @@ int main(int argc, char **argv)
                     for (int l = 0; l < LAYERS; l++)
                         if (rd.sparseParams.layers[i].layerAndLevel == NvFlow_packLayerAndLevel(l, 0))
                             layer_last[l] = rd.sparseParams.layers[i].numLocations;
-                if ((frame == frames - 1 || (fight_check && frame % fight_check == 0)) && num > 0) {
+                if ((frame == frames - 1 || (fight_check && frame % fight_check == 0 && (!is_jets || measuring))) && num > 0) {
                     level = rd.sparseParams.levels[0];
                     density_acquire = ci->enqueueAcquireTexture(ctx, rd.densityTexture);
                     table_acquire = ci->enqueueAcquireBuffer(ctx, rd.sparseBuffer);
@@ -1458,6 +1768,19 @@ int main(int argc, char **argv)
                 if (layer_sum[l])
                     printf("  layer %d: most smoke %.4f, cells over 0.02: %llu; most temperature %.4f, cells over 0.05: %llu\n", l,
                            edge.max_smoke[l], (unsigned long long)edge.over[l], edge.max_temp[l], (unsigned long long)edge.hot[l]);
+            printf("blocks a check by the most smoke in them (of those, with heat over 0.3):\n");
+            for (int l = 0; l < LAYERS; l++) {
+                if (!layer_sum[l])
+                    continue;
+                printf("  layer %d:", l);
+                for (int b = 0; b < SMOKE_BINS; b++) {
+                    if (b < SMOKE_BINS - 1)
+                        printf(" <=%.2g: %.0f (%.0f)", smoke_bin[b], (double)edge.blocks[l][b] / edge.checks, (double)edge.glowing[l][b] / edge.checks);
+                    else
+                        printf(" more: %.0f (%.0f)", (double)edge.blocks[l][b] / edge.checks, (double)edge.glowing[l][b] / edge.checks);
+                }
+                printf("\n");
+            }
         }
     }
     for (int k = 0; k < num_labels && k < 24; k++) {

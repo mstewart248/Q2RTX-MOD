@@ -1,0 +1,166 @@
+
+# instance of doom3/models/mapobjects/rover/rover_headlights
+# comm1, created at (-1874 2867 -84)
+# Inherits everything from doom3/models/mapobjects/rover/rover_headlights; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/rover/rover_headlights#8972ef66:
+#	texture_base doom3/models/mapobjects/rover/rover_numbers*K.wal
+	texture_emissive materialDev/doom3/models/mapobjects/rover/rover_numbers_K_emit.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 10
+#	light_factor 1
+#	kind TRANSPARENT
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/models/mapobjects/rover/rover_headlights
+# comm1, created at (-1874 2867 -84)
+# Inherits everything from doom3/models/mapobjects/rover/rover_headlights; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/rover/rover_headlights#0dd48353:
+#	texture_base doom3/models/mapobjects/rover/rover_numbers*K.wal
+	texture_emissive materialDev/doom3/models/mapobjects/rover/rover_numbers_emit_2.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 10
+#	light_factor 1
+#	kind TRANSPARENT
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/models/mapobjects/rover/rover_headlights
+# comm1, created at (-1874 2867 -84)
+# Inherits everything from doom3/models/mapobjects/rover/rover_headlights; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/rover/rover_headlights#0abc36bb:
+#	texture_base doom3/models/mapobjects/rover/rover_numbers*K.wal
+	texture_emissive materialDev/doom3/models/mapobjects/rover/rover_numbers_emit_3.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 10
+#	light_factor 1
+#	kind TRANSPARENT
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/models/mapobjects/rover/rover_headlights
+# comm1, created at (-1874 2867 -84)
+# Inherits everything from doom3/models/mapobjects/rover/rover_headlights; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/rover/rover_headlights#c05d167f:
+#	texture_base doom3/models/mapobjects/rover/rover_numbers*K.wal
+	texture_emissive materialDev/doom3/models/mapobjects/rover/rover_numbers_emit_4.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 10
+#	light_factor 1
+#	kind TRANSPARENT
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/models/mapobjects/rover/rover_headlights
+# comm1, created at (-1868 2823 -84)
+# Inherits everything from doom3/models/mapobjects/rover/rover_headlights; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/rover/rover_headlights#ea9fa999:
+#	texture_base doom3/models/mapobjects/rover/rover_numbers*K.wal
+#	texture_emissive doom3/models/mapobjects/rover/rover_numbers.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 5
+#	light_factor 1
+#	kind TRANSPARENT
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/models/mapobjects/rover/rover_headlights
+# comm1, created at (-1868 2823 -84)
+# Inherits everything from doom3/models/mapobjects/rover/rover_headlights; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/rover/rover_headlights#6283eb15:
+#	texture_base doom3/models/mapobjects/rover/rover_numbers*K.wal
+#	texture_emissive doom3/models/mapobjects/rover/rover_numbers.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 5
+#	light_factor 1
+#	kind TRANSPARENT
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/particles/comm_fire1/pfirebig2
+# comm1, created at (-3306 2717 248)
+# Inherits everything from doom3/particles/comm_fire1/pfirebig2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/particles/comm_fire1/pfirebig2#bcb68a05:
+#	texture_base doom3/textures/particles/pfirebig2.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 0
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1

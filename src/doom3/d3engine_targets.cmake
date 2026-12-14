@@ -42,14 +42,17 @@ set_source_files_properties(${src_stub_gl} PROPERTIES
 # sound/snd_world.cpp sends every sound to the room's reverb alike:
 # sys/d3e_snd_world.cpp is a copy of it that sends the characters' voices at
 # d3e_voiceReverb of that
+# ui/Window.cpp restores a simple window's transition from a savegame by an
+# idWindow's layout: sys/d3e_window.cpp is a copy of it that uses the simple
+# window's (the HUD's "Game Saved" fade came back as a bar on every load)
 set(d3e_core ${src_core})
 list(LENGTH src_core d3e_core_before)
 list(REMOVE_ITEM d3e_core renderer/tr_backend.cpp renderer/tr_guisurf.cpp ui/DeviceContext.cpp renderer/RenderSystem.cpp
-	sound/snd_world.cpp)
+	sound/snd_world.cpp ui/Window.cpp)
 list(LENGTH d3e_core d3e_core_after)
 math(EXPR d3e_core_removed "${d3e_core_before} - ${d3e_core_after}")
-if(NOT d3e_core_removed EQUAL 5)
-	message(FATAL_ERROR "d3engine: renderer/tr_backend.cpp, tr_guisurf.cpp, ui/DeviceContext.cpp, renderer/RenderSystem.cpp or sound/snd_world.cpp is not in src_core under that name")
+if(NOT d3e_core_removed EQUAL 6)
+	message(FATAL_ERROR "d3engine: renderer/tr_backend.cpp, tr_guisurf.cpp, ui/DeviceContext.cpp, renderer/RenderSystem.cpp, sound/snd_world.cpp or ui/Window.cpp is not in src_core under that name")
 endif()
 
 add_library(d3engine SHARED
@@ -68,6 +71,7 @@ add_library(d3engine SHARED
 	"${D3E_DIR}/sys/d3e_menu.cpp"
 	"${D3E_DIR}/sys/d3e_rendersystem.cpp"
 	"${D3E_DIR}/sys/d3e_snd_world.cpp"
+	"${D3E_DIR}/sys/d3e_window.cpp"
 	"${D3E_INC}/doom3/d3engine.h"
 )
 set_target_properties(d3engine PROPERTIES PREFIX "")

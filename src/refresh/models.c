@@ -554,6 +554,139 @@ static int MOD_LoadQuake1Model(const char *name, const char *store_name, bool md
     return Q_ERR_SUCCESS;
 }
 
+/*
+=================
+A QUAKE III ROCKET WITHOUT ITS FLAME CARDS
+
+Matt, 2026-12-13: "Can we remove the alpha card for the rocket fire when flow
+rocket trails and fire is turned on for rockets". Quake III's rocket
+(models/ammo/rocket/rocket.md3) carries its own fire: "flash", a cross of two
+cards 20 units across behind the fins, and "flare", the flame off the nozzle -
+both blendfunc GL_ONE GL_ONE (scripts/models.shader rockfls1/rockfls2,
+rockflar), drawn here as flat orange cards in front of NVIDIA Flow's fireball
+(cl_rocket_flame 1, client effects.c CL_FlowRocket).
+
+So where Flow is (R_FlowEmit), the rocket is registered twice: as it is, and
+as "<model>#noflame", the same file with those surfaces dropped before it is
+loaded - a model of its own (flame_free_model), referenced with the first. The
+client draws it while Flow burns at the rocket (entities.c,
+CL_RocketFlowBurns); the cards come back with the particle or classic trail,
+or when Flow turns a trail away for room.
+=================
+*/
+#if USE_MD3
+#define MOD_FLAME_FREE_SUFFIX   "#noflame"
+#define MOD_FLAME_CARD_SURFS    2
+
+static const struct {
+    const char *model;
+    const char *surfs[MOD_FLAME_CARD_SURFS];
+} mod_flame_cards[] = {
+    { "models/ammo/rocket/rocket.md3", { "flash", "flare" } },
+};
+
+// the flame cards of model `name`, NULL for a model without
+static const char *const *MOD_FlameCards(const char *name)
+{
+    for (size_t i = 0; i < q_countof(mod_flame_cards); i++)
+        if (!FS_pathcmp(name, mod_flame_cards[i].model))
+            return mod_flame_cards[i].surfs;
+    return NULL;
+}
+
+// "<model>#noflame": source cut back to the file, <model>; false for any other name
+static bool MOD_FlameFreeSource(char *source)
+{
+    const size_t len = strlen(source), suffix = strlen(MOD_FLAME_FREE_SUFFIX);
+
+    if (len <= suffix || Q_stricmp(source + len - suffix, MOD_FLAME_FREE_SUFFIX))
+        return false;
+    source[len - suffix] = 0;
+    return true;
+}
+
+// the md3 in *data less the surfaces named in surfs: a copy in its place (as
+// Q3P_PatchMD3's). Quake III writes the frames and tags first and the meshes
+// last, and the loader walks the meshes by their own sizes, so they can go
+// without anything else moving. One that is not laid out so stays as it is.
+static void MOD_DropMD3Surfaces(const char *path, const char *const *surfs, byte **data, int *len)
+{
+    const byte      *src = *data;
+    const size_t    srclen = *len;
+    dmd3header_t    h;
+    byte            *out;
+    size_t          off, dst;
+    uint32_t        num, ofs_meshes, kept = 0, dropped = 0;
+
+    if (srclen < sizeof(h))
+        return;
+    memcpy(&h, src, sizeof(h));
+    if (LittleLong(h.ident) != MD3_IDENT)
+        return;
+    num = LittleLong(h.num_meshes);
+    ofs_meshes = LittleLong(h.ofs_meshes);
+    if (ofs_meshes > srclen || LittleLong(h.ofs_frames) > ofs_meshes || LittleLong(h.ofs_tags) > ofs_meshes)
+        return;
+
+    out = Z_Malloc(srclen);
+    memcpy(out, src, ofs_meshes);
+    off = dst = ofs_meshes;
+    for (uint32_t i = 0; i < num; i++) {
+        dmd3mesh_t  mh;
+        char        name[MD3_MAX_PATH + 1];
+        uint32_t    size;
+        bool        drop = false;
+
+        if (off + sizeof(mh) > srclen)
+            goto bad;
+        memcpy(&mh, src + off, sizeof(mh));
+        size = LittleLong(mh.meshsize);
+        if (size < sizeof(mh) || off + size > srclen)
+            goto bad;
+        memcpy(name, mh.name, MD3_MAX_PATH);
+        name[MD3_MAX_PATH] = 0;
+        for (int k = 0; k < MOD_FLAME_CARD_SURFS && surfs[k]; k++)
+            if (!Q_stricmp(name, surfs[k]))
+                drop = true;
+        if (drop) {
+            dropped++;
+        } else {
+            memcpy(out + dst, src + off, size);
+            dst += size;
+            kept++;
+        }
+        off += size;
+    }
+    if (!dropped || !kept) {
+        Z_Free(out);
+        return;
+    }
+
+    h.num_meshes = LittleLong(kept);
+    h.ofs_end = LittleLong((uint32_t)dst);
+    memcpy(out, &h, sizeof(h));
+    FS_FreeFile(*data);
+    *data = out;
+    *len = (int)dst;
+    Com_DPrintf("%s: %u flame card surfaces left off\n", path, dropped);
+    return;
+
+bad:
+    Com_WPrintf("%s: bad mesh, its flame cards left on\n", path);
+    Z_Free(out);
+}
+
+// the rocket's model without its flame cards, registered with it
+static qhandle_t MOD_RegisterFlameFree(const char *name)
+{
+    char alt[MAX_QPATH];
+
+    if (Q_concat(alt, sizeof(alt), name, MOD_FLAME_FREE_SUFFIX) >= sizeof(alt))
+        return 0;
+    return R_RegisterModel(alt);
+}
+#endif
+
 // the name of the .mdl that draws an md5's missing skins (MOD_LoadQuake1):
 // no configstring asks for it, MOD_Q1IsModel does not take it
 #define Q1_SKIN_MODEL_SUFFIX    "#mdl"
@@ -601,6 +734,7 @@ qhandle_t R_RegisterModel(const char *name)
     uint32_t ident;
     mod_load_t load;
     bool loaded_substitute = false;
+    bool flame_free = false;    // "<model>#noflame" (A QUAKE III ROCKET WITHOUT ITS FLAME CARDS)
     int ret;
 
     // empty names are legal, silently ignore them
@@ -636,6 +770,12 @@ qhandle_t R_RegisterModel(const char *name)
             if (alt)
                 MOD_Reference(alt);
         }
+#if USE_MD3
+        // and the rocket without its flame cards, registered again with it
+        // (registered, not only referenced: this map's layer too)
+        if (model->flame_free_model)
+            model->flame_free_model = MOD_RegisterFlameFree(normalized);
+#endif
         goto done;
     }
 
@@ -650,6 +790,13 @@ qhandle_t R_RegisterModel(const char *name)
     memcpy(source, normalized, namelen + 1);
     if (MOD_MergedModel(normalized, source, sizeof(source), &skin_base))
         load_name = source;
+#if USE_MD3
+    // "<model>#noflame": <model>'s file, its flame cards dropped below
+    if (MOD_FlameFreeSource(source)) {
+        flame_free = true;
+        load_name = source;
+    }
+#endif
     srclen = strlen(source);
 
     // Always prefer models from the game dir, even if format might be 'inferior'
@@ -806,6 +953,9 @@ qhandle_t R_RegisterModel(const char *name)
     // is just a skinnum - see Q3P_PatchMD3 in client/q3player.c
     if (ident == MD3_IDENT)
         Q3P_PatchMD3(source, &rawdata, &filelen);
+    // the rocket without its flame cards (A QUAKE III ROCKET WITHOUT ITS FLAME CARDS)
+    if (ident == MD3_IDENT && flame_free && MOD_FlameCards(source))
+        MOD_DropMD3Surfaces(source, MOD_FlameCards(source), &rawdata, &filelen);
 #endif
 
     model = MOD_Alloc();
@@ -873,6 +1023,14 @@ qhandle_t R_RegisterModel(const char *name)
 	model->skin_base = skin_base;
 	if (skin_base)
 		Com_DPrintf("%s: %s drawn from %s, skins +%d\n", __func__, normalized, source, skin_base);
+
+#if USE_MD3
+	// where NVIDIA Flow burns (R_FlowEmit: the path tracers), Quake III's rocket
+	// without its flame cards as well (A QUAKE III ROCKET WITHOUT ITS FLAME
+	// CARDS). model stays put: r_models does not move.
+	if (!flame_free && R_FlowEmit && MOD_FlameCards(normalized))
+		model->flame_free_model = MOD_RegisterFlameFree(normalized);
+#endif
 
 done:
     // which layer it was registered for, this map (registration_3d, models.h)

@@ -504,6 +504,7 @@ doom3/textures/base_light/striplight3_break#ffd573:
 doom3/textures/common/entitygui@46:
 	is_light 1
 	emissive_factor 0.1
+	kind GLASS
 
 # doom3/textures/common/entitygui@86 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@86:
@@ -541,6 +542,7 @@ doom3/textures/decals/lightgrate:
 doom3/textures/common/entitygui@40:
 	is_light 1
 	emissive_factor 0.1
+	kind GLASS
 
 # doom3/textures/common/entitygui@85 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@85:
@@ -573,6 +575,7 @@ doom3/textures/enpro/enwall10:
 doom3/textures/common/entitygui@34:
 	is_light 1
 	emissive_factor 0.1
+	kind GLASS
 
 # doom3/models/mapobjects/mcity/mc_underarm/underarmhand had no entry: written by 'mat save' / mat author
 doom3/models/mapobjects/mcity/mc_underarm/underarmhand:
@@ -809,6 +812,7 @@ doom3/textures/base_wall/lfwall26:
 doom3/textures/common/entitygui@12:
 	is_light 1
 	emissive_factor 0.1
+	kind GLASS
 
 # doom3/textures/common/entitygui@13 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@13:
@@ -1004,6 +1008,8 @@ doom3/models/mapobjects/lamps/desklamp#f83a9765:
 doom3/textures/common/entitygui@89:
 	roughness_override -1
 	texture_roughness materialDev/d3gui/black_K_rough_12.png
+	emissive_factor 0.1
+	kind GLASS
 
 # doom3/textures/common/entitygui@128 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@128:
@@ -1273,6 +1279,7 @@ doom3/particles/mc2_elevsteamblast/smokepuff:
 doom3/textures/common/entitygui@32:
 	emissive_factor 0.1
 	is_light 1
+	kind GLASS
 
 # doom3/textures/common/entitygui@33 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@33:
@@ -1329,6 +1336,7 @@ doom3/textures/object/tecserver1#cae6ff:
 doom3/textures/common/entitygui@35:
 	emissive_factor 0.1
 	is_light 1
+	kind GLASS
 
 # doom3/textures/common/entitygui@39 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@39:
@@ -1339,16 +1347,19 @@ doom3/textures/common/entitygui@39:
 doom3/textures/common/entitygui@36:
 	emissive_factor 0.1
 	is_light 1
+	kind GLASS
 
 # doom3/textures/common/entitygui@37 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@37:
 	emissive_factor 0.1
 	is_light 1
+	kind GLASS
 
 # doom3/textures/common/entitygui@38 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@38:
 	emissive_factor 0.1
 	is_light 1
+	kind GLASS
 
 # doom3/textures/object/cpupanels#ff9c1d had no entry: written by 'mat save' / mat author
 doom3/textures/object/cpupanels#ff9c1d:
@@ -1498,6 +1509,7 @@ doom3/textures/common/entitygui@3:
 # doom3/textures/common/entitygui@41 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@41:
 	emissive_factor 0.1
+	kind GLASS
 
 # doom3/textures/common/entitygui@44 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@44:
@@ -1549,10 +1561,12 @@ doom3/textures/common/entitygui@100:
 # doom3/textures/common/entitygui@42 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@42:
 	emissive_factor 0.1
+	kind GLASS
 
 # doom3/textures/common/entitygui@43 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@43:
 	emissive_factor 0.1
+	kind GLASS
 
 # doom3/textures/common/entitygui@51 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@51:
@@ -1973,6 +1987,7 @@ doom3/models/weapons/shotgun/w_shotgun2:
 # doom3/models/weapons/shotgun/shotgun2 had no entry: written by 'mat save' / mat author
 doom3/models/weapons/shotgun/shotgun2:
 	metalness_factor 1
+	texture_metallic materialDev/doom3/models/weapons/shotgun/shotgun2_metal.png
 
 # doom3/textures/base_wall/lfwall27b had no entry: written by 'mat save' / mat author
 doom3/textures/base_wall/lfwall27b:
@@ -2075,6 +2090,7 @@ doom3/textures/object/conmonitorxl1:
 doom3/textures/common/entitygui@90:
 	is_light 1
 	emissive_factor 0.1
+	kind GLASS
 
 # doom3/textures/mcity/mcityc9 had no entry: written by 'mat save' / mat author
 doom3/textures/mcity/mcityc9:
@@ -2347,3 +2363,106 @@ doom3/textures/base_wall/lfwall4#ffd1a3:
 doom3/textures/base_wall/lfwall4#d9e8ff:
 	emissive_factor 1
 	texture_emissive materialDev/doom3/textures/base_wall/lfwall4_emit_3.png
+
+# doom3/particles/comm_fire1/pfirebig2 had no entry: written by 'mat save' / mat author
+doom3/particles/comm_fire1/pfirebig2:
+	light_factor 0.1
+
+# doom3/textures/common/entitygui@91 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@91:
+	emissive_factor 0.1
+	kind GLASS
+
+# d3xp/models/characters/player_character/helmet/cine_helmet had no entry: written by 'mat save' / mat author
+d3xp/models/characters/player_character/helmet/cine_helmet:
+	texture_roughness materialDev/d3xp/models/characters/player_character/helmet/cine_helmet_rough.png
+	metalness_factor 1
+	texture_metallic materialDev/d3xp/models/characters/player_character/helmet/cine_helmet_d_metal.png
+
+# d3xp/models/characters/player_character/body/body2 had no entry: written by 'mat save' / mat author
+d3xp/models/characters/player_character/body/body2:
+	metalness_factor 1
+	texture_metallic materialDev/d3xp/models/characters/player_character/body/body2_metal.png
+
+# d3xp/models/mapobjects/explosivedevice/explosives_d had no entry: written by 'mat save' / mat author
+d3xp/models/mapobjects/explosivedevice/explosives_d:
+	emissive_factor 2
+	texture_emissive materialDev/d3xp/models/mapobjects/explosivedevice/explosives_d_emit.png
+	is_light 1
+
+# d3xp/models/mapobjects/hellhole/d3xp_deco4 had no entry: written by 'mat save' / mat author
+d3xp/models/mapobjects/hellhole/d3xp_deco4:
+	metalness_factor 1
+	texture_metallic materialDev/d3xp/models/mapobjects/hellhole/d3xp_deco4_metal.png
+
+# d3xp/models/mapobjects/hellhole/d3xp_shrinedeco had no entry: written by 'mat save' / mat author
+d3xp/models/mapobjects/hellhole/d3xp_shrinedeco:
+	metalness_factor 1
+	texture_metallic materialDev/d3xp/models/mapobjects/hellhole/d3xp_shrinedeco_metal.png
+
+# d3xp/particles/intro_heartjuice/pfiresmall2 had no entry: written by 'mat save' / mat author
+d3xp/particles/intro_heartjuice/pfiresmall2:
+	light_factor 48
+
+# d3xp/textures/caves/s_eggleg had no entry: written by 'mat save' / mat author
+d3xp/textures/caves/s_eggleg:
+	metalness_factor 1
+
+# d3xp/models/mapobjects/hellhole/d3xp_pillar had no entry: written by 'mat save' / mat author
+d3xp/models/mapobjects/hellhole/d3xp_pillar:
+	metalness_factor 1
+	texture_metallic materialDev/d3xp/models/mapobjects/hellhole/d3xp_pillar_metal.png
+
+# d3xp/textures/sfx/waterbump had no entry: written by 'mat save' / mat author
+d3xp/textures/sfx/waterbump:
+	kind WATER
+
+# d3xp/textures/base_light/gottubelight had no entry: written by 'mat save' / mat author
+d3xp/textures/base_light/gottubelight:
+	light_factor 2
+	emissive_factor 1
+
+# d3xp/textures/rock/sharprock had no entry: written by 'mat save' / mat author
+d3xp/textures/rock/sharprock:
+	texture_metallic materialDev/d3xp/textures/rock/sharprock_metal.png
+
+# d3xp/textures/common/entitygui@26 had no entry: written by 'mat save' / mat author
+d3xp/textures/common/entitygui@26:
+	is_light 1
+	kind GLASS
+
+# d3xp/models/mapobjects/exgen/d3xp_genexplode_d had no entry: written by 'mat save' / mat author
+d3xp/models/mapobjects/exgen/d3xp_genexplode_d:
+	metalness_factor 1
+
+# d3xp/models/items/medkit/medkit_small had no entry: written by 'mat save' / mat author
+d3xp/models/items/medkit/medkit_small:
+	is_light 1
+
+# d3xp/models/items/medkit/medlight had no entry: written by 'mat save' / mat author
+d3xp/models/items/medkit/medlight:
+	is_light 1
+
+# d3xp/textures/base_light/striplight3 had no entry: written by 'mat save' / mat author
+d3xp/textures/base_light/striplight3:
+	is_light 1
+
+# d3xp/models/items/pda/cd2 had no entry: written by 'mat save' / mat author
+d3xp/models/items/pda/cd2:
+	metalness_factor 1
+	texture_roughness materialDev/d3xp/models/items/pda/cd2_rough.png
+	texture_metallic materialDev/d3xp/models/items/pda/cd2_metal.png
+
+# d3xp/models/mapobjects/swinglights/saucerlamp/saucerlamp had no entry: written by 'mat save' / mat author
+d3xp/models/mapobjects/swinglights/saucerlamp/saucerlamp:
+	is_light 1
+
+# d3xp/textures/caves/tembrick2door had no entry: written by 'mat save' / mat author
+d3xp/textures/caves/tembrick2door:
+	emissive_factor 1
+	texture_emissive materialDev/d3xp/textures/caves/tembrick2_d_emit.png
+
+# d3xp/textures/common/entitygui@27 had no entry: written by 'mat save' / mat author
+d3xp/textures/common/entitygui@27:
+	is_light 1
+	light_factor 4

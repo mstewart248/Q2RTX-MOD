@@ -1048,6 +1048,16 @@ static void CL_AddPacketEntities(void)
                         ent.model = q1m->q1_skin_model;
                 }
 
+                // Quake III's rocket with NVIDIA Flow burning at its tail: its
+                // own flame cards left off (refresh/models.c A QUAKE III ROCKET
+                // WITHOUT ITS FLAME CARDS, CL_RocketFlowBurns)
+                if ((effects & EF_ROCKET) && ent.model && !(ent.model & 0x80000000) &&
+                    CL_RocketFlowBurns(cent)) {
+                    const model_t *rm = MOD_ForHandle(ent.model);
+                    if (rm && rm->flame_free_model)
+                        ent.model = rm->flame_free_model;
+                }
+
                 // a pickup with Quake II's gun in modelindex and Quake III's
                 // in modelindex2: our own game's, Quake III's half as big
                 // again as Quake III draws its guns on the ground. Quake's

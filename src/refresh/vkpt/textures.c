@@ -1062,9 +1062,21 @@ image_t *vkpt_alpha_mask_texture(image_t *image, int func)
 	if (!image || image == R_NOTEXTURE)
 		return NULL;
 
+	/* GT0's name is not "*M1": that is the solid white metallic map
+	   (vkpt_solid_texture "M1") a metal frame or chrome is given, and the two
+	   were one image - whichever was made first found by name for the other.
+	   RoE's McNeil wears glasses whose frame (mcneil/glasses_d, alphaTest 0.1:
+	   GT0) is metal: its mask was the white metal map, nothing was cut, and the
+	   frame card's black filled both lenses (Matt, 2026-12-13, 'mat print':
+	   texture_mask and texture_metallic both glasses_d*M1.wal). Doom 3's
+	   head02 frame cuts at 0.4 (GE128, "*M3") and never met it. The other
+	   functions keep their names: saved .mat lines name "*M3" masks. */
 	char mask_name[MAX_IMAGE_PATH];
-	char suffix[8];
-	Q_snprintf(suffix, sizeof(suffix), "*M%d.wal", func);
+	char suffix[12];
+	if (func == 1)
+		Q_strlcpy(suffix, "*MGT0.wal", sizeof(suffix));
+	else
+		Q_snprintf(suffix, sizeof(suffix), "*M%d.wal", func);
 
 	Q_strlcpy(mask_name, image->name, sizeof(mask_name));
 	char *dot = strrchr(mask_name, '.');

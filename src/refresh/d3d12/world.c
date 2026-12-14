@@ -85,6 +85,7 @@ a UAV barrier on everything (passes.c's d3d12_barrier_all).
 #include "sky.h"
 #include "system/system.h"
 #include "common/cpuprof.h"     // the profiler's CPU breakdown
+#include <SDL.h>                // d3d12_q3_warm's thread
 #include "../vkpt/jobs.h"       // vkpt_parallel_for: the blood staging copy
 
 #include "../vkpt/shader/constants.h"
@@ -457,6 +458,116 @@ static int pass_slot(int i, int q3, int q3_fog)
     return pass_is_fog(i) ? q3_fog : q3;
 }
 
+/* THE QUAKE III PIPELINES MADE IN THE BACKGROUND (d3d12_q3_warm; Matt, 2026-12-13:
+   "the quake 1 game is taking longer to load when you just come into the
+   application"). Every Quake 1 map turns the Quake III code on (its sky's layers),
+   so its first frame made the (in, in) set's 25 pipelines and waited for them:
+   0.7 s from the driver's shader cache, but 18 s on the first run after a build
+   changed the shaders, the driver compiling the biggest pass's DXIL that long
+   (console.log 12-13 14:11: start-up 56 in 6947 ms, then e3m1's first world frame
+   18474 of a 20829 ms load; 12:36, cached: 695 of 1543). 1 = once the start-up
+   set is made, the (in, in) set's files are read on this thread and its pipelines
+   made on others while the menu, a demo or the load goes on; the first set that
+   wants one waits only for what is left (make_pass_set), shutdown for all. Kept
+   when no map wants them, as prepare_q3_shaders keeps its. 0 = made when first
+   wanted, as before. Read at d3d12_world_init (vid_restart). The workers only call
+   the free-threaded device: no console, no filesystem, no zone. */
+typedef struct {
+    pass_psos_t     *pp;        // its files, read on the main thread; NULL = none running
+    SDL_Thread      *thread;
+    SDL_atomic_t    cancel;     // shutdown: the pipelines not started are skipped
+    unsigned        start, ms;
+    int             wanted, threads;
+} q3_warm_t;
+static q3_warm_t q3w;
+
+// d3d12_parallel_for's job on the warm-up's threads
+static void q3_warm_pso(void *ctx, int i)
+{
+    if (!SDL_AtomicGet(&q3w.cancel))
+        make_pass_pso(ctx, i);
+}
+
+static int SDLCALL q3_warm_thread(void *arg)
+{
+    (void)arg;
+    // a processor left for the main thread's frames
+    const int threads = SDL_GetCPUCount() - 1;
+    q3w.threads = d3d12_parallel_for(D3D12_NUM_PASSES, q3_warm_pso, q3w.pp, threads < 1 ? 1 : threads);
+    q3w.ms = Sys_Milliseconds() - q3w.start;
+    return 0;
+}
+
+/* The warm-up's pipelines into pass_pso[1], after waiting for the rest of them; one
+   it could not make is left to make_pass_set, which tries again and says why.
+   `why` NULL = shutdown: the ones not started yet are not made. */
+static void q3_warm_finish(const char *why)
+{
+    if (!q3w.pp)
+        return;
+    const unsigned wait_start = Sys_Milliseconds();
+    if (!why)
+        SDL_AtomicSet(&q3w.cancel, 1);
+    SDL_WaitThread(q3w.thread, NULL);
+    const unsigned waited = Sys_Milliseconds() - wait_start;
+    pass_psos_t *pp = q3w.pp;
+    int made = 0;
+    for (int i = 0; i < D3D12_NUM_PASSES; i++) {
+        if (!pp->name[i])
+            continue;
+        if (pp->code[i])
+            FS_FreeFile(pp->code[i]);
+        if (!pp->pso[i])
+            continue;
+        if (w.pass_pso[1][i]) {     // made meanwhile (nothing does): keep the one in use
+            ID3D12PipelineState_Release(pp->pso[i]);
+            continue;
+        }
+        w.pass_pso[1][i] = pp->pso[i];
+        made++;
+    }
+    Z_Free(pp);
+    q3w.pp = NULL;
+    q3w.thread = NULL;
+    if (why)
+        Com_Printf("D3D12: %d of %d pipelines for the Quake III code made in the background in %u ms "
+                   "(%d threads); %s waited %u ms for them\n", made, q3w.wanted, q3w.ms, q3w.threads, why, waited);
+}
+
+// d3d12_world_init's last step: the (in, in) set's missing pipelines started
+static void q3_warm_start(void)
+{
+    cvar_t *warm = Cvar_Get("d3d12_q3_warm", "1", 0);
+    cvar_t *mode = Cvar_Get("pt_q3_shaders", "1", 0);   // main.c's: 0 never wants the set
+    if (q3w.pp || !warm->integer || mode->integer <= 0 || w.pass_set_failed[0] || w.pass_set_failed[1])
+        return;
+    pass_psos_t *pp = Z_Mallocz(sizeof(*pp));
+    int wanted = 0;
+    for (int i = 0; i < D3D12_NUM_PASSES; i++) {
+        // pass_slot(i, 1, 1) is 1 for every pass; make_pass_set's test
+        if (w.pass_pso[1][i] || (d3d12_pass_info[i].q3_only && w.pass_q3_only_failed[i]))
+            continue;
+        pp->name[i] = d3d12_pass_info[i].shader;
+        pp->code[i] = d3d12_load_shader(pp->name[i], &pp->size[i]);
+        wanted++;
+    }
+    q3w.pp = pp;
+    q3w.wanted = wanted;
+    q3w.ms = 0;
+    q3w.threads = 0;
+    q3w.start = Sys_Milliseconds();
+    SDL_AtomicSet(&q3w.cancel, 0);
+    q3w.thread = wanted ? SDL_CreateThread(q3_warm_thread, "d3d12 q3 warm", NULL) : NULL;
+    if (!q3w.thread) {
+        // nothing to make, or no thread: made when first wanted, as before
+        for (int i = 0; i < D3D12_NUM_PASSES; i++)
+            if (pp->code[i])
+                FS_FreeFile(pp->code[i]);
+        Z_Free(pp);
+        q3w.pp = NULL;
+    }
+}
+
 /* The pipelines (`q3`, `q3_fog`) uses that pass_pso does not have yet, made across
    threads. False when one could not be: what was made is kept (released with the
    rest), the set is not used, and the slot it was for is marked failed. */
@@ -464,6 +575,9 @@ static bool make_pass_set(int q3, int q3_fog)
 {
     bool ok = true;
     int wanted = 0;
+    // a set with Quake III code: the warm-up's first (d3d12_q3_warm)
+    if (q3 || q3_fog)
+        q3_warm_finish("the first frame with it");
     const unsigned start = Sys_Milliseconds();
     pass_psos_t *pp = Z_Mallocz(sizeof(*pp));
     for (int i = 0; i < D3D12_NUM_PASSES; i++) {
@@ -2211,11 +2325,15 @@ bool d3d12_world_init(void)
     }
 
     w.initialized = true;
+    // the Quake III code's pipelines, made while nothing waits for them (d3d12_q3_warm)
+    q3_warm_start();
     return true;
 }
 
 void d3d12_world_shutdown(void)
 {
+    // the warm-up's threads stopped before the device and pass_pso go (d3d12_q3_warm)
+    q3_warm_finish(NULL);
     // the GPU is idle here
     for (int q3 = 0; q3 < 2; q3++)
         for (int v = 0; v < SER_VARIANTS; v++)

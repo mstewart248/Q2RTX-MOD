@@ -7156,6 +7156,37 @@ static bool CL_FlowRocket(const centity_t *cent, const vec3_t origin, const vec3
 
 /*
 ===============
+CL_RocketFlowBurns
+
+Whether NVIDIA Flow burns at this rocket's tail (CL_FlowRocket), for its model:
+Quake III's rocket is drawn without its own flame cards then (entities.c;
+refresh/models.c A QUAKE III ROCKET WITHOUT ITS FLAME CARDS - Matt, 2026-12-13:
+"Can we remove the alpha card for the rocket fire when flow rocket trails and
+fire is turned on for rockets"). The model goes in before its trail is
+emitted, so this is the trail as it is set up - cl_rocket_flame 1 on a renderer
+with Flow running - less a rocket Flow turned away in the last 200 ms for room
+(pt_flow_rocket_budget), whose particle flame has the cards with it.
+===============
+*/
+bool CL_RocketFlowBurns(const centity_t *cent)
+{
+    static cvar_t *flow_available;
+
+    if (!cl_rocket_flame || cl_rocket_flame->integer != 1 || !R_FlowEmit || !CL_PathTraced())
+        return false;
+    if (cl_disable_particles->integer & NOPART_ROCKET_TRAIL)
+        return false;
+    // the renderer's, registered when it starts (as CL_FlowHeatbeamLit)
+    if (!flow_available)
+        flow_available = Cvar_FindVar("flow_available");
+    if (!flow_available || !flow_available->integer)
+        return false;
+    return !cent->flow_flame_refused || cl.time < cent->flow_flame_refused ||
+           cl.time - cent->flow_flame_refused > 200;
+}
+
+/*
+===============
 CL_RocketTrail
 
 A rocket burns at its tail, in or out of water, in place of the classic thick
@@ -7179,6 +7210,9 @@ void CL_RocketTrail(const vec3_t start, const vec3_t end, centity_t *old)
 
     if (CL_FlowRocket(old, end, fwd))
         return;
+    // its model's flame cards back with the particle flame (CL_RocketFlowBurns)
+    if (cl_rocket_flame->integer == 1)
+        old->flow_flame_refused = cl.time ? cl.time : 1;
 
     CL_RocketSmoke(start, end, fwd);
     CL_RocketFlame(start, end, vel, fwd, speed);

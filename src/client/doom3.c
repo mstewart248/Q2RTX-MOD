@@ -204,6 +204,9 @@ typedef struct {
     char        model[MAX_QPATH * 2];
     int         num;
     char        (*names)[MAX_QPATH];
+    // where the model faces (its +X) in each joint's own frame at its bind
+    // pose: d3_joint_world's axes, a lost soul's back (LOST SOULS' FIRE)
+    vec3_t      *face;
 } d3_jointnames_t;
 
 #define D3_SKIN_HASH        256
@@ -1019,8 +1022,10 @@ static void d3_clear_models(void)
     d3.nummodals = d3.allocmodals = 0;
     memset(d3_glow_means, 0, sizeof(d3_glow_means));
     d3.nodraw = 0;
-    for (int i = 0; i < d3.numjointnames; i++)
+    for (int i = 0; i < d3.numjointnames; i++) {
         Z_Free(d3.jointnames[i].names);
+        Z_Free(d3.jointnames[i].face);
+    }
     Z_Free(d3.jointnames);
     d3.jointnames = NULL;
     d3.numjointnames = d3.allocjointnames = 0;
@@ -5087,7 +5092,9 @@ static void d3_steam_parse(d3_steam_decl_t *d, const char *text)
             continue;
         if (Q_stricmp(COM_Parse(&p), d->name) || strcmp(COM_Parse(&p), "{"))
             continue;
-        float best = -1.0f, longest = 0.0f;
+        float best = -1.0f, longest = 0.0f, ember_best = -1.0f;
+        d3_steam_decl_t ember_stage;
+        memset(&ember_stage, 0, sizeof(ember_stage));
         for (int depth = 1; p && depth > 0; ) {
             tok = COM_Parse(&p);
             if (!*tok)
@@ -5110,12 +5117,31 @@ static void d3_steam_parse(d3_steam_decl_t *d, const char *text)
                                     d3_steam_rise(&stage);
                 // smoke pictures, and dust: comm_fire2's dust_sort10 cloud
                 // rises 79 units in its 1.6 s, past its flames' 53
-                if (!Q_stristr(material, "smoke") && !Q_stristr(material, "dust") && reach > best) {
+                if (Q_stristr(material, "smoke") || Q_stristr(material, "dust"))
+                    continue;
+                /* EMBERS, ONLY WHERE THERE IS NO FLAME (Matt, 2026-12-13, comm1's
+                   fire room: "there are 3 fires from flow and one not using flow
+                   can we use flow for this fire too?" - comm_fire1, func_emitter_11/12
+                   at -3235 2842 192, beside three comm_fire2). Its ember_small rise
+                   153 units in their 2 s, past its pfirebig2 flames' 53: the jet
+                   would have been shaped after the sparks over the fire. A system
+                   with flames takes its flames; enpro_fire is ember_mid and
+                   nothing else, so it keeps its embers. */
+                if (Q_stristr(material, "ember")) {
+                    if (reach > ember_best) {
+                        ember_best = reach;
+                        ember_stage = stage;
+                    }
+                } else if (reach > best) {
                     best = reach;
                     *d = stage;
                     d->found = true;
                 }
             }
+        }
+        if (d->jet && !d->found && ember_best >= 0.0f) {
+            *d = ember_stage;
+            d->found = true;
         }
         d->longest = longest;
         return;
@@ -5548,6 +5574,15 @@ soul - souls fly about and come and go, so there is no place to keep one's own:
 "soul lost_flame1  0.0 0.0 0.0  size 0.8" - and so are its cells and the
 resolution it is drawn at, as a jet's: "every soul  res 0.5  cell 1".
 
+RoE's (Matt, 2026-12-13: "Can we use the flow fire simulation on these lost
+souls like we did for the regular doom3 lost souls?"): its lost souls are the
+Forgotten Ones - monster_flying_forgotten(2), forgotten.md5mesh - burning from
+their joint "head" (lost_flame1-head; d3xp ships no lostsoul2 mesh), a joint
+square to lost_flame1, so d3_soul_models and d3_soul_joint are lists (the
+first joint a model has) and each soul's back comes from its own mesh's bind
+pose (d3_jointnames_t.face). Their fire is the base souls': one flow edit
+record for all.
+
 d3_soul_fire 0 (live): Doom 3's flames, as before, lit as pt_fx_light_inside has
 them.
 
@@ -5607,7 +5642,7 @@ static cvar_t   *d3_soul_fire_hide;     // Doom 3's pictures of it, hidden while
 static cvar_t   *d3_soul_fire_reach;    // how far from the joint those are its
 static cvar_t   *d3_soul_fire_range;    // the farthest a soul is the view's way to burn in Flow; 0 any
 static cvar_t   *d3_soul_models;        // words of a lost soul's model path
-static cvar_t   *d3_soul_joint;         // its flame joint
+static cvar_t   *d3_soul_joint;         // its flame joint: the first of these its model has
 static cvar_t   *d3_soul_smoke_hide;    // its smoke trail's pictures, hidden while Flow has its fire; "" kept
 static cvar_t   *d3_soul_smoke_reach;   // how far from its joint's trail those are its
 
@@ -5693,6 +5728,30 @@ static bool d3_soul_smoke_hidden(const d3e_quad_t *in)
     return false;
 }
 
+/* a lost soul's flame joint: the first joint d3_soul_joint names that its
+   model has - lost_flame1 the base game's lost soul's, head the Forgotten
+   One's (RoE) - or -1 */
+static int d3_soul_joint_of(const d3_jointnames_t *jn)
+{
+    static const char *const seps = " ,;";
+    if (!jn)
+        return -1;
+    for (const char *s = d3_soul_joint->string; *s; ) {
+        const size_t n = strcspn(s, seps);
+        if (n && n < MAX_QPATH) {
+            char joint[MAX_QPATH];
+            memcpy(joint, s, n);
+            joint[n] = 0;
+            const int j = d3_joint_index(jn, joint);
+            if (j >= 0)
+                return j;
+        }
+        s += n;
+        s += strspn(s, seps);
+    }
+    return -1;
+}
+
 // this scene's lost souls, once a scene (d3_fx_take)
 static void d3_soul_take(const d3e_scene_t *scene)
 {
@@ -5709,18 +5768,28 @@ static void d3_soul_take(const d3e_scene_t *scene)
             continue;
         if (range > 0.0f && (ent->route < 0.0f || ent->route > range))
             continue;
-        const int j = d3_joint_index(d3_joint_names(ent->model), d3_soul_joint->string);
+        // its flame joint: the first of d3_soul_joint's its model has
+        const d3_jointnames_t *jn = d3_joint_names(ent->model);
+        const int j = d3_soul_joint_of(jn);
         if (j < 0 || j >= ent->num_joints)
             continue;
         d3_soul_t *soul = &d3soul.soul[d3soul.num++];
         soul->entity = ent->entity_num;
         d3_joint_world(ent, j, soul->joint, soul->axis);
-        /* its face is (0.911 0.413 0) in lost_flame1's own frame: the model's
-           +X (the brows are at x 8.6) at the .md5mesh's bind pose, and the
-           same in every one of its ten .md5anims, where lost_flame1 is the
-           Head's and never moves on it (flags 0) */
+        /* its face: the model's +X (a Doom 3 model faces +X) in the joint's
+           own frame at the .md5mesh's bind pose (d3_jointnames_t.face), the
+           same in every .md5anim - the joint is the skull's own and never
+           moves on it. lost_flame1's is (0.911 0.413 0), the brows at x 8.6
+           (and so it was written here before); the Forgotten One's head's
+           (0 -0.013 1), its eyes at x 7.2. Out of the back: the other way. */
+        const vec_t *face = jn && jn->face ? jn->face[j] : NULL;
+        vec3_t f;
+        if (face && VectorLength(face) > 0.5f)
+            VectorCopy(face, f);
+        else
+            VectorSet(f, 0.911f, 0.413f, 0.0f);
         for (int k = 0; k < 3; k++)
-            soul->back[k] = -(0.911f * soul->axis[0][k] + 0.413f * soul->axis[1][k]);
+            soul->back[k] = -(f[0] * soul->axis[0][k] + f[1] * soul->axis[1][k] + f[2] * soul->axis[2][k]);
         VectorNormalize(soul->back);
         soul->drawn = false;
     }
@@ -6956,13 +7025,27 @@ down. A head goes with a body kept in the same frame within 96 units of it.
 At most d3_keep_bodies_max, the oldest going first; gone with the map, or a
 load (the game's time jumping). 0: the game's way - taken away, burning first
 where its def says so.
+
+ONLY ONE THAT FELL (Matt, 2026-12-13, RoE erebus1: after the blood rises and
+drains, "This model was left floating. I think it's supposed to disapear").
+A map's own dead - env_ragdoll_maint_5, _6 and _7, shown by trigger_relay_452
+to _454 as the blood comes up and taken away with the blood pool and the
+doors they lay on by func_remove_8 at 6.5 s - lie from the moment they are
+there, and the game's taking them away is the scene's, not a death's: kept,
+one hung in the air where the pool had been. A body is kept only if it was
+seen standing while the game had it (D3_STOOD: by its render slot and its
+model) or burning - a monster or a man who fell; a prop that was only ever
+lying goes as the game has it. d3_keep_bodies_props 1: those too, as before.
+Live.
 ===============================================================================
 */
 #define D3_BODIES       256
+#define D3_STOOD        4096    // render slots remembered standing (ONLY ONE THAT FELL)
 #define D3_BODY_TEXT    128
 
 typedef struct {
     bool            used, kept, head;
+    bool            fell;           // seen standing, or burning, while the game had it (ONLY ONE THAT FELL)
     int             index;          // its render slot while the game had it
     int             seen;           // the scene frame it was last in
     int             kept_at;        // the scene frame it was kept in
@@ -6980,8 +7063,12 @@ static struct {
     unsigned        order;
     int             time;           // the last scene's game time, ms
     char            map[MAX_QPATH];
+    // per render slot: the model of the humanoid last seen standing in it
+    // (d3_body_model_key), 0 none (ONLY ONE THAT FELL)
+    unsigned        stood[D3_STOOD];
 } d3bodies;
 
+static cvar_t   *d3_keep_bodies_props;  // 1: a body only ever seen lying is kept too
 static cvar_t   *d3_keep_bodies;
 static cvar_t   *d3_keep_bodies_models;
 static cvar_t   *d3_keep_bodies_height;
@@ -7000,6 +7087,13 @@ static void d3_bodies_clear(void)
         if (d3bodies.body[i].used || d3bodies.body[i].joints || d3bodies.body[i].wounds)
             d3_body_free(&d3bodies.body[i]);
     d3bodies.order = 0;
+    memset(d3bodies.stood, 0, sizeof(d3bodies.stood));
+}
+
+// a model's key in d3bodies.stood: never 0
+static unsigned d3_body_model_key(const char *model)
+{
+    return Com_HashString(model ? model : "", 0x7fffffffu) + 1u;
 }
 
 // (path) holds a word of (words): "zombie, commando" - space, comma or ;
@@ -7124,9 +7218,13 @@ static void d3_body_note(const d3e_scene_t *scene, int i_ent, bool dead)
         if (!s->used && !free_slot)
             free_slot = s;
     }
+    const unsigned key = d3_body_model_key(ent->model);
+    const bool slot = ent->index >= 0 && ent->index < D3_STOOD;
     if (!dead) {
         if (b)
             d3_body_free(b);
+        if (slot)       // standing: one that falls is a death (ONLY ONE THAT FELL)
+            d3bodies.stood[ent->index] = key;
         return;
     }
     if (!b) {
@@ -7136,6 +7234,8 @@ static void d3_body_note(const d3e_scene_t *scene, int i_ent, bool dead)
         b->used = true;
         b->index = ent->index;
     }
+    if ((slot && d3bodies.stood[ent->index] == key) || ent->shader_parms[7] >= D3_MAX_MODE)
+        b->fell = true;
     if (ent->num_joints > b->alloc_joints) {
         Z_Free(b->joints);
         b->joints = Z_Malloc(ent->num_joints * 12 * sizeof(float));
@@ -7186,6 +7286,11 @@ static void d3_bodies_end(int frame)
             d3_body_t *b = &d3bodies.body[i];
             if (!b->used || b->kept || b->seen == frame || b->head != (pass == 1))
                 continue;
+            // a prop only ever seen lying goes as the game has it (ONLY ONE THAT FELL)
+            if (!b->head && !b->fell && !d3_keep_bodies_props->integer) {
+                d3_body_free(b);
+                continue;
+            }
             const d3_body_t *with = NULL;
             if (b->head) {
                 for (int j = 0; j < D3_BODIES && !with; j++) {
@@ -7262,6 +7367,8 @@ static void d3_bodies_begin(const d3e_scene_t *scene)
             any = d3bodies.body[i].used;
         if (any)
             d3_bodies_clear();
+        else
+            memset(d3bodies.stood, 0, sizeof(d3bodies.stood));   // render slots are the new map's
         Q_strlcpy(d3bodies.map, d3.map, sizeof(d3bodies.map));
     }
     d3bodies.time = scene->view.time;
@@ -8371,12 +8478,30 @@ static const d3_jointnames_t *d3_joint_names(const char *model)
         if (jn->num == alloc) {
             alloc = max(32, alloc * 2);
             jn->names = Z_Realloc(jn->names, sizeof(jn->names[0]) * alloc);
+            jn->face = Z_Realloc(jn->face, sizeof(jn->face[0]) * alloc);
         }
         const size_t len = min((size_t)(s - name), sizeof(jn->names[0]) - 1);
         memcpy(jn->names[jn->num], name, len);
         jn->names[jn->num][len] = 0;
+        /* the rest of the line: its parent and its pose, ( x y z ) ( qx qy qz )
+           in the model's space. Its face: the model's +X in the joint's frame,
+           column 0 of idQuat::ToMat3 (w = sqrt(1 - x2 - y2 - z2), as
+           idCQuat::ToQuat); 0 0 0 unread */
+        {
+            int parent;
+            float o[3], q[3];
+            vec_t *face = jn->face[jn->num];
+            VectorClear(face);
+            if (sscanf(s + 1, " %d ( %f %f %f ) ( %f %f %f )", &parent, &o[0], &o[1], &o[2],
+                       &q[0], &q[1], &q[2]) == 7) {
+                const float w = sqrtf(fabsf(1.0f - (q[0] * q[0] + q[1] * q[1] + q[2] * q[2])));
+                face[0] = 1.0f - 2.0f * (q[1] * q[1] + q[2] * q[2]);
+                face[1] = 2.0f * (q[0] * q[1] + w * q[2]);
+                face[2] = 2.0f * (q[0] * q[2] - w * q[1]);
+            }
+        }
         jn->num++;
-        while (*s && *s != '\n')    // the rest of the line: its parent and pose
+        while (*s && *s != '\n')    // to the end of the line
             s++;
         if (!*s)
             break;
@@ -8631,8 +8756,10 @@ void CL_D3_Init(void)
     d3_soul_smoke_hide = Cvar_Get("d3_soul_smoke_hide", "barrelpoof", 0);
     d3_soul_smoke_reach = Cvar_Get("d3_soul_smoke_reach", "40", 0);
     d3_soul_fire_range = Cvar_Get("d3_soul_fire_range", "3000", 0);
-    d3_soul_models = Cvar_Get("d3_soul_models", "lostsoul", 0);
-    d3_soul_joint = Cvar_Get("d3_soul_joint", "lost_flame1", 0);
+    // the base game's lost souls and RoE's Forgotten Ones (forgotten,
+    // forgotten2): their flame joints, the first of the list a model has
+    d3_soul_models = Cvar_Get("d3_soul_models", "lostsoul forgotten", 0);
+    d3_soul_joint = Cvar_Get("d3_soul_joint", "lost_flame1 head", 0);
     // VENT STEAM, all live: mc_underground's catwalk vents, which Matt asked
     // for (2026-11-30); "*" for every steam, vent or whistle system. Their
     // particles drift out at some 22 units/s on average (mcu_whistletit,
@@ -8691,7 +8818,11 @@ void CL_D3_Init(void)
     // (A FIRE THAT RISES). func_emitter_51/53/63 down the shaft below
     // firejet_small's 66/67, func_emitter_59 at 1960 2080 700, and the
     // cinematic's pipeburstfire2.
-    d3_fire_systems = Cvar_Get("d3_fire_systems", "firejet firejet_small hh_fire1small2 enpro_fire comm_fire2", 0);
+    // + comm_fire1 (Matt, 2026-12-13, comm1's fire room, "one not using flow"):
+    // comm_fire2's sibling in ktest.prt - the same rising pfirebig2 flames and
+    // dust, with a ball of flame and embers over it (EMBERS, ONLY WHERE THERE
+    // IS NO FLAME). comm1 4, cpu 7, delta1 1, hell1 4, site3 3.
+    d3_fire_systems = Cvar_Get("d3_fire_systems", "firejet firejet_small hh_fire1small2 enpro_fire comm_fire2 comm_fire1", 0);
     // FIRE JETS' LAMPS: the map's lamp for a jet, live while Flow has it. Off:
     // the flame lights the room itself now (vkpt flow.c A FIRE JET'S LIGHT,
     // pt_flow_d3_jet_light) - Matt, 2026-12-02: "the actual effect should be
@@ -8725,6 +8856,8 @@ void CL_D3_Init(void)
         "monsters/zombies monsters/zcc monsters/zct monsters/zfat monsters/skeleton characters/ chars/ heads/", 0);
     d3_keep_bodies_height = Cvar_Get("d3_keep_bodies_height", "36", 0);
     d3_keep_bodies_max = Cvar_Get("d3_keep_bodies_max", "64", 0);
+    // ... but not a map's own lying dead it takes away (ONLY ONE THAT FELL); 1: those too
+    d3_keep_bodies_props = Cvar_Get("d3_keep_bodies_props", "0", 0);
     // KEPT CASINGS: the guns' spent casings stay where they fell (Matt, 12-02).
     // Default 0 = Doom 3's ("The default should be exactly what doom3 does");
     // his 1 is archived in his config.

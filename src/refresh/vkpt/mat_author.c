@@ -907,7 +907,66 @@ static const image_t *coarse_map(void)
 	return img;
 }
 
-// the picture the map lies over: a stage's own, or the material's base texture
+/* A GLOW OVER NOTHING (Matt, 2026-12-13, Doom 3 comm1's rover headlights,
+   rover_headlights#8972ef66: "For some reason I can't edit the emissive maps on
+   these head lights. I was able to on the previous level"). Doom 3 drew that
+   surface as its glow added over nothing (material.c, a glow-only material), so
+   its base is a black copy of the glow picture, "<glow>*K.wal" - and this tool
+   measures a glow against the base it lies over. The first stroke read every
+   texel's brightness as 0 over black (the map held 1/255 wherever it glowed),
+   the map view showed the black base lit by that - all purple, none of the
+   picture to aim at - and a stroke at any brightness above 0% made a texel the
+   base's colour times it: black. commoutside's rover wears rover_numbers, the
+   same picture as a coloured base, which is why it worked there. Now the
+   picture under the map is the glow picture the black copy was made from: 100%
+   as it glowed, 0% off, up to 200%; the map view shows it, and the brightness
+   range and the fill by colour read it. Not a Quake III dark cut-out's black
+   (q3_cutout): that one is the surface's own colour. Not a map this tool
+   painted (a glow-only material whose own painted map became its glow, the
+   black copy then made from that): its texels are a glow times a brightness,
+   so the black base stays, as before. Looked up once a frame (au.seq). */
+static const image_t *glow_under(const pbr_material_t *mat)
+{
+	static const pbr_material_t *c_mat;
+	static const image_t *c_base, *c_found;
+	static uint32_t c_seq;
+	static bool c_have;
+
+	const image_t *base = mat ? mat->image_base : NULL;
+	if (c_have && c_mat == mat && c_base == base && c_seq == au.seq)
+		return c_found;
+	c_have = true;
+	c_mat = mat;
+	c_base = base;
+	c_seq = au.seq;
+	c_found = NULL;
+
+	if (!base || mat->q3_cutout)
+		return NULL;
+	const char *star = strrchr(base->name, '*');
+	if (!star || Q_stricmp(star, "*K.wal"))
+		return NULL;
+	const size_t len = (size_t)(star - base->name);
+	for (int i = 1; i < MAX_RIMAGES; i++)
+	{
+		const image_t *im = r_images + i;
+		if (im == base || !im->registration_sequence || !im->pix_data || im->pixel_format != PF_R8G8B8A8_UNORM
+			|| im->upload_width != base->upload_width || im->upload_height != base->upload_height
+			|| Q_strncasecmp(im->name, base->name, len))
+			continue;
+		// the name it was copied under, its extension cut (textures.c vkpt_solid_texture)
+		const char *rest = im->name + len;
+		if (*rest && (*rest != '.' || strchr(rest, '/')))
+			continue;
+		if (!emit_painted(im))
+			c_found = im;
+		break;
+	}
+	return c_found;
+}
+
+// the picture the map lies over: a stage's own, or the material's base texture -
+// for a glow over nothing, its glow picture (A GLOW OVER NOTHING)
 static const image_t *author_base(void)
 {
 	if (!material_ok())
@@ -918,7 +977,8 @@ static const image_t *author_base(void)
 		if (stage_info(&pic, NULL) && pic)
 			return pic;
 	}
-	return au.mat->image_base;
+	const image_t *glow = glow_under(au.mat);
+	return glow ? glow : au.mat->image_base;
 }
 
 /* The emissive map's view with the base under it (draw_view2d): the texture as

@@ -949,3 +949,27 @@ textures/q1/mg_cwall1_3b#05e7dda4:
 	bsp_radiance 0
 	default_radiance 10
 	volumetric_scale 1
+
+# instance of textures/q1/ceil1_1
+# start, created at (710 -89 45)
+# Inherits everything from textures/q1/ceil1_1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/ceil1_1#217070f1:
+#	texture_base textures/q1/ceil1_1.wal
+#	texture_emissive materialDev/remix/TextureDev3/BlueSquareLight_emissive.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 0
+#	base_factor 1
+	emissive_factor 2
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 1

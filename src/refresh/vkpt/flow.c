@@ -543,6 +543,8 @@ static cvar_t *cvar_pt_flow_d3_jet_smoke_brightness;
 static cvar_t *cvar_pt_flow_d3_jet_smoke_density;
 static cvar_t *cvar_pt_flow_d3_jet_brightness;
 static cvar_t *cvar_pt_flow_d3_jet_light;
+static cvar_t *cvar_pt_flow_d3_jet_lean;
+static cvar_t *cvar_pt_flow_d3_jet_shadow;
 // MARCH RESOLUTION (shader/flow.h FLOW_LAYER_RES_CLASS): the resolution each
 // kind of effect's layer is marched at (flow_layer_res)
 static cvar_t *cvar_pt_flow_fire_res;
@@ -1370,6 +1372,7 @@ static bool flow_burn_lighting(void)
 // so fires must not crowd out the explosions, which take a fire's slot
 // before any other (flow_take_light).
 static int flow_take_kept_light(int layer, const vec3_t origin, float gather, float strength);
+static bool flow_layer_shadowed(int layer);
 
 static int flow_take_burn_light(const vec3_t origin, float gather)
 {
@@ -1547,7 +1550,8 @@ static void flow_lights_collect(int set)
 		dl->volumetric_scale = LIGHT_VOLUMETRIC_SCALE_UNSET;
 		dl->light_type = DLIGHT_SPHERE;
 
-		if (flow.layer_shadow[l->layer] < 0)
+		// not a fire jet's or a lost soul's (A FIRE JET'S SMOKE HAS NO SHADOW)
+		if (flow.layer_shadow[l->layer] < 0 && flow_layer_shadowed(l->layer))
 			flow.layer_shadow[l->layer] = n;
 		// a rocket's trail is the fire's gas on a layer of its own
 		if (l->layer == R_FLOW_FIRE && flow.layer_shadow[FLOW_LAYER_FIRE_TRAIL] < 0)
@@ -2399,6 +2403,33 @@ static int flow_jet_layer(void)
 	return cvar_pt_flow_d3_jet_roar->integer ? FLOW_LAYER_D3_FIRE : FLOW_LAYER_FIRE_TRAIL;
 }
 
+/* A FIRE JET'S SMOKE HAS NO SHADOW (pt_flow_d3_jet_shadow 0, live). Matt,
+   2026-12-13, after the morning's work on the explosions: "any performance
+   that we could wring out of the flow fire jets in Doom3?"
+
+   Flow's shadow pass darkens a layer's smoke toward ONE light, the brightest
+   on the layer (flow_lights_collect), and runs for the layer on every frame
+   it has a light. An explosion has one for a second. A fire jet keeps its
+   own (A FIRE JET'S LIGHT) for as long as it burns, and a lost soul's fire
+   too - so on a Doom 3 map the pass ran for good, over every block of the
+   jets' layer, and on the frames between Flow's steps as well (above
+   pt_flow_rate frames a second, where a frame with no step costs little
+   else). Four jets in d3d12_flow_bench's room (`jets`): 0.65 ms of Flow's
+   3.24 a frame at 60 frames a second; at 144, with the leaner blocks
+   (pt_flow_d3_jet_lean), 0.53 of 1.39.
+
+   What it bought: of the jets on the layer only the brightest one's light
+   was ever shadowed - the rest have always lit their smoke straight - and
+   that one only within pt_flow_light_near of its flame, through smoke as thin
+   as the jets' (a fifth or so off that one light at the most, worked out, not
+   seen). 1: as before. */
+static bool flow_layer_shadowed(int layer)
+{
+	if (flow_d3_fire_layer(layer) || flow_d3_soul_layer(layer))
+		return cvar_pt_flow_d3_jet_shadow->integer != 0;
+	return true;
+}
+
 /* DYNAMIC MARCH RESOLUTION. Matt, 2026-12-07: "It would also be nice to have
    a dynamic option where if the flow march ever exceeds 2.0 or 3.0ms that we
    half resolution all the effects. This would be just for the quake games",
@@ -2780,11 +2811,40 @@ static int flow_substeps(void)
    way from there - but its smoke sums to within 1.2%.
 
    0: Flow's rule, as before. An nvflow.dll older than this reads any value
-   as that. */
-// The margin, in units. 0: Flow's rule.
-static float flow_lean_margin(void)
+   as that.
+
+   DOOM 3'S FIRE JETS AND LOST SOULS (pt_flow_d3_jet_lean, 12-13). Their cells
+   are 1.25 units, their block 40 x 20 x 20, so 24 units was Flow's rule and
+   two blocks in five of a jet's held nothing: four standing jets (the bench's
+   `jets`) 1928 blocks, 759 of them with no smoke over Flow's threshold. A
+   jet's fast gas is where its emitters are, which ask for their own blocks;
+   past them it is a flame's end and a plume of smoke, drifting. Their layers'
+   margin is pt_flow_d3_jet_lean units instead - 10, four of the summary's
+   cells - and their emitters ask for that much round themselves:
+
+     four jets, 60 frames a second    Flow's rule   lean 10
+     blocks                              1928         1502
+     Flow's passes, ms                   3.24         2.50   (2.00 with no shadow
+                                                      pass, flow_layer_shadowed)
+     eight souls flying, blocks          1433         1065
+     Flow's passes, ms                   2.09         1.54   (1.22)
+
+   Looked for every third frame of ten seconds at 30, 60 and 144 frames a
+   second (FIGHT_CHECK), at a face with no block beyond: no heat over 0.06,
+   and of smoke a few dozen cells (250 at 144, where Flow's rule had 41), none
+   over 0.18 - which takes 0.0014 a unit of what is behind it, too thin to
+   see. A flying soul's flame loses less than under Flow's rule, which let
+   heat of 0.65 run off the grid: its emitters ask ahead now. 7.5 units (three
+   cells) let smoke of 0.5 out at 30 frames a second, and is not used. Fewer
+   blocks are also more jets inside pt_flow_d3_budget: four were most of it.
+   0: Flow's rule for them. */
+// The margin of `layer`, in units. 0: Flow's rule.
+static float flow_lean_margin(int layer)
 {
-	return max(cvar_pt_flow_lean_blocks->value, 0.f);
+	const float margin = max(cvar_pt_flow_lean_blocks->value, 0.f);
+	if (margin > 0.f && (flow_d3_fire_layer(layer) || flow_d3_soul_layer(layer)))
+		return max(cvar_pt_flow_d3_jet_lean->value, 0.f);
+	return margin;
 }
 
 // The same in the summary's cells, which are the velocity's - two of the
@@ -2792,7 +2852,7 @@ static float flow_lean_margin(void)
 // the whole block across and half of it along, which is Flow's rule.
 static void flow_lean_cells(int layer, float cell_size, int *along, int *across)
 {
-	const float margin = flow_lean_margin();
+	const float margin = flow_lean_margin(layer);
 	*along = *across = 8;
 	if (margin <= 0.f || cell_size <= 0.f)
 		return;
@@ -2804,7 +2864,7 @@ static void flow_lean_cells(int layer, float cell_size, int *along, int *across)
 static NvFlowBool32 flow_lean_blocks(int layer, float cell_size)
 {
 	int along, across;
-	if (flow_lean_margin() <= 0.f)
+	if (flow_lean_margin(layer) <= 0.f)
 		return NV_FLOW_TRUE;
 	flow_lean_cells(layer, cell_size, &along, &across);
 	return 2u | ((NvFlowUint)across << 8) | ((NvFlowUint)along << 16);
@@ -5276,17 +5336,18 @@ static void flow_build_params(float dt)
 	   ones the sphere is in. With it the bench's fight has no gas at a face
 	   with no block beyond; without, more than under Flow's rule, which had
 	   some itself. */
-	const float lean_margin = flow_lean_margin();
-	if (lean_margin > 0.f) {
-		for (int i = 0; i < num_spheres; i++) {
-			NvFlowGridEmitterSphereParams *sp = flow.sphere_ptrs[i];
-			if (sp->allocationScale <= 0.f || sp->radius <= 0.f || sp->layer < 0 || sp->layer >= FLOW_LAYERS)
-				continue;
-			int along, across;
-			flow_lean_cells(sp->layer, flow.simulate[sp->layer].densityCellSize, &along, &across);
-			if (along < 8)
-				sp->allocationScale *= 1.f + lean_margin / sp->radius;
-		}
+	for (int i = 0; i < num_spheres; i++) {
+		NvFlowGridEmitterSphereParams *sp = flow.sphere_ptrs[i];
+		if (sp->allocationScale <= 0.f || sp->radius <= 0.f || sp->layer < 0 || sp->layer >= FLOW_LAYERS)
+			continue;
+		// the layer's own margin: a fire jet's and a lost soul's is less
+		const float lean_margin = flow_lean_margin(sp->layer);
+		if (lean_margin <= 0.f)
+			continue;
+		int along, across;
+		flow_lean_cells(sp->layer, flow.simulate[sp->layer].densityCellSize, &along, &across);
+		if (along < 8)
+			sp->allocationScale *= 1.f + lean_margin / sp->radius;
 	}
 
 	/* THE SPHERE EMITTERS OF A STEP IN TWO PASSES (pt_flow_sphere_batch). Flow
@@ -8031,6 +8092,14 @@ VkResult vkpt_flow_initialize(void)
 	// A fire jet's light, its own flame's glow (A FIRE JET'S LIGHT), in a
 	// burning body's units (pt_flow_burn_light); 0 none. Live.
 	cvar_pt_flow_d3_jet_light = Cvar_Get("pt_flow_d3_jet_light", "5", CVAR_ARCHIVE);
+	// What the jets and the lost souls' fire cost, both live (Matt, 12-13). How
+	// near a block's face their gas must be, in units, for the block beyond it
+	// (flow_lean_margin, DOOM 3'S FIRE JETS AND LOST SOULS; with
+	// pt_flow_lean_blocks): 0 Flow's rule, as before. And Flow's shadow pass
+	// for their smoke (flow_layer_shadowed, A FIRE JET'S SMOKE HAS NO SHADOW):
+	// 1 as before.
+	cvar_pt_flow_d3_jet_lean = Cvar_Get("pt_flow_d3_jet_lean", "10", 0);
+	cvar_pt_flow_d3_jet_shadow = Cvar_Get("pt_flow_d3_jet_shadow", "0", 0);
 	/* MARCH RESOLUTION (shader/flow.h FLOW_LAYER_RES_CLASS; Matt, 2026-12-06:
 	   "lets work on the option for half res flow ... maybe not every flow effect
 	   needs this", "we should be able to scale the resolution to .25 .50 .75

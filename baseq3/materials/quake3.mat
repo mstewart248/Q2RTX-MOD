@@ -112,8 +112,8 @@ models/ammo/grenade:
 models/ammo/rocket/rocket:
 	texture_base materialDev/models/ammo/rocket/rocket.jpg
 #	texture_normals materialDev/models/ammo/rocket/rocket_n.png
-#	texture_roughness materialDev/models/ammo/rocket/rocket_rough.png
-#	texture_metallic materialDev/models/ammo/rocket/rocket_metal.png
+	texture_roughness materialDev/models/ammo/rocket/rocket_rough.png
+	texture_metallic materialDev/models/ammo/rocket/rocket_metal.png
 #	texture_height materialDev/models/ammo/rocket/rocket_height.png
 #	texture_emissive materialDev/models/ammo/rocket/rocket_light.png
 

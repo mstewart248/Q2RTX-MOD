@@ -163,6 +163,10 @@ typedef struct {
     bool        sky_camera;
     vec3_t      sky_color;
     bool        deform;                     // sprite, tube, flare... (camera-facing fakes)
+    // "deform particle" / "particle2": particles emitted from the surface,
+    // which Doom 3 draws as well - deform only on a surface with no colour
+    // of its own (d3material.c A PARTICLE DEFORM KEEPS ITS SURFACE)
+    bool        particle_deform;
     bool        flare;                      // "deform flare": a fixture's halo, its entity's colour
 
     /* "deform eyeBall": an eye's iris, drawn over the head's white. The mesh

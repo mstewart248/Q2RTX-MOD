@@ -1342,6 +1342,8 @@ static void parse_material(d3material_t *m, d3scripts_t *s, d3parse_t *P, const 
                 for (int i = 0; i < q_countof(deform_fakes); i++)
                     if (!strcmp(kw, deform_fakes[i]))
                         m->deform = true;
+                if (!strcmp(kw, "particle") || !strcmp(kw, "particle2"))
+                    m->particle_deform = true;
                 if (!strcmp(kw, "flare"))
                     m->flare = true;
             }
@@ -1448,6 +1450,25 @@ static void finish_material(d3material_t *m, d3parse_t *P, const char *rest)
     image_for(m->game, P->glow, m->glow, sizeof(m->glow));
     image_for(m->game, P->blend, m->blend_image, sizeof(m->blend_image));
     image_for(m->game, P->editor, m->editor, sizeof(m->editor));
+
+    /* A PARTICLE DEFORM KEEPS ITS SURFACE (Matt, 2026-12-13, RoE's
+       invulnerability hunter: "I am only seeing the electric effect and not
+       the demon underneith"). Doom 3's sprite, tube and flare deforms draw new
+       geometry in the surface's place, but "deform particle" only adds
+       particles emitted from it (renderer/tr_deform.cpp R_ParticleDeform adds
+       draw surfaces of its own and leaves the source one in the list): the
+       surface draws and is lit as any other, and one meant to be unseen says
+       so with a nodraw map (hunter_invul/invul_1_new2). Taken as a stand-in,
+       the hunter's body (pjinvul_2, pjinvul_2_metal: a full diffuse, bump and
+       specular skin under deform particle inv_electro2) was not drawn, nor the
+       Bloodstone's harvested bodies, the berserker hunter's enrage skins, hell
+       and Erebus' lava and slime. The engine sends the particles themselves
+       (d3e_scene.cpp CaptureParticles). Only a surface with a colour of its
+       own: an emitter with nothing but an added stage (the lost soul's,
+       the ghost skull's and the hell torches' fire) stays a stand-in, as it
+       was - those are drawn by their particles and Flow. */
+    if (m->particle_deform && m->diffuse[0])
+        m->deform = false;
 
     /* SEEN ONLY IN ITS SPECTRUM'S LIGHT (d3material_t.spectrum): mc_underground's
        pentagrams and hell writing, which Doom 3 drew lit by the invasion's

@@ -5084,12 +5084,22 @@ static void apply_d3_material(pbr_material_t* mat, const d3material_t* d3, image
 			   clear, the default). Only Swann wears sunglasses (swann/lense,
 			   the one black-margin lens, on swann.md5mesh alone): those are
 			   pt_d3_sunglasses below. */
+			/* ...but McNeil's (RoE, mcneil/glasses_fx: a teal lens, ~128 161
+			   161 sRGB) a slight bluish green of its own (Matt, 2026-12-13: "The
+			   glass part should have a slight bluish green tint"):
+			   pt_d3_mcneil_glasses_tint of Doom 3's darkening, 0.25 - ~74% of
+			   red and ~81% of green and blue let through. The other scientists'
+			   stay pt_d3_glasses_tint's. Read as materials load. */
 			if (!sun)
 			{
 				static cvar_t* pt_d3_glasses_tint;
+				static cvar_t* pt_d3_mcneil_glasses_tint;
 				if (!pt_d3_glasses_tint)
 					pt_d3_glasses_tint = Cvar_Get("pt_d3_glasses_tint", "0", 0);
-				const float k = min(max(pt_d3_glasses_tint->value, 0.f), 1.f);
+				if (!pt_d3_mcneil_glasses_tint)
+					pt_d3_mcneil_glasses_tint = Cvar_Get("pt_d3_mcneil_glasses_tint", "0.25", 0);
+				const bool mcneil = strstr(mat->name, "/characters/mcneil/") != NULL;
+				const float k = min(max((mcneil ? pt_d3_mcneil_glasses_tint : pt_d3_glasses_tint)->value, 0.f), 1.f);
 				for (int c = 0; c < 3; c++)
 					tint[c] = (byte)(255.f - (255.f - tint[c]) * k + 0.5f);
 			}

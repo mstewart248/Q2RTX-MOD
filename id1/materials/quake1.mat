@@ -2580,6 +2580,7 @@ textures/q1/tech01_9:
 # Remix mat_B085D30942E20CDD: tech02_7
 textures/q1/tech02_7:
 	texture_base materialDev/textures/q1/tech02_7.png
+	specular_factor 0.25
 #	Remix roughness constant 0.785 - off, Q2RTX roughness = the maps: texture_roughness 0
 #	roughness_override 0.785
 #	Remix metallic constant 0.77 - off, Q2RTX shades a metal map only:
@@ -2626,6 +2627,7 @@ textures/q1/tech04_7:
 # Remix mat_03361A8381C6333B: tech05_1
 textures/q1/tech05_1:
 	texture_base materialDev/textures/q1/tech05_1.png
+	specular_factor 0.25
 #	Remix roughness constant 0.82 - off, Q2RTX roughness = the maps: texture_roughness 0
 #	roughness_override 0.82
 #	Remix metallic constant 0.515 - off, Q2RTX shades a metal map only:
@@ -2642,6 +2644,7 @@ textures/q1/tech05_2:
 # Remix mat_D218788412A66256: tech06_1
 textures/q1/tech06_1:
 	texture_base materialDev/textures/q1/tech06_1.png
+	specular_factor 0.25
 #	Remix roughness constant 0.75 - off, Q2RTX roughness = the maps: texture_roughness 0
 #	roughness_override 0.75
 #	Remix metallic constant 0.825 - off, Q2RTX shades a metal map only:
@@ -2782,6 +2785,7 @@ textures/q1/tlight02:
 	texture_emissive materialDev/remix/TextureDev/Panel_Orange_Lights_emissive.png
 	is_light 1
 	emissive_factor 1
+	volumetric_scale 1
 
 # Remix mat_03EC3C0FA5E6B27F: tlight03
 textures/q1/tlight03:
@@ -2826,6 +2830,7 @@ textures/q1/tlight11:
 	texture_emissive materialDev/remix/TextureDev/ConeLight_emissive.png
 	is_light 1
 	emissive_factor 1.25
+	volumetric_scale 1
 
 # Remix mat_70696963E4AB8762: twall1_1
 textures/q1/twall1_1:
@@ -3470,9 +3475,12 @@ textures/q1/#lava_tf2:
 #	texture_metallic materialDev/textures/q1/#lava_tf2_metal.png
 #	texture_height materialDev/textures/q1/#lava_tf2_height.png
 	kind LAVA
-#	texture_emissive materialDev/textures/q1/#lava_tf2_light.png
+	texture_emissive materialDev/textures/q1/#lava_tf2_emit.png
 #	65.0% of it glows (Quake's fullbright colours)
 	is_light 1
+	emissive_factor 1
+	volumetric_scale 0.1
+	light_factor 0.25
 
 textures/q1/#lavaskip:
 	texture_base materialDev/textures/q1/#lavaskip.png
@@ -3551,6 +3559,7 @@ textures/q1/#slimeskip:
 
 textures/q1/#tele01:
 	texture_base materialDev/textures/q1/#tele01.png
+	kind WATER
 #	texture_normals materialDev/textures/q1/#tele01_n.png
 #	texture_roughness materialDev/textures/q1/#tele01_rough.png
 #	texture_metallic materialDev/textures/q1/#tele01_metal.png
@@ -5843,9 +5852,10 @@ textures/q1/ceil1_23:
 #	texture_roughness materialDev/textures/q1/ceil1_23_rough.png
 #	texture_metallic materialDev/textures/q1/ceil1_23_metal.png
 #	texture_height materialDev/textures/q1/ceil1_23_height.png
-#	texture_emissive materialDev/textures/q1/ceil1_23_light.png
+	texture_emissive materialDev/textures/q1/ceil1_23_emit.png
 #	32.8% of it glows (Quake's fullbright colours)
 	is_light 1
+	emissive_factor 2
 
 textures/q1/ceil1_25:
 	texture_base materialDev/textures/q1/ceil1_25.png
@@ -6256,6 +6266,7 @@ textures/q1/cityrock2b:
 
 textures/q1/cityrock3:
 	texture_base materialDev/textures/q1/cityrock3.png
+	specular_factor 0.25
 #	texture_normals materialDev/textures/q1/cityrock3_n.png
 #	texture_roughness materialDev/textures/q1/cityrock3_rough.png
 #	texture_metallic materialDev/textures/q1/cityrock3_metal.png
@@ -9160,7 +9171,11 @@ textures/q1/light_sf24:
 	texture_base materialDev/textures/q1/light_sf24.png
 #	texture_normals materialDev/textures/q1/light_sf24_n.png
 #	texture_roughness materialDev/textures/q1/light_sf24_rough.png
-#	texture_metallic materialDev/textures/q1/light_sf24_metal.png
+	texture_metallic materialDev/textures/q1/light_sf24_metal.png
+	emissive_factor 2
+	texture_emissive materialDev/textures/q1/light_sf24_emit.png
+	specular_factor 0.15
+	is_light 1
 #	texture_height materialDev/textures/q1/light_sf24_height.png
 
 textures/q1/light_sf44:
@@ -14517,6 +14532,7 @@ textures/q1/tf_cliff1b:
 
 textures/q1/tf_cliff2:
 	texture_base materialDev/textures/q1/tf_cliff2.png
+	specular_factor 0.25
 #	texture_normals materialDev/textures/q1/tf_cliff2_n.png
 #	texture_roughness materialDev/textures/q1/tf_cliff2_rough.png
 #	texture_metallic materialDev/textures/q1/tf_cliff2_metal.png
@@ -14524,6 +14540,7 @@ textures/q1/tf_cliff2:
 
 textures/q1/tf_cliff2b:
 	texture_base materialDev/textures/q1/tf_cliff2b.png
+	specular_factor 0.25
 #	texture_normals materialDev/textures/q1/tf_cliff2b_n.png
 #	texture_roughness materialDev/textures/q1/tf_cliff2b_rough.png
 #	texture_metallic materialDev/textures/q1/tf_cliff2b_metal.png
@@ -15068,6 +15085,7 @@ textures/q1/tf_grass1:
 
 textures/q1/tf_grass2:
 	texture_base materialDev/textures/q1/tf_grass2.png
+	specular_factor 0.25
 #	texture_normals materialDev/textures/q1/tf_grass2_n.png
 #	texture_roughness materialDev/textures/q1/tf_grass2_rough.png
 #	texture_metallic materialDev/textures/q1/tf_grass2_metal.png
@@ -15075,6 +15093,7 @@ textures/q1/tf_grass2:
 
 textures/q1/tf_ground1:
 	texture_base materialDev/textures/q1/tf_ground1.png
+	specular_factor 0.25
 #	texture_normals materialDev/textures/q1/tf_ground1_n.png
 #	texture_roughness materialDev/textures/q1/tf_ground1_rough.png
 #	texture_metallic materialDev/textures/q1/tf_ground1_metal.png
@@ -17460,9 +17479,11 @@ textures/q1/wizmet1_2b:
 
 textures/q1/wizmet1_4:
 	texture_base materialDev/textures/q1/wizmet1_4.png
+	metal_scale 1
 #	texture_normals materialDev/textures/q1/wizmet1_4_n.png
 #	texture_roughness materialDev/textures/q1/wizmet1_4_rough.png
-#	texture_metallic materialDev/textures/q1/wizmet1_4_metal.png
+	texture_metallic materialDev/textures/q1/wizmet1_4_metal.png
+	specular_factor 0.15
 #	texture_height materialDev/textures/q1/wizmet1_4_height.png
 
 textures/q1/wizmet1_5:
@@ -17646,12 +17667,14 @@ textures/q1/wmet4_20_jm:
 textures/q1/wmet4_21_jm:
 	texture_base materialDev/textures/q1/wmet4_21_jm.png
 #	texture_normals materialDev/textures/q1/wmet4_21_jm_n.png
-#	texture_roughness materialDev/textures/q1/wmet4_21_jm_rough.png
+	texture_roughness materialDev/textures/q1/wmet4_21_jm_rough.png
 #	texture_metallic materialDev/textures/q1/wmet4_21_jm_metal.png
 #	texture_height materialDev/textures/q1/wmet4_21_jm_height.png
-#	texture_emissive materialDev/textures/q1/wmet4_21_jm_light.png
+	texture_emissive materialDev/textures/q1/wmet4_21_jm_emit.png
 #	2.8% of it glows (Quake's fullbright colours)
 	is_light 1
+	emissive_factor 2
+	light_factor 2
 
 textures/q1/wmet4_22_jm:
 	texture_base materialDev/textures/q1/wmet4_22_jm.png
@@ -19242,6 +19265,7 @@ progs/g_nail_00_00:
 #	texture_normals materialDev/progs/g_nail_00_00_n.png
 	texture_roughness materialDev/progs/g_nail_00_00_rough.png
 	texture_metallic materialDev/progs/g_nail_00_00_metal.png
+	base_factor 2.5
 #	texture_height materialDev/progs/g_nail_00_00_height.png
 
 progs/g_nail_mdl_00_00:

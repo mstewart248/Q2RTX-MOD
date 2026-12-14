@@ -137,6 +137,11 @@ typedef struct centity_s {
     vec3_t          blood_origin, blood_angles;
     int             blood_frame;
     float           blood_scale;
+
+    // a rocket: cl.time when NVIDIA Flow last turned its trail away (room) and
+    // the particle flame burned instead, 0 never - its model's own flame cards
+    // are drawn again then (CL_RocketFlowBurns)
+    int             flow_flame_refused;
 } centity_t;
 
 extern centity_t    cl_entities[MAX_EDICTS];
@@ -1554,6 +1559,7 @@ typedef struct cdlight_s {
 
 void CL_BigTeleportParticles(const vec3_t org);
 void CL_RocketTrail(const vec3_t start, const vec3_t end, centity_t *old);
+bool CL_RocketFlowBurns(const centity_t *cent);
 void CL_GrenadeTrail(const vec3_t start, const vec3_t end, centity_t *old);
 bool CL_IsLavaBall(int modelindex);
 void CL_LavaBallTrail(const vec3_t start, const vec3_t end, centity_t *old);

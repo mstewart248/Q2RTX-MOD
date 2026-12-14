@@ -400,6 +400,12 @@ static bool LE_MuzzlePickable(const editlight_t *l)
    its own light. One light per gun, made at its first flash: yours by your
    view model (progs/v_shot.mdl, progs/v_rock.mdl ...), anyone else's by their
    own model (progs/soldier.mdl, progs/enforcer.mdl, progs/player.mdl).
+   The SAME light in every episode (LE_Q1MuzzleName): the game names its
+   models by episode - id1/id1/progs/v_shot.mdl, id1/hipnotic/progs/
+   v_shot.mdl, id1/rogue/... - and keyed by that, a gun changed on one
+   episode's map (or demo: the attract loop goes from id1 to hipnotic to
+   rogue) came back as the game has it on the next episode's (Matt
+   2026-12-13: "my changes might not be saving").
    Where: an offset - forward, left, up - from the game's place, 16 up and 18
    along the shooter's facing, in the shooter's frame; it follows the shooter
    for the flash's tenth of a second. Not stated: as before - (1, 0.85, 0.6),
@@ -1531,6 +1537,21 @@ static void LE_D3CarriedLights(void)
                     made, made == 1 ? "" : "s");
 }
 
+// A Quake gun's light's key: its model without the episode the game named it
+// by - id1/<episode>/progs/v_shot.mdl is progs/v_shot.mdl, one light for
+// that gun in every episode (QUAKE'S FLASHES OF LIGHT). Anything else as it is.
+static void LE_Q1MuzzleName(const char *name, char *out, size_t size)
+{
+    if (!Q_strncasecmp(name, "id1/", 4)) {
+        const char *rest = strchr(name + 4, '/');
+        if (rest && rest[1]) {
+            Q_strlcpy(out, rest + 1, size);
+            return;
+        }
+    }
+    Q_strlcpy(out, name, size);
+}
+
 // A GUN'S FLASH OF LIGHT: the light for the gun with view model `weapon`, NULL none
 static editlight_t *LE_MuzzleFor(const char *weapon)
 {
@@ -1641,15 +1662,24 @@ static void LE_ReadMuzzleLights(int fam)
             *p = 0;
         const char *t = s + strspn(s, " \t\r");
         if (!(t[0] == '/' && t[1] == '/')) {
+            char key[MAX_QPATH];
+
             Cmd_TokenizeString(s, false);
             const int argc = Cmd_Argc();
+            // a Quake gun by its model without the episode (LE_Q1MuzzleName);
+            // an older file's lines of one gun from each episode come to one
+            // light, the first line's - id1's own, written before the others
+            if (fam == LE_FAM_Q1)
+                LE_Q1MuzzleName(Cmd_Argv(1), key, sizeof(key));
+            else
+                Q_strlcpy(key, Cmd_Argv(1), sizeof(key));
             if (argc >= 2 && !strcmp(Cmd_Argv(0), off_word)) {
-                LE_MuzzleSetOff(Cmd_Argv(1), fam);
+                LE_MuzzleSetOff(key, fam);
                 kept_off++;
-            } else if (argc >= 5 && !strcmp(Cmd_Argv(0), word) && !LE_MuzzleFor(Cmd_Argv(1)) &&
+            } else if (argc >= 5 && !strcmp(Cmd_Argv(0), word) && !LE_MuzzleFor(key) &&
                        le_num_lights < MAX_EDIT_LIGHTS) {
                 editlight_t *l = &le_lights[le_num_lights++];
-                LE_MuzzleMake(l, Cmd_Argv(1));
+                LE_MuzzleMake(l, key);
                 l->automatic = false;
                 l->muzzle_q1 = fam == LE_FAM_Q1;
                 l->muzzle_proj = fam == LE_FAM_PROJ;
@@ -1715,6 +1745,8 @@ static void LE_WriteMuzzleFile(int fam)
         FS_FPrintf(f, "// muzzle \"<view model, or the shooter's model>\"  <forward left up from the game's"
                       " place: 16 up, 18 in front>  [rgb r g b] [bright n] [radius r] [vol v] [cone d]"
                       " [aim f l u] [glow n]\n");
+        FS_FPrintf(f, "// (the model as progs/..., without the episode: one light for that gun in every"
+                      " episode)\n");
         FS_FPrintf(f, "// (not stated: as the game has it - 1 0.85 0.6, 200..231 a shot, radius 10)\n");
         FS_FPrintf(f, "// muzzleoff \"<model>\"   deleted: no flash of light\n");
     } else {
@@ -4353,7 +4385,7 @@ static bool LE_Q1MuzzleKey(int entnum, char *out, size_t size)
     name = cl.configstrings[CS_MODEL(index)];
     if (!name[0])
         return false;
-    Q_strlcpy(out, name, size);
+    LE_Q1MuzzleName(name, out, size);   // the same gun in every episode
     return true;
 }
 

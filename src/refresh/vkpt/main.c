@@ -4360,10 +4360,60 @@ static void d3_fade_instance(ModelInstance* instance, const entity_t* entity, ui
    into the floor or a wall - the first of a few points nearby in open space. -1
    when none is. fill_model_instance's rule, and the flame lights' fallback (A
    FLAME'S LIGHTS STAY IN THEIR CLUSTERS AS IT FLICKERS). */
+static cvar_t* cvar_pt_model_cluster_joints;
+
 static int entity_origin_cluster(const entity_t* entity)
 {
 	if (!bsp_world_model || !entity)
 		return -1;
+
+	/* WHERE ITS SKELETON IS (Matt, 2026-12-13, RoE erebus1's intro: "only the
+	   indirect light is effecting the character model" - a light of 512 and
+	   num_bounce_rays 0 left the marine black, and the fire beside him gave no
+	   orange; the grenade by the fire was black too). A model Doom 3's game
+	   poses (entity_t.joints) stands where its joints put it, which can be far
+	   from its entity: a cinematic's actors are placed at an anchor and their
+	   animation carries them off - erebus1_intro_plyr_heart_1 stands at
+	   -182 970 0 and plays by the heart statue round -190 1276 150, the
+	   detonator at 9 -1149 0 - so the cluster of the origin, another area's,
+	   gave them another area's light list: lit by bounces only. The box round
+	   its joints, placed as the entity is: its centre's cluster, else the
+	   origin's rules below. pt_model_cluster_joints 0: the origin's, as before.
+	   Live. */
+	if (!cvar_pt_model_cluster_joints)
+		cvar_pt_model_cluster_joints = Cvar_Get("pt_model_cluster_joints", "1", 0);
+	if (cvar_pt_model_cluster_joints->integer && entity->joints && entity->num_joints > 0
+		&& !(entity->model & 0x80000000))
+	{
+		const model_t* model = MOD_ForHandle(entity->model);
+		if (model && model->iqmData && (uint32_t)entity->num_joints == model->iqmData->num_poses
+			&& model->iqmData->num_poses == model->iqmData->num_joints)
+		{
+			vec3_t lo, hi;
+			VectorSet(lo, entity->joints[3], entity->joints[7], entity->joints[11]);
+			VectorCopy(lo, hi);
+			for (int j = 1; j < entity->num_joints; j++)
+			{
+				const float* m = entity->joints + j * 12;     // 3x4 row-major, translation in column 3
+				const float t[3] = { m[3], m[7], m[11] };
+				for (int a = 0; a < 3; a++)
+				{
+					lo[a] = min(lo[a], t[a]);
+					hi[a] = max(hi[a], t[a]);
+				}
+			}
+			vec3_t axis[3];
+			AnglesToAxis(entity->angles, axis);
+			const float scale = (entity->scale != 0.f) ? entity->scale : 1.f;
+			vec3_t centre;
+			VectorCopy(entity->origin, centre);
+			for (int a = 0; a < 3; a++)
+				VectorMA(centre, (lo[a] + hi[a]) * 0.5f * scale, axis[a], centre);
+			const int c = BSP_PointLeaf(bsp_world_model->nodes, centre)->cluster;
+			if (c >= 0)
+				return c;
+		}
+	}
 
 	int cluster = BSP_PointLeaf(bsp_world_model->nodes, entity->origin)->cluster;
 
@@ -4729,6 +4779,29 @@ static void transform_window_light(const light_poly_t* src, const float* m, ligh
    unlocked lock light cast its locked red). Live. */
 static cvar_t* cvar_pt_light_d3_remap;
 
+/* PLACED INSTANCES' LIGHTS (Matt, 2026-12-13, erebus1: "I set this light
+   texture to is_light 1 and it stopped casting light"). A model's light polys
+   are made from its mesh's own material as it loads; a placed model draws its
+   instance of that material for where it stands (get_mesh_material,
+   MAT_EntityInstance) - Gen1_Light_01's lamp, y_utilitylamp.lwo, wears
+   striplight3#d369e281. 'is_light 1' on that instance made it a light, so the
+   bounce rays that met its glow stopped counting it (a light's glow is its
+   light polys' to give: indirect_lighting.rgen is_analytic_light) - and its
+   base, striplight3, is no light, so the model had no light polys to give it:
+   the lamp glowed brighter and the room went black. Now the instance's own
+   light polys are made from it (d3_skin_model_lights, as a skin's are), and
+   an instance whose is_light is 0 on a model whose base is a light casts none
+   (instance_model_lights, MAT_RemappedLight's rule). pt_light_instance 0: the
+   base's light polys only, as before. Live. */
+static cvar_t* cvar_pt_light_instance;
+
+static bool light_instances_on(void)
+{
+	if (!cvar_pt_light_instance)
+		cvar_pt_light_instance = Cvar_Get("pt_light_instance", "1", 0);
+	return cvar_pt_light_instance->integer != 0;
+}
+
 /* A FLAME'S LIGHTS STAY IN THEIR CLUSTERS AS IT FLICKERS (pt_light_frame0_cluster,
    live). A vertex-animated model's glowing triangles are taken from the frame it
    draws (model_light_polys), and each looked its cluster up from its own centre
@@ -4930,6 +5003,7 @@ static void instance_model_lights(int num_light_polys, const light_poly_t* light
 	// its light polys mostly share one material, so one lookup does them all
 	const pbr_material_t* last_base = NULL;
 	const pbr_material_t* last_material = NULL;
+	const bool instance_lights = light_instances_on();  // PLACED INSTANCES' LIGHTS
 	int entity_cluster = -2;	// not looked up yet (cluster_polys' fallback)
 
 	for (int nlight = 0; nlight < num_light_polys; nlight++)
@@ -5025,7 +5099,14 @@ static void instance_model_lights(int num_light_polys, const light_poly_t* light
 				last_material = MAT_EntityInstance(last_base, entity->origin);
 			}
 			if (last_material)
+			{
+				// one whose is_light is 0 casts none; another glow, its colour
+				// (PLACED INSTANCES' LIGHTS)
+				if (instance_lights && last_material != dst_light->material
+					&& !MAT_RemappedLight(dst_light->material, last_material, dst_light->color, dst_light->color))
+					continue;
 				dst_light->material = (pbr_material_t*)last_material;
+			}
 		}
 		dst_light->style = src_light->style;
 		dst_light->type = is_window ? DYNLIGHT_WINDOW : DYNLIGHT_POLYGON;
@@ -5865,18 +5946,23 @@ static void d3_model_light_styles(const entity_t *entity, int first)
    glowing triangles as a model's own light polys do, posed and placed the
    same way. A mesh whose own material is a light already has its polys
    swapped (instance_model_lights, MAT_RemappedLight); a Doom 3 screen has
-   d3_screen_model_lights. pt_light_d3_remap 0: none (as before). Live. */
+   d3_screen_model_lights. pt_light_d3_remap 0: none (as before). Live.
+   And a placed model's instance of its material that is a light when the
+   material is none - any game's (PLACED INSTANCES' LIGHTS, pt_light_instance):
+   the material the mesh draws there, skin then instance, as get_mesh_material
+   picks it. */
 static void d3_skin_model_lights(const entity_t *entity, const model_t *model, int entity_index)
 {
 	static light_poly_t *scratch;
 	static int scratch_size;
 
-	if (!entity->material_remap || model->type != MOD_ALIAS || !model->meshes || !bsp_world_model
-	    || model->model_class == MCLASS_FLASH)
+	if (model->type != MOD_ALIAS || !model->meshes || !bsp_world_model || model->model_class == MCLASS_FLASH)
 		return;
 	if (!cvar_pt_light_d3_remap)
 		cvar_pt_light_d3_remap = Cvar_Get("pt_light_d3_remap", "1", 0);
-	if (!cvar_pt_light_d3_remap->integer)
+	const bool remap = entity->material_remap && cvar_pt_light_d3_remap->integer;
+	const bool instances = light_instances_on() && !(entity->flags & RF_WEAPONMODEL);
+	if (!remap && !instances)
 		return;
 
 	int count = 0;
@@ -5884,7 +5970,13 @@ static void d3_skin_model_lights(const entity_t *entity, const model_t *model, i
 	{
 		const maliasmesh_t *mesh = model->meshes + m;
 		const pbr_material_t *base = mesh->numskins ? mesh->materials[0] : NULL;
-		const pbr_material_t *mat = MAT_Remapped(entity, base);
+		const pbr_material_t *mat = remap ? MAT_Remapped(entity, base) : base;
+		if (instances && mat && mat->has_entity_instances)
+		{
+			const pbr_material_t *instance = MAT_EntityInstance(mat, entity->origin);
+			if (instance)
+				mat = instance;
+		}
 		if (!base || !mat || mat == base || !(mat->flags & MATERIAL_FLAG_LIGHT) || !mat->image_emissive
 		    || mat->d3_gui_slot1 > 0 || ((base->flags & MATERIAL_FLAG_LIGHT) && base->image_emissive))
 			continue;
@@ -6048,7 +6140,8 @@ prepare_entities(EntityUploadInfo* upload_info)
 
 			// a Doom 3 screen swapped onto it and made a light (a door's panel)
 			d3_screen_model_lights(entity, model, i);
-			// a Doom 3 skin's glowing material on a mesh whose own is no light (the crates' lamps)
+			// a Doom 3 skin's glowing material on a mesh whose own is no light (the crates' lamps),
+			// or its placed instance's (PLACED INSTANCES' LIGHTS: erebus1's utility lamp)
 			d3_skin_model_lights(entity, model, i);
 			// Doom 3's flashlight's lens, made the light (d3_flashlight_emissive)
 			d3_lens_lights(entity, model, i);
