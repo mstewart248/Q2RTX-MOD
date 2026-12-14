@@ -138,6 +138,12 @@ NVSDK_NGX_Result d3d12_ngx_evaluate(ID3D12GraphicsCommandList *cmd, NVSDK_NGX_Ha
    does it. Not yet confirmed on hardware. */
 #define D3D12_NGX_FEATURE_DLSS5 ((NVSDK_NGX_Feature)18)
 
+NVSDK_NGX_Result d3d12_ngx_requirements(IDXGIAdapter *adapter, const NVSDK_NGX_FeatureDiscoveryInfo *info,
+                                        NVSDK_NGX_FeatureRequirement *out)
+{
+    return NVSDK_NGX_D3D12_GetFeatureRequirements(adapter, info, out);
+}
+
 NVSDK_NGX_Result d3d12_ngx_new_params(NVSDK_NGX_Parameter **params)
 {
     *params = NULL;

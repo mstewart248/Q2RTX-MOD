@@ -76,6 +76,10 @@ NVSDK_NGX_Result d3d12_ngx_evaluate(ID3D12GraphicsCommandList *cmd, NVSDK_NGX_Ha
    already (DLSS5DescribeEvaluation); the resources go over as D3D12 ones, as NGX's
    helpers hand theirs (SetD3d12Resource). `control` is DLSSNR.ControlMask, NULL for none
    (pt_dlss5_volumetric 0) - set either way, since the block outlives the frame. */
+// NVSDK_NGX_D3D12_GetFeatureRequirements on `adapter` (DLSSNR.c's
+// DLSS5_PublishAvailability: whether this GPU can run nvngx_dlssnr.dll)
+NVSDK_NGX_Result d3d12_ngx_requirements(IDXGIAdapter *adapter, const NVSDK_NGX_FeatureDiscoveryInfo *info,
+                                        NVSDK_NGX_FeatureRequirement *out);
 NVSDK_NGX_Result d3d12_ngx_new_params(NVSDK_NGX_Parameter **params);
 void d3d12_ngx_destroy_params(NVSDK_NGX_Parameter *params);
 NVSDK_NGX_Result d3d12_ngx_dlss5_create(ID3D12GraphicsCommandList *cmd, NVSDK_NGX_Parameter *params,

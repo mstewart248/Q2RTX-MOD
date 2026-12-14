@@ -308,6 +308,66 @@ static bool V_MapFlashlight(void)
     return stat == STAT_FLASHLIGHT_ON || stat == 1;
 }
 
+/*
+THE FLASHLIGHT KEY (GitHub #57)
+
+`flashlight`: the player's flashlight on and off whenever he likes, on Quake
+II's and Quake 1's levels (Quake III's too) - the key the menus bind (Action
+Key Bindings and Gamepad Bindings, "flashlight"). Nothing is bound to it: the
+games stay as they were made unless a player asks for the light. Doom 3 has
+its own flashlight, a weapon of its own, and keeps it.
+
+It flips what shows now, through cl_flashlight: off -> 1 (on, whatever the map
+says). On -> 0, or -1 when the map lit it (trigger_flashlight, The Reckoning's
+item_flashlight: STAT_FLASHLIGHT) - and that -1 goes back to 0 once the map
+puts its own light out (V_FlashlightKeyFrame), so the map's next dark stretch
+lights it again. The click is the rerelease item's (items/flashlight_on/off).
+Client only: no server knows of it, so it works on any server, and only this
+player sees the light.
+*/
+static bool flashlight_key_off;     // the key set cl_flashlight -1 over a map's light
+
+static bool V_FlashlightShowing(void)
+{
+    return cl_flashlight->integer > 0 ||
+           (cl_flashlight->integer == 0 && V_MapFlashlight());
+}
+
+static void V_Flashlight_f(void)
+{
+    if (CL_D3_Active())
+        return;     // Doom 3's own flashlight (its weapon), not this one
+
+    const bool on = !V_FlashlightShowing();
+
+    flashlight_key_off = false;
+    if (on) {
+        Cvar_Set("cl_flashlight", "1");
+    } else if (V_MapFlashlight()) {
+        Cvar_Set("cl_flashlight", "-1");
+        flashlight_key_off = true;
+    } else {
+        Cvar_Set("cl_flashlight", "0");
+    }
+
+    S_StartLocalSound(on ? "items/flashlight_on.wav" : "items/flashlight_off.wav");
+    if (on && !CL_PathTraced())
+        Com_Printf("The flashlight needs the path tracer (vid_rtx 1 or 3).\n");
+}
+
+// the key's -1 over a map's light lasts until the map puts that light out
+static void V_FlashlightKeyFrame(void)
+{
+    if (!flashlight_key_off)
+        return;
+    if (cl_flashlight->integer != -1)
+        flashlight_key_off = false;     // set since, by hand or by the key
+    else if (!V_MapFlashlight()) {
+        Cvar_Set("cl_flashlight", "0");
+        flashlight_key_off = false;
+    }
+}
+
 void V_Flashlight(void)
 {
     if(CL_PathTraced()) {
@@ -794,8 +854,9 @@ void V_RenderView(void)
         // trigger_flashlight state, so either one turns the light on.
         // cl_flashlight -1 keeps it off even when the map asks for it.
         // Games from before STAT_FLASHLIGHT_ON wrote 1 (old demos).
-        if((cl_flashlight->integer > 0 ||
-           (cl_flashlight->integer == 0 && V_MapFlashlight())) && !CL_LevelshotActive())
+        // The flashlight key (V_Flashlight_f) works through cl_flashlight.
+        V_FlashlightKeyFrame();
+        if(V_FlashlightShowing() && !CL_LevelshotActive())
             V_Flashlight();
 
         // never let it sit exactly on a node line, because a water plane can
@@ -926,6 +987,7 @@ static const cmdreg_t v_cmds[] = {
     { "viewpos", V_Viewpos_f },
     { "+zoom", V_ZoomDown_f },
     { "-zoom", V_ZoomUp_f },
+    { "flashlight", V_Flashlight_f },
     { NULL }
 };
 

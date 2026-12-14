@@ -7411,7 +7411,14 @@ evaluate_taa_settings(const reference_mode_t* ref_mode)
 	qboolean dlssEnabled = DLSSEnabled();
 
 	if (dlssEnabled) {
-		flt_taa = AA_MODE_OFF;
+		// DLSS resolves temporally itself. Under Ray Reconstruction the player may put
+		// TAA back underneath it (turning RR on sets flt_taa 0 - DLSS.c's
+		// DlssRayReconstructionSelected): at render resolution, as DLSS upscales.
+		// Super Resolution alone keeps it off, as before.
+		if (!DLSSRayReconstructionActive())
+			flt_taa = AA_MODE_OFF;
+		else if (flt_taa == AA_MODE_UPSCALE)
+			flt_taa = AA_MODE_TAA;
 	}
 
 	if (flt_taa == AA_MODE_TAA)

@@ -59,13 +59,18 @@ extern cvar_t* scr_viewsize;
 extern cvar_t* vid_rtx;
 int oldCvarValue;
 
-/* DLSS Ray Reconstruction edge state - see the long note above
-   DlssAnnounceRayReconstruction. Declared up here with the rest of the file-scope
-   state because InitDLSSCvars seeds it and sits above the function that uses it.
-
-   -1 means NOTHING OBSERVED YET, so the first callback is startup reporting what
-   the config held rather than the player flipping the switch. */
-static int dldn_last_state = -1;      // -1 unknown, 0 off, 1 on
+/* Ray Reconstruction taking over from TAA and the denoiser - see the long note above
+   DlssRayReconstructionSelected. Up here because InitDLSSCvars seeds them.
+   dldn_prev is pt_dlss_dldn as the player last left it, the "before" of the edge
+   test (pt_dlss's is oldCvarValue). The two held cvars are what turning RR on
+   switched off, given back when it goes off; -1 holds nothing. */
+static int dldn_prev = 0;
+static cvar_t* cvar_pt_dlss_dldn_prev_taa = NULL;
+static cvar_t* cvar_pt_dlss_dldn_prev_denoiser = NULL;
+extern cvar_t* cvar_flt_enable;     // main.c's UBO cvar list
+static qboolean RRSelectedBy(int dlss, int dldn);
+static void DlssRayReconstructionSelected(qboolean was, qboolean now);
+static void DlssRayReconstructionUpgrade(void);
 
 void InitDLSSCvars() 
 {
@@ -144,9 +149,11 @@ void InitDLSSCvars()
     oldCvarValue = cvar_pt_dlss->integer;
     cvar_pt_dlss->changed = viewsize_changed;
     cvar_pt_dlss_dldn->changed = DlssModeChanged;
-    // Seed the RR edge detector with what the config left, so loading a config
-    // with RR already on does not read as the player turning it on and announce it.
-    dldn_last_state = cvar_pt_dlss_dldn->integer ? 1 : 0;
+    // Seed the RR edge test with what the config left, so loading a config with RR
+    // already on does not read as the player turning it on.
+    dldn_prev = cvar_pt_dlss_dldn->integer;
+    cvar_pt_dlss_dldn_prev_taa = Cvar_Get("pt_dlss_dldn_prev_taa", "-1", CVAR_ARCHIVE);
+    cvar_pt_dlss_dldn_prev_denoiser = Cvar_Get("pt_dlss_dldn_prev_denoiser", "-1", CVAR_ARCHIVE);
     cvar_pt_dlss_split_fields->changed = DlssSplitFieldsChanged;
     cvar_pt_dlss_field_res->changed = DlssFieldResChanged;
     // The mode the config left, without viewsize_changed's vid_rtx 0/1: the renderer is
@@ -211,6 +218,11 @@ qboolean DLSSRayReconstructionActive() {
 // True when RR should be the *only* denoiser, i.e. A-SVGF must be skipped.
 qboolean DLSSBypassDenoiser() {
     if (!DLSSRayReconstructionActive())
+        return qfalse;
+    // flt_enable 1 under RR: the player turned the denoiser back on after RR switched
+    // it off (DlssRayReconstructionSelected), so A-SVGF runs under RR - the path
+    // pt_dlss_bypass_denoiser 0 takes
+    if (cvar_flt_enable && cvar_flt_enable->integer != 0)
         return qfalse;
     return (cvar_pt_dlss_bypass_denoiser != NULL && cvar_pt_dlss_bypass_denoiser->integer != 0)
         ? qtrue : qfalse;
@@ -704,6 +716,10 @@ void DLSSPublishAvailability(void)
     Cvar_FullSet("pt_dlss_available", sr ? "1" : "0", CVAR_ROM, FROM_CODE);
     Cvar_FullSet("pt_dlss_dldn_available", dlssRRAvailable ? "1" : "0", CVAR_ROM, FROM_CODE);
     Cvar_FullSet("pt_dlss_fg_available", dlssFGAvailable ? "1" : "0", CVAR_ROM, FROM_CODE);
+    // DLSS 5: its DLL and, NGX up, whether this GPU can run it (RTX 50 today)
+    DLSS5_PublishAvailability();
+    // an older config's TAA and denoiser under RR, once NGX has said RR runs here
+    DlssRayReconstructionUpgrade();
 }
 
 qboolean AreSameDLSSFeatureValues(struct DLSSRenderResolution resObject) {
@@ -1442,6 +1458,13 @@ char* GetFolderPath()
    Vulkan. */
 void DLSSModeSelected(cvar_t* self) {
 
+    /* pt_dlss on with RR selected turns RR on, and off turns it off (see
+       DlssRayReconstructionSelected). From InitDLSSCvars oldCvarValue is this value
+       already, so start-up is no edge. */
+    if (cvar_pt_dlss_dldn)
+        DlssRayReconstructionSelected(RRSelectedBy(oldCvarValue, cvar_pt_dlss_dldn->integer),
+                                      RRSelectedBy(self->integer, cvar_pt_dlss_dldn->integer));
+
     recreateSwapChain = qtrue;
 
     /* The user picked a mode, so retry creation even if a previous attempt gave up. */
@@ -1478,7 +1501,7 @@ void viewsize_changed(cvar_t* self) {
 
 /*
 ================================================================================
-DLSS RAY RECONSTRUCTION TAKES OVER FROM TAA AND THE SVGF DENOISER
+DLSS RAY RECONSTRUCTION SWITCHES TAA AND THE SVGF DENOISER OFF
 
 RR is a denoiser AND a temporal upscaler, so running the old pair underneath it
 means denoising twice and resolving temporally twice. The RR integration guide is
@@ -1486,45 +1509,113 @@ explicit that it wants the raw noisy signal - A-SVGF's temporal accumulation
 violates the independent-sample assumption RR is built on - and TAA on top of
 RR's own temporal resolve just adds lag and smearing.
 
-THE RENDERER ALREADY DOES THIS, PER FRAME, FROM THE LIVE STATE:
+THE CONTRACT (Matt, 12-13: "when people turn on ray reconstruction TAA and the
+denoiser should go off. If they want to turn them on after for whatever reason
+they should be able to"):
 
-  evaluate_reference_mode()  ref_mode->rr_denoiser = DLSSBypassDenoiser();
-                             if (rr_denoiser) enable_denoiser = false;
-  evaluate_taa_settings()    if (DLSSEnabled()) flt_taa = AA_MODE_OFF;
-                             and it returns early when enable_denoiser is false
-  vkpt_screen_image_profile() drops the A-SVGF image group on !DLSSBypassDenoiser(),
-                             so the memory is not spent either
+  RR selected     flt_taa and flt_enable are SET to 0, so the menu shows them off.
+                  What they were is held in pt_dlss_dldn_prev_taa / _denoiser.
+  turned back on  obeyed under RR: flt_enable 1 runs A-SVGF under it
+                  (DLSSBypassDenoiser false - pt_dlss_bypass_denoiser 0's path),
+                  flt_taa 1 or 2 runs TAA at render resolution under it
+                  (evaluate_taa_settings; DLSS does the upscaling). TAA is the last
+                  stage of A-SVGF, so as without DLSS it needs the denoiser on.
+  RR off          each is given back from the held value, unless the player set it
+                  since (it is no longer 0); the held values are cleared.
 
-so nothing here needs to - or should - write flt_taa and flt_enable.  It used to,
-and that is what made turning DLSS off ruin the picture: the zeroes it wrote were
-archived into q2config.cfg, and the restore only fired on the pt_dlss_dldn ON->OFF
-edge.  Setting pt_dlss 0 takes RR out of the picture by a different door, so the
-player was left with no DLSS, no denoiser and no anti-aliasing at once - raw 1-spp
-path tracing.  Worse, the saved pair lived in file-scope ints that do not survive a
-restart, so after the next launch even toggling pt_dlss_dldn could not put them
-back: the settings were gone for good.
+"Selected" is pt_dlss != 0 AND pt_dlss_dldn != 0 AND RR's DLL usable - taken from
+the player's changes only (both cvars' callbacks), so loading a config never
+counts, and pt_dlss 0 is an "RR off" like pt_dlss_dldn 0.
 
-What is left is the announcement.  The cvars keep saying what the player chose and
-RR overrides them while it runs, which is the same contract pt_dlss_bypass_denoiser
-already had.
+WHY THE HELD VALUES ARE CVARS. An earlier build wrote the pair and restored it from
+file-scope ints, only on the pt_dlss_dldn ON->OFF edge: pt_dlss 0 left the player
+with no DLSS, no denoiser and no anti-aliasing - raw 1-spp - and a restart lost the
+ints for good. It was then taken out, and RR overrode the pair per frame instead,
+which left the menu showing them on and made turning them back on do nothing.
+Archived cvars survive the restart, and pt_dlss's callback closes the other door.
+
+OLDER CONFIGS. A config that has RR on and holds nothing comes from those builds,
+whose flt_taa / flt_enable (often still the defaults, 2 and 1) were ignored under RR
+and are now obeyed. DlssRayReconstructionUpgrade switches them off once, as turning
+RR on does, once NGX says RR runs here - so the picture does not change.
 ================================================================================
 */
-static void DlssAnnounceRayReconstruction(int now_on)
+static qboolean RRSelectedBy(int dlss, int dldn)
 {
-    if (dldn_last_state == now_on)
+    return (dlss != 0 && dldn != 0 && dlssRRAvailable) ? qtrue : qfalse;
+}
+
+// a value held for the RR-off restore: what it was, or (upgrade only) the default
+// where that was already 0, so turning RR off never leaves raw 1-spp
+static int HeldValue(const cvar_t* var, qboolean upgrade)
+{
+    if (var->integer != 0 || !upgrade)
+        return var->integer;
+    return atoi(var->default_string);
+}
+
+static void DlssRayReconstructionSelected(qboolean was, qboolean now)
+{
+    cvar_t* taa = Cvar_FindVar("flt_taa");
+    cvar_t* denoiser = Cvar_FindVar("flt_enable");
+
+    if (was == now || !taa || !denoiser)
         return;
 
-    int was_known = (dldn_last_state != -1);
-    dldn_last_state = now_on;
+    if (now) {
+        Cvar_SetInteger(cvar_pt_dlss_dldn_prev_taa, HeldValue(taa, qfalse), FROM_CODE);
+        Cvar_SetInteger(cvar_pt_dlss_dldn_prev_denoiser, HeldValue(denoiser, qfalse), FROM_CODE);
+        // FROM_MENU: the player's own change, archived, with the cvars' callbacks
+        Cvar_SetInteger(taa, 0, FROM_MENU);
+        Cvar_SetInteger(denoiser, 0, FROM_MENU);
+        Com_Printf("DLSS Ray Reconstruction on: anti-aliasing (flt_taa) and the denoiser "
+                   "(flt_enable) switched off - RR does both. Turn either back on to run it "
+                   "under RR; turning RR off gives them back.\n");
+        return;
+    }
 
-    // Nothing to say on the very first observation - that is startup telling us
-    // what the config held, not the player flipping the switch.
-    if (!was_known || !now_on)
+    const int heldTaa = cvar_pt_dlss_dldn_prev_taa->integer;
+    const int heldDenoiser = cvar_pt_dlss_dldn_prev_denoiser->integer;
+    if (heldTaa > 0 && taa->integer == 0)
+        Cvar_SetInteger(taa, heldTaa, FROM_MENU);
+    if (heldDenoiser > 0 && denoiser->integer == 0)
+        Cvar_SetInteger(denoiser, heldDenoiser, FROM_MENU);
+    Cvar_SetInteger(cvar_pt_dlss_dldn_prev_taa, -1, FROM_CODE);
+    Cvar_SetInteger(cvar_pt_dlss_dldn_prev_denoiser, -1, FROM_CODE);
+    if (heldTaa > 0 || heldDenoiser > 0)
+        Com_Printf("DLSS Ray Reconstruction off: anti-aliasing (flt_taa %d) and the denoiser "
+                   "(flt_enable %d) are back.\n", taa->integer, denoiser->integer);
+}
+
+/* See OLDER CONFIGS above. Once per process, from DLSSPublishAvailability once NGX is
+   up and has said whether RR runs here (dlssRRAvailable), so a config whose RR cannot
+   run keeps its denoiser. FROM_CODE: no callbacks at start-up; archived as a menu set
+   would be, or a default left out of the config would come back next launch. */
+static void DlssRayReconstructionUpgrade(void)
+{
+    static qboolean done;
+    cvar_t* taa = Cvar_FindVar("flt_taa");
+    cvar_t* denoiser = Cvar_FindVar("flt_enable");
+
+    if (done || !dlssObj.isInitalized || !dlssObj.pParams || !taa || !denoiser
+        || !cvar_pt_dlss_dldn_prev_taa || !cvar_pt_dlss_dldn_prev_denoiser)
+        return;
+    done = qtrue;
+
+    if (!RRSelectedBy(cvar_pt_dlss->integer, cvar_pt_dlss_dldn->integer)
+        || cvar_pt_dlss_dldn_prev_taa->integer != -1 || cvar_pt_dlss_dldn_prev_denoiser->integer != -1)
         return;
 
-    Com_Printf("DLSS Ray Reconstruction on: it is doing the denoising and the "
-               "anti-aliasing, so flt_enable and flt_taa are ignored until it is "
-               "off again. Your settings are untouched.\n");
+    Cvar_SetInteger(cvar_pt_dlss_dldn_prev_taa, HeldValue(taa, qtrue), FROM_CODE);
+    Cvar_SetInteger(cvar_pt_dlss_dldn_prev_denoiser, HeldValue(denoiser, qtrue), FROM_CODE);
+    if (taa->integer != 0 || denoiser->integer != 0)
+        Com_Printf("DLSS Ray Reconstruction is on: anti-aliasing (flt_taa %d) and the denoiser "
+                   "(flt_enable %d) switched off, as turning RR on now does. Turning RR off "
+                   "gives them back.\n", taa->integer, denoiser->integer);
+    Cvar_SetInteger(taa, 0, FROM_CODE);
+    Cvar_SetInteger(denoiser, 0, FROM_CODE);
+    taa->flags |= CVAR_ARCHIVE;
+    denoiser->flags |= CVAR_ARCHIVE;
 }
 
 void DlssModeChanged(cvar_t* self) {
@@ -1532,7 +1623,9 @@ void DlssModeChanged(cvar_t* self) {
     dlssModeChanged = qtrue;
 
     // Before the scr_viewsize switch below, which returns early in most cases.
-    DlssAnnounceRayReconstruction(cvar_pt_dlss_dldn->integer ? 1 : 0);
+    DlssRayReconstructionSelected(RRSelectedBy(cvar_pt_dlss->integer, dldn_prev),
+                                  RRSelectedBy(cvar_pt_dlss->integer, self->integer));
+    dldn_prev = self->integer;
 
     switch (cvar_pt_dlss->integer) {
     case -1:

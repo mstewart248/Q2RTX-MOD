@@ -406,6 +406,14 @@ static bool dlss_start(void)
 /* DLSS 5 (vkpt/DLSSNR.c) on this instance: its API half. The cvars, the feature's
    rebuilds, what the model is told and dlss5_info are DLSSNR.c's; ngx.c makes the calls.
    No pt_dlss5_drugs here (its loop is copies of Vulkan images). */
+static NVSDK_NGX_Result dlss5_requirements(const NVSDK_NGX_FeatureDiscoveryInfo *info,
+                                           NVSDK_NGX_FeatureRequirement *out)
+{
+    if (!d3d.adapter)
+        return NVSDK_NGX_Result_Fail;
+    return d3d12_ngx_requirements((IDXGIAdapter *)d3d.adapter, info, out);
+}
+
 static NVSDK_NGX_Parameter *dlss5_instance_params(void)
 {
     return ngx_params;
@@ -417,6 +425,7 @@ static NVSDK_NGX_Result dlss5_create(void *cmd, NVSDK_NGX_Parameter *params, NVS
 }
 
 static const dlss5_backend_t d3d12_dlss5_backend = {
+    .requirements = dlss5_requirements,
     .instance_params = dlss5_instance_params,
     .new_params = d3d12_ngx_new_params,
     .destroy_params = d3d12_ngx_destroy_params,
@@ -1089,7 +1098,8 @@ void d3d12_frontend_init(void)
     vkpt_init_frontend();
     vkpt_prep_backend = &d3d12_backend;
     // DLSS 5 (DLSSNR.c) through this renderer's NGX instance; pt_dlss5_available is
-    // what DLSS5_InitCvars found (nvngx_dlssnr.dll next to the exe)
+    // DLSS5_PublishAvailability's (the DLL next to the exe, and once NGX is up whether
+    // NGX says this GPU can run it)
     DLSS5_SetBackend(&d3d12_dlss5_backend);
     // no froxel volumes of this renderer's yet, no sky exposure bake
     vkpt_god_rays_cpu_reset();

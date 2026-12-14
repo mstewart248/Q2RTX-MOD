@@ -385,10 +385,11 @@ begin video_reconstruction
     ifeq pt_dlss_fg_available 1
     pairs --status "generates extra frames between rendered ones. Needs DLSS on. Pick the multiplier so base framerate x multiplier is about your refresh rate - so a HEAVIER scene wants a HIGHER multiplier, not a lower one (60Hz: 2x at 30fps base, 3x at 20, 4x at 15, 6x at 10). Check the base rate with pt_dlss_fg_stats 1. With vsync ON the presented rate is capped at refresh instead, and 2x is all that helps. Turn Reflex on with this. (pt_dlss_fg)" "DLSS Frame Generation" pt_dlss_fg off 0 2x 2 3x 3 4x 4 5x 5 6x 6
     endif
-    // Only when nvngx_dlssnr.dll is next to q2rtx.exe - it is not shipped. See
-    // DLSS5_InitCvars, which sets pt_dlss5_available.
+    // Only when nvngx_dlssnr.dll is next to q2rtx.exe - it is not shipped - and NGX
+    // says this GPU can run it (RTX 50 for now). See DLSS5_PublishAvailability, which
+    // sets pt_dlss5_available.
     ifeq pt_dlss5_available 1
-    pairs --status "neural rendering on the finished frame - the DLSS 5 model (nvngx_dlssnr.dll). RTX 50 series only. Runs after tone mapping and before frame generation and the HUD. dlss5_info in the console if it will not start (pt_dlss5)" \
+    pairs --status "neural rendering on the finished frame - the DLSS 5 model (nvngx_dlssnr.dll). Shown only on GPUs NVIDIA's DLL supports (RTX 50 series for now). Runs after tone mapping and before frame generation and the HUD. dlss5_info in the console if it will not start (pt_dlss5)" \
         "DLSS 5 Neural Rendering" pt_dlss5 off 0 on 1
     ifneq pt_dlss5 0
         action "DLSS 5 settings..." pushmenu dlss5
@@ -2649,6 +2650,8 @@ begin keys_gamepad
     bind --pad "next item" invnext
     bind --pad "drop item" invdrop
     bind --pad "inventory" inven
+    // client view.c THE FLASHLIGHT KEY (GitHub #57): unbound unless chosen
+    bind --pad "flashlight" flashlight
     bind --pad "walk (hold)" +speed
     bind --pad "center view" centerview
     bind --pad "help computer" help
@@ -2697,6 +2700,9 @@ begin keys
     bind "drop item" invdrop
     bind "prev item" invprev
     bind "next item" invnext
+    // client view.c THE FLASHLIGHT KEY (GitHub #57): the player's flashlight
+    // on and off whenever he likes; nothing bound to it unless chosen here
+    bind "flashlight" flashlight
     blank
     action "legacy keys..." pushmenu keys_legacy
 end

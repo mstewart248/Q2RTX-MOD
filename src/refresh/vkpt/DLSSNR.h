@@ -16,6 +16,13 @@ RTX Remix; the core loads nvngx_dlssnr.dll from next to q2rtx.exe itself. See DL
 void DLSS5_InitCvars(void);
 qboolean DLSS5Enabled(void);
 
+/* pt_dlss5_available (q2rtx.menu's DLSS 5 rows): nvngx_dlssnr.dll beside q2rtx.exe on an
+   NVIDIA GPU and, once NGX is up, what NGX says the DLL needs (GetFeatureRequirements,
+   feature 18: its minimum GPU architecture, RTX 50 for 310.9.16). A GPU NGX says cannot run
+   it hides the rows, and pt_dlss5 left on in a config counts as off. Before NGX is up the
+   DLL is all there is to go by, as for frame generation. Called by DLSSPublishAvailability. */
+void DLSS5_PublishAvailability(void);
+
 /* pt_dlss5_drugs: the game is paused and each frame's DLSS 5 result is fed back in as the
    next frame's input. main.c keeps photo mode out of the way while this is on. */
 qboolean DLSS5DrugsActive(void);
@@ -51,9 +58,12 @@ typedef struct {
    the D3D12 renderer gives its own (d3d12/frontend.c): the capability block of the NGX
    instance on the running device (NULL: NGX is not up), a parameter block of DLSS 5's own
    from it, the feature's creation into `cmd` (feature id 18) and its release, and a wait
-   for the idle GPU. Without `feedback` there is no pt_dlss5_drugs (its loop is copies of
-   Vulkan images). */
+   for the idle GPU. `requirements` is NGX's GetFeatureRequirements for the running device
+   (DLSS5_PublishAvailability). Without `feedback` there is no pt_dlss5_drugs (its loop is
+   copies of Vulkan images). */
 typedef struct {
+    NVSDK_NGX_Result        (*requirements)(const NVSDK_NGX_FeatureDiscoveryInfo* info,
+                                            NVSDK_NGX_FeatureRequirement* out);
     NVSDK_NGX_Parameter*    (*instance_params)(void);
     NVSDK_NGX_Result        (*new_params)(NVSDK_NGX_Parameter** params);
     void                    (*destroy_params)(NVSDK_NGX_Parameter* params);

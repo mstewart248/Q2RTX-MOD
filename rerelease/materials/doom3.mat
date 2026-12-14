@@ -1640,7 +1640,7 @@ doom3/textures/common/entitygui@92:
 doom3/textures/particles/pistol_mflash2_strip:
 	is_light 1
 	emissive_factor 2
-	light_factor 32
+	light_factor 64
 
 # doom3/models/mapobjects/swinglights/swinglighttex1 had no entry: written by 'mat save' / mat author
 doom3/models/mapobjects/swinglights/swinglighttex1:

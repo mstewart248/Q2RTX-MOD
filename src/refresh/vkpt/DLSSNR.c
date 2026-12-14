@@ -142,6 +142,12 @@ static cvar_t* cvar_pt_dlss5_drugs;
 
 /* THE API HALF (DLSSNR.h's dlss5_backend_t): Vulkan's NGX calls, unless the D3D12 renderer
    handed over its own (DLSS5_SetBackend). */
+static NVSDK_NGX_Result VulkanRequirements(const NVSDK_NGX_FeatureDiscoveryInfo* info,
+                                           NVSDK_NGX_FeatureRequirement* out)
+{
+    return NVSDK_NGX_VULKAN_GetFeatureRequirements(qvk.instance, qvk.physical_device, info, out);
+}
+
 static NVSDK_NGX_Parameter* VulkanInstanceParams(void)
 {
     return DLSSCapabilityParameters(qvk.device);
@@ -173,6 +179,7 @@ static void VulkanWaitIdle(void)
 }
 
 static const dlss5_backend_t vulkanBackend = {
+    .requirements = VulkanRequirements,
     .instance_params = VulkanInstanceParams,
     .new_params = VulkanNewParams,
     .destroy_params = VulkanDestroyParams,
@@ -435,11 +442,18 @@ static void PrintVram(NVSDK_NGX_Parameter* p)
         nr.feature ? "" : " (feature down)");
 }
 
+static void GpuSupportText(char* out, size_t size);
+static qboolean dlssnrPresent;
+
 static void dlss5_info_f(void)
 {
+    char gpuText[256];
+    GpuSupportText(gpuText, sizeof(gpuText));
     Com_Printf("DLSS 5 Neural Rendering (NGX feature 18, through the driver's NGX core)\n");
-    Com_Printf("  pt_dlss5 %d, DLSS %s, nvngx_dlssnr.dll next to q2rtx.exe: %s\n", cvar_pt_dlss5->integer,
-        DLSSEnabled() ? "on" : "OFF (required)", Cvar_VariableInteger("pt_dlss5_available") ? "yes" : "NO");
+    Com_Printf("  pt_dlss5 %d, DLSS %s, nvngx_dlssnr.dll next to q2rtx.exe: %s, menu rows %s\n",
+        cvar_pt_dlss5->integer, DLSSEnabled() ? "on" : "OFF (required)", dlssnrPresent ? "yes" : "NO",
+        Cvar_VariableInteger("pt_dlss5_available") ? "shown" : "hidden");
+    Com_Printf("  this GPU: %s\n", gpuText);
     Com_Printf("  parameters %s, feature %s %ux%u, frames %llu\n",
         nr.params ? "allocated" : "none",
         nr.feature ? "up" : "down", nr.width, nr.height, nr.frames);
@@ -485,8 +499,111 @@ static void ExeDir(wchar_t* out, size_t size)
 
 /* Whether nvngx_dlssnr.dll sits next to q2rtx.exe. The model is not something this
    project ships, so without it DLSS 5 stays off and the menu hides its settings
-   (pt_dlss5_available, read by q2rtx.menu). Checked once at startup. */
-static qboolean dlssnrPresent;
+   (pt_dlss5_available, read by q2rtx.menu). Checked once at startup. (Declared above
+   dlss5_info_f.) */
+
+/* WHETHER THIS GPU CAN RUN IT (DLSS5_PublishAvailability). NGX's GetFeatureRequirements for
+   feature 18 reads the requirement out of nvngx_dlssnr.dll itself: 310.9.16 asks for GPU
+   architecture 0x1B0 (RTX 50; frame generation asks 0x190, SR and RR 0x160 - measured
+   12-13 on the 5070 Ti), and a GPU below it gets NVSDK_NGX_FeatureSupportResult_
+   AdapterUnsupported. NVIDIA has said RTX 40 support will come in a later DLL; its lower
+   minimum then shows the rows by itself. Asked only while NGX is up: the first NGX call
+   in a process loads the core (~1.6 s measured), which DLSS's own start pays anyway, and
+   later calls cost ~1 ms. */
+static struct {
+    int                 state;      /* -1 not asked yet (the DLL decides), 0 this GPU can't, 1 can */
+    NVSDK_NGX_Result    result;     /* the call's result; a failed call leaves the DLL to decide */
+    unsigned            supported;  /* NVSDK_NGX_Feature_Support_Result bits, 0 = supported */
+    unsigned            minArch;    /* NV_GPU_ARCHITECTURE_ID */
+    qboolean            asked;
+} gpu = { -1, NVSDK_NGX_Result_Success, 0, 0, qfalse };
+
+static const char* ArchName(unsigned arch)
+{
+    switch (arch) {
+    case 0x160: return "RTX 20 series";
+    case 0x170: return "RTX 30 series";
+    case 0x190: return "RTX 40 series";
+    case 0x1B0: return "RTX 50 series";
+    default:    return "a newer GPU";
+    }
+}
+
+static void GpuSupportText(char* out, size_t size)
+{
+    if (!gpu.asked)
+        Q_snprintf(out, size, "not asked yet (NGX is not up; DLSS on brings it up)");
+    else if (NVSDK_NGX_FAILED(gpu.result))
+        Q_snprintf(out, size, "NGX could not say (GetFeatureRequirements 0x%08X) - going by the DLL",
+            (unsigned)gpu.result);
+    else if (gpu.state)
+        Q_snprintf(out, size, "supported (the DLL needs architecture 0x%X, %s, or newer)",
+            gpu.minArch, ArchName(gpu.minArch));
+    else
+        Q_snprintf(out, size, "NOT supported - the DLL needs architecture 0x%X (%s) or newer (%s%s%s%s0x%X)",
+            gpu.minArch, ArchName(gpu.minArch),
+            (gpu.supported & NVSDK_NGX_FeatureSupportResult_AdapterUnsupported) ? "adapter unsupported, " : "",
+            (gpu.supported & NVSDK_NGX_FeatureSupportResult_DriverVersionUnsupported) ? "driver too old, " : "",
+            (gpu.supported & NVSDK_NGX_FeatureSupportResult_OSVersionBelowMinimumSupported) ? "OS too old, " : "",
+            (gpu.supported & NVSDK_NGX_FeatureSupportResult_NotImplemented) ? "not implemented, " : "",
+            gpu.supported);
+}
+
+void DLSS5_PublishAvailability(void)
+{
+    qboolean available = dlssnrPresent && qvk.supports_ngx;
+
+#ifdef _WIN32
+    if (available && api->requirements && api->instance_params()) {
+        wchar_t dir[MAX_PATH];
+        ExeDir(dir, MAX_PATH);
+        const wchar_t* paths[1] = { dir };
+
+        NVSDK_NGX_FeatureCommonInfo common = { 0 };
+        common.PathListInfo.Path = paths;
+        common.PathListInfo.Length = 1;
+
+        /* what TryInit / d3d12_ngx_init tell NGX */
+        NVSDK_NGX_FeatureDiscoveryInfo info = { 0 };
+        info.SDKVersion = NVSDK_NGX_Version_API;
+        info.FeatureID = DLSS5_NGX_FEATURE;
+        info.Identifier.IdentifierType = NVSDK_NGX_Application_Identifier_Type_Project_Id;
+        info.Identifier.v.ProjectDesc.ProjectId = DLSS_PROJECT_ID;
+        info.Identifier.v.ProjectDesc.EngineType = NVSDK_NGX_ENGINE_TYPE_CUSTOM;
+        info.Identifier.v.ProjectDesc.EngineVersion = LONG_VERSION_STRING;
+        info.ApplicationDataPath = L"DLSSTemp/";
+        info.FeatureInfo = &common;
+
+        NVSDK_NGX_FeatureRequirement req;
+        memset(&req, 0, sizeof(req));
+        const NVSDK_NGX_Result r = api->requirements(&info, &req);
+        const int was = gpu.state;
+
+        gpu.asked = qtrue;
+        gpu.result = r;
+        if (NVSDK_NGX_FAILED(r)) {
+            /* Only an explicit "this GPU can't" hides it, as EnsureParams treats
+               DLSSNR.Available: a core that cannot answer gets to try the create. */
+            gpu.state = -1;
+        } else {
+            gpu.supported = (unsigned)req.FeatureSupported;
+            gpu.minArch = req.MinHWArchitecture;
+            gpu.state = req.FeatureSupported == NVSDK_NGX_FeatureSupportResult_Supported ? 1 : 0;
+        }
+
+        if (gpu.state != was) {
+            char text[256];
+            GpuSupportText(text, sizeof(text));
+            Com_Printf("DLSS 5: this GPU %s%s\n", text,
+                gpu.state == 0 ? " - its menu rows are hidden" : "");
+        }
+    }
+#endif
+
+    if (gpu.state == 0)
+        available = qfalse;
+    Cvar_FullSet("pt_dlss5_available", available ? "1" : "0", CVAR_ROM, FROM_CODE);
+}
 
 void DLSS5_InitCvars(void)
 {
@@ -562,8 +679,10 @@ void DLSS5_InitCvars(void)
 
 qboolean DLSS5Enabled(void)
 {
+    /* gpu.state 0: NGX says this GPU can't run the DLL - a pt_dlss5 1 left in a config
+       is off, as its hidden menu row can't turn it off */
     return cvar_pt_dlss5 && cvar_pt_dlss5->integer != 0 && !nr.failed && qvk.supports_ngx
-        && dlssnrPresent;
+        && dlssnrPresent && gpu.state != 0;
 }
 
 qboolean DLSS5ControlMask(void)
