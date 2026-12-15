@@ -2048,6 +2048,35 @@ static int d3e_floor_below( const float point[3], float depth, float hit[3], flo
 	return found;
 }
 
+// how far the map lets gas go along each direction (API 31, THE BFG'S BLAST
+// AS FLOW in the host's client/doom3.c): point traces through the world's
+// collision model as floor_below's, all of them under the one lock
+static int d3e_reach( const float start[3], const float ( *dirs )[3], int count, float distance, float *reach ) {
+	if ( engineState != ENGINE_RUNNING || !collisionModelManager || !start || !dirs || !reach || count <= 0 ||
+		 !( distance > 0.0f ) ) {
+		return 0;
+	}
+	EngineLock lock;
+	int done = 0;
+	try {
+		const idVec3 from( start[0], start[1], start[2] );
+		for ( int i = 0; i < count; i++ ) {
+			trace_t tr;
+			memset( &tr, 0, sizeof( tr ) );
+			tr.fraction = 1.0f;		// untouched when there is no map
+			const idVec3 to = from + idVec3( dirs[i][0], dirs[i][1], dirs[i][2] ) * distance;
+			collisionModelManager->Translation( &tr, from, to, NULL, mat3_identity, CONTENTS_SOLID, 0, vec3_origin, mat3_identity );
+			reach[i] = idMath::ClampFloat( 0.0f, 1.0f, tr.fraction ) * distance;
+		}
+		done = 1;
+	} catch ( d3eFatal & ) {
+	} catch ( d3eQuit & ) {
+	} catch ( idException &e ) {
+		Fatal( e.error );
+	}
+	return done;
+}
+
 // how far the motion the game has not taken will turn the view (API 27,
 // LOOK AHEAD): held for the next tic, parts of a count, and on its queue -
 // and, for the scene the host draws (API 29, `taken` its look_taken, `pitch`
@@ -2119,7 +2148,8 @@ static const d3e_export_t d3eExport = {
 	d3e_sync,
 	d3e_unsync,
 	d3e_hold,
-	d3e_look_ahead_from
+	d3e_look_ahead_from,
+	d3e_reach
 };
 
 extern "C" __declspec(dllexport) const d3e_export_t *D3E_GetAPI( const d3e_import_t *import ) {

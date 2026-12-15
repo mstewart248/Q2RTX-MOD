@@ -130,6 +130,15 @@ typedef struct iqm_mesh_s
 	// MD5_TessellateHumans rebuilt this section's triangles: its corners are
 	// no longer the ones Doom 3's normal map was baked on
 	bool tessellated;
+	// ... and what they were (DOOM 3'S FRAMES ON A SMOOTHED FACE, vkpt
+	// models.c): its old triangles, by local index among its first
+	// old_vertexes points (its old corners, unmoved); and each point's old
+	// corners (3, local) and their shares, as it was made from them. NULL when
+	// not tessellated, or out of memory.
+	uint32_t old_vertexes, old_triangles;
+	uint32_t* old_indices;      // [old_triangles * 3]
+	uint32_t* parents;          // [num_vertexes * 3]
+	float* parent_weights;      // [num_vertexes * 3]
 } iqm_mesh_t;
 
 /* light_poly_t.style: a light style (0-255) in the low 16 bits, and above

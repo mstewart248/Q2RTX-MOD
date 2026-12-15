@@ -76,6 +76,22 @@ CL_ClipMoveToEntities
 
 ====================
 */
+/*
+ONLY WHAT THE MOVE CAN REACH (cl_trace_cull, live; Matt, 2026-12-14, Quake 1
+mg3/map7: "There is a part where a bunch of dogs spawn in and the framerate
+hits the floor" - the profiler's blood sim 28 ms at most, 2.7 on average, with
+3000 to 4300 droplets in the air). Every droplet traces every client frame
+(CL_SimulateBloodSphere, CL_TracePoint), and this loop ran a whole transformed
+BSP trace against EVERY solid entity in the frame for each of them - every
+door, lift and func_wall on the map, wherever the droplet was. The server
+looks only in its area grid; here nothing culled. Now an entity whose bounds
+the move's swept box cannot touch is skipped: it cannot be hit, so no result
+changes. A brush model turned by its angles is bounded by the sphere round
+all its corners (it turns about its origin, CM_TransformedBoxTrace); boxes
+are never turned. 0: every entity traced, as before.
+*/
+static cvar_t *cl_trace_cull;
+
 static void CL_ClipMoveToEntities_(const vec3_t start, const vec3_t mins, const vec3_t maxs, const vec3_t end, trace_t *tr, bool bmodels_only, int contentmask)
 {
     int         i;
@@ -85,6 +101,16 @@ static void CL_ClipMoveToEntities_(const vec3_t start, const vec3_t mins, const 
     mmodel_t    *cmodel;
     int         mask;
 
+    if (!cl_trace_cull)
+        cl_trace_cull = Cvar_Get("cl_trace_cull", "1", 0);
+    const bool cull = cl_trace_cull->integer != 0;
+    // the move's swept box, a unit wider all round (the traces' epsilons)
+    vec3_t move_lo, move_hi;
+    for (int k = 0; k < 3; k++) {
+        move_lo[k] = min(start[k], end[k]) + (mins ? mins[k] : 0.0f) - 1.0f;
+        move_hi[k] = max(start[k], end[k]) + (maxs ? maxs[k] : 0.0f) + 1.0f;
+    }
+
     for (i = 0; i < cl.numSolidEntities; i++) {
         ent = cl.solidEntities[i];
 
@@ -93,6 +119,25 @@ static void CL_ClipMoveToEntities_(const vec3_t start, const vec3_t mins, const 
             cmodel = cl.model_clip[ent->current.modelindex];
             if (!cmodel)
                 continue;
+            if (cull) {
+                const float *o = ent->current.origin;
+                bool apart = false;
+                if (VectorEmpty(ent->current.angles)) {
+                    for (int k = 0; k < 3 && !apart; k++)
+                        apart = o[k] + cmodel->maxs[k] < move_lo[k] || o[k] + cmodel->mins[k] > move_hi[k];
+                } else {
+                    float r2 = 0.0f;
+                    for (int k = 0; k < 3; k++) {
+                        const float e = max(fabsf(cmodel->mins[k]), fabsf(cmodel->maxs[k]));
+                        r2 += e * e;
+                    }
+                    const float r = sqrtf(r2);
+                    for (int k = 0; k < 3 && !apart; k++)
+                        apart = o[k] + r < move_lo[k] || o[k] - r > move_hi[k];
+                }
+                if (apart)
+                    continue;
+            }
             headnode = cmodel->headnode;
             mask = contentmask;
         } else {
@@ -102,6 +147,14 @@ static void CL_ClipMoveToEntities_(const vec3_t start, const vec3_t mins, const 
             // where it touches - see CL_TracePoint.
             if (bmodels_only)
                 continue;
+            if (cull) {
+                const float *o = ent->current.origin;
+                bool apart = false;
+                for (int k = 0; k < 3 && !apart; k++)
+                    apart = o[k] + ent->maxs[k] < move_lo[k] || o[k] + ent->mins[k] > move_hi[k];
+                if (apart)
+                    continue;
+            }
             headnode = CM_HeadnodeForBox(ent->mins, ent->maxs);
             // The box hull is always CONTENTS_MONSTER (cmodel.c); a caller that
             // asked for boxes gets them whatever else its mask says.

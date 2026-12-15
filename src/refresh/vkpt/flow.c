@@ -639,6 +639,7 @@ static cvar_t *cvar_pt_flow_env_candidates;
 static cvar_t *cvar_pt_flow_env_fogless;
 static cvar_t *cvar_pt_flow_env_masked;
 static cvar_t *cvar_pt_flow_light_near;
+static cvar_t *cvar_pt_flow_light_floor;
 static cvar_t *cvar_pt_flow_env_debug;
 static cvar_t *cvar_pt_flow_pause;
 static cvar_t *cvar_pt_flow_collision_margin;
@@ -662,6 +663,9 @@ static struct {
 	float               layer_res_vote[FLOW_LAYERS];
 	// ...and for its cells' size (R_FLOW_TUNE_CELL, flow_layer_cell_size): under 0 none
 	float               layer_cell_vote[FLOW_LAYERS];
+	// ...and whether its resolution is halved while the march is slow
+	// (R_FLOW_TUNE_DYNAMIC, DYNAMIC MARCH RESOLUTION): above 0 yes
+	float               layer_dynamic_vote[FLOW_LAYERS];
 	// ...and the lost souls' flame brightness (R_FLOW_TUNE_SOUL_BRIGHTNESS,
 	// flow_layer_look), as the souls last gave it: under 0 none
 	float               d3_soul_brightness_vote;
@@ -1559,7 +1563,48 @@ static void flow_lights_collect(int set)
 	}
 }
 
+/*
+AN EXPLOSION'S LIGHT ON ITS SMOKE KEEPS TO ITS GLOW (pt_flow_light_floor;
+Matt, 2026-12-14, d3/enpro: in a dark corridor an explosion's smoke stayed a
+flat orange long after the fire had gone - "If I was in a well lit area that
+smoke would already be gray"). The glow is relative to the adapted luminance
+(flow.glsl), so it shows as bright under any exposure. The fire's light is
+absolute (flow_lights.comp: a light must not be brighter for a darker room),
+and flow.glsl divides what the smoke takes of it by the adapted luminance, as
+for any light. So the darker the room, the brighter the smoke lit by its own
+fire, next to the fire. On enpro the exposure sits at its floor
+(tm_min_luminance 0.0002, ~20x under where the two agree). The glow still left
+deep in the cloud - hidden by the smoke in front of it, but counted whole by
+the light - lit the outside of the cloud a saturated orange until the last of
+it cooled under pt_flow_fire_glow_start. In a lit room the same light is that
+much fainter next to the room's own, which greys it.
+
+The two agree at an exposure of pi x FLOW_LIGHT_UNIT x strength over the
+layer's glow per unit (emission.x). There, smoke takes as much of the fire's
+light as a glow that bright gives off: albedo x the glow's sum / (4 pi d^2),
+against albedo x light_colors / (d^2 x exposure). Below that exposure (times
+this cvar), what the smoke takes of an explosion's light is scaled down by the
+exposure over it - here, and so in the probes' share (flow_ambient.comp), which
+reads the same light_colors. Above it nothing changes. The light the world
+takes (dl->color) is never touched. Only a burst's or a BFG blast's light: not
+one that follows a trail, nor a fire jet's, a lost soul's or a burning thing's.
+0: as before. Live.
+*/
+static float flow_light_floor_scale(const FlowParams *params, const flow_light_t *l)
+{
+	const float floor = max(cvar_pt_flow_light_floor->value, 0.f);
+	const float exposure = vkpt_refdef.uniform_buffer.prev_adapted_luminance;
+	if (floor <= 0.f || l->follow || l->burn || !(exposure > 0.f) || l->layer < 0 || l->layer >= FLOW_LAYERS)
+		return 1.f;
+	const float glow = params->layers[l->layer].emission[0];
+	if (!(glow > 0.f))
+		return 1.f;
+	const float agree = floor * 3.14159265f * FLOW_LIGHT_UNIT * max(l->strength, 0.f) / glow;
+	return exposure < agree ? exposure / agree : 1.f;
+}
+
 // The light slots and lights as flow.glsl and flow_lights.comp see them.
+// After flow_layer_look: the layers' glow is read here.
 static void flow_lights_params(int set, FlowParams *params)
 {
 	params->counts[1] = (uint32_t)flow.num_dlights;
@@ -1570,7 +1615,8 @@ static void flow_lights_params(int set, FlowParams *params)
 		// what smoke at distance r scatters is albedo x this / r^2: an
 		// isotropic scatterer sees radiance x pi radius^2 / r^2 of a sphere
 		// light, a 4 pi'th of which goes each way
-		VectorScale(dl->color, 0.25f * dl->radius * dl->radius, params->light_colors[n]);
+		const float floor_scale = flow_light_floor_scale(params, &flow.lights[flow.light_slot[n]]);
+		VectorScale(dl->color, 0.25f * dl->radius * dl->radius * floor_scale, params->light_colors[n]);
 	}
 
 	for (int i = 0; i < FLOW_MAX_LIGHTS; i++) {
@@ -2444,7 +2490,15 @@ static bool flow_layer_shadowed(int layer)
    it, 2 to 4) - is under 0.8 of the limit for half a second, and not before
    two seconds at half, so it does not flick between the two. Quake's maps
    only: on a Doom 3 map "dynamic" is every pixel. Said in the console (not
-   on the screen) each way. */
+   on the screen) each way.
+
+   ...and FLOW EDIT'S "DYNAMIC" (Matt, 2026-12-14: "add an option in the flow
+   editor for dynamic where when the flow ray march gets above 2ms we half the
+   set resolution ... if I had this jet set to 1 it would downscale to .5"): a
+   layer whose effects carry R_FLOW_TUNE_DYNAMIC on (layer_dynamic_vote - the
+   map's flow edit "every jet  dynamic 1", for every jet, all the steam, every
+   soul) is marched at half its set resolution, down to 0.25, while this says
+   half - on any map, Doom 3's too. The same timing, limit and console lines. */
 static struct {
 	bool        halved;
 	unsigned    since;          // when it went to half, Sys_Milliseconds
@@ -2457,6 +2511,12 @@ static struct {
 
 static bool flow_res_dynamic_used(void)
 {
+	// flow edit's, on any map
+	for (int l = 0; l < FLOW_LAYERS; l++)
+		if (flow.layer_dynamic_vote[l] > 0.f)
+			return true;
+	if (flow_doom3())
+		return false;
 	const cvar_t *const quake[] = { cvar_pt_flow_fire_res, cvar_pt_flow_trail_res, cvar_pt_flow_bfg_res,
 		cvar_pt_flow_bubble_res, cvar_pt_flow_rail_res, cvar_pt_flow_heatbeam_res };
 	for (int i = 0; i < (int)LENGTH(quake); i++)
@@ -2469,7 +2529,7 @@ static bool flow_res_dynamic_used(void)
 static void flow_res_dynamic_update(void)
 {
 	const float limit = cvar_pt_flow_res_dynamic_ms->value;
-	if (!(limit > 0.f) || flow_doom3() || !flow_res_dynamic_used()) {
+	if (!(limit > 0.f) || !flow_res_dynamic_used()) {
 		flow_res_dynamic.halved = false;
 		return;
 	}
@@ -2524,12 +2584,23 @@ static void flow_res_dynamic_update(void)
    beam's. A pt_flow_*_res of 0 is "dynamic" (DYNAMIC MARCH RESOLUTION, below):
    every pixel, or half each way while the march is slow - on Quake's maps
    (I, II and III); on a Doom 3 map, every pixel. */
+static float flow_res_set_value(int l);
 static float flow_res_value(int l)
 {
 	if (l == FLOW_LAYER_HEATBEAM_VIEW || l == FLOW_LAYER_HEATBEAM_MIRROR)
 		l = FLOW_LAYER_HEATBEAM;
 	if (l < 0 || l >= FLOW_LAYERS)
 		return 1.f;
+	float res = flow_res_set_value(l);
+	// flow edit's "dynamic": half of it while the march is slow, down to 0.25
+	if (flow.layer_dynamic_vote[l] > 0.f && flow_res_dynamic.halved)
+		res = max(0.5f * res, 0.25f);
+	return res;
+}
+
+// ...the layer's resolution as set, before flow edit's "dynamic" halves it
+static float flow_res_set_value(int l)
+{
 	if (flow.layer_res_vote[l] > 0.f)       // 0: none (the zeroed struct, before a reset)
 		return flow.layer_res_vote[l];
 
@@ -2588,6 +2659,10 @@ static void flow_layer_res_note(int l, const r_flow_tune_t *tune)
 		flow.layer_cell_vote[l] = max(tune->value[R_FLOW_TUNE_CELL], 0.f);
 	else
 		flow.layer_cell_vote[l] = -1.f;
+	if (tune->set & (1u << R_FLOW_TUNE_DYNAMIC))
+		flow.layer_dynamic_vote[l] = tune->value[R_FLOW_TUNE_DYNAMIC];
+	else
+		flow.layer_dynamic_vote[l] = -1.f;
 }
 
 // A Doom 3 layer's cell size: the map's flow edit setting for the kind whose
@@ -8395,6 +8470,13 @@ VkResult vkpt_flow_initialize(void)
 	   shadow ray each, so a wall stops it. 0: straight everywhere, through
 	   walls, as before. Live. */
 	cvar_pt_flow_light_near = Cvar_Get("pt_flow_light_near", "64", 0);
+	/* AN EXPLOSION'S LIGHT ON ITS SMOKE KEEPS TO ITS GLOW (Matt, 2026-12-14,
+	   enpro: the smoke a flat orange in a dark corridor long after the fire,
+	   grey in a lit room; flow_light_floor_scale). Under the exposure at which
+	   an explosion's light and its glow agree, times this, the smoke takes that
+	   much less of the light - never more than the glow gives off. 1: there;
+	   2: twice as high (less orange in the dark); 0: as before. Live. */
+	cvar_pt_flow_light_floor = Cvar_Get("pt_flow_light_floor", "1", 0);
 	// N: print what the probes did on each of the next N frames (FLOWENV).
 	cvar_pt_flow_env_debug = Cvar_Get("pt_flow_env_debug", "0", 0);
 	// 1: the gas holds still, as under a pause, and is drawn and lit as it is
@@ -8598,6 +8680,7 @@ void vkpt_flow_reset(void)
 	for (int l = 0; l < FLOW_LAYERS; l++) {
 		flow.layer_res_vote[l] = -1.f;
 		flow.layer_cell_vote[l] = -1.f;
+		flow.layer_dynamic_vote[l] = -1.f;
 	}
 	flow.d3_soul_brightness_vote = -1.f;
 #if USE_FLOW

@@ -22,7 +22,7 @@ makes every call from its one thread.
 extern "C" {
 #endif
 
-#define D3E_API_VERSION     30
+#define D3E_API_VERSION     31
 
 /*
 THE SCENE (version 2, M3): what the engine's renderer front end saw in the
@@ -605,6 +605,15 @@ typedef struct d3e_export_s {
        its view_angles[0]). NULL `taken`: look_ahead() as it is. Host thread,
        as look_ahead(). */
     int         (*look_ahead_from)(const double taken[2], float pitch, float turn[2]);
+
+    /* version 31 (THE BFG'S BLAST AS FLOW, client/doom3.c): how far the map
+       lets gas go from `start` along each of `count` unit directions, up to
+       `distance` - its collision, as floor_below traces it: the first solid
+       wall, floor or ceiling; not monsters, players or doors - into `reach`,
+       `distance` where nothing is met. 1 done, 0 not (no map: `reach` left
+       as it was). All of them under one hold of the engine, so the host asks
+       once for a whole blast. Host thread, as floor_below. */
+    int         (*reach)(const float start[3], const float (*dirs)[3], int count, float distance, float *reach);
 } d3e_export_t;
 
 // d3engine.dll's one export; NULL if the api_version is not this one. The

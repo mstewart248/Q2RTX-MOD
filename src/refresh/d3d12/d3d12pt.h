@@ -322,6 +322,12 @@ bool d3d12_sound_trace(const r_sound_trace_t *trace, const char **why);    // R_
 byte *d3d12_read_frame_target(int *width, int *height, int *rowbytes);
 // IMG_ReadPixelsHDR: the scRGB frame as floats, bottom-up RGB; NULL without HDR
 float *d3d12_read_frame_target_hdr(int *width, int *height);
+// the 3D view alone, for Doom 3's pictures of views (swapchain.c THE 3D VIEW ALONE):
+// R_GrabView; the copy, recorded where R_RenderFrame has put the 3D on the frame
+// target; IMG_ReadGrabbedView, after R_EndFrame (NULL when no copy is done)
+void d3d12_grab_view_want(void);
+void d3d12_grab_view_record(ID3D12GraphicsCommandList4 *cmd);
+byte *d3d12_read_grabbed_view(int *width, int *height, int *rowbytes);
 
 /* FRAME GENERATION'S PRESENTATION (the comment at the top of swapchain.c). */
 // moves the swapchain to the present queue (on) or back to the main queue (off), the

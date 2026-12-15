@@ -36,6 +36,41 @@ GNU General Public License for more details.
 #define D3M_MAX_IMAGE       128     // MAX_IMAGE_PATH
 #define D3M_MAX_EXPR        160     // one colour expression's text
 
+/* A GLOW THAT TURNS OR GROWS (d3material_t.glow_stages). Matt, 2026-12-14, of
+   the BFG's charge - models/weapons/bfg/bfgblast2, a teal ring Doom 3 spins
+   (rotate time * 2) and pulses (centerscale bfg_bluescale[time]), with
+   bfg_flare1's green star turning and flaring in it: "should be spinning and
+   animiated. On ours it's just a still sprite card". A see-through glow's
+   added stages, each with what moves its picture, as its script writes it:
+   its texture-matrix keywords in order, their expressions' text, which
+   D3Material_GlowMatrix evaluates each frame (vkpt q3stages.c draws them). */
+#define D3M_GLOW_STAGES     4       // the added stages kept
+#define D3M_MOVE_OPS        4       // the keywords kept of each
+#define D3M_MOVE_EXPR       96      // one's expression; a longer one is left out
+
+enum {
+    D3MOVE_NONE,
+    D3MOVE_TRANSLATE,       // translate / scroll a, b: picture widths
+    D3MOVE_SCALE,           // scale a, b: about the corner
+    D3MOVE_CENTERSCALE,     // centerScale a, b: about the middle (> 1 smaller)
+    D3MOVE_SHEAR,           // shear a, b: about the middle
+    D3MOVE_ROTATE           // rotate a: turns, about the middle
+};
+
+typedef struct {
+    int     op;                     // D3MOVE_*
+    char    a[D3M_MOVE_EXPR];
+    char    b[D3M_MOVE_EXPR];
+} d3move_t;
+
+typedef struct {
+    char        image[D3M_MAX_IMAGE];   // ready for IMG_Find
+    vec3_t      color;                  // its colour, entity parms as 1
+    bool        clamp;                  // clamp / zeroClamp: no repeats past its edge
+    int         num_moves;
+    d3move_t    moves[D3M_MOVE_OPS];
+} d3glowstage_t;
+
 // how a decal is drawn over the surface behind it (d3material_t.overlay)
 enum {
     D3OVERLAY_NONE,
@@ -201,6 +236,12 @@ typedef struct {
     char        burn_image[D3M_MAX_IMAGE];
     float       burn_cut, burn_edge, burn_rate;
     bool        burn_cuts, burn_fire;
+
+    // A GLOW THAT TURNS OR GROWS (above): a see-through glow's added stages,
+    // in order, when one of them moves its picture over time; else 0, NULL.
+    // Freed with the material.
+    int             num_glow_stages;
+    d3glowstage_t  *glow_stages;
 } d3material_t;
 
 // The material of that name, "doom3/..." or "d3xp/..." (any case, extension
@@ -237,6 +278,18 @@ bool D3Material_Tint(const char *name, vec3_t out);
 // How much of a cross-fade's second look shows on an entity with these parms
 // (12) at `time` (seconds, the view's): fade_expr, 0 for a material with none.
 float D3Material_Fade(const d3material_t *m, float time, const float *parms);
+
+// The material of that name if it is read already, NULL if not: Find without
+// ever reading the scripts (for a renderer asking each frame, which must not
+// load Doom 3's scripts back after they were dropped).
+const d3material_t *D3Material_Loaded(const char *name);
+
+// A GLOW THAT TURNS OR GROWS: glow stage `stage`'s picture at `time`
+// (seconds) with these parms (12; NULL = a world surface's), as Doom 3 moves
+// it - its keywords in order, each applied to the coordinates before the ones
+// written ahead of it. Into n: s' = n0 s + n1 t + n4, t' = n2 s + n3 t + n5
+// (vkpt q3stages.c's layout). False, and n the identity, for no such stage.
+bool D3Material_GlowMatrix(const d3material_t *m, int stage, float time, const float *parms, float n[6]);
 
 // A skin's material swaps (skins/*.skin): game 1 Doom 3, 2 Resurrection of
 // Evil; names as the scripts write them, lower case, '/'. A from of "*" is

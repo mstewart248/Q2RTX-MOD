@@ -22,6 +22,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "vkpt.h"
 #include "material.h"
 #include "common/q3shader.h"
+#include "common/d3material.h"
 
 /* QUAKE III SHADER STAGES, DRAWN.
 
@@ -71,6 +72,13 @@ void vkpt_q3_overlay_add_glow(pbr_material_t *mat, image_t *glow);
 // second, and slid this many picture widths a second.
 void vkpt_q3_build_move_program(pbr_material_t *mat, float degrees_per_second, const float scroll[2],
                                 bool alpha_tested);
+// A DOOM 3 GLOW THAT TURNS OR GROWS (d3material_t.glow_stages): a see-through
+// glow's added stages, each moved over the surface as Doom 3's script moves it,
+// evaluated each frame (D3Material_GlowMatrix). The material must be kind
+// TRANSPARENT; mat->q3_program is 0 if none could be built. entry_glow: the
+// .mat entry's own texture_emissive, the first stage's picture (NULL: none).
+void vkpt_q3_build_d3_glow_program(pbr_material_t *mat, const d3material_t *d3, image_t *entry_glow,
+                                   imagetype_t type, imageflags_t flags);
 
 // True if `mat`'s program has a reflection map that pt_q3_env_shine turns into
 // gloss (and *metal if the shader reads as metal), for the material's defaults.

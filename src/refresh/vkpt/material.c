@@ -4810,6 +4810,15 @@ static bool d3_fake_volume(const d3material_t* d3)
 	return false;
 }
 
+// pt_d3_glow_motion: a Doom 3 glow that turns or grows moves (apply_d3_material)
+static bool d3_glow_motion_on(void)
+{
+	static cvar_t* cvar_pt_d3_glow_motion;
+	if (!cvar_pt_d3_glow_motion)
+		cvar_pt_d3_glow_motion = Cvar_Get("pt_d3_glow_motion", "1", 0);
+	return cvar_pt_d3_glow_motion->integer != 0;
+}
+
 static void apply_d3_material(pbr_material_t* mat, const d3material_t* d3, imagetype_t type, imageflags_t flags)
 {
 	mat->live_picture = false;
@@ -5028,6 +5037,18 @@ static void apply_d3_material(pbr_material_t* mat, const d3material_t* d3, image
 			vkpt_q3_build_overlay_program(mat, mat->image_base, modes[d3->overlay]);
 			if (ghost)
 				vkpt_q3_overlay_add_glow(mat, mat->image_emissive);
+		}
+		/* A GLOW THAT TURNS OR GROWS (q3stages.c vkpt_q3_build_d3_glow_program):
+		   a see-through glow whose added pictures Doom 3 spins, pulses or slides -
+		   the BFG's charge ring and star. pt_d3_glow_motion 0 (read as materials
+		   load): its first picture standing still, as before 2026-12-14. */
+		else if (mat->q3_additive && d3->num_glow_stages > 0 && d3_glow_motion_on())
+		{
+			vkpt_q3_build_d3_glow_program(mat, d3,
+				MAT_SPECIFIED(mat, MAT_TEXTURE_EMISSIVE) ? mat->image_emissive : NULL, type, flags);
+			// the program says per pixel what shows (alpha 0 where it only adds)
+			if (mat->q3_program)
+				mat->q3_additive = false;
 		}
 		else
 			mat->q3_program = 0;

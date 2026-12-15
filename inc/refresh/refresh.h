@@ -1056,6 +1056,11 @@ enum {
     // for every effect of its kind, as the resolution (vkpt flow.c
     // flow_layer_cell_size); not set: pt_flow_d3_jet_cell_size, _steam_cell_size
     R_FLOW_TUNE_CELL,
+    // above 0: the resolution above (or the cvar's) is halved, down to 0.25,
+    // while the flow march is over pt_flow_res_dynamic_ms - the map's for every
+    // effect of its kind, as the resolution (vkpt flow.c DYNAMIC MARCH
+    // RESOLUTION); not set or 0: never
+    R_FLOW_TUNE_DYNAMIC,
     R_FLOW_TUNE_KIND0
 };
 

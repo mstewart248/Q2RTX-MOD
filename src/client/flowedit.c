@@ -115,13 +115,18 @@ static int fe_every_group(int kind)
 }
 
 // the settings that are the map's for every effect of a kind
-enum { FE_EVERY_RES, FE_EVERY_CELL, FE_EVERY_PARAMS };
-static const int fe_every_tune[FE_EVERY_PARAMS] = { R_FLOW_TUNE_RES, R_FLOW_TUNE_CELL };
-static const char *const fe_every_name[FE_EVERY_PARAMS] = { "res", "cell" };
+/* ...and whether that resolution is halved while the march is slow (DYNAMIC
+   MARCH RESOLUTION, vkpt flow.c; Matt, 2026-12-14: "add an option in the flow
+   editor for dynamic where when the flow ray march gets above 2ms we half the
+   set resolution ... if I had this jet set to 1 it would downscale to .5"):
+   "every jet  res 1  dynamic 1". On or off; not set, off. */
+enum { FE_EVERY_RES, FE_EVERY_CELL, FE_EVERY_DYNAMIC, FE_EVERY_PARAMS };
+static const int fe_every_tune[FE_EVERY_PARAMS] = { R_FLOW_TUNE_RES, R_FLOW_TUNE_CELL, R_FLOW_TUNE_DYNAMIC };
+static const char *const fe_every_name[FE_EVERY_PARAMS] = { "res", "cell", "dynamic" };
 
 static int fe_every_param(int tune)
 {
-    return tune == R_FLOW_TUNE_CELL ? FE_EVERY_CELL : FE_EVERY_RES;
+    return tune == R_FLOW_TUNE_CELL ? FE_EVERY_CELL : tune == R_FLOW_TUNE_DYNAMIC ? FE_EVERY_DYNAMIC : FE_EVERY_RES;
 }
 
 static const fe_param_t fe_params[] = {
@@ -149,6 +154,7 @@ static const fe_param_t fe_params[] = {
     { FE_JET, "smoke",       "smoke",         R_FLOW_TUNE_JET_SMOKE,       "pt_flow_d3_jet_smoke",        0.f,  3.f,  false, FE_CALM },
     { FE_JET, "res",         "all jets res",  R_FLOW_TUNE_RES,             "pt_flow_d3_jet_res",          0.25f, 1.f, false, 0, true },
     { FE_JET, "cell",        "all jets cell", R_FLOW_TUNE_CELL,            "pt_flow_d3_jet_cell_size",    0.5f, 3.f,  false, 0, true },
+    { FE_JET, "dynamic",     "all jets dynamic", R_FLOW_TUNE_DYNAMIC,      NULL,                          0.f,  1.f,  true,  0, true },
 
     // a steam vent (flow_steam_boxes)
     { FE_VENT, "size",        "mouth size",   R_FLOW_TUNE_SIZE,             NULL,                            0.1f, 3.f },
@@ -168,6 +174,7 @@ static const fe_param_t fe_params[] = {
     { FE_VENT, "wind_couple", "wind grip",    R_FLOW_TUNE_VENT_WIND_COUPLE, "pt_flow_d3_steam_wind_couple",  0.f,  60.f },
     { FE_VENT, "res",         "all steam res", R_FLOW_TUNE_RES,             "pt_flow_d3_steam_res",          0.25f, 1.f, false, 0, true },
     { FE_VENT, "cell",        "all steam cell", R_FLOW_TUNE_CELL,           "pt_flow_d3_steam_cell_size",    0.5f, 3.f,  false, 0, true },
+    { FE_VENT, "dynamic",     "all steam dynamic", R_FLOW_TUNE_DYNAMIC,     NULL,                            0.f,  1.f,  true,  0, true },
 
     // a pipe's steam blast (flow_steam_blast_spheres)
     { FE_BLAST, "size",       "size",         R_FLOW_TUNE_SIZE,             NULL,                                0.1f, 3.f },
@@ -185,6 +192,7 @@ static const fe_param_t fe_params[] = {
     { FE_BLAST, "couple",     "grip / s",     R_FLOW_TUNE_BLAST_COUPLE,     "pt_flow_d3_steam_blast_couple",     0.f,  120.f },
     { FE_BLAST, "res",        "all steam res", R_FLOW_TUNE_RES,             "pt_flow_d3_steam_res",              0.25f, 1.f, false, 0, true },
     { FE_BLAST, "cell",       "all steam cell", R_FLOW_TUNE_CELL,           "pt_flow_d3_steam_cell_size",        0.5f, 3.f,  false, 0, true },
+    { FE_BLAST, "dynamic",    "all steam dynamic", R_FLOW_TUNE_DYNAMIC,     NULL,                                0.f,  1.f,  true,  0, true },
 
     /* the lost souls' fire - every soul's: a fire jet out of the back of the
        skull (vkpt flow.c LOST SOULS' FIRE, flow_jet_spheres, flow_soul_light),
@@ -216,6 +224,7 @@ static const fe_param_t fe_params[] = {
     { FE_SOUL, "couple",      "grip / s",     R_FLOW_TUNE_JET_COUPLE,      "pt_flow_d3_jet_couple",       0.f,  100.f },
     { FE_SOUL, "res",         "all souls res", R_FLOW_TUNE_RES,            "pt_flow_d3_soul_res",         0.25f, 1.f, false, 0, true },
     { FE_SOUL, "cell",        "all souls cell", R_FLOW_TUNE_CELL,          "pt_flow_d3_soul_cell_size",   0.5f, 3.f,  false, 0, true },
+    { FE_SOUL, "dynamic",     "all souls dynamic", R_FLOW_TUNE_DYNAMIC,    NULL,                          0.f,  1.f,  true,  0, true },
 };
 #define FE_NUM_PARAMS   (int)q_countof(fe_params)
 
@@ -229,8 +238,8 @@ typedef struct {
 } fe_record_t;
 
 #define FE_TARGETS      32
-#define FE_ROWS         24      // the most sliders a kind has
-#define FE_LABEL        14
+#define FE_ROWS         26      // the most sliders a kind has (a lost soul's: 24)
+#define FE_LABEL        17      // "all steam dynamic"
 
 // the panel's controls: a row's slider, number box and x, then the buttons
 enum {
@@ -508,7 +517,7 @@ static float fe_value_of(const fe_record_t *r, int p)
     if (r && (r->tune.set & (1u << pp->tune)))
         return r->tune.value[pp->tune];
     if (!pp->cvar)
-        return 1.0f;
+        return pp->tune == R_FLOW_TUNE_DYNAMIC ? 0.0f : 1.0f;     // a scale; dynamic: off
     const cvar_t *c = Cvar_FindVar(pp->cvar);
     return c ? c->value : 0.0f;
 }
@@ -737,6 +746,19 @@ static void fe_set(int row, float v)
     if (every) {
         const char *who = fe.kind == FE_JET ? "fire jet" : fe.kind == FE_SOUL ? "lost soul" : "steam vent and blast";
         const bool cell = p->tune == R_FLOW_TUNE_CELL;
+        if (p->tune == R_FLOW_TUNE_DYNAMIC) {
+            v = v >= 0.5f ? 1.0f : 0.0f;
+            if (*every != v) {
+                *every = v;
+                fe.dirty = true;
+                if (v > 0.0f)
+                    fe_status("every %s on this map: half its resolution while the flow march is over %g ms",
+                              who, Cvar_VariableValue("pt_flow_res_dynamic_ms"));
+                else
+                    fe_status("every %s on this map: its resolution, never halved", who);
+            }
+            return;
+        }
         if (cell)       // the cell size, in twentieths of a unit, 0.5 to 4
             v = Q_clipf_fe(floorf(v * 20.0f + 0.5f) / 20.0f, 0.5f, 4.0f);
         else            // MARCH RESOLUTION: in quarters, 0.25 to 1
@@ -856,10 +878,30 @@ static void fe_drag_to_cursor(int row)
     fe_set(row, p->lo + (p->hi - p->lo) * t);
 }
 
+/* What fe_set snaps a row of the map's (FE_EVERY) to: a quarter of the
+   resolution, a twentieth of a unit of cell; 0 for any other row. A wheel
+   step must be at least this. A hundredth of the slider, as the other rows
+   step, was 0.0075 of resolution, which fe_set snapped straight back: the
+   jets' res sat at 0.5 whatever the wheel did (Matt, 2026-12-14: "they are
+   locked at .5. The slider doesn't move"). */
+static float fe_snap_unit(const fe_param_t *p)
+{
+    if (!p->every)
+        return 0.0f;
+    return p->tune == R_FLOW_TUNE_CELL ? 0.05f : p->tune == R_FLOW_TUNE_DYNAMIC ? 1.0f : 0.25f;
+}
+
 static void fe_step(int row, int steps)
 {
     const fe_param_t *p = &fe_params[fe.rows[row]];
-    const float step = p->whole ? 1.0f : (p->hi - p->lo) * 0.01f;
+    float step = p->whole ? 1.0f : (p->hi - p->lo) * 0.01f;
+    const float unit = fe_snap_unit(p);
+    if (unit > 0.0f) {
+        step = unit;
+        // the res: one place a wheel step, Shift or not - it has only four
+        if ((p->tune == R_FLOW_TUNE_RES || p->tune == R_FLOW_TUNE_DYNAMIC) && (steps > 1 || steps < -1))
+            steps = steps > 0 ? 1 : -1;
+    }
     fe_set(row, fe_row_value(row) + steps * step);
 }
 
@@ -915,8 +957,9 @@ bool CL_FlowEditMouse(int dx, int dy)
     const float speed = (float)r_config.height / 1080.0f * fe.scale
         * (flow_edit_cursor_speed ? Cvar_ClampValue(flow_edit_cursor_speed, 0.1f, 10.0f) : 1.0f);
     // a slider held: slower, so it moves a step at a time; Shift slower still
+    // - but not the resolution's, which has only four places to be
     float slow = 1.0f;
-    if (fe.drag >= 0)
+    if (fe.drag >= 0 && !(fe_params[fe.rows[fe.drag]].every && fe_params[fe.rows[fe.drag]].tune == R_FLOW_TUNE_RES))
         slow = Key_IsDown(K_SHIFT) ? 0.0625f : 0.25f;
     const float w = (float)r_config.width * fe.scale, h = (float)r_config.height * fe.scale;
     fe.cx = Q_clipf_fe(fe.cx + dx * speed * slow, 0.0f, w - 1.0f);
@@ -1156,6 +1199,8 @@ void CL_FlowEditDraw(void)
         char text[24];
         if (typing)
             Q_snprintf(text, sizeof(text), "%s_", fe.typed);
+        else if (p->tune == R_FLOW_TUNE_DYNAMIC)
+            Q_strlcpy(text, v >= 0.5f ? "on" : "off", sizeof(text));
         else
             Q_strlcpy(text, fe_number(v, p->whole), sizeof(text));
         const uint32_t edge = typing ? MakeColor(255, 170, 60, 255) : MakeColor(110, 110, 110, 255);

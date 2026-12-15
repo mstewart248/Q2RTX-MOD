@@ -2091,34 +2091,30 @@ static void d3_eyeball_texcoords(maliasmesh_t *mesh, const float scale[2], bool 
 =================================================================
 */
 
-static void md5_d3_unsmoothed_frames(model_t *model, maliasmesh_t *mesh, const char *mod_name, bool keep_inward)
+/* The frames themselves: nv corners of these triangles (local, in the loader's
+   reversed winding), `smooth` their welded smooth normals (the fallback), into
+   normals and tangents (nv each). How many corners face in, had no texture
+   area, or kept the smooth frame, into stats[3]. */
+static void d3_unsmoothed_core(int nv, const vec3_t *positions, const vec2_t *tex_coords, const vec3_t *smooth,
+							   const int *indices, int numtris, bool keep_inward, vec3_t *normals, vec3_t *tangents,
+							   int stats[3])
 {
-	const int nv = mesh->numverts;
-	vec3_t *normals = MOD_Malloc(sizeof(vec3_t) * nv);
-	vec3_t *tangents = MOD_Malloc(sizeof(vec3_t) * nv);
 	vec3_t *tsum = Z_Mallocz(sizeof(vec3_t) * nv);
 	float *best = Z_Malloc(sizeof(float) * nv);
 	int flipped = 0, no_uv = 0;
 
-	if (!normals || !tangents)
-	{
-		Z_Free(tsum);
-		Z_Free(best);
-		return;
-	}
-
 	for (int v = 0; v < nv; v++)
 	{
 		best[v] = -1.f;
-		VectorCopy(mesh->normals[v], normals[v]);
+		VectorCopy(smooth[v], normals[v]);
 		VectorClear(tangents[v]);
 	}
 
-	for (int tri = 0; tri < mesh->numtris; tri++)
+	for (int tri = 0; tri < numtris; tri++)
 	{
-		const int *ix = mesh->indices + tri * 3;
-		const float *pA = mesh->positions[ix[0]], *pB = mesh->positions[ix[1]], *pC = mesh->positions[ix[2]];
-		const float *tA = mesh->tex_coords[ix[0]], *tB = mesh->tex_coords[ix[1]], *tC = mesh->tex_coords[ix[2]];
+		const int *ix = indices + tri * 3;
+		const float *pA = positions[ix[0]], *pB = positions[ix[1]], *pC = positions[ix[2]];
+		const float *tA = tex_coords[ix[0]], *tB = tex_coords[ix[1]], *tC = tex_coords[ix[2]];
 		vec3_t dP0, dP1, n, t = { 0, 0, 0 };
 		vec2_t dt0, dt1;
 
@@ -2158,12 +2154,12 @@ static void md5_d3_unsmoothed_frames(model_t *model, maliasmesh_t *mesh, const c
 	int smoothed = 0;
 	if (!keep_inward)
 	{
-		for (int tri = 0; tri < mesh->numtris; tri++)
+		for (int tri = 0; tri < numtris; tri++)
 		{
-			const int *ix = mesh->indices + tri * 3;
+			const int *ix = indices + tri * 3;
 			vec3_t dP0, dP1, n;
-			VectorSubtract(mesh->positions[ix[1]], mesh->positions[ix[0]], dP0);
-			VectorSubtract(mesh->positions[ix[2]], mesh->positions[ix[0]], dP1);
+			VectorSubtract(positions[ix[1]], positions[ix[0]], dP0);
+			VectorSubtract(positions[ix[2]], positions[ix[0]], dP1);
 			CrossProduct(dP0, dP1, n);
 			if (VectorNormalize(n) <= 0.f)
 				continue;
@@ -2178,7 +2174,7 @@ static void md5_d3_unsmoothed_frames(model_t *model, maliasmesh_t *mesh, const c
 		{
 			if (best[v] != 0.f)
 				continue;
-			VectorCopy(mesh->normals[v], normals[v]);
+			VectorCopy(smooth[v], normals[v]);
 			VectorCopy(tsum[v], tangents[v]);    // none: made below, as for no texture area
 			VectorNormalize(tangents[v]);
 			smoothed++;
@@ -2187,7 +2183,7 @@ static void md5_d3_unsmoothed_frames(model_t *model, maliasmesh_t *mesh, const c
 
 	for (int v = 0; v < nv; v++)
 	{
-		if (best[v] > 0.f && DotProduct(normals[v], mesh->normals[v]) < 0.f)
+		if (best[v] > 0.f && DotProduct(normals[v], smooth[v]) < 0.f)
 			flipped++;
 		if (VectorLength(tangents[v]) > 0.5f)
 			continue;
@@ -2205,13 +2201,245 @@ static void md5_d3_unsmoothed_frames(model_t *model, maliasmesh_t *mesh, const c
 		}
 	}
 
+	stats[0] = flipped;
+	stats[1] = no_uv;
+	stats[2] = smoothed;
+	Z_Free(tsum);
+	Z_Free(best);
+}
+
+static void md5_d3_unsmoothed_frames(model_t *model, maliasmesh_t *mesh, const char *mod_name, bool keep_inward)
+{
+	const int nv = mesh->numverts;
+	vec3_t *normals = MOD_Malloc(sizeof(vec3_t) * nv);
+	vec3_t *tangents = MOD_Malloc(sizeof(vec3_t) * nv);
+	int stats[3];
+
+	if (!normals || !tangents)
+		return;
+	d3_unsmoothed_core(nv, mesh->positions, mesh->tex_coords, mesh->normals, mesh->indices, mesh->numtris,
+					   keep_inward, normals, tangents, stats);
+
 	Com_DPrintf("%s: unsmoothedTangents frames, %d corners (%d facing in, %d without texture area, %d smooth: facing away from a face)\n",
-				mod_name, nv, flipped, no_uv, smoothed);
+				mod_name, nv, stats[0], stats[1], stats[2]);
 
 	mesh->normals = normals;
 	mesh->tangents = tangents;
-	Z_Free(tsum);
-	Z_Free(best);
+}
+
+/*
+=================================================================
+
+  DOOM 3'S FRAMES ON A SMOOTHED FACE (d3_tess_frames, at model load)
+
+  Matt, 2026-12-14, the goggled guard at mars_city1's checkpoint with
+  d3_tess_heads 1: "This character still looks like has a butt crack in the
+  middle of his face". A tessellated section was left the smooth frames
+  (compute_missing_model_tangents over its small triangles): its corners were
+  no longer Doom 3's, so md5_d3_unsmoothed_frames above was skipped - and the
+  mirror line's seam, which those frames took off on 12-06 (the fat zombie:
+  42 deg across it smooth, 3.5 with Doom 3's), came back on every smoothed
+  face whose material says unsmoothedTangents (zsechead3: renderbump baked).
+  Renderbump baked the map against Doom 3's frames on the OLD triangles, each
+  point's the blend of its triangle's corners' (one triangle per corner, as
+  above). So that is what each point gets here: the frames made on the
+  section's old triangles (the tessellator kept them, and its old corners are
+  its first points, unmoved), blended by the shares the point was made from
+  (iqm_mesh_t.parents) - an edge's point from the edge's two ends, as Doom 3
+  interpolated along it. The smoothed shape stays; the face is shaded as Doom
+  3 baked it. 0: the smooth frames on a smoothed face, as before.
+
+  BUT ONLY ON THE MIRROR LINE (d3_tess_frames 2, the default; Matt, the same
+  evening, with 1: "now the heads you can see polygon edges again where they
+  were more smooth before", "It doesn't look tessalated anymore. I just
+  wanted to see if I could smooth out the low polygon look without warping
+  the look of the characters"). Doom 3's frames are the flat model's shading
+  - the faceting tessellation was there to take off. The smooth frames went
+  wrong only where each half's map leans toward the middle: the mirror line.
+  So 2 keeps the smooth frames everywhere and gives the line Doom 3's,
+  fading out across the old triangles beside it. 1: Doom 3's everywhere.
+
+=================================================================
+*/
+
+// a corner key for mirror_corners: its place and its texture coordinates
+typedef struct {
+	float	k[5];
+	int		v;
+} d3_corner_key_t;
+
+static int d3_corner_key_cmp(const void *a, const void *b)
+{
+	const d3_corner_key_t *x = a, *y = b;
+	for (int i = 0; i < 5; i++)
+		if (x->k[i] != y->k[i])
+			return x->k[i] < y->k[i] ? -1 : 1;
+	return 0;
+}
+
+// the old corners on a mirror line: two of them in one place with the same
+// texture coordinates (MD5_SplitMirroredVerts' copies) - 1 there, else 0
+static void mirror_corners(int nv, const vec3_t *positions, const vec2_t *tex_coords, float *w)
+{
+	d3_corner_key_t *keys = Z_Malloc(sizeof(*keys) * max(nv, 1));
+	for (int v = 0; v < nv; v++)
+	{
+		VectorCopy(positions[v], keys[v].k);
+		keys[v].k[3] = tex_coords[v][0];
+		keys[v].k[4] = tex_coords[v][1];
+		keys[v].v = v;
+		w[v] = 0.f;
+	}
+	qsort(keys, nv, sizeof(*keys), d3_corner_key_cmp);
+	for (int i = 1; i < nv; i++)
+	{
+		if (d3_corner_key_cmp(&keys[i - 1], &keys[i]))
+			continue;
+		w[keys[i - 1].v] = 1.f;
+		w[keys[i].v] = 1.f;
+	}
+	Z_Free(keys);
+}
+
+static void md5_d3_unsmoothed_frames_tess(model_t *model, maliasmesh_t *mesh, const iqm_mesh_t *iqm_mesh,
+										  const char *mod_name, bool keep_inward, int mode)
+{
+	const int nv = mesh->numverts;
+	const int old_nv = (int)iqm_mesh->old_vertexes, old_nt = (int)iqm_mesh->old_triangles;
+	if (old_nv <= 0 || old_nt <= 0 || old_nv > nv || !iqm_mesh->old_indices || !iqm_mesh->parents ||
+		!iqm_mesh->parent_weights)
+		return;
+
+	vec3_t *normals = MOD_Malloc(sizeof(vec3_t) * nv);
+	vec3_t *tangents = MOD_Malloc(sizeof(vec3_t) * nv);
+	int *old_indices = Z_Malloc(sizeof(int) * 3 * old_nt);
+	vec3_t *old_normals = Z_Malloc(sizeof(vec3_t) * old_nv);
+	vec3_t *old_tangents = Z_Malloc(sizeof(vec3_t) * old_nv);
+	if (!normals || !tangents)
+	{
+		Z_Free(old_indices);
+		Z_Free(old_normals);
+		Z_Free(old_tangents);
+		return;
+	}
+
+	// the old triangles, reversed as the loader reverses the new ones
+	for (int t = 0; t < old_nt; t++)
+	{
+		old_indices[t * 3 + 0] = (int)iqm_mesh->old_indices[t * 3 + 2];
+		old_indices[t * 3 + 1] = (int)iqm_mesh->old_indices[t * 3 + 1];
+		old_indices[t * 3 + 2] = (int)iqm_mesh->old_indices[t * 3 + 0];
+	}
+	int stats[3];
+	d3_unsmoothed_core(old_nv, mesh->positions, mesh->tex_coords, mesh->normals, old_indices, old_nt,
+					   keep_inward, old_normals, old_tangents, stats);
+
+	/* mode 2, ONLY ON THE MIRROR LINE: the smooth frames everywhere - the
+	   normals the tessellator gave (its patch's), the tangents summed over
+	   the small triangles, exactly as compute_missing_model_tangents makes
+	   them - but Doom 3's on the line, fading out over the old triangles next
+	   to it (each point by its old corners' shares: 1 on the line, 0 off it). */
+	float *line_w = NULL;
+	vec3_t *smooth_t = NULL;
+	int on_line = 0;
+	if (mode == 2)
+	{
+		line_w = Z_Malloc(sizeof(float) * old_nv);
+		mirror_corners(old_nv, mesh->positions, mesh->tex_coords, line_w);
+		for (int c = 0; c < old_nv; c++)
+			on_line += line_w[c] > 0.f;
+		smooth_t = Z_Mallocz(sizeof(vec3_t) * nv);
+		for (int tri = 0; tri < mesh->numtris; tri++)
+		{
+			const int *ix = mesh->indices + tri * 3;
+			vec3_t dP0, dP1;
+			vec2_t dt0, dt1;
+			VectorSubtract(mesh->positions[ix[1]], mesh->positions[ix[0]], dP0);
+			VectorSubtract(mesh->positions[ix[2]], mesh->positions[ix[0]], dP1);
+			Vector2Subtract(mesh->tex_coords[ix[1]], mesh->tex_coords[ix[0]], dt0);
+			Vector2Subtract(mesh->tex_coords[ix[2]], mesh->tex_coords[ix[0]], dt1);
+			const float inv_r = dt0[0] * dt1[1] - dt1[0] * dt0[1];
+			if (inv_r == 0.f)
+				continue;
+			const float r = 1.f / inv_r;
+			vec3_t t;
+			for (int k = 0; k < 3; k++)
+				t[k] = (dt1[1] * dP0[k] - dt0[1] * dP1[k]) * r;
+			VectorNormalize(t);
+			for (int k = 0; k < 3; k++)
+				VectorAdd(smooth_t[ix[k]], t, smooth_t[ix[k]]);
+		}
+	}
+
+	int bad = 0, blended = 0;
+	for (int v = 0; v < nv; v++)
+	{
+		const uint32_t *p = iqm_mesh->parents + v * 3;
+		const float *w = iqm_mesh->parent_weights + v * 3;
+		vec3_t n = { 0, 0, 0 }, t = { 0, 0, 0 };
+		float lw = 0.f;
+		for (int k = 0; k < 3; k++)
+		{
+			if (p[k] >= (uint32_t)old_nv || w[k] == 0.f)
+				continue;
+			VectorMA(n, w[k], old_normals[p[k]], n);
+			VectorMA(t, w[k], old_tangents[p[k]], t);
+			if (line_w)
+				lw += w[k] * line_w[p[k]];
+		}
+		if (VectorNormalize(n) == 0.f)
+		{
+			VectorCopy(mesh->normals[v], n);
+			bad++;
+		}
+		if (mode == 2)
+		{
+			// off the line: the smooth frame as it was; near it, toward Doom 3's
+			vec3_t sn, st;
+			VectorCopy(mesh->normals[v], sn);
+			VectorCopy(smooth_t[v], st);
+			VectorNormalize(st);
+			lw = min(max(lw, 0.f), 1.f);
+			if (lw <= 0.f)
+			{
+				VectorCopy(sn, normals[v]);
+				VectorCopy(st, tangents[v]);
+				continue;
+			}
+			blended++;
+			for (int k = 0; k < 3; k++)
+			{
+				n[k] = sn[k] + (n[k] - sn[k]) * lw;
+				t[k] = st[k] + (t[k] - st[k]) * lw;
+			}
+			if (VectorNormalize(n) == 0.f)
+				VectorCopy(sn, n);
+		}
+		// the tangent along the surface
+		VectorMA(t, -DotProduct(t, n), n, t);
+		if (VectorNormalize(t) == 0.f)
+		{
+			vec3_t up = { 0, 0, 1 };
+			if (fabsf(n[2]) > 0.9f)
+				VectorSet(up, 1, 0, 0);
+			CrossProduct(up, n, t);
+			VectorNormalize(t);
+		}
+		VectorCopy(n, normals[v]);
+		VectorCopy(t, tangents[v]);
+	}
+	Z_Free(line_w);
+	Z_Free(smooth_t);
+
+	Com_DPrintf("%s: unsmoothedTangents frames on a smoothed section (mode %d): %d old corners (%d facing in, %d without texture area, "
+				"%d smooth, %d on a mirror line), onto %d points (%d with none, %d near the line)\n",
+				mod_name, mode, old_nv, stats[0], stats[1], stats[2], on_line, nv, bad, blended);
+
+	mesh->normals = normals;
+	mesh->tangents = tangents;
+	Z_Free(old_indices);
+	Z_Free(old_normals);
+	Z_Free(old_tangents);
 }
 
 int MOD_LoadMD5_RTX(model_t *model, const void *rawdata, size_t length, const char *mod_name)
@@ -2306,6 +2534,12 @@ int MOD_LoadMD5_RTX(model_t *model, const void *rawdata, size_t length, const ch
 			else if (d3 && d3->unsmoothed_tangents && !iqm_mesh->tessellated &&
 					 Cvar_Get("d3_unsmoothed_tangents", "1", 0)->integer)
 				md5_d3_unsmoothed_frames(model, mesh, mod_name, Cvar_Get("d3_unsmoothed_tangents", "1", 0)->integer == 2);
+			// ... and on a smoothed one, from its old triangles (DOOM 3'S FRAMES ON A SMOOTHED FACE)
+			else if (d3 && d3->unsmoothed_tangents && iqm_mesh->tessellated &&
+					 Cvar_Get("d3_unsmoothed_tangents", "1", 0)->integer && Cvar_Get("d3_tess_frames", "2", 0)->integer)
+				md5_d3_unsmoothed_frames_tess(model, mesh, iqm_mesh, mod_name,
+											  Cvar_Get("d3_unsmoothed_tangents", "1", 0)->integer == 2,
+											  Cvar_ClampInteger(Cvar_Get("d3_tess_frames", "2", 0), 1, 2));
 		}
 		else if (!Q_strncasecmp(iqm_mesh->material, "doom3/", 6) || !Q_strncasecmp(iqm_mesh->material, "d3xp/", 5))
 		{

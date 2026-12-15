@@ -62,6 +62,11 @@ typedef struct {
     float       glow_factor;            // stage<N>_emissive_factor, 0 = none: Q3P_PROG_STAGE_EMIT
     bool        fake_clouds;            // Quake III's fake cloud shadows: off under pt_q3_cloud_shadow
     bool        implicit_shine;         // a reflection added over a lit colour, nothing lighting the shader: a highlight under pt_q3_env_implicit
+    // A DOOM 3 GLOW THAT TURNS OR GROWS: its Doom 3 glow stage + 1 (0 none),
+    // moved by d3_now in place of tcMods - this frame's, and d3_prev last
+    // frame's (MOTION), set as each frame is uploaded (d3_glow_matrices)
+    int         d3_glow;
+    float       d3_now[6], d3_prev[6];
 } q3pstage_t;
 
 static bool q3_cloud_shadows_on(void);
@@ -82,6 +87,7 @@ typedef struct {
     uint32_t    build;                  // which build of it this is, never 0 (vkpt_q3_program_key)
     bool        varies;                 // what it emits changes with time
     bool        glow_moves;             // ... moves over the surface, or is more than one glow
+    bool        d3_glow;                // a Doom 3 glow that turns or grows (vkpt_q3_build_d3_glow_program)
 } q3program_t;
 
 static q3program_t programs[MAX_Q3_PROGRAMS];
@@ -1143,6 +1149,119 @@ void vkpt_q3_build_move_program(pbr_material_t *mat, float degrees_per_second, c
     mat->q3_program = (uint16_t)(p - programs + 1);
 }
 
+/* A DOOM 3 GLOW THAT TURNS OR GROWS (d3material_t.glow_stages). Matt,
+   2026-12-14, of the BFG's charge: "should be spinning and animiated. On ours
+   it's just a still sprite card." Its ring (models/weapons/bfg/bfgblast2:
+   rotate time * 2, centerscale bfg_bluescale[time] - two turns a second,
+   breathing 1.3 to 1.5) and the green star in it (bfg_flare1: two copies
+   turned by quarter turns on a table and flared 1 to 5 times, at two speeds)
+   were their first picture standing still - a see-through glow drew one
+   emissive image, and a Doom 3 surface moved only its colour stage
+   (vkpt_q3_build_move_program). Here every added stage is a stage of its own,
+   added unlit over what is behind it as Doom 3 added it (see-through: the
+   program's alpha is 0 where it only adds), each moved by its own
+   expressions, evaluated each frame through Doom 3's tables
+   (D3Material_GlowMatrix); the entity's colour still multiplies what it emits
+   (path_tracer_rgen.h d3_light_level: the BFG's ring is black until it
+   charges). */
+void vkpt_q3_build_d3_glow_program(pbr_material_t *mat, const d3material_t *d3, image_t *entry_glow,
+                                   imagetype_t type, imageflags_t flags)
+{
+    const int index = MAT_IndexOf(mat);
+    if (index < 0 || !d3 || d3->num_glow_stages < 1 || !d3->glow_stages) {
+        mat->q3_program = 0;
+        return;
+    }
+
+    q3program_t *p = NULL;
+    if (mat->q3_program && mat->q3_program <= MAX_Q3_PROGRAMS &&
+        programs[mat->q3_program - 1].in_use && programs[mat->q3_program - 1].owner == index) {
+        p = &programs[mat->q3_program - 1];
+        memset(p, 0, sizeof(*p));
+        p->in_use = true;
+        p->owner = index;
+    } else {
+        p = alloc_program(index);
+    }
+    if (!p) {
+        mat->q3_program = 0;
+        return;
+    }
+
+    p->flags = Q3P_PROG_TRANSLUCENT;
+    p->d3_glow = true;
+    p->varies = true;
+    p->glow_moves = true;
+
+    int drawn = 0;
+    for (int i = 0; i < d3->num_glow_stages && p->num_stages < Q3P_MAX_STAGES; i++) {
+        const d3glowstage_t *g = &d3->glow_stages[i];
+        q3pstage_t *ps = &p->stages[p->num_stages++];
+        memset(ps, 0, sizeof(*ps));
+
+        // the entry's own glow (a .mat texture_emissive) is the first picture
+        image_t *image = NULL;
+        if (i == 0 && entry_glow)
+            image = entry_glow;
+        else if (g->image[0]) {
+            image = IMG_Find(g->image, type, flags | IF_SRGB);
+            if (image == R_NOTEXTURE)
+                image = NULL;
+        }
+        ps->images[0] = image;
+        ps->num_images = image ? 1 : 0;
+        if (!image)
+            ps->flags |= Q3P_STAGE_NO_IMAGE;
+        else
+            drawn++;
+
+        ps->src_blend = Q3BF_ONE;
+        ps->dst_blend = Q3BF_ONE;
+        ps->alpha_func = Q3ALPHA_NONE;
+        if (g->clamp)
+            ps->flags |= Q3P_STAGE_CLAMP;
+        // its own colour (the entity's is the hit shader's, d3_light_level)
+        if (g->color[0] != 1 || g->color[1] != 1 || g->color[2] != 1) {
+            ps->rgbgen = Q3RGB_CONST;
+            VectorCopy(g->color, ps->rgb_const);
+        }
+        ps->d3_glow = i + 1;
+        static const float identity[6] = { 1, 0, 0, 1, 0, 0 };
+        memcpy(ps->d3_now, identity, sizeof(identity));
+        memcpy(ps->d3_prev, identity, sizeof(identity));
+    }
+    p->script_stages = p->num_stages;
+
+    if (!drawn) {
+        p->in_use = false;
+        mat->q3_program = 0;
+        return;
+    }
+
+    if (++program_builds == 0)
+        program_builds = 1;
+    p->build = program_builds;
+
+    mat->q3_program = (uint16_t)(p - programs + 1);
+}
+
+/* Each frame, before a Doom 3 glow program is uploaded: its stages' pictures
+   now and a frame ago, from its material's scripts - if they are still read
+   (never read back for it: D3Material_Loaded). Doom 3's tables repeat, so the
+   wrapped clock does as well as the game's. */
+static void d3_glow_matrices(q3program_t *p, const pbr_material_t *mat, float time, float time_prev)
+{
+    const d3material_t *d3 = D3Material_Loaded(mat->name);
+    for (int s = 0; s < p->num_stages; s++) {
+        q3pstage_t *ps = &p->stages[s];
+        if (!ps->d3_glow)
+            continue;
+        if (!D3Material_GlowMatrix(d3, ps->d3_glow - 1, time, NULL, ps->d3_now) ||
+            !D3Material_GlowMatrix(d3, ps->d3_glow - 1, time_prev, NULL, ps->d3_prev))
+            memcpy(ps->d3_prev, ps->d3_now, sizeof(ps->d3_prev));
+    }
+}
+
 /* pt_q3_env_shine: a reflection map standing in for a shine - not on a
    see-through program, where the reflection map is the effect itself, drawn
    over what is behind it (q3dm0's floating logo is a sphere of two spinning
@@ -1236,6 +1355,12 @@ static void eval_tcmods(const q3pstage_t *ps, float time, float m1[6], float m2[
     affine_identity(m2);
     *turb_amp = 0;
     *turb_now = 0;
+
+    // a Doom 3 glow that turns or grows: its picture as its script has it now
+    if (ps->d3_glow) {
+        memcpy(m1, ps->d3_now, sizeof(ps->d3_now));
+        return;
+    }
 
     for (int i = 0; i < ps->num_tcmods; i++) {
         const q3tcmod_t *mod = &ps->tcmods[i];
@@ -1441,12 +1566,20 @@ static bool program_motion(const q3program_t *p, double time, double time_prev, 
         return false;
 
     const q3pstage_t *ps = motion_stage(p);
-    if (!ps || ps->num_tcmods == 0)
+    if (!ps || (ps->num_tcmods == 0 && !ps->d3_glow))
         return false;
 
     double d[6], prev[6];
-    tcmod_transform_d(ps, time, d);
-    tcmod_transform_d(ps, time_prev, prev);
+    if (ps->d3_glow) {
+        // a Doom 3 glow's: this frame's and last frame's (d3_glow_matrices)
+        for (int i = 0; i < 6; i++) {
+            d[i] = ps->d3_now[i];
+            prev[i] = ps->d3_prev[i];
+        }
+    } else {
+        tcmod_transform_d(ps, time, d);
+        tcmod_transform_d(ps, time_prev, prev);
+    }
 
     double det = prev[0] * prev[3] - prev[1] * prev[2];
     if (fabs(det) < 1e-12)
@@ -1674,6 +1807,9 @@ void vkpt_q3_upload(vec4 *dst, float time, float time_prev)
             p->in_use = false;
             continue;
         }
+
+        if (p->d3_glow)
+            d3_glow_matrices(p, m, time, time_prev);
 
         const uint32_t stages_size = 1 + (uint32_t)p->num_stages * Q3P_STAGE_VEC4S;
         const uint32_t props_size = p->has_props ? (uint32_t)p->num_stages * Q3P_PROP_VEC4S : 0;

@@ -1065,8 +1065,93 @@ static void md5_closest_on_tri(const float *p, const float *a, const float *b, c
 // curves (amount) only between two chosen triangles - an opening's (one
 // triangle on it: THE OPENINGS STAY AS THEY WERE) and the chosen region's
 // border (THE SHOULDERS) are straight.
+/* THE SHADING FOLLOWS THE PATCH (d3_tess_normals 1; Matt, 2026-12-14, R. Cooper
+   with d3_tess_heads 1: "it's making this character look like he has butt
+   crack going down the center of his face"). A PN triangle meets its
+   neighbour along their edge's curve, which only the edge's two corners
+   shape: across it the surface creases, as much as the two patches bulge
+   past their shared edge. Doom 3's faces are mirrored, and their middle is
+   one chain of edges from chin to brow: the smoothed face sank 0.01 to 0.02
+   units along it, against both sides (bind pose, zsechead3's upper lip and
+   chin), and the normals summed from the small triangles, a tenth of a unit
+   either side of it, turned 6 to 7 degrees in toward it from both sides (n.y
+   +-0.09 to 0.13 at the upper lip) - a groove, a dark line down the face; the
+   patch's normals there turn 1 to 2 degrees (scratch tess/pn.py, the engine's
+   PN replayed on the bind pose). Vlachos's own PN
+   triangles do not shade by their triangles: the normal is its own quadratic
+   patch of the corners' normals, an edge's middle normal turned back by the
+   edge's bend (n110), so it changes smoothly across every edge. Each new
+   point of a smoothed triangle takes that; the corners keep their own (the
+   flat model's). An edge's point is worked out from its lower end by place,
+   as its position is. 0: normals summed from the small triangles, as before. */
+
+// n110: the normal halfway along a-b, turned back by the edge's bend (k of it)
+static void md5_pn_mid_normal(const float *pa, const float *pb, const float *na, const float *nb, float k,
+                              vec3_t out)
+{
+    vec3_t d, s;
+    VectorSubtract(pb, pa, d);
+    VectorAdd(na, nb, s);
+    const float dd = DotProduct(d, d);
+    const float v = dd > 0.0f ? 2.0f * k * DotProduct(d, s) / dd : 0.0f;
+    for (int j = 0; j < 3; j++)
+        out[j] = s[j] - v * d[j];
+    VectorNormalize(out);
+}
+
+// the normal t of the way along edge a-b
+static void md5_pn_edge_normal(const float *pa, const float *pb, const float *na, const float *nb, float k, float t,
+                               vec3_t out)
+{
+    vec3_t mid;
+    md5_pn_mid_normal(pa, pb, na, nb, k, mid);
+    const float s = 1.0f - t;
+    for (int j = 0; j < 3; j++)
+        out[j] = na[j] * s * s + nb[j] * t * t + mid[j] * s * t;
+    VectorNormalize(out);
+}
+
+/* A STEP IS NO CURVE (Matt, 2026-12-14, R. Cooper on mars_city1 - npcs/heads/
+   goggles.md5mesh, its face zsechead3 - with d3_tess_heads 1: "the mouth is
+   kind of shapped a little bit weird"). A PN edge bends to the tangent planes
+   of its two corners. Along a curve it leaves them tilted opposite ways (its
+   ends' normals turned away from each other); an edge that leaves both tilted
+   the SAME way is a step their normals cannot see - a low-poly fold, its
+   corners' normals summed over both sides of it - and the curve made of it is
+   an S. The lower lip's top (corners 89 -> 97: the lip's front straight back
+   into the mouth, both normals 45 degrees up and forward, 3 degrees apart)
+   rose 0.25 units into the slit and closed the mouth in the middle (measured,
+   bind pose: the slit's front at x 6.98 flat, 7.23 curved). How much of a step
+   an edge is: |d . (na + nb)| / 2, d its direction - 0 on any arc, 0.59 there.
+   Up to 0.6 x d3_tess_step it curves fully, from d3_tess_step on not at all
+   (straight, as an opening's edge): on zsechead3 at 0.5 that is 8% of its
+   edges, every one a fold - the mouth's corners, the nose's base, the brow,
+   the ears - and the slit stays 6.98. 0: every edge curves, as before.
+   Worked out from the edge's lower end by place, as its points are, so a
+   seam's two copies of it agree. */
+static float md5_tess_step(const iqm_model_t *iqm, uint32_t a, uint32_t b, float hard)
+{
+    if (!(hard > 0.0f))
+        return 1.0f;
+    if (md5_pos_before(iqm->positions + b * 3, iqm->positions + a * 3)) {
+        const uint32_t s = a;
+        a = b;
+        b = s;
+    }
+    const float *pa = iqm->positions + a * 3, *pb = iqm->positions + b * 3;
+    vec3_t d, n;
+    VectorSubtract(pb, pa, d);
+    const float len = VectorLength(d);
+    if (!(len > 0.0f))
+        return 1.0f;
+    VectorAdd(iqm->normals + a * 3, iqm->normals + b * 3, n);
+    const float s = fabsf(DotProduct(d, n)) / (2.0f * len);
+    const float soft = 0.6f * hard;
+    return s <= soft ? 1.0f : s >= hard ? 0.0f : (hard - s) / (hard - soft);
+}
+
 static void md5_tess_edges(const iqm_model_t *iqm, const iqm_mesh_t *mesh, const byte *sel, float amount,
-                           float *k, byte *split)
+                           float step, float *k, byte *split)
 {
     const uint32_t first = mesh->first_vertex, nv = mesh->num_vertexes, nt = mesh->num_triangles;
     uint32_t *rep = Z_Malloc(sizeof(uint32_t) * max(nv, 1));
@@ -1127,7 +1212,11 @@ static void md5_tess_edges(const iqm_model_t *iqm, const iqm_mesh_t *mesh, const
                     esel[h] += chosen;
                 } else {
                     split[t * 3 + e] = esel[h] > 0;
-                    k[t * 3 + e] = (eall[h] == 2 && esel[h] == 2) ? amount : 0.0f;
+                    float kk = (eall[h] == 2 && esel[h] == 2) ? amount : 0.0f;
+                    // A STEP IS NO CURVE
+                    if (kk > 0.0f)
+                        kk *= md5_tess_step(iqm, tri[e], tri[(e + 1) % 3], step);
+                    k[t * 3 + e] = kk;
                 }
             }
         }
@@ -1273,6 +1362,21 @@ static uint32_t md5_tess_keep_eyes(const iqm_model_t *iqm, const char *mod_name,
     return kept;
 }
 
+// DOOM 3'S FRAMES ON A SMOOTHED FACE (iqm_mesh_t.parents): point v (local) made
+// from old corners a, b, c (local) by these shares
+static void md5_tess_parent(uint32_t *par, float *parw, uint32_t v, uint32_t a, uint32_t b, uint32_t c,
+                            float wa, float wb, float wc)
+{
+    if (!par)
+        return;
+    par[v * 3 + 0] = a;
+    par[v * 3 + 1] = b;
+    par[v * 3 + 2] = c;
+    parw[v * 3 + 0] = wa;
+    parw[v * 3 + 1] = wb;
+    parw[v * 3 + 2] = wc;
+}
+
 static void MD5_TessellateHumans(model_t *model, iqm_model_t *iqm, const char *mod_name)
 {
     if (Q_strncasecmp(mod_name, "doom3/", 6) && Q_strncasecmp(mod_name, "d3xp/", 5))
@@ -1285,10 +1389,24 @@ static void MD5_TessellateHumans(model_t *model, iqm_model_t *iqm, const char *m
         return;
     // default off (Matt, 12-06), on the Doom 3 Effects menu; client/doom3.c
     // registers both with the same default
-    const float amount = Cvar_ClampValue(Cvar_Get(head ? "d3_tess_heads" : "d3_tess_shoulders", "0", CVAR_ARCHIVE), 0.0f, 2.0f);
+    float amount = Cvar_ClampValue(Cvar_Get(head ? "d3_tess_heads" : "d3_tess_shoulders", "0", CVAR_ARCHIVE), 0.0f, 2.0f);
+    /* A FACE SMOOTHED, NOT FILLED OUT (d3_tess_heads_scale, at model load;
+       Matt, 2026-12-14: "everything is more bulbus when it should just be less
+       rigid", "little adjustments just to make the character faces look more
+       smooth. not filling out there faces"). d3_tess_heads 1 bent each edge
+       fully to its corners' normals - zsechead3 (the goggled guards' face,
+       12.5 units tall) moved off its flat triangles by 0.04 units at the
+       median, 0.19 at p90, 0.57 at most (bind pose, scratch tess). Its share
+       of that: 0.35 = 0.014 / 0.065 / 0.20 - the corners rounded off, the
+       face as it was. 1 = the full curve, as before. */
+    if (head)
+        amount *= Cvar_ClampValue(Cvar_Get("d3_tess_heads_scale", "0.35", 0), 0.0f, 1.0f);
     const int levels = Cvar_ClampInteger(Cvar_Get("d3_tess_heads_levels", "2", 0), 0, MD5_TESS_MAX_LEVELS);
     if (!(amount > 0.0f) || levels <= 0)
         return;
+    // A STEP IS NO CURVE, THE SHADING FOLLOWS THE PATCH (12-14): both at model load
+    const float step = Cvar_ClampValue(Cvar_Get("d3_tess_step", "0.5", 0), 0.0f, 2.0f);
+    const bool patch_normals = Cvar_Get("d3_tess_normals", "1", 0)->integer != 0;
     byte region[256];
     if (body && !md5_tess_humanoid(iqm, region))
         return;
@@ -1356,7 +1474,7 @@ static void MD5_TessellateHumans(model_t *model, iqm_model_t *iqm, const char *m
         const iqm_mesh_t *mesh = &iqm->meshes[m];
         edge_k[m] = Z_Malloc(sizeof(float) * 3 * max(mesh->num_triangles, 1));
         edge_split[m] = Z_Malloc(3 * max(mesh->num_triangles, 1));
-        md5_tess_edges(iqm, mesh, sel[m], amount, edge_k[m], edge_split[m]);
+        md5_tess_edges(iqm, mesh, sel[m], amount, step, edge_k[m], edge_split[m]);
         for (uint32_t t = 0; t < mesh->num_triangles; t++) {
             if (sel[m] && !sel[m][t])
                 continue;
@@ -1386,9 +1504,15 @@ static void MD5_TessellateHumans(model_t *model, iqm_model_t *iqm, const char *m
     uint32_t *idx = MOD_Malloc(sizeof(uint32_t) * 3 * cap_tris);
     uint32_t *grid = Z_Malloc(sizeof(uint32_t) * (N + 1) * (N + 1));
     uint32_t *ring = Z_Malloc(sizeof(uint32_t) * (3 * N + 3));
+    // THE SHADING FOLLOWS THE PATCH: a smoothed section's points' normals, and
+    // which points have one
+    float *pnrm = patch_normals ? Z_Malloc(sizeof(float) * 3 * cap_verts) : NULL;
+    byte *pset = patch_normals ? Z_Mallocz(cap_verts) : NULL;
     if (!pos || !nrm || !tc || !bi || !bw || !idx) {
         Z_Free(grid);
         Z_Free(ring);
+        Z_Free(pnrm);
+        Z_Free(pset);
         Z_Free(patches);
         for (uint32_t m = 0; m < iqm->num_meshes; m++) {
             Z_Free(sel[m]);
@@ -1414,6 +1538,36 @@ static void MD5_TessellateHumans(model_t *model, iqm_model_t *iqm, const char *m
         memcpy(bi + base * 4, iqm->blend_indices + first * 4, 4 * nv);
         memcpy(bw + base * 4, iqm->blend_weights + first * 4, 4 * nv);
         uint32_t local = nv;
+        // THE SHADING FOLLOWS THE PATCH: a smoothed section's corners keep their own
+        if (pnrm && role[m] == 1) {
+            memcpy(pnrm + base * 3, iqm->normals + first * 3, sizeof(float) * 3 * nv);
+            memset(pset + base, 1, nv);
+        }
+
+        // DOOM 3'S FRAMES ON A SMOOTHED FACE (vkpt models.c): its old
+        // triangles, and where each of its points comes from - a corner from
+        // itself
+        mesh->old_vertexes = mesh->old_triangles = 0;
+        mesh->old_indices = mesh->parents = NULL;
+        mesh->parent_weights = NULL;
+        uint32_t *par = NULL;
+        float *parw = NULL;
+        if (role[m]) {
+            const uint32_t cap = nv + nt * (3 * per_edge + per_inside + 1);
+            uint32_t *oldi = MOD_Malloc(sizeof(uint32_t) * 3 * max(nt, 1));
+            par = MOD_Malloc(sizeof(uint32_t) * 3 * cap);
+            parw = MOD_Malloc(sizeof(float) * 3 * cap);
+            if (oldi && par && parw) {
+                for (uint32_t t = 0; t < nt * 3; t++)
+                    oldi[t] = iqm->indices[mesh->first_triangle * 3 + t] - first;
+                for (uint32_t v = 0; v < nv; v++)
+                    md5_tess_parent(par, parw, v, v, v, v, 1.0f, 0.0f, 0.0f);
+                mesh->old_indices = oldi;
+            } else {
+                par = NULL;
+                parw = NULL;
+            }
+        }
 
         if (!role[m]) {
             for (uint32_t t = 0; t < nt * 3; t++)
@@ -1488,6 +1642,14 @@ static void MD5_TessellateHumans(model_t *model, iqm_model_t *iqm, const char *m
                             md5_pn_edge(plo, phi, nlo, nhi, k[e], t_lo, o);
                         else
                             md5_pn_edge(phi, plo, nhi, nlo, k[e], 1.0f - t_lo, o);
+                        if (pnrm && role[m] == 1) {
+                            float *no = pnrm + (base + local) * 3;
+                            if (lo_first)
+                                md5_pn_edge_normal(plo, phi, nlo, nhi, k[e], t_lo, no);
+                            else
+                                md5_pn_edge_normal(phi, plo, nhi, nlo, k[e], 1.0f - t_lo, no);
+                            pset[base + local] = 1;
+                        }
                         vec3_t lin, d;
                         for (int j = 0; j < 3; j++)
                             lin[j] = plo[j] + (phi[j] - plo[j]) * t_lo;
@@ -1499,6 +1661,7 @@ static void MD5_TessellateHumans(model_t *model, iqm_model_t *iqm, const char *m
                         const uint32_t cc[2] = { lo, hi };
                         const float bb[2] = { 1.0f - t_lo, t_lo };
                         md5_tess_blend(iqm, cc, bb, 2, bi + (base + local) * 4, bw + (base + local) * 4);
+                        md5_tess_parent(par, parw, local, lo - first, hi - first, lo - first, 1.0f - t_lo, t_lo, 0.0f);
                         local++;
                     }
                 }
@@ -1528,6 +1691,16 @@ static void MD5_TessellateHumans(model_t *model, iqm_model_t *iqm, const char *m
                                            iqm->texcoords[c[2] * 2 + j]) * (1.0f / 3.0f);
                     const float bary[3] = { 1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f };
                     md5_tess_blend(iqm, c, bary, 3, bi + mid * 4, bw + mid * 4);
+                    md5_tess_parent(par, parw, mid - base, c[0] - first, c[1] - first, c[2] - first,
+                                    bary[0], bary[1], bary[2]);
+                    // flat: its corners' normals blended, as the flat model shaded it
+                    if (pnrm) {
+                        float *no = pnrm + mid * 3;
+                        for (int j = 0; j < 3; j++)
+                            no[j] = iqm->normals[c[0] * 3 + j] + iqm->normals[c[1] * 3 + j] + iqm->normals[c[2] * 3 + j];
+                        VectorNormalize(no);
+                        pset[mid] = 1;
+                    }
                     local++;
                 }
                 uint32_t n = 0;
@@ -1553,12 +1726,32 @@ static void MD5_TessellateHumans(model_t *model, iqm_model_t *iqm, const char *m
                 continue;
             }
 
+            // THE SHADING FOLLOWS THE PATCH: the corners' normals and the edges'
+            // middle ones (n110, n011, n101), for the points inside
+            const bool shade = pnrm && role[m] == 1;
+            vec3_t cn[3] = { { 0 } }, mn[3] = { { 0 } };
+            if (shade) {
+                for (int e = 0; e < 3; e++) {
+                    VectorCopy(iqm->normals + c[e] * 3, cn[e]);
+                    md5_pn_mid_normal(iqm->positions + c[e] * 3, iqm->positions + c[(e + 1) % 3] * 3,
+                                      iqm->normals + c[e] * 3, iqm->normals + c[(e + 1) % 3] * 3, k[e], mn[e]);
+                }
+            }
+
             // inside
             for (uint32_t b = 1; b < N; b++) {
                 for (uint32_t cc = 1; b + cc < N; cc++) {
                     const float v = (float)b / (float)N, w = (float)cc / (float)N, u = 1.0f - v - w;
                     float *o = pos + (base + local) * 3;
                     md5_pn_eval(pn, u, v, w, o);
+                    if (shade) {
+                        float *no = pnrm + (base + local) * 3;
+                        for (int j = 0; j < 3; j++)
+                            no[j] = cn[0][j] * u * u + cn[1][j] * v * v + cn[2][j] * w * w +
+                                    mn[0][j] * u * v + mn[1][j] * v * w + mn[2][j] * w * u;
+                        VectorNormalize(no);
+                        pset[base + local] = 1;
+                    }
                     vec3_t lin, d;
                     for (int j = 0; j < 3; j++)
                         lin[j] = pn->p[0][j] * u + pn->p[1][j] * v + pn->p[2][j] * w;
@@ -1570,6 +1763,7 @@ static void MD5_TessellateHumans(model_t *model, iqm_model_t *iqm, const char *m
                                                      iqm->texcoords[c[2] * 2 + j] * w;
                     const float bary[3] = { u, v, w };
                     md5_tess_blend(iqm, c, bary, 3, bi + (base + local) * 4, bw + (base + local) * 4);
+                    md5_tess_parent(par, parw, local, c[0] - first, c[1] - first, c[2] - first, u, v, w);
                     grid[b * (N + 1) + cc] = base + local;
                     local++;
                 }
@@ -1640,6 +1834,12 @@ static void MD5_TessellateHumans(model_t *model, iqm_model_t *iqm, const char *m
         mesh->num_vertexes = local;
         mesh->bulge = bulge;
         mesh->tessellated = true;
+        if (par) {
+            mesh->old_vertexes = nv;
+            mesh->old_triangles = nt;
+            mesh->parents = par;
+            mesh->parent_weights = parw;
+        }
         bulge_all = max(bulge_all, bulge);
         out_v += local;
     }
@@ -1663,6 +1863,21 @@ static void MD5_TessellateHumans(model_t *model, iqm_model_t *iqm, const char *m
     iqm->num_vertexes = out_v;
     iqm->num_triangles = out_t;
     md5_tess_normals(iqm);
+    // THE SHADING FOLLOWS THE PATCH: the smoothed sections' points take theirs, and
+    // a point where another section's lies shares one with it again
+    if (pnrm) {
+        for (uint32_t v = 0; v < out_v; v++) {
+            if (!pset[v])
+                continue;
+            float *dst = iqm->normals + v * 3;
+            VectorCopy(pnrm + v * 3, dst);
+            if (VectorNormalize(dst) == 0.0f)
+                VectorSet(dst, 0, 0, 1);
+        }
+        MD5_WeldSeamNormals(iqm, (int)out_v);
+        Z_Free(pnrm);
+        Z_Free(pset);
+    }
 
     Com_DPrintf("%s: %s tessellated, %u -> %u triangles (N %u, amount %.2f, bulge %.2f)\n",
                 mod_name, head ? "head" : "shoulders", before, out_t, N, amount, bulge_all);

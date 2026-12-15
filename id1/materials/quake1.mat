@@ -19511,7 +19511,7 @@ progs/health25_00_00:
 	texture_metallic materialDev/progs/health25_00_00_metal.png
 #	texture_height materialDev/progs/health25_00_00_height.png
 	texture_emissive materialDev/progs/health25_00_00_emit.png
-	emissive_factor 2
+	emissive_factor 1
 	is_light 1
 
 progs/health25_00_01:

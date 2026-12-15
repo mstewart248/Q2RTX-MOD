@@ -934,13 +934,15 @@ begin doom3_effects
         // client/doom3.c D3 ROCKETS AS FLOW
         pairs --status "the blast of a rocket, a grenade, an exploding barrel or an air tank. 'simulated' is an NVIDIA Flow fireball that burns out into rising smoke, in place of Doom 3's particles (d3_fx_flow_rocket)" \
             "explosions" d3_fx_flow_rocket "doom 3 particles" 0 simulated 1
+        // client/doom3.c THE BFG'S BLAST AS FLOW (Matt, 2026-12-14)
+        pairs --status "the BFG's blast where its ball hits. 'simulated' is Quake II's NVIDIA Flow BFG blast - a flower of green plasma, lumps and jets thrown out as far as the walls let them, torn into ragged smoke - in place of Doom 3's green fireball; its shock rings stay. The ball in flight is Doom 3's either way (d3_fx_flow_bfg)" \
+            "bfg blast" d3_fx_flow_bfg "doom 3 particles" 0 simulated 1
         // client/doom3.c FIRE JETS, vkpt/flow.c
-        pairs --status "the fire jets out of the pipes in mc_underground. 'simulated' is NVIDIA Flow fire roaring out of the nozzle, which lights the room itself (below), in place of Doom 3's particles and the smoke cloud above them (d3_fire)" \
+        // Its light is per fire in 'flow edit' (Matt, 2026-12-14: the menu's
+        // "fire jet light" row taken out); pt_flow_d3_jet_light stays the
+        // default for a fire with no edit.
+        pairs --status "the fire jets out of the pipes in mc_underground. 'simulated' is NVIDIA Flow fire roaring out of the nozzle, which lights the room itself, in place of Doom 3's particles and the smoke cloud above them; 'flow edit' at a fire tunes its light, size and more (d3_fire)" \
             "fire jets" d3_fire "doom 3 particles" 0 simulated 1
-        ifeq d3_fire 1
-            range --status "how much the simulated fire jets' flame lights the room round it, 0 for none. Doom 3 lit them with a lamp of the map's, which is left off while the flame lights itself (pt_flow_d3_jet_light)" \
-                -f "%.0f" "fire jet light" pt_flow_d3_jet_light 0 20 1
-        endif
         // client/doom3.c VENT STEAM, vkpt/flow.c
         pairs --status "the steam vents along mc_underground's catwalks. 'simulated' is NVIDIA Flow steam that starts inside the vent and floats out through its grille, in place of Doom 3's particles (d3_steam)" \
             "vent steam" d3_steam "doom 3 particles" 0 simulated 1

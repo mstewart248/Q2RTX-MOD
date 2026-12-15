@@ -2201,7 +2201,7 @@ doom3/textures/base_light/sterlightdecal#eaffef#50ff5cad:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 0.25
-	light_factor 0.5
+	light_factor 0.1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -2225,7 +2225,7 @@ doom3/textures/base_light/sterlightdecal#eaffef#4c3b09cd:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 0.25
-	light_factor 0.5
+	light_factor 0.1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -2249,7 +2249,7 @@ doom3/textures/base_light/sterlightdecal#eaffef#b7331bfd:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 0.25
-	light_factor 0.5
+	light_factor 0.1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -2343,7 +2343,7 @@ doom3/models/mapobjects/doors/mcitydoorframeglow#ffcd65#23d8429c:
 #	specular_factor 1
 #	base_factor 1
 #	emissive_factor 0.5
-	light_factor 0.5
+	light_factor 0.25
 #	kind TRANSPARENT
 #	is_light 1
 #	light_styles 1
@@ -2365,7 +2365,7 @@ doom3/models/mapobjects/doors/mcitydoorframeglow#ffcd65#fa0c87ce:
 #	specular_factor 1
 #	base_factor 1
 #	emissive_factor 0.5
-	light_factor 0.5
+	light_factor 0.25
 #	kind TRANSPARENT
 #	is_light 1
 #	light_styles 1
@@ -2409,7 +2409,7 @@ doom3/models/mapobjects/doors/doorlocklightg%1#ffcd65#337dac8c:
 #	specular_factor 1
 #	base_factor 1
 #	emissive_factor 0.5
-	light_factor 0.25
+	light_factor 0.1
 #	kind TRANSPARENT
 #	is_light 1
 #	light_styles 1

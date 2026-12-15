@@ -1534,6 +1534,7 @@ doom3/textures/common/entitygui@49:
 # doom3/textures/common/entitygui@101 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@101:
 	emissive_factor 0.1
+	is_light 1
 
 # doom3/textures/common/entitygui@104 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@104:
@@ -2466,3 +2467,8 @@ d3xp/textures/caves/tembrick2door:
 d3xp/textures/common/entitygui@27:
 	is_light 1
 	light_factor 4
+
+# doom3/textures/mcity/mchangar14 had no entry: written by 'mat save' / mat author
+doom3/textures/mcity/mchangar14:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/mcity/mchangar14_metal.png

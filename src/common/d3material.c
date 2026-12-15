@@ -725,6 +725,14 @@ typedef struct {
     float   scale[2];               // scale su, sv (still), 1 1 = none: the image as laid (d3uvscale)
     float   rotate_rate;            // rotate: turns a second, a world surface's parms; 0 = still
     float   scroll_rate[2];         // translate: picture widths a second; 0 0 = still
+    // A GLOW THAT TURNS OR GROWS (d3material_t.glow_stages): its texture-matrix
+    // keywords as written; moves, that one changes over time; moves_cut, that
+    // one was too many or too long to keep (then it is not taken as moving)
+    int     num_moves;
+    d3move_t moves[D3M_MOVE_OPS];
+    bool    moves_dynamic;
+    bool    moves_cut;
+    bool    clamp;                  // clamp / zeroClamp / alphaZeroClamp
     // THE BURN AWAY (d3material_t.burn_image): an "if" that reads parm7 (a
     // body's time of death), its alphaTest "A + B * (time - parm7)" - A, and
     // B a second
@@ -749,6 +757,21 @@ static int gl_blend_kind(const char *src, const char *dst)
         return SK_BLEND;
     return SK_OTHER;
 #undef IS
+}
+
+// A GLOW THAT TURNS OR GROWS: a texture-matrix keyword of the stage, as written
+static void stage_move(d3stage_t *st, int op, const char *a, const char *b, int flags)
+{
+    if (st->num_moves >= D3M_MOVE_OPS || strlen(a) >= D3M_MOVE_EXPR || strlen(b) >= D3M_MOVE_EXPR) {
+        st->moves_cut = true;
+        return;
+    }
+    d3move_t *mv = &st->moves[st->num_moves++];
+    mv->op = op;
+    Q_strlcpy(mv->a, a, sizeof(mv->a));
+    Q_strlcpy(mv->b, b, sizeof(mv->b));
+    if (flags & EX_DYNAMIC)
+        st->moves_dynamic = true;
 }
 
 static void parse_stage(d3scripts_t *s, mlex_t *x, d3stage_t *st)
@@ -922,6 +945,8 @@ static void parse_stage(d3scripts_t *s, mlex_t *x, d3stage_t *st)
             float a = parse_expr_text(s, x, &flags, ta, sizeof(ta));
             mlex_accept(x, ",");
             float b = parse_expr_text(s, x, &flags, tb, sizeof(tb));
+            stage_move(st, centre ? D3MOVE_CENTERSCALE : still_scale ? D3MOVE_SCALE :
+                       slide ? D3MOVE_TRANSLATE : D3MOVE_SHEAR, ta, tb, flags);
             /* THE HELL FLESH CRAWLS (Matt 2026-12-02, admin's growths: "This
                fleshy material should crawl and pulsate. Look at the doom game
                code"): textures/hell/bacteria_6 & co slide their bump, colour
@@ -954,6 +979,9 @@ static void parse_stage(d3scripts_t *s, mlex_t *x, d3stage_t *st)
             parse_expr_text(s, x, &flags, text, sizeof(text));
             if (flags & EX_DYNAMIC)
                 st->rotate_rate = eval_text_at(s, text, 1) - eval_text_at(s, text, 0);
+            stage_move(st, D3MOVE_ROTATE, text, "", flags);
+        } else if (!strcmp(kw, "clamp") || !strcmp(kw, "zeroclamp") || !strcmp(kw, "alphazeroclamp")) {
+            st->clamp = true;
         } else if (!strcmp(kw, "maskcolor")) {
             st->masked = true;
         } else if (!strcmp(kw, "privatepolygonoffset")) {
@@ -961,8 +989,8 @@ static void parse_stage(d3scripts_t *s, mlex_t *x, d3stage_t *st)
             if (mlex_peek(x, &peek) && peek.type == TK_NUMBER)
                 *x = peek;
         }
-        // anything else (clamp, zeroclamp, vertexcolor, maskalpha, highquality...)
-        // says nothing the path tracer uses
+        // anything else (vertexcolor, maskalpha, highquality...) says nothing
+        // the path tracer uses
     }
 
     if (st->color_flags & EX_DYNAMIC)
@@ -1027,6 +1055,14 @@ typedef struct {
     int     num_drawn;
     bool    not_add_only;
     bool    force_opaque;           // "forceOpaque"
+    // A GLOW THAT TURNS OR GROWS (d3material_t.glow_stages): its added stages
+    // so far, their images' text; glow_moves, one moves; glow_cut, one was
+    // more than D3M_GLOW_STAGES or its moves were cut (then none are kept)
+    int     num_glow_stages;
+    d3glowstage_t glow_stages[D3M_GLOW_STAGES];
+    char    glow_stage_text[D3M_GLOW_STAGES][D3M_TEXT];
+    bool    glow_moves;
+    bool    glow_cut;
 } d3parse_t;
 
 // an expression's text without its white space, up to a comment
@@ -1244,6 +1280,24 @@ static void take_stage(d3material_t *m, d3parse_t *P, const d3stage_t *st)
             m->glow_colored = st->colored || (st->color_flags & EX_PARM);
             m->glow_dynamic = st->dynamic;
         }
+        // A GLOW THAT TURNS OR GROWS: every added picture, in order, and how
+        // it moves (finish_material keeps them if one does)
+        if (plain) {
+            if (P->num_glow_stages >= D3M_GLOW_STAGES || st->moves_cut) {
+                P->glow_cut = true;
+            } else {
+                const int k = P->num_glow_stages++;
+                d3glowstage_t *g = &P->glow_stages[k];
+                memset(g, 0, sizeof(*g));
+                stage_image(st, P->glow_stage_text[k], sizeof(P->glow_stage_text[k]));
+                VectorCopy(st->color, g->color);
+                g->clamp = st->clamp;
+                g->num_moves = st->num_moves;
+                memcpy(g->moves, st->moves, sizeof(g->moves));
+                if (st->moves_dynamic)
+                    P->glow_moves = true;
+            }
+        }
         break;
     case SK_OPAQUE:
         if (plain && !P->opaque[0]) {
@@ -1450,6 +1504,17 @@ static void finish_material(d3material_t *m, d3parse_t *P, const char *rest)
     image_for(m->game, P->glow, m->glow, sizeof(m->glow));
     image_for(m->game, P->blend, m->blend_image, sizeof(m->blend_image));
     image_for(m->game, P->editor, m->editor, sizeof(m->editor));
+
+    // A GLOW THAT TURNS OR GROWS: its added stages, when one moves - the
+    // renderer draws them only on a see-through glow with no colour of its own
+    if (m->glow[0] && P->glow_moves && !P->glow_cut && P->num_glow_stages > 0) {
+        m->glow_stages = Z_Mallocz(sizeof(*m->glow_stages) * P->num_glow_stages);
+        for (int i = 0; i < P->num_glow_stages; i++) {
+            m->glow_stages[i] = P->glow_stages[i];
+            image_for(m->game, P->glow_stage_text[i], m->glow_stages[i].image, sizeof(m->glow_stages[i].image));
+        }
+        m->num_glow_stages = P->num_glow_stages;
+    }
 
     /* A PARTICLE DEFORM KEEPS ITS SURFACE (Matt, 2026-12-13, RoE's
        invulnerability hunter: "I am only seeing the electric effect and not
@@ -1990,7 +2055,20 @@ bool D3Material_IsName(const char *name)
     return name_game(name, &rest) != 0;
 }
 
+static const d3material_t *find_material(const char *name, bool read);
+
 const d3material_t *D3Material_Find(const char *name)
+{
+    return find_material(name, true);
+}
+
+const d3material_t *D3Material_Loaded(const char *name)
+{
+    return find_material(name, false);
+}
+
+// `read` false: only one already read, never the scripts
+static const d3material_t *find_material(const char *name, bool read)
 {
     char full[MAX_QPATH * 2];
     const char *rest;
@@ -2034,6 +2112,8 @@ const d3material_t *D3Material_Find(const char *name)
     for (d3cached_t *c = d3_cache[h]; c; c = c->next)
         if (!strcmp(c->m.name, full) && c->m.mode == mode && c->m.faded == faded)
             return &c->m;
+    if (!read)
+        return NULL;
 
     d3scripts_t *s = scripts_for(game);
     const d3decl_t *decl = find_decl(s, rest);
@@ -2095,6 +2175,7 @@ void D3Material_Shutdown(void)
     for (int i = 0; i < D3M_HASH; i++) {
         for (d3cached_t *c = d3_cache[i], *next; c; c = next) {
             next = c->next;
+            Z_Free(c->m.glow_stages);
             Z_Free(c);
         }
         d3_cache[i] = NULL;
@@ -2159,6 +2240,17 @@ static void D3Material_Print_f(void)
     if (m->rotate_rate != 0 || m->scroll_rate[0] != 0 || m->scroll_rate[1] != 0)
         Com_Printf("  moves    %g turns/s, slides %g %g a second (its maps with it)\n",
                    m->rotate_rate, m->scroll_rate[0], m->scroll_rate[1]);
+    // A GLOW THAT TURNS OR GROWS: each added picture and what moves it
+    for (int i = 0; i < m->num_glow_stages && m->glow_stages; i++) {
+        static const char *const ops[] = { "?", "translate", "scale", "centerScale", "shear", "rotate" };
+        const d3glowstage_t *g = &m->glow_stages[i];
+        Com_Printf("  glow %d   %s%s\n", i, g->image, g->clamp ? " (clamped)" : "");
+        for (int k = 0; k < g->num_moves; k++) {
+            const d3move_t *mv = &g->moves[k];
+            Com_Printf("           %s %s%s%s\n", ops[mv->op >= 0 && mv->op < q_countof(ops) ? mv->op : 0],
+                       mv->a, mv->b[0] ? ", " : "", mv->b);
+        }
+    }
     if (m->eyeball)
         Com_Printf("  eyeball: iris laid on along its two marker triangles, centerScale %g %g\n",
                    m->eye_scale[0], m->eye_scale[1]);
@@ -2231,6 +2323,95 @@ float D3Material_Fade(const d3material_t *m, float time, const float *parms)
     x.end = x.p + strlen(x.p);
     expr_t e = { scripts_for(m->game), &x, 0, true, time, parms, 0.75f };
     return expr_parse(&e, 0);
+}
+
+/*
+A GLOW THAT TURNS OR GROWS: a glow stage's picture now. Each keyword is a 2x3
+matrix of its expressions' values - Doom 3's as its scripts mean them: a
+rotate's value is turns, about the picture's middle; a centerScale shrinks
+about the middle (2 = half the size), a scale about the corner; a translate
+moves by picture widths - and the stage's matrix is the first written times
+the next (each one after applies to the coordinates first). Rows: s' = r00 s
++ r01 t + r02, t' = r10 s + r11 t + r12.
+*/
+static float eval_with(const d3material_t *m, const char *text, float time, const float *parms)
+{
+    mlex_t x;
+    memset(&x, 0, sizeof(x));
+    x.p = text;
+    x.end = x.p + strlen(x.p);
+    expr_t e = { scripts_for(m->game), &x, 0, true, time, parms, 0.75f };
+    return expr_parse(&e, 0);
+}
+
+bool D3Material_GlowMatrix(const d3material_t *m, int stage, float time, const float *parms, float n[6])
+{
+    double M[2][3] = { { 1, 0, 0 }, { 0, 1, 0 } };
+
+    n[0] = 1; n[1] = 0; n[2] = 0; n[3] = 1; n[4] = 0; n[5] = 0;
+    if (!m || stage < 0 || stage >= m->num_glow_stages || !m->glow_stages || m->game < 1 || m->game > 2)
+        return false;
+
+    const d3glowstage_t *g = &m->glow_stages[stage];
+    for (int i = 0; i < g->num_moves; i++) {
+        const d3move_t *mv = &g->moves[i];
+        const double a = eval_with(m, mv->a, time, parms);
+        const double b = mv->b[0] ? eval_with(m, mv->b, time, parms) : 0;
+        double R[2][3] = { { 1, 0, 0 }, { 0, 1, 0 } };
+
+        switch (mv->op) {
+        case D3MOVE_TRANSLATE:
+            R[0][2] = a;
+            R[1][2] = b;
+            break;
+        case D3MOVE_SCALE:
+            R[0][0] = a;
+            R[1][1] = b;
+            break;
+        case D3MOVE_CENTERSCALE:
+            R[0][0] = a;
+            R[0][2] = 0.5 - 0.5 * a;
+            R[1][1] = b;
+            R[1][2] = 0.5 - 0.5 * b;
+            break;
+        case D3MOVE_SHEAR:
+            R[0][1] = a;
+            R[0][2] = -0.5 * a;
+            R[1][0] = b;
+            R[1][2] = -0.5 * b;
+            break;
+        case D3MOVE_ROTATE: {
+            const double turn = a - floor(a);
+            const double s = sin(turn * 2 * M_PI), c = cos(turn * 2 * M_PI);
+            R[0][0] = c;
+            R[0][1] = -s;
+            R[0][2] = -0.5 * c + 0.5 * s + 0.5;
+            R[1][0] = s;
+            R[1][1] = c;
+            R[1][2] = -0.5 * s - 0.5 * c + 0.5;
+            break;
+        }
+        default:
+            continue;
+        }
+
+        // M = M R
+        double out[2][3];
+        for (int r = 0; r < 2; r++) {
+            out[r][0] = M[r][0] * R[0][0] + M[r][1] * R[1][0];
+            out[r][1] = M[r][0] * R[0][1] + M[r][1] * R[1][1];
+            out[r][2] = M[r][0] * R[0][2] + M[r][1] * R[1][2] + M[r][2];
+        }
+        memcpy(M, out, sizeof(M));
+    }
+
+    n[0] = (float)M[0][0];
+    n[1] = (float)M[0][1];
+    n[4] = (float)M[0][2];
+    n[2] = (float)M[1][0];
+    n[3] = (float)M[1][1];
+    n[5] = (float)M[1][2];
+    return true;
 }
 
 bool D3Material_DrawsNow(const d3material_t *m, float time, const float *parms)

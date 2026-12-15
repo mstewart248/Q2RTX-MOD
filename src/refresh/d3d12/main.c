@@ -222,6 +222,9 @@ static void R_RenderFrame_D3D12(refdef_t *fd, int waterLevel)
         if (fg_generated && d3d12_frontend_fg_show_generated())
             d3d12_world_blit_generated(d3d.cmd, 1, d3d12_rtv(D3D12_RTV_FRAME_TARGET));
     }
+    // a picture of the 3D alone, before R_EndFrame puts the 2D over it (R_GrabView)
+    if (drawn)
+        d3d12_grab_view_record(d3d.cmd);
     d3d12_frontend_finish_frame(drawn);
 }
 
@@ -485,9 +488,10 @@ void R_RegisterFunctionsD3D12(void)
     IMG_ReadPixels = IMG_ReadPixels_D3D12;
     IMG_ReadPixelsHDR = d3d12_read_frame_target_hdr;
     IMG_ReadPixelsTakesHDR = true;      // d3d12_read_frame_target: scRGB / ui_hdr_nits -> sRGB
-    // its frame target already has the 2D on it: Doom 3's view pictures stay black
-    R_GrabView = NULL;
-    IMG_ReadGrabbedView = NULL;
+    // Doom 3's view pictures: the 3D copied off the frame target before the 2D goes
+    // on it (swapchain.c THE 3D VIEW ALONE); NULL here left them black (12-14)
+    R_GrabView = d3d12_grab_view_want;
+    IMG_ReadGrabbedView = d3d12_read_grabbed_view;
 
     // the 2D functions and model loaders are vkpt's, unchanged
     d3d12_frontend_register_functions();

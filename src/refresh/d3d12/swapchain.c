@@ -171,6 +171,8 @@ static bool get_buffers(void)
     return !fg.active || create_sources(fg.num_generated);
 }
 
+static void grab_view_release(void);     // THE 3D VIEW ALONE, below
+
 static void release_buffers(void)
 {
     // with the GPU idle: ResizeBuffers wants every reference gone
@@ -178,6 +180,7 @@ static void release_buffers(void)
         D3D12_RELEASE(d3d.backbuffers[i]);
     D3D12_RELEASE(d3d.frame_target);
     release_sources();
+    grab_view_release();
 }
 
 /* ------------------------------------------------------------------------- */
@@ -783,6 +786,22 @@ static void read_rows_job(void *ctx, int index)
     }
 }
 
+// scRGB (the client asks HDR screens for .hdr; this is for anything else):
+// ui_hdr_nits is white, as the UI is drawn - read_lut at that white
+static void read_lut_prepare(DXGI_FORMAT format)
+{
+    if (format != D3D12_HDR_FORMAT)
+        return;
+    float nits, saturation, video_gamma;
+    d3d12_frontend_ui_hdr_params(&nits, &saturation, &video_gamma);
+    const float white = 80.f / max(nits, 1.f);
+    if (white != read_lut_white) {
+        for (int i = 0; i < 65536; i++)
+            read_lut[i] = srgb_byte(halfToFloat((uint16_t)i) * white);
+        read_lut_white = white;
+    }
+}
+
 byte *d3d12_read_frame_target(int *width, int *height, int *rowbytes)
 {
     // the savers write whatever comes back, so never return NULL
@@ -808,19 +827,7 @@ byte *d3d12_read_frame_target(int *width, int *height, int *rowbytes)
     if (!readback)
         return pixels;
 
-    // scRGB (the client asks HDR screens for .hdr; this is for anything else):
-    // ui_hdr_nits is white, as the UI is drawn
-    float white = 1.f;
-    if (format == D3D12_HDR_FORMAT) {
-        float nits, saturation, video_gamma;
-        d3d12_frontend_ui_hdr_params(&nits, &saturation, &video_gamma);
-        white = 80.f / max(nits, 1.f);
-        if (white != read_lut_white) {
-            for (int i = 0; i < 65536; i++)
-                read_lut[i] = srgb_byte(halfToFloat((uint16_t)i) * white);
-            read_lut_white = white;
-        }
-    }
+    read_lut_prepare(format);
     const read_rows_t r = {
         .map = map,
         .pixels = pixels,
@@ -873,5 +880,140 @@ float *d3d12_read_frame_target_hdr(int *width, int *height)
         }
     }
     read_done(readback);
+    return pixels;
+}
+
+/* THE 3D VIEW ALONE (R_GrabView / IMG_ReadGrabbedView, inc/refresh/images.h) -
+   vkpt main.c's grab_view_record, on this renderer. Doom 3 wants pictures of
+   views: an objective's camera shot on the HUD and in the PDA, a savegame's
+   preview (client doom3.c PICTURES OF VIEWS). It draws them as frames of their
+   own and takes the 3D before the 2D goes over it. Here that is where
+   R_RenderFrame has put the 3D on the frame target and R_EndFrame has not yet
+   drawn the 2D (main.c): the frame's own list copies it to a READBACK buffer,
+   read once R_EndFrame has submitted it (client main.c CL_D3_ShotFrame, after
+   SCR_UpdateScreen). The hooks were NULL here, so every picture stayed black
+   (Matt, 2026-12-14, enpro's "Coolant Rod 2": a black box in the NEW OBJECTIVE
+   panel). scRGB comes back in sRGB bytes at the UI's white, as a screenshot's. */
+static struct {
+    bool                                wanted;
+    ID3D12Resource                      *buffer;    // READBACK: a copy recorded, not yet read
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT  fp;
+    UINT                                rows;
+    UINT64                              size;       // the buffer's (GetCopyableFootprints' total)
+    DXGI_FORMAT                         format;
+    int                                 w, h;
+    uint64_t                            frame;      // d3d.frame_counter of the list it is in
+    bool                                failed;     // the buffer could not be made: hand back black
+} grab;
+
+static void grab_view_release(void)
+{
+    grab.wanted = false;
+    grab.failed = false;
+    D3D12_RELEASE(grab.buffer);     // the GPU idle (release_buffers)
+}
+
+// R_GrabView
+void d3d12_grab_view_want(void)
+{
+    grab.wanted = true;
+    grab.failed = false;
+    D3D12_DEFER_RELEASE(grab.buffer);   // an older copy nobody read
+}
+
+// R_RenderFrame: the 3D is on the frame target (RENDER_TARGET), no 2D yet
+void d3d12_grab_view_record(ID3D12GraphicsCommandList4 *cmd)
+{
+    if (!grab.wanted || !d3d.frame_target)
+        return;
+    grab.wanted = false;
+    D3D12_DEFER_RELEASE(grab.buffer);
+
+    D3D12_RESOURCE_DESC desc;
+    ID3D12Resource_GetDesc(d3d.frame_target, &desc);
+    UINT64 row_size, total;
+    ID3D12Device5_GetCopyableFootprints(d3d.device, &desc, 0, 1, 0, &grab.fp, &grab.rows, &row_size, &total);
+    grab.buffer = d3d12_create_buffer(total, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, "view grab readback");
+    grab.frame = d3d.frame_counter;
+    if (!grab.buffer) {
+        grab.failed = true;     // a black picture, not one asked for every frame
+        return;
+    }
+    grab.size = total;
+    grab.format = desc.Format;
+    grab.w = (int)desc.Width;
+    grab.h = (int)desc.Height;
+
+    D3D12_TEXTURE_COPY_LOCATION to = { 0 }, from = { 0 };
+    to.pResource = grab.buffer;
+    to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    to.PlacedFootprint = grab.fp;
+    from.pResource = d3d.frame_target;
+    from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    from.SubresourceIndex = 0;
+    transition(cmd, d3d.frame_target, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    ID3D12GraphicsCommandList4_CopyTextureRegion(cmd, &to, 0, 0, 0, &from, NULL);
+    transition(cmd, d3d.frame_target, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+}
+
+// IMG_ReadGrabbedView: bottom-up RGB, FS_AllocTempMem'd; NULL when no copy is done
+byte *d3d12_read_grabbed_view(int *width, int *height, int *rowbytes)
+{
+    // none, or its list not submitted yet (still open, or R_EndFrame never came)
+    if ((!grab.buffer && !grab.failed) || d3d.frame_open || d3d.frame_counter <= grab.frame)
+        return NULL;
+    ID3D12Resource *buffer = grab.buffer;
+    grab.buffer = NULL;
+    if (!buffer) {
+        // its buffer could not be made: a black picture, at the screen's size
+        grab.failed = false;
+        const int w = max(d3d.width, 1), h = max(d3d.height, 1);
+        byte *black = FS_AllocTempMem((size_t)w * 3 * h);
+        memset(black, 0, (size_t)w * 3 * h);
+        *width = w;
+        *height = h;
+        *rowbytes = w * 3;
+        return black;
+    }
+
+    // the frame that recorded the copy has been submitted: wait for it
+    d3d12_wait_idle();
+
+    const int w = grab.w, h = grab.h, pitch = w * 3;
+    byte *pixels = FS_AllocTempMem((size_t)pitch * h);
+    memset(pixels, 0, (size_t)pitch * h);
+    *width = w;
+    *height = h;
+    *rowbytes = pitch;
+
+    /* The buffer's size as GetCopyableFootprints gave it: its last row is not
+       padded to the 256-byte pitch, so RowPitch x rows ran past its end at any
+       width whose row is not a multiple of 256 bytes - E_INVALIDARG every frame,
+       and Doom 3, asking again each time, kept its black screen over the game
+       (Matt, 2026-12-14, the first run: a console full of this Map failing). A
+       read that fails now hands back a black picture: the picture is done with,
+       as before this was here, and never asked for again and again. */
+    void *m = NULL;
+    D3D12_RANGE range = { 0, (SIZE_T)grab.size };
+    if (!D3D_CHECK(ID3D12Resource_Map(buffer, 0, &range, &m))) {
+        D3D12_RELEASE(buffer);
+        return pixels;
+    }
+
+    read_lut_prepare(grab.format);
+    const read_rows_t r = {
+        .map = (const byte *)m + grab.fp.Offset,
+        .pixels = pixels,
+        .row_pitch = grab.fp.Footprint.RowPitch,
+        .w = w,
+        .h = h,
+        .rows = (int)grab.rows,
+        .pitch = pitch,
+        .band = 16,
+        .hdr = grab.format == D3D12_HDR_FORMAT,
+    };
+    const int filled = min(h, (int)grab.rows);
+    vkpt_parallel_for((filled + r.band - 1) / r.band, read_rows_job, (void *)&r);
+    read_done(buffer);
     return pixels;
 }

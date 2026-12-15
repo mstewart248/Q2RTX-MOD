@@ -4340,10 +4340,23 @@ grab (only vkpt can) leaves the picture black.
 ===============================================================================
 */
 
-// the picture being drawn, else the next one waiting; NULL none
+/* the picture being drawn, else the next one waiting; NULL none.
+   NONE WHILE THE LOADING SCREEN IS UP (Matt, 2026-12-14, mars_city1 started on
+   D3D12: "the game is just not starting", a black screen for good; its log: a
+   picture of objective2's camera taken twice a second, the scene at frame 7
+   throughout). The map asks for objective2's picture in its first frames,
+   while the loading screen is up and the game held at its first view for the
+   warm-up (LOADING WARM-UP: d3_frame holds it until CL_D3_DrawLoading has
+   counted d3_load_warm frames). A picture covers the screen with black
+   (SCR_DrawActive) and returns before CL_D3_DrawLoading - so the warm-up never
+   counted a frame, the game was never let go, and its held scene listed the
+   picture again however often it was taken. D3D12 drew no pictures before
+   that day (no R_GrabView), so it never covered; Vulkan could. The picture
+   now waits for the loading screen to go, the game's own first view warmed
+   under it as it should be. */
 static const d3e_shot_t *d3_shot_current(const d3e_scene_t *scene)
 {
-    if (!scene->has_view || !scene->num_shots)
+    if (d3.loading || !scene->has_view || !scene->num_shots)
         return NULL;
     for (int i = 0; i < scene->num_shots; i++)
         if (scene->shots[i].id == d3.shot.id)
@@ -4540,7 +4553,9 @@ static cvar_t   *d3_fx_spark_emit;          // 1: sparks light what is round the
 static cvar_t   *d3_fx_flow_rocket_radius;  // the fireball's ball of gas at the start, units
 static cvar_t   *d3_fx_flow_rocket_push;    // how fast it throws its gas out, units/s at its edge
 static cvar_t   *d3_fx_flow_rocket_burst;   // seconds it pours gas out
-static cvar_t   *d3_fx_depth_hack;          // a particle drawn its decl's depthHack nearer the view, times this (A PARTICLE'S DEPTH HACK); 0 where the game had it
+static cvar_t   *d3_fx_flow_bfg;            // 1: the BFG's blast Quake II's Flow BFG blast (THE BFG'S BLAST AS FLOW), 0 its particles
+static cvar_t   *d3_fx_flow_bfg_scale;      // its size against Quake II's (R_FLOW_BLAST scale)
+static cvar_t   *d3_fx_depth_hack;         // a particle drawn its decl's depthHack nearer the view, times this (A PARTICLE'S DEPTH HACK); 0 where the game had it
 static cvar_t   *d3_wounds;                 // 1: the wounds on the bodies (WOUNDS); 0 none
 
 static struct {
@@ -4635,6 +4650,103 @@ static bool d3_fx_rocket_name(const char *name)
     return false;
 }
 
+/*
+THE BFG'S BLAST AS FLOW (d3_fx_flow_bfg, live). Matt, 2026-12-14, of the BFG
+ball where it lands: "can we use the flow bfg explosion that we have in
+quake2? And just make it an option in doom3 effects if users want to turn on
+flow for bfg. This should only be the actual explosion I think."
+
+The ball that goes off becomes its blast as a rocket does (projectile_bfg's
+model_detonate, bfgExplosion.prt; idProjectile::Explode), found the same way
+(d3_fx_rockets) and handed to Flow as Quake II's BFG blast: R_FLOW_BLAST of
+plasma (vkpt flow.c flow_emit_blast: a flower of puffs, then lumps and jets,
+torn into ragged green smoke, and its light), d3_fx_flow_bfg_scale times
+Quake II's size. While Flow burns it Doom 3's own green fireball (boomboom,
+boomboom2, boomboom3) is left out (d3_fx_rocket_replaced); its shock rings
+(bfgballblast) stay, as a rocket's vpring3 does. Only the blast: the ball in
+flight, its charge and its zaps are Doom 3's.
+
+Quake II's blast keeps each piece short of the walls by the client's trace
+(tent.c CL_FlowReach), and points its jets where there is room. A Doom 3 map
+has no Quake II collision (bsp_d3.c: no brushes), so here the engine's own
+(d3e_export_t reach, API 31): D3_BFG_DIRS ways round the blast, asked at once
+under one hold of the engine, and each piece takes the way nearest its own.
+*/
+#define D3_BFG_DIRS     256         // the ways traced round a blast, ~13 degrees apart
+#define D3_BFG_REACH    512.0f      // how far, times d3_fx_flow_bfg_scale (Quake II's jets go 211)
+
+static struct {
+    vec3_t  dirs[D3_BFG_DIRS];      // unit, evenly round the sphere (made once)
+    float   reach[D3_BFG_DIRS];
+    float   distance;               // how far they were traced; 0: not, the gas goes anywhere
+    bool    made;
+} d3bfg;
+
+static bool d3_fx_bfg_name(const char *name)
+{
+    if (!name)
+        return false;
+    const char *base = strrchr(name, '/');
+    base = base ? base + 1 : name;
+    static const char bfg[] = "bfgexplosion";
+    const size_t n = sizeof(bfg) - 1;
+    return !Q_strncasecmp(base, bfg, n) && (base[n] == 0 || base[n] == '.');
+}
+
+// R_FLOW_BLAST's reach (called inside R_FlowEmit, from the blast's origin):
+// what the traced way nearest `dir` met, or `distance` if nothing that far
+static float d3_bfg_reach(const vec3_t start, const vec3_t dir, float distance)
+{
+    (void)start;
+    if (d3bfg.distance <= 0.0f)
+        return distance;
+    int best = 0;
+    float top = -2.0f;
+    for (int i = 0; i < D3_BFG_DIRS; i++) {
+        const float d = DotProduct(dir, d3bfg.dirs[i]);
+        if (d > top) {
+            top = d;
+            best = i;
+        }
+    }
+    const float r = d3bfg.reach[best];
+    return r >= d3bfg.distance ? distance : min(r, distance);
+}
+
+// the BFG's blast at `origin` to Flow: true if Flow took it
+static bool d3_fx_bfg_blast(const vec3_t origin)
+{
+    if (!d3bfg.made) {
+        // a golden-angle spiral: even round the sphere
+        for (int i = 0; i < D3_BFG_DIRS; i++) {
+            const float z = 1.0f - (2.0f * i + 1.0f) / D3_BFG_DIRS;
+            const float r = sqrtf(max(1.0f - z * z, 0.0f));
+            const float a = i * 2.39996323f;
+            VectorSet(d3bfg.dirs[i], r * cosf(a), r * sinf(a), z);
+        }
+        d3bfg.made = true;
+    }
+
+    const float scale = Cvar_ClampValue(d3_fx_flow_bfg_scale, 0.1f, 4.0f);
+    const float distance = D3_BFG_REACH * scale;
+    d3bfg.distance = 0.0f;
+    if (d3.api && d3.api->reach &&
+        d3.api->reach(origin, (const float (*)[3])d3bfg.dirs, D3_BFG_DIRS, distance, d3bfg.reach))
+        d3bfg.distance = distance;
+
+    r_flow_emit_t emit = {
+        .kind = R_FLOW_BLAST,
+        .style = R_FLOW_PLASMA,
+        .scale = scale,
+        .reach = d3_bfg_reach,
+    };
+    VectorCopy(origin, emit.origin);
+    VectorCopy(origin, emit.end);
+    const bool drawn = (R_FlowEmit(&emit) & R_FLOW_DRAWN) != 0;
+    d3bfg.distance = 0.0f;
+    return drawn;
+}
+
 // the rockets that went off since the last scene, to Flow
 static void d3_fx_rockets(const d3e_scene_t *scene)
 {
@@ -4659,7 +4771,11 @@ static void d3_fx_rockets(const d3e_scene_t *scene)
 
     for (int i = 0; i < scene->num_entities; i++) {
         const d3e_entity_t *ent = &scene->entities[i];
-        if (ent->kind != D3E_MODEL_PARTICLE || !d3_fx_rocket_name(ent->model))
+        if (ent->kind != D3E_MODEL_PARTICLE)
+            continue;
+        // the BFG's (THE BFG'S BLAST AS FLOW) or a rocket's
+        const bool bfg = d3_fx_bfg_name(ent->model);
+        if (!bfg && !d3_fx_rocket_name(ent->model))
             continue;
         int k;
         for (k = 0; k < D3_FX_ROCKETS; k++)
@@ -4678,8 +4794,12 @@ static void d3_fx_rockets(const d3e_scene_t *scene)
         // one already burning out when the map is shown (a save loaded in the
         // middle of one) is left to its particles
         const float age = scene->view.time * 0.001f + ent->shader_parms[4];
-        if (!d3_fx->integer || !d3_fx_flow_rocket->integer || !R_FlowEmit || age > 0.25f)
+        if (!d3_fx->integer || !(bfg ? d3_fx_flow_bfg : d3_fx_flow_rocket)->integer || !R_FlowEmit || age > 0.25f)
             continue;
+        if (bfg) {
+            d3rockets[k].flow = d3_fx_bfg_blast(ent->origin);
+            continue;
+        }
 
         r_flow_emit_t emit = {
             .kind = R_FLOW_BURST,
@@ -4699,10 +4819,11 @@ static void d3_fx_rockets(const d3e_scene_t *scene)
 // its smoke, near one Flow took in the last few seconds
 static bool d3_fx_rocket_replaced(const d3e_quad_t *in, int now)
 {
-    if (in->kind != D3E_QUAD_PARTICLE || !d3_fx_rocket_name(in->system))
+    if (in->kind != D3E_QUAD_PARTICLE || (!d3_fx_rocket_name(in->system) && !d3_fx_bfg_name(in->system)))
         return false;
-    // its fireballs (a barrel's are barrelexpsmall) and smoke; the shock ring
-    // (vpring3) and a barrel's flat ground ring (barrelexpbase1) stay
+    // its fireballs (a barrel's are barrelexpsmall; the BFG's boomboom,
+    // boomboom2, boomboom3) and smoke; the shock ring (vpring3, the BFG's
+    // bfgballblast) and a barrel's flat ground ring (barrelexpbase1) stay
     if (!Q_stristr(in->image, "boomboom") && !Q_stristr(in->image, "barrelpoof") &&
         !Q_stristr(in->image, "barrelexpsmall"))
         return false;
@@ -8774,7 +8895,12 @@ void CL_D3_Init(void)
     // d3_steam_out 0.
     d3_steam = Cvar_Get("d3_steam", "1", CVAR_ARCHIVE);
     d3_steam_systems = Cvar_Get("d3_steam_systems", "mcu_whistletit mc1_understeam", 0);
-    d3_steam_blasts = Cvar_Get("d3_steam_blasts", "mc2_elevsteamblast", 0);
+    // enpro_pipeburst: enpro's two burst pipes (func_emitter_45/46, a 600 unit/s
+    // jet then a 2.75 s plume, smokepuff added at 0.28 0.28 0.23) glowed a bright
+    // cream in a pitch-dark room (Matt, 2026-12-14: "is there a way to make the
+    // doom3 particle steam jets take light from the environment ... If not maybe
+    // we can override these with flow"). Flow's steam takes the world's light.
+    d3_steam_blasts = Cvar_Get("d3_steam_blasts", "mc2_elevsteamblast enpro_pipeburst", 0);
     d3_steam_blast_width = Cvar_Get("d3_steam_blast_width", "0.15", 0);
     d3_steam_amounts = Cvar_Get("d3_steam_amounts", "mc1_understeam 0.35", 0);
     d3_steam_range = Cvar_Get("d3_steam_range", "1536", 0);
@@ -8886,7 +9012,11 @@ void CL_D3_Init(void)
     d3_fx_flow_rocket_radius = Cvar_Get("d3_fx_flow_rocket_radius", "30", 0);
     d3_fx_flow_rocket_push = Cvar_Get("d3_fx_flow_rocket_push", "800", 0);
     d3_fx_flow_rocket_burst = Cvar_Get("d3_fx_flow_rocket_burst", "0.08", 0);
-    d3_timed = Cvar_Get("d3_timed", "1", 0);
+    // THE BFG'S BLAST AS FLOW (Matt, 2026-12-14): on, as the page's other
+    // Flow rows are; the Doom 3 Effects page turns it off
+    d3_fx_flow_bfg = Cvar_Get("d3_fx_flow_bfg", "1", CVAR_ARCHIVE);
+    d3_fx_flow_bfg_scale = Cvar_Get("d3_fx_flow_bfg_scale", "1", 0);
+    d3_timed =Cvar_Get("d3_timed", "1", 0);
     // GLOWS THAT CHANGE: a model's glows on a clock blink and pulse (0: held still)
     d3_glow_anim = Cvar_Get("d3_glow_anim", "1", 0);
     d3_crossfade = Cvar_Get("d3_crossfade", "1", 0);

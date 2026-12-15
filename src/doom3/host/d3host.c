@@ -636,6 +636,39 @@ static void write_scene(const d3e_scene_t *sc, const char *path)
     fclose(f);
 }
 
+/* -quads: every quad of the scene, all four corners, at each probe (appended),
+   with the view and the entities whose model names match `quads_match` */
+static void write_quads(const d3e_scene_t *sc, FILE *f, double at, const char *match)
+{
+    if (!f || !sc || !sc->has_view)
+        return;
+    const d3e_view_t *v = &sc->view;
+    fprintf(f, "T %.3f time %d view %.2f %.2f %.2f fwd %.4f %.4f %.4f left %.4f %.4f %.4f up %.4f %.4f %.4f fov %.2f %.2f\n",
+            at, v->time, v->origin[0], v->origin[1], v->origin[2], v->axis[0][0], v->axis[0][1], v->axis[0][2],
+            v->axis[1][0], v->axis[1][1], v->axis[1][2], v->axis[2][0], v->axis[2][1], v->axis[2][2], v->fov_x, v->fov_y);
+    for (int i = 0; i < sc->num_entities; i++) {
+        const d3e_entity_t *e = &sc->entities[i];
+        if (!match || !e->model || !strstr(e->model, match))
+            continue;
+        fprintf(f, "E %d %s 0x%x %s at %.2f %.2f %.2f\n", e->entity_num, kind_name(e->kind), e->flags, e->model,
+                e->origin[0], e->origin[1], e->origin[2]);
+    }
+    for (int i = 0; i < sc->num_quads; i++) {
+        const d3e_quad_t *q = &sc->quads[i];
+        fprintf(f, "Q %d kind %d blend %d flags 0x%x img %s mask %s sys %s haze %.3f %.3f %.3f col %.2f %.2f %.2f %.2f",
+                i, q->kind, q->blend, q->flags, q->image ? q->image : "-", q->mask && *q->mask ? q->mask : "-",
+                q->system && *q->system ? q->system : "-", q->haze[0], q->haze[1], q->haze[2],
+                q->color[0], q->color[1], q->color[2], q->color[3]);
+        for (int k = 0; k < 4; k++)
+            fprintf(f, " c%d %.2f %.2f %.2f", k, q->corner[k][0], q->corner[k][1], q->corner[k][2]);
+        if (q->flags & D3E_QUADF_ST)
+            for (int k = 0; k < 4; k++)
+                fprintf(f, " st%d %.3f %.3f", k, q->st[k][0], q->st[k][1]);
+        fputc('\n', f);
+    }
+    fflush(f);
+}
+
 /* -joints: the skinned models' poses, one block each */
 static void write_joints(const d3e_scene_t *sc, const char *path)
 {
@@ -800,6 +833,8 @@ int main(int argc, char **argv)
     double seconds = 30, every = 5;
     int renderer = 0, movers = 0, probes = 0;
     FILE *lights_file = NULL, *track_file = NULL, *place_file = NULL;
+    FILE *quads_file = NULL;
+    const char *quads_match = NULL;
     const char *track_text = NULL, *place_names = NULL;
     float lights_at[3] = { 0, 0, 0 }, lights_radius = 0;
     float button_at[8][2];
@@ -856,6 +891,10 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-place") && i + 2 < argc) {
             place_file = fopen(argv[i + 1], "w");
             place_names = argv[i + 2];
+            i += 2;
+        } else if (!strcmp(argv[i], "-quads") && i + 2 < argc) {
+            quads_file = fopen(argv[i + 1], "w");
+            quads_match = argv[i + 2];
             i += 2;
         } else if (!strcmp(argv[i], "-track") && i + 2 < argc) {
             track_file = fopen(argv[i + 1], "w");
@@ -985,6 +1024,8 @@ load_engine:;
                 print_quads(d3->scene());
                 print_light_sounds(d3->scene());
             }
+            if (renderer && quads_file)
+                write_quads(d3->scene(), quads_file, t - init_done, quads_match);
         }
         if (held && (lights_file || track_file || place_file) && t >= next_lights &&
             (renderer || (place_file && !lights_file && !track_file))) {
