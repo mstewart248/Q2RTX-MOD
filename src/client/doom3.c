@@ -195,6 +195,10 @@ typedef struct {
     int         numtimed;
     char        timed_names[D3_MODAL_MATS][MAX_QPATH * 2];
     int         timed_from[D3_MODAL_MATS];
+    // its materials drawn only while it lives (PARTS DRAWN ONLY WHILE ALIVE):
+    // material numbers
+    int         numalive;
+    int         alive_from[D3_MODAL_MATS];
     d3_fades_t  fades;                  // its own materials that cross-fade
     d3_glows_t  glows;                  // ... and that glow on a clock
 } d3_modal_t;
@@ -1404,7 +1408,7 @@ static struct {
    too"). Still capped by BSP_D3_MAX_LIVE_LIGHTS with the map's lights. */
 #define D3SL_TINTS  1280
 
-static cvar_t *d3_scripted_lights, *d3_bound_light, *d3_bound_light_size, *d3_lamp_flicker;
+static cvar_t *d3_scripted_lights, *d3_bound_light, *d3_bound_light_size, *d3_lamp_flicker, *d3_lamp_own_flicker;
 
 static unsigned d3sl_key(const float *o)
 {
@@ -1472,6 +1476,17 @@ flicker this frame (d3sl_live: shade over colour), as a fixture of the map's is
 brush model is found by its name, the light entity's; a model file by standing
 exactly where a light entity stands (a lamp the mapper set on its light).
 d3_lamp_flicker 0: the colour only, steady (the old way, NOT stock). Live.
+
+A LAMP FLICKERS WHATEVER ITS FIXTURES DO (Matt, 2026-12-15, comm1's Satellite
+Control Skyway: "This light should flicker too" - light_4951, biground1_snd
+with light_broken_02, its model the octagon striplight3_break). Two trilight2
+triangles 40 units off, whose glow blinks on its own (blamptable 0.90-0.95),
+follow it too, and one such fixture marks its whole light OWN_FLICKER: its
+flicker was dropped everywhere, its own lamp's too, so the lamp stood steady
+while its hum ran 0.10-0.78. Stock's lamp pulses with it (referenceShader,
+above) whatever any fixture of the map does. Now its own lamp takes its
+flicker always; its map fixtures under OWN_FLICKER still don't (a blink of
+their own, not two). d3_lamp_own_flicker 0: the old way. Live.
 */
 static const bsp_t *d3sl_sort_bsp;
 
@@ -1588,18 +1603,26 @@ static float d3sl_live(int index, const bspd3light_t *l, const d3e_world_light_t
         rgb[c] = black ? wl->color[c] :
                  l->colour[c] > 0.05f * l->spawn ? wl->color[c] / l->colour[c] : own / l->spawn;
     // its flicker: its shade over its colour, its peak 1 - unless its fixture
-    // flickers by its own material (a style of its own)
-    if (l->flicker > 0 && !(l->flags & BSP_D3LIGHT_OWN_FLICKER) && own > 1e-4f) {
+    // flickers by its own material (a style of its own): then not on its
+    // fixtures, but still on its own lamp (A LAMP FLICKERS WHATEVER ITS
+    // FIXTURES DO)
+    const bool own_style = (l->flags & BSP_D3LIGHT_OWN_FLICKER) != 0;
+    const bool lamp_only = own_style && d3_lamp_own_flicker && d3_lamp_own_flicker->integer;
+    float lamp = 1.0f;
+    if (l->flicker > 0 && (!own_style || lamp_only) && own > 1e-4f) {
         f = max(wl->shade[0], max(wl->shade[1], wl->shade[2])) / own * l->flicker;
         f = max(0.0f, min(f, 2.0f));
         f = d3sl_flicker_shown(index, f);   // EACH LIGHT'S OWN FLICKER
+        lamp = f;
+        if (lamp_only)
+            f = 1.0f;
         VectorScale(rgb, f, rgb);
     }
     for (int c = 0; c < 3; c++) {
         rgb[c] = max(0.0f, min(rgb[c], 4.0f));
         absolute[c] = max(wl->color[c], 0.0f) * f;
     }
-    return f;
+    return lamp;
 }
 
 /* SHARED FIXTURES (bsp_d3.c): lights standing in one place share one lamp -
@@ -3853,6 +3876,48 @@ when it's unlocked"). The materials of its model file that read parm7, each
 swapped for its copy in the mode. Read from the file once a model (common/
 d3model.c); a .proc model, or a file that reads no parm7, has none.
 */
+
+/*
+PARTS DRAWN ONLY WHILE ALIVE (Matt, 2026-12-15, a revenant dying: "it's whole
+body doesn't burn away when he dies. The metal parts burn away then body
+disapears a second after"). A monster's shaderParm 7 is 0 while it lives and
+the time its burn began after (idAI::Event_Burn). The revenant wears two
+skins: revenant - its armour, skull, hands and feet - with the burning corpse
+stages ("if parm7", THE BURN AWAY), and revenant2 - the see-through flesh on
+its legs, arms and body - every stage of it "if ( parm7 == 0 )": Doom 3 drops
+it the moment the burn begins, and the skeleton under it burns away. Its eyes
+(reye) go out with it. Ours drew it through the burn (a burning body's parm7,
+a time, is past the modes D3_MODE copies are swapped for, and an .md5mesh's
+materials were not read for them), and it vanished when the game took the
+body. Now a material of the model that reads parm7, draws, and draws nothing
+in mode 1 (its "%1" copy) is swapped for textures/common/nodraw while the
+entity burns. d3_burn_alive_parts 0 (live): drawn until the body is taken, as
+before.
+*/
+static cvar_t *d3_burn_alive_parts;
+
+static void d3_alive_add(d3_modal_t *mm, const char *full, const char *material)
+{
+    if (mm->numalive >= D3_MODAL_MATS)
+        return;
+    const d3material_t *dm = D3Material_Find(full);
+    if (!dm || !dm->reads_mode || dm->no_draw)
+        return;
+    char dead[MAX_QPATH * 2];
+    if (Q_snprintf(dead, sizeof(dead), "%s%c1", full, D3_MODE) >= sizeof(dead))
+        return;
+    const d3material_t *dd = D3Material_Find(dead);
+    if (!dd || !dd->no_draw)
+        return;
+    const int from = d3_material(material);
+    if (from <= 0)
+        return;
+    for (int k = 0; k < mm->numalive; k++)
+        if (mm->alive_from[k] == from)
+            return;
+    mm->alive_from[mm->numalive++] = from;
+}
+
 static d3_modal_t *d3_modal_for(const char *model)
 {
     char key[MAX_QPATH * 2];
@@ -3893,6 +3958,28 @@ static d3_modal_t *d3_modal_for(const char *model)
             memcpy(material, name, len);
             material[len] = 0;      // as the renderer names the mesh's (models.c)
             d3_glow_add(&mm->glows, material, d3_material(material));
+            /* and its surfaces shown only at times (A SURFACE SHOWN ONLY AT
+               TIMES): Matt, 2026-12-15, a revenant - "it's muzzle flashes from
+               it's rocket launchers are always lit up". Its shoulder launchers
+               (meshes rocketlauncher_fx_R/_L) wear rocketlauncher_fx, 0.4 s
+               after each shot (idAI::TriggerWeaponEffects sets parm4); only
+               model files (.lwo/.ase) were read for these, so on a .md5mesh
+               it was drawn always, lighting its shoulders */
+            char full[MAX_QPATH * 2];
+            const d3material_t *dm = Q_concat(full, sizeof(full), d3.game, "/", material) < MAX_QPATH ?
+                                     D3Material_Find(full) : NULL;
+            if (dm && dm->draw_if[0] && mm->numtimed < D3_MODAL_MATS) {
+                int k;
+                for (k = 0; k < mm->numtimed && strcmp(mm->timed_names[k], full); k++)
+                    ;
+                if (k == mm->numtimed) {
+                    Q_strlcpy(mm->timed_names[mm->numtimed], full, sizeof(mm->timed_names[0]));
+                    mm->timed_from[mm->numtimed] = d3_material(material);
+                    mm->numtimed++;
+                }
+            }
+            if (dm)
+                d3_alive_add(mm, full, material);   // PARTS DRAWN ONLY WHILE ALIVE
         }
         FS_FreeFile(text);
         if (d3_show->integer == 4)
@@ -3913,6 +4000,7 @@ static d3_modal_t *d3_modal_for(const char *model)
             mm->timed_from[mm->numtimed] = d3_material(mesh.materials[i]);
             mm->numtimed++;
         }
+        d3_alive_add(mm, full, mesh.materials[i]);     // PARTS DRAWN ONLY WHILE ALIVE
         if (dm->fade_expr[0])
             d3_fade_add(&mm->fades, mesh.materials[i], d3_material(mesh.materials[i]));
         d3_glow_add(&mm->glows, mesh.materials[i], d3_material(mesh.materials[i]));
@@ -3954,7 +4042,9 @@ was drawn always: a glowing disc at the muzzle lighting everything round it
 (Matt, 2026-11-29: "There is a constant muzzle flash on the rocket launcher
 casting light everywhere while not firing"). While its "if" does not hold for
 the entity at the scene's time, it is swapped for textures/common/nodraw, which
-the renderer leaves out. d3_timed 0 (live): drawn always, as before.
+the renderer leaves out. d3_timed 0 (live): drawn always, as before. Read
+from a .md5mesh's meshes too since 2026-12-15 (the revenant's shoulder
+launchers, d3_modal_for).
 */
 static cvar_t *d3_timed;
 
@@ -3974,6 +4064,23 @@ static void d3_timed_swaps(const d3e_entity_t *ent, float time)
         }
         if (d3.nodraw > 0)
             d3_add_swap(mm->timed_from[i], d3.nodraw);
+    }
+}
+
+// a burning body's parts drawn only while it lived, left out (PARTS DRAWN ONLY
+// WHILE ALIVE)
+static void d3_alive_swaps(const d3e_entity_t *ent)
+{
+    if (!d3_burn_alive_parts->integer || !ent->model || !ent->model[0])
+        return;
+    d3_modal_t *mm = d3_modal_for(ent->model);
+    for (int i = 0; i < mm->numalive; i++) {
+        if (!d3.nodraw) {
+            const int n = d3_material("textures/common/nodraw");
+            d3.nodraw = n ? n : -1;
+        }
+        if (d3.nodraw > 0)
+            d3_add_swap(mm->alive_from[i], d3.nodraw);
     }
 }
 
@@ -4260,7 +4367,7 @@ qhandle_t CL_D3_BeamProfile(float half)
     return d3_beam_profile("lights/flashlight5", DEG2RAD(half));
 }
 
-static void d3_entity_remap(const d3e_entity_t *ent, int frame, float time, entity_t *e)
+static void d3_entity_remap(const d3e_entity_t *ent, int frame, float time, entity_t *e, bool burning)
 {
     const int start = d3_numremap, fades_start = d3_numfades, glows_start = d3_numglow;
     const d3_skin_t *skin = NULL;
@@ -4284,6 +4391,8 @@ static void d3_entity_remap(const d3e_entity_t *ent, int frame, float time, enti
     const int after_split = d3_numremap;
     d3_mode_swaps(ent);
     d3_timed_swaps(ent, time);
+    if (burning)
+        d3_alive_swaps(ent);     // PARTS DRAWN ONLY WHILE ALIVE
     d3_fade_swaps(ent, skin, time);     // after the skin's group: its swapped-in looks too
     if (d3_numremap == after_split)
         d3_numremap = before_modes;     // no mode swaps: take the split back
@@ -7471,7 +7580,7 @@ static void d3_bodies_draw(int frame, float time)
         e.id = 16383 - i;       // clear of the live entities' 1 + slot
         e.joints = b->joints;
         e.num_joints = b->ent.num_joints;
-        d3_entity_remap(&b->ent, frame, time, &e);
+        d3_entity_remap(&b->ent, frame, time, &e, false);
         e.d3_tint = d3sl_entity_tint(&b->ent);
         V_AddEntity(&e);
         d3_wounds_put(b->wounds, b->num_wounds, &e);
@@ -7670,7 +7779,7 @@ static void d3_keeper_draw(const d3_keeper_t *k, cvar_t *most_cvar, int frame, f
         e.alpha = 1;
         e.scale = 1;
         e.id = k->id + slot;
-        d3_entity_remap(&kc->ent, frame, time, &e);
+        d3_entity_remap(&kc->ent, frame, time, &e, false);
         e.d3_tint = d3sl_entity_tint(&kc->ent);
         V_AddEntity(&e);
     }
@@ -8234,7 +8343,7 @@ void CL_D3_RenderView(void)
             }
             md5++;
         }
-        d3_entity_remap(ent, scene->frame, scene->view.time * 0.001f, &e);
+        d3_entity_remap(ent, scene->frame, scene->view.time * 0.001f, &e, burning);
         // a brush model (.proc, "*N") in mode 1 - its shaderParm7, a locked
         // door's lock lights red - draws its faces' other texinfo, their
         // materials' "%1" copies (bsp_d3.c BRUSH MODELS IN A MODE, vkpt
@@ -9017,6 +9126,8 @@ void CL_D3_Init(void)
     d3_fx_flow_bfg = Cvar_Get("d3_fx_flow_bfg", "1", CVAR_ARCHIVE);
     d3_fx_flow_bfg_scale = Cvar_Get("d3_fx_flow_bfg_scale", "1", 0);
     d3_timed =Cvar_Get("d3_timed", "1", 0);
+    // PARTS DRAWN ONLY WHILE ALIVE: gone when the burn begins (0: until the body is taken)
+    d3_burn_alive_parts = Cvar_Get("d3_burn_alive_parts", "1", 0);
     // GLOWS THAT CHANGE: a model's glows on a clock blink and pulse (0: held still)
     d3_glow_anim = Cvar_Get("d3_glow_anim", "1", 0);
     d3_crossfade = Cvar_Get("d3_crossfade", "1", 0);
@@ -9030,6 +9141,8 @@ void CL_D3_Init(void)
     d3_scripted_lights = Cvar_Get("d3_scripted_lights", "1", 0);
     // LIGHTS' OWN LAMPS: a light's own model flickers with it (0: its colour only)
     d3_lamp_flicker = Cvar_Get("d3_lamp_flicker", "1", 0);
+    // A LAMP FLICKERS WHATEVER ITS FIXTURES DO (0: not under OWN_FLICKER)
+    d3_lamp_own_flicker = Cvar_Get("d3_lamp_own_flicker", "1", 0);
     d3_flicker_depth = Cvar_Get("d3_flicker_depth", "2", 0);
     // 0 since 2026-11-29: lights the light editor never saw (LIGHTS THAT RIDE)
     d3_bound_light = Cvar_Get("d3_bound_light", "0", 0);

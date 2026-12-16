@@ -1061,6 +1061,10 @@ enum {
     // effect of its kind, as the resolution (vkpt flow.c DYNAMIC MARCH
     // RESOLUTION); not set or 0: never
     R_FLOW_TUNE_DYNAMIC,
+    // THIS effect's own march resolution, 1, 0.75, 0.5, 0.25 (flow edit "its
+    // res"): where its gas is on the screen, its layer is marched at this and
+    // not at the layer's (vkpt flow.c MARCH RESOLUTION BY PLACE) - a fire jet's
+    R_FLOW_TUNE_OWN_RES,
     R_FLOW_TUNE_KIND0
 };
 

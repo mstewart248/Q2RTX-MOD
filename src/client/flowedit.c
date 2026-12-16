@@ -105,7 +105,15 @@ typedef struct {
    the effect menu"): "every jet  res 0.5  cell 1.25". The lost souls' fire
    has its own layer and grid (vkpt flow.c FLOW_LAYER_D3_SOUL; Matt, 12-07:
    "I should be able to control the cell size and resolution for this effect
-   only"): "every soul  res 0.5  cell 1". */
+   only"): "every soul  res 0.5  cell 1".
+
+   FE_OWN_RES: and a fire jet's OWN march resolution (Matt, 2026-12-15: "how
+   come I can't customize the ray march resolution for each jet? I understand
+   the cell resolution of the simulation grid likely needs to be shared"),
+   "its res" on the panel, "res" in its own line ("jet firejet x y z  res 1").
+   The layer is marched at it where the jet's flame is on the screen, and at
+   "all jets res" everywhere else (vkpt flow.c MARCH RESOLUTION BY PLACE);
+   not set, the jet is the map's like the rest. */
 enum { FE_EVERY_JETS, FE_EVERY_STEAM, FE_EVERY_SOULS, FE_EVERY_GROUPS };
 static const char *const fe_every_word[FE_EVERY_GROUPS] = { "jet", "vent", "soul" };
 
@@ -152,6 +160,9 @@ static const fe_param_t fe_params[] = {
     { FE_JET, "puffs",       "puffs",         R_FLOW_TUNE_JET_PUFFS,       "pt_flow_d3_jet_puffs",        1.f,  16.f, true,  FE_CALM },
     { FE_JET, "push",        "push speed",    R_FLOW_TUNE_JET_SPEED,       "pt_flow_d3_jet_speed",        0.f,  4.f,  false, FE_CALM },
     { FE_JET, "smoke",       "smoke",         R_FLOW_TUNE_JET_SMOKE,       "pt_flow_d3_jet_smoke",        0.f,  3.f,  false, FE_CALM },
+    // its own march resolution where it is on the screen (FE_OWN_RES); not
+    // set, "all jets res"
+    { FE_JET, "res",         "its res",       R_FLOW_TUNE_OWN_RES,         "pt_flow_d3_jet_res",          0.25f, 1.f },
     { FE_JET, "res",         "all jets res",  R_FLOW_TUNE_RES,             "pt_flow_d3_jet_res",          0.25f, 1.f, false, 0, true },
     { FE_JET, "cell",        "all jets cell", R_FLOW_TUNE_CELL,            "pt_flow_d3_jet_cell_size",    0.5f, 3.f,  false, 0, true },
     { FE_JET, "dynamic",     "all jets dynamic", R_FLOW_TUNE_DYNAMIC,      NULL,                          0.f,  1.f,  true,  0, true },
@@ -320,11 +331,12 @@ static int fe_kind_of(const r_flow_emit_t *emit)
     return emit->blast ? FE_BLAST : FE_VENT;
 }
 
-// param `name` of kind `kind`, -1 none
-static int fe_param_named(int kind, const char *name)
+// param `name` of kind `kind`, the map's for every one of the kind (an "every"
+// line's) or its own: -1 none. A jet's "res" is both (FE_OWN_RES).
+static int fe_param_named(int kind, const char *name, bool every)
 {
     for (int i = 0; i < FE_NUM_PARAMS; i++)
-        if (fe_params[i].kind == kind && !Q_stricmp(fe_params[i].name, name))
+        if (fe_params[i].kind == kind && fe_params[i].every == every && !Q_stricmp(fe_params[i].name, name))
             return i;
     return -1;
 }
@@ -437,8 +449,8 @@ static void fe_load(const char *map)
                 const char *v = COM_Parse(&s);
                 if (!v[0])
                     break;
-                const int q = fe_param_named(kind, name);
-                if (q < 0 || !fe_params[q].every) {
+                const int q = fe_param_named(kind, name, true);
+                if (q < 0) {
                     Com_WPrintf("%s: \"%s\" is no setting for every %s\n", fe_file_name(map), name, fe_kind_name[kind]);
                     continue;
                 }
@@ -481,8 +493,8 @@ static void fe_load(const char *map)
             const char *v = COM_Parse(&s);
             if (!v[0])
                 break;
-            const int q = fe_param_named(kind, name);
-            if (q < 0 || fe_params[q].every) {
+            const int q = fe_param_named(kind, name, false);
+            if (q < 0) {
                 Com_WPrintf("%s: \"%s\" is no %s setting of its own\n", fe_file_name(map), name, fe_kind_name[kind]);
                 continue;
             }
@@ -516,6 +528,12 @@ static float fe_value_of(const fe_record_t *r, int p)
     const fe_param_t *pp = &fe_params[p];
     if (r && (r->tune.set & (1u << pp->tune)))
         return r->tune.value[pp->tune];
+    // its own resolution not set: the map's for every one of its kind, if set
+    if (pp->tune == R_FLOW_TUNE_OWN_RES) {
+        const float every = fe.every[fe_every_group(pp->kind)][FE_EVERY_RES];
+        if (every >= 0.0f)
+            return every;
+    }
     if (!pp->cvar)
         return pp->tune == R_FLOW_TUNE_DYNAMIC ? 0.0f : 1.0f;     // a scale; dynamic: off
     const cvar_t *c = Cvar_FindVar(pp->cvar);
@@ -774,11 +792,17 @@ static void fe_set(int row, float v)
         return;
     }
     fe_record_t *r = &fe.rec[fe.edit];
+    // its own MARCH RESOLUTION (FE_OWN_RES): in quarters, 0.25 to 1, as the map's
+    const bool own_res = p->tune == R_FLOW_TUNE_OWN_RES;
+    if (own_res)
+        v = Q_clipf_fe(floorf(v * 4.0f + 0.5f) * 0.25f, 0.25f, 1.0f);
     if ((r->tune.set & (1u << p->tune)) && r->tune.value[p->tune] == v)
         return;
     r->tune.set |= 1u << p->tune;
     r->tune.value[p->tune] = v;
     fe.dirty = true;
+    if (own_res)
+        fe_status("this %s: drawn at %g of the resolution where it is on the screen", fe_kind_name[fe.kind], v);
 }
 
 static void fe_reset(int row)
@@ -886,6 +910,8 @@ static void fe_drag_to_cursor(int row)
    locked at .5. The slider doesn't move"). */
 static float fe_snap_unit(const fe_param_t *p)
 {
+    if (p->tune == R_FLOW_TUNE_OWN_RES)
+        return 0.25f;   // a jet's own resolution (FE_OWN_RES), as the map's
     if (!p->every)
         return 0.0f;
     return p->tune == R_FLOW_TUNE_CELL ? 0.05f : p->tune == R_FLOW_TUNE_DYNAMIC ? 1.0f : 0.25f;
@@ -899,7 +925,8 @@ static void fe_step(int row, int steps)
     if (unit > 0.0f) {
         step = unit;
         // the res: one place a wheel step, Shift or not - it has only four
-        if ((p->tune == R_FLOW_TUNE_RES || p->tune == R_FLOW_TUNE_DYNAMIC) && (steps > 1 || steps < -1))
+        if ((p->tune == R_FLOW_TUNE_RES || p->tune == R_FLOW_TUNE_OWN_RES || p->tune == R_FLOW_TUNE_DYNAMIC) &&
+            (steps > 1 || steps < -1))
             steps = steps > 0 ? 1 : -1;
     }
     fe_set(row, fe_row_value(row) + steps * step);
@@ -959,8 +986,11 @@ bool CL_FlowEditMouse(int dx, int dy)
     // a slider held: slower, so it moves a step at a time; Shift slower still
     // - but not the resolution's, which has only four places to be
     float slow = 1.0f;
-    if (fe.drag >= 0 && !(fe_params[fe.rows[fe.drag]].every && fe_params[fe.rows[fe.drag]].tune == R_FLOW_TUNE_RES))
-        slow = Key_IsDown(K_SHIFT) ? 0.0625f : 0.25f;
+    if (fe.drag >= 0) {
+        const fe_param_t *p = &fe_params[fe.rows[fe.drag]];
+        if (!((p->every && p->tune == R_FLOW_TUNE_RES) || p->tune == R_FLOW_TUNE_OWN_RES))
+            slow = Key_IsDown(K_SHIFT) ? 0.0625f : 0.25f;
+    }
     const float w = (float)r_config.width * fe.scale, h = (float)r_config.height * fe.scale;
     fe.cx = Q_clipf_fe(fe.cx + dx * speed * slow, 0.0f, w - 1.0f);
     fe.cy = Q_clipf_fe(fe.cy + dy * speed * slow, 0.0f, h - 1.0f);

@@ -164,3 +164,327 @@ doom3/particles/comm_fire1/pfirebig2#bcb68a05:
 #	light_styles 1
 #	bsp_radiance 1
 #	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight3_break#d1f8ff
+# comm1, created at (-3258 3863 51)
+# Inherits everything from doom3/textures/base_light/striplight3_break#d1f8ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3_break#d1f8ff#2df77dff:
+#	texture_base doom3/textures/base_light/striplight3_d.tga
+#	texture_normals doom3/textures/base_light/striplight3_local.tga
+#	texture_roughness d3prog/49362049.tga
+	texture_emissive materialDev/doom3/textures/base_light/striplight3_d_emit_4.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 4
+	light_factor 16
+	volumetric_scale 0.05
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/mallight#ff1800
+# comm1, created at (-1347 4288 356)
+# Inherits everything from doom3/textures/base_light/mallight#ff1800; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/mallight#ff1800#e6d2b14d:
+#	texture_base doom3/textures/base_light/mallight_d.tga
+#	texture_normals doom3/textures/base_light/mallight_local.tga
+#	texture_roughness d3prog/7dc3a878.tga
+#	texture_emissive doom3/textures/base_light/mallight_fx*G50*Cff1800.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/mallight#ff1800
+# comm1, created at (-1375 4407 356)
+# Inherits everything from doom3/textures/base_light/mallight#ff1800; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/mallight#ff1800#6dd46dbd:
+#	texture_base doom3/textures/base_light/mallight_d.tga
+#	texture_normals doom3/textures/base_light/mallight_local.tga
+#	texture_roughness d3prog/7dc3a878.tga
+#	texture_emissive doom3/textures/base_light/mallight_fx*G50*Cff1800.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/particles/caverns2_smoke3/smokepuff
+# comm1, created at (-491 4001 356)
+# Inherits everything from doom3/particles/caverns2_smoke3/smokepuff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/particles/caverns2_smoke3/smokepuff#82eed755:
+#	texture_base doom3/textures/particles/smokepuff.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 0
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/mallight#bae4ff
+# comm1, created at (-315 3928 421)
+# Inherits everything from doom3/textures/base_light/mallight#bae4ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/mallight#bae4ff#82eed755:
+#	texture_base doom3/textures/base_light/mallight_d.tga
+#	texture_normals doom3/textures/base_light/mallight_local.tga
+#	texture_roughness d3prog/7dc3a878.tga
+#	texture_emissive doom3/textures/base_light/mallight_fx*G50*Cbae4ff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 2
+	light_factor 2
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/mallight#bae4ff
+# comm1, created at (-587 3872 406)
+# Inherits everything from doom3/textures/base_light/mallight#bae4ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/mallight#bae4ff#3d5e47f9:
+#	texture_base doom3/textures/base_light/mallight_d.tga
+#	texture_normals doom3/textures/base_light/mallight_local.tga
+#	texture_roughness d3prog/7dc3a878.tga
+#	texture_emissive doom3/textures/base_light/mallight_fx*G50*Cbae4ff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 2
+	light_factor 4
+	volumetric_scale 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/models/mapobjects/doors/techdoor2/techdr2frame_grease
+# comm1, created at (-1091 3470 348)
+# Inherits everything from doom3/models/mapobjects/doors/techdoor2/techdr2frame_grease; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/doors/techdoor2/techdr2frame_grease#fa512266:
+#	texture_base doom3/models/mapobjects/doors/techdoor2/techdr2frame_grease_d.tga
+#	texture_normals doom3/models/mapobjects/doors/techdoor2/techdr2frame_local.tga
+#	texture_roughness d3prog/d5ef6418.tga
+#	texture_emissive materialDev/doom3/models/mapobjects/doors/techdoor2/techdr2frame_grease_d_emit.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 3
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/sfx/chrome_mal_pipe
+# comm1, created at (-536 2343 316)
+# Inherits everything from doom3/textures/sfx/chrome_mal_pipe; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/sfx/chrome_mal_pipe#b574aa09:
+#	texture_base doom3/textures/base_trim/asp2spec*W.wal
+#	texture_roughness doom3/textures/base_trim/asp2spec*R0.wal
+#	texture_metallic doom3/textures/base_trim/asp2spec*M1.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+	kind GLASS
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/textures/sfx/chrome_mal_pipe
+# comm1, created at (-564 2314 324)
+# Inherits everything from doom3/textures/sfx/chrome_mal_pipe; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/sfx/chrome_mal_pipe#36f5ab39:
+#	texture_base doom3/textures/base_trim/asp2spec*W.wal
+#	texture_roughness doom3/textures/base_trim/asp2spec*R0.wal
+#	texture_metallic doom3/textures/base_trim/asp2spec*M1.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+	kind GLASS
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/textures/sfx/chrome_mal_pipe
+# comm1, created at (-469 2280 332)
+# Inherits everything from doom3/textures/sfx/chrome_mal_pipe; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/sfx/chrome_mal_pipe#c36b6c89:
+#	texture_base doom3/textures/base_trim/asp2spec*W.wal
+#	texture_roughness doom3/textures/base_trim/asp2spec*R0.wal
+#	texture_metallic doom3/textures/base_trim/asp2spec*M1.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+	kind GLASS
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/textures/sfx/chrome_mal_pipe
+# comm1, created at (-403 2345 324)
+# Inherits everything from doom3/textures/sfx/chrome_mal_pipe; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/sfx/chrome_mal_pipe#3257bbb9:
+#	texture_base doom3/textures/base_trim/asp2spec*W.wal
+#	texture_roughness doom3/textures/base_trim/asp2spec*R0.wal
+#	texture_metallic doom3/textures/base_trim/asp2spec*M1.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+	kind GLASS
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/textures/object/conpanel2tec
+# comm1, created at (-1662 2711 -622)
+# on brush entity *77 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/object/conpanel2tec; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/object/conpanel2tec#87d9c6dc:
+#	texture_base doom3/textures/object/conpanel2tec_d.tga
+#	texture_normals doom3/textures/object/conpanel2_local.tga
+#	texture_roughness d3prog/c83290b3.tga
+#	texture_emissive doom3/textures/object/conpanel2_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 2.5
+	light_factor 2
+	texture_metallic materialDev/doom3/textures/object/conpanel2tec_d_metal.png
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/object/conpanel1tec
+# comm1, created at (-1662 2711 -622)
+# on brush entity *77 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/object/conpanel1tec; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/object/conpanel1tec#3493ce70:
+#	texture_base doom3/textures/object/conpanel1tec_d.tga
+#	texture_normals doom3/textures/object/conpanel1_local.tga
+#	texture_roughness d3prog/40a2cba4.tga
+#	texture_emissive doom3/textures/object/conpanel1tec_add1.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 2.5
+	light_factor 2
+	texture_metallic materialDev/doom3/textures/object/conpanel1tec_d_metal.png
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1

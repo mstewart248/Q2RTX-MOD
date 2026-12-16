@@ -250,6 +250,7 @@ doom3/textures/common/entitygui@69:
 	texture_roughness materialDev/d3gui/black_K_rough.png
 	roughness_override -1
 	emissive_factor 0.1
+	kind GLASS
 
 # doom3/models/mapobjects/doors/mcitydoor2tex had no entry: written by 'mat save' / mat author
 doom3/models/mapobjects/doors/mcitydoor2tex:
@@ -614,6 +615,7 @@ doom3/textures/common/entitygui@259:
 doom3/textures/common/entitygui@20:
 	is_light 1
 	emissive_factor 0.1
+	kind GLASS
 
 # doom3/textures/common/entitygui@19 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@19:
@@ -818,6 +820,9 @@ doom3/textures/common/entitygui@12:
 doom3/textures/common/entitygui@13:
 	is_light 1
 	emissive_factor 0.1
+	kind GLASS
+	roughness_override -1
+	texture_roughness materialDev/d3gui/black_K_rough_14.png
 
 # doom3/textures/common/entitygui@14 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@14:
@@ -831,6 +836,7 @@ doom3/textures/base_light/sterlightdecal:
 # doom3/textures/base_wall/lfwall13g3 had no entry: written by 'mat save' / mat author
 doom3/textures/base_wall/lfwall13g3:
 	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/lfwall13g3_metal.png
 
 # doom3/textures/base_wall/lfwall2dirt had no entry: written by 'mat save' / mat author
 doom3/textures/base_wall/lfwall2dirt:
@@ -989,6 +995,7 @@ doom3/models/items/armor/armor_shard:
 # doom3/textures/common/entitygui@258 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@258:
 	emissive_factor 0.1
+	kind GLASS
 
 # doom3/textures/decals/splat11 had no entry: written by 'mat save' / mat author
 doom3/textures/decals/splat11:
@@ -1072,6 +1079,7 @@ doom3/textures/mcity/mcityc29:
 # doom3/models/weapons/chaingun/barrel had no entry: written by 'mat save' / mat author
 doom3/models/weapons/chaingun/barrel:
 	metalness_factor 1
+	texture_metallic materialDev/doom3/models/weapons/chaingun/barrel_metal.png
 
 # The square glows on the floor under the candles: a flickering additive decal,
 # textures/decals/candleglow (patricktest.mtr). Matt, 2026-12-02: "lets get rid of
@@ -1497,6 +1505,7 @@ doom3/textures/base_wall/skpanel3a#ff722c:
 # doom3/textures/common/entitygui@21 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@21:
 	emissive_factor 0.1
+	kind GLASS
 
 # doom3/textures/common/entitygui@22 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@22:
@@ -1599,6 +1608,7 @@ doom3/textures/base_wall/sopanel19#ffae15:
 # doom3/textures/common/entitygui@23 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@23:
 	emissive_factor 0.1
+	kind GLASS
 
 # doom3/textures/base_floor/diamond05 had no entry: written by 'mat save' / mat author
 doom3/textures/base_floor/diamond05:
@@ -1632,6 +1642,7 @@ doom3/textures/common/entitygui2@71:
 # doom3/textures/common/entitygui@72 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@72:
 	emissive_factor 0.1
+	kind GLASS
 
 # doom3/textures/common/entitygui@92 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@92:
@@ -2152,6 +2163,7 @@ doom3/textures/object/fan:
 # doom3/textures/object/extcable had no entry: written by 'mat save' / mat author
 doom3/textures/object/extcable:
 	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/object/extcable_d_metal.png
 
 # doom3/textures/base_wall/a_lfwall9_d08 had no entry: written by 'mat save' / mat author
 doom3/textures/base_wall/a_lfwall9_d08:
@@ -2472,3 +2484,269 @@ d3xp/textures/common/entitygui@27:
 doom3/textures/mcity/mchangar14:
 	metalness_factor 1
 	texture_metallic materialDev/doom3/textures/mcity/mchangar14_metal.png
+
+# doom3/textures/common/entitygui@24 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@24:
+	kind GLASS
+
+# doom3/textures/caves/cavgrate1 had no entry: written by 'mat save' / mat author
+doom3/textures/caves/cavgrate1:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/caves/cavgrate1_d_metal.png
+
+# doom3/models/mapobjects/tables/udesk/udesk had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/tables/udesk/udesk:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/models/mapobjects/tables/udesk/udesk_metal.png
+
+# doom3/textures/object/conmonitorxl1#ff9d76 had no entry: written by 'mat save' / mat author
+doom3/textures/object/conmonitorxl1#ff9d76:
+	emissive_factor 1
+	texture_emissive materialDev/doom3/textures/object/conmonitorxl1_d_emit_2.png
+
+# doom3/textures/enpro/enwall18a had no entry: written by 'mat save' / mat author
+doom3/textures/enpro/enwall18a:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/enpro/enwall18a_metal.png
+
+# doom3/textures/enpro/enwall13a had no entry: written by 'mat save' / mat author
+doom3/textures/enpro/enwall13a:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/enpro/enwall13a_metal.png
+
+# doom3/textures/enpro/minpanel1cut1a had no entry: written by 'mat save' / mat author
+doom3/textures/enpro/minpanel1cut1a:
+	texture_metallic materialDev/doom3/textures/enpro/minpanel1cut1a_metal.png
+
+# doom3/textures/base_wall/lfwall1a had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/lfwall1a:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/lfwall1a_metal.png
+
+# doom3/textures/object/a_tecpipe3grn had no entry: written by 'mat save' / mat author
+doom3/textures/object/a_tecpipe3grn:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/object/a_tecpipe3grn_d_metal.png
+
+# doom3/textures/base_wall/sopanel2d had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/sopanel2d:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/sopanel2d_metal.png
+
+# doom3/textures/base_wall/sopanel3 had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/sopanel3:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/sopanel3_d_metal.png
+
+# doom3/models/mapobjects/doors/techdoor2/techdr2frame_grease had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/doors/techdoor2/techdr2frame_grease:
+	emissive_factor 2
+	is_light 1
+	texture_emissive materialDev/doom3/models/mapobjects/doors/techdoor2/techdr2frame_grease_d_emit.png
+
+# doom3/textures/base_wall/sopanel22 had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/sopanel22:
+	is_light 1
+	emissive_factor 2
+	texture_emissive materialDev/doom3/textures/base_wall/sopanel22_d_emit.png
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/sopanel22_d_metal.png
+
+# doom3/models/mapobjects/com/snail/snailguts had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/com/snail/snailguts:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/models/mapobjects/com/snail/snailguts_d_metal.png
+
+# doom3/models/mapobjects/com/snail/snailclawhand had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/com/snail/snailclawhand:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/models/mapobjects/com/snail/snailclawhand_d_metal.png
+
+# doom3/models/mapobjects/utility/tecknob1/tecknob1yel had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/utility/tecknob1/tecknob1yel:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/models/mapobjects/utility/tecknob1/tecknob1yel_d_metal.png
+
+# doom3/models/characters/player/body had no entry: written by 'mat save' / mat author
+doom3/models/characters/player/body:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/models/characters/player/body_metal.png
+
+# doom3/textures/base_wall/lfwall13b had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/lfwall13b:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/lfwall13b_metal.png
+
+# doom3/textures/base_wall/lfwall13a had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/lfwall13a:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/lfwall13a_metal.png
+
+# doom3/textures/base_wall/lfwall13e had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/lfwall13e:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/lfwall13e_metal.png
+
+# doom3/textures/base_wall/lfwall17a had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/lfwall17a:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/lfwall17a_metal.png
+
+# doom3/textures/common/entitygui@150 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@150:
+	emissive_factor 0.1
+
+# doom3/textures/common/entitygui@127 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@127:
+	emissive_factor 0.1
+
+# doom3/textures/common/entitygui@70 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@70:
+	kind GLASS
+
+# doom3/textures/common/entitygui@71 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@71:
+	emissive_factor 0.1
+	kind GLASS
+
+# doom3/textures/common/entitygui@74 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@74:
+	emissive_factor 0.1
+	kind GLASS
+
+# doom3/textures/object/modconsole4#e2ecff had no entry: written by 'mat save' / mat author
+doom3/textures/object/modconsole4#e2ecff:
+	emissive_factor 1
+	texture_emissive materialDev/doom3/textures/object/modconsole4_d_emit.png
+
+# doom3/textures/common/entitygui@152 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@152:
+	kind GLASS
+
+# doom3/textures/base_floor/sflpanel3 had no entry: written by 'mat save' / mat author
+doom3/textures/base_floor/sflpanel3:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_floor/sflpanel3_d_metal.png
+
+# doom3/textures/base_wall/sopanel15a had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/sopanel15a:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/sopanel15a_metal.png
+
+# doom3/textures/object/modconsole6drive#c8e1ff had no entry: written by 'mat save' / mat author
+doom3/textures/object/modconsole6drive#c8e1ff:
+	emissive_factor 2.5
+	texture_emissive materialDev/doom3/textures/object/modconsole6drive_d_emit.png
+
+# doom3/textures/base_door/airdoor_enpro had no entry: written by 'mat save' / mat author
+doom3/textures/base_door/airdoor_enpro:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_door/airdoor_enpro_metal.png
+
+# doom3/textures/outside/outfactory_new5b had no entry: written by 'mat save' / mat author
+doom3/textures/outside/outfactory_new5b:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/outside/outfactory_new5b_metal.png
+
+# doom3/textures/base_wall/a_bluetex1e2_03 had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/a_bluetex1e2_03:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/a_bluetex1e2_d03_metal.png
+
+# doom3/textures/enpro/enwall19d had no entry: written by 'mat save' / mat author
+doom3/textures/enpro/enwall19d:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/enpro/enwall19d_metal.png
+
+# doom3/textures/base_wall/a_boxpanel_06 had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/a_boxpanel_06:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/a_boxpanel_d06_metal.png
+
+# doom3/textures/base_floor/a_skpanel5_03 had no entry: written by 'mat save' / mat author
+doom3/textures/base_floor/a_skpanel5_03:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_floor/a_skpanel5_d03_metal.png
+
+# doom3/textures/base_floor/a_sfloor_04_fin had no entry: written by 'mat save' / mat author
+doom3/textures/base_floor/a_sfloor_04_fin:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_floor/a_sfloor_d04_fin_metal.png
+
+# doom3/textures/base_wall/a_r2panel2_03 had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/a_r2panel2_03:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/a_r2panel2_d03_metal.png
+
+# doom3/textures/base_wall/skpanelt2 had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/skpanelt2:
+	metalness_factor 1
+
+# doom3/textures/base_wall/a_r2panel had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/a_r2panel:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/a_r2panel_d_metal.png
+
+# doom3/textures/object/a_conpanel3blk_01#bdfaff had no entry: written by 'mat save' / mat author
+doom3/textures/object/a_conpanel3blk_01#bdfaff:
+	texture_metallic materialDev/doom3/textures/object/a_conpanel3blk_d01_metal.png
+
+# doom3/models/weapons/rocketlauncher/rocketlauncher_fx had no entry: written by 'mat save' / mat author
+doom3/models/weapons/rocketlauncher/rocketlauncher_fx:
+	is_light 1
+
+# doom3/models/monsters/revenant/reye had no entry: written by 'mat save' / mat author
+doom3/models/monsters/revenant/reye:
+	emissive_factor 2
+	texture_emissive materialDev/doom3/models/monsters/revenant/reye_emit.png
+
+# doom3/textures/base_trim/a_reactorpipe_02black_fin had no entry: written by 'mat save' / mat author
+doom3/textures/base_trim/a_reactorpipe_02black_fin:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_trim/a_reactorpipe_02black_fin_metal.png
+
+# doom3/textures/base_wall/a_factoutwall1_01d_fin had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/a_factoutwall1_01d_fin:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/a_factoutwall1_d01d_fin_metal.png
+
+# doom3/models/mapobjects/doors/smalldoor_sign#ffe691 had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/doors/smalldoor_sign#ffe691:
+	emissive_factor 2
+	texture_emissive materialDev/doom3/models/mapobjects/doors/smalldoor_sign_add_Cffe691_emit.png
+
+# doom3/textures/caves/cavflpanel1 had no entry: written by 'mat save' / mat author
+doom3/textures/caves/cavflpanel1:
+	texture_metallic materialDev/doom3/textures/caves/cavflpanel1_d_metal.png
+
+# doom3/textures/base_light/snpanel15light had no entry: written by 'mat save' / mat author
+doom3/textures/base_light/snpanel15light:
+	emissive_factor 1
+	texture_emissive materialDev/doom3/textures/base_light/snpanel15light_d_emit.png
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_light/snpanel15light_d_metal.png
+
+# doom3/textures/base_light/snpanel15light#fff0c2 had no entry: written by 'mat save' / mat author
+doom3/textures/base_light/snpanel15light#fff0c2:
+	metalness_factor 1
+	emissive_factor 1
+	texture_emissive materialDev/doom3/textures/base_light/snpanel15light_d_emit_2.png
+	texture_metallic materialDev/doom3/textures/base_light/snpanel15light_d_metal_2.png
+
+# doom3/textures/base_light/striplight5a_ed had no entry: written by 'mat save' / mat author
+doom3/textures/base_light/striplight5a_ed:
+	is_light 1
+	light_factor 4
+
+# doom3/textures/base_light/tlight01blue#d2fff2 had no entry: written by 'mat save' / mat author
+doom3/textures/base_light/tlight01blue#d2fff2:
+	light_factor 16
+
+# doom3/textures/base_light/blinkydec1_b had no entry: written by 'mat save' / mat author
+doom3/textures/base_light/blinkydec1_b:
+	emissive_factor 0.2
+	texture_emissive materialDev/doom3/textures/base_light/blinkydec1_b_d_emit_2.png
+
+# doom3/models/mapobjects/swinglights/saucerlamp/saucerlamp had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/swinglights/saucerlamp/saucerlamp:
+	is_light 1

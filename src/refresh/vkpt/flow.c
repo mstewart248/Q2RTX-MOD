@@ -557,6 +557,8 @@ static cvar_t *cvar_pt_flow_heatbeam_res;
 static cvar_t *cvar_pt_flow_d3_jet_res;
 static cvar_t *cvar_pt_flow_d3_steam_res;
 static cvar_t *cvar_pt_flow_res_filter;
+static cvar_t *cvar_pt_flow_res_regions;
+static cvar_t *cvar_pt_flow_res_region_pad;
 static cvar_t *cvar_pt_flow_d3_steam_smoke;
 static cvar_t *cvar_pt_flow_d3_steam_density;
 static cvar_t *cvar_pt_flow_d3_steam_brightness;
@@ -2636,11 +2638,94 @@ static float flow_res_set_value(int l)
 	return !d3 && flow_res_dynamic.halved ? 0.5f : 1.f;
 }
 
+// a resolution's class: to the nearest quarter, 0.25 to 1
+static unsigned flow_res_class_of(float res)
+{
+	const int quarters = (int)floorf(res * 4.f + 0.5f);
+	return (unsigned)(4 - min(max(quarters, 1), 4));
+}
+
 static unsigned flow_layer_res_class(int l)
 {
-	// to the nearest quarter, 0.25 to 1
-	const int quarters = (int)floorf(flow_res_value(l) * 4.f + 0.5f);
-	return (unsigned)(4 - min(max(quarters, 1), 4));
+	return flow_res_class_of(flow_res_value(l));
+}
+
+/* MARCH RESOLUTION BY PLACE (shader/flow.h; Matt, 2026-12-15, at two of enpro's
+   fire jets in flow edit: "how come I can't customize the ray march resolution
+   for each jet? I understand the cell resolution of the simulation grid likely
+   needs to be shared"). Every jet's gas is one layer, so it is marched at one
+   resolution: unless a jet has one of its own (R_FLOW_TUNE_OWN_RES, flow edit
+   "its res") - then a box round its flame, here, and the flow pass marches the
+   layer at the jet's class in the screen tiles that look through the box, and
+   at the layer's ("all jets res") in the rest. The box: the flame's line, nozzle
+   to tip, and round it twice its widest or half its length, whichever is more,
+   times pt_flow_res_region_pad - and as far again as its length above, where
+   its smoke and burning rise. Gas out past the box is marched at the layer's.
+   Where boxes meet, the finer one; behind a box the gas of another jet is
+   marched at the box's, as its tiles are. The "dynamic" halving (DYNAMIC MARCH
+   RESOLUTION) halves a jet's own as the layer's. FLOW_MAX_REGIONS boxes at
+   most, the jets nearest the view. Gives FlowParams.region_* and returns the
+   classes the boxes march at (bits), for the flow pass's dispatches. */
+static unsigned flow_regions_params(FlowParams *params)
+{
+	params->region_count[0] = 0;
+	if (!cvar_pt_flow_res_regions->integer || !flow_doom3())
+		return 0;
+	const int layer = flow_jet_layer();
+	if (flow.layer_blocks[layer] == 0)
+		return 0;
+	const float pad_scale = max(cvar_pt_flow_res_region_pad->value, 0.f);
+
+	int n = 0;
+	float dist[FLOW_MAX_REGIONS];
+	for (int i = 0; i < flow.num_emitters; i++) {
+		const flow_emitter_t *e = &flow.emitters[i];
+		if (e->kind != R_FLOW_JET || !(e->tune.set & (1u << R_FLOW_TUNE_OWN_RES)))
+			continue;
+		float res = e->tune.value[R_FLOW_TUNE_OWN_RES];
+		if (res <= 0.f)
+			continue;
+		if (flow.layer_dynamic_vote[layer] > 0.f && flow_res_dynamic.halved)
+			res = max(0.5f * res, 0.25f);
+
+		const float length = max(e->half[0], 1.f);
+		const float pad = pad_scale * max(2.f * max(e->half[1], e->half[2]), 0.5f * length);
+		vec3_t tip, lo, hi;
+		VectorMA(e->origin, length, e->axis[0], tip);
+		for (int k = 0; k < 3; k++) {
+			lo[k] = min(e->origin[k], tip[k]) - pad;
+			hi[k] = max(e->origin[k], tip[k]) + pad;
+		}
+		hi[2] += pad_scale * length;
+
+		// the nearest FLOW_MAX_REGIONS: past that, in place of the farthest kept
+		vec3_t mid;
+		VectorAdd(lo, hi, mid);
+		VectorScale(mid, 0.5f, mid);
+		const float d = DistanceSquared(mid, flow.view_origin);
+		int slot = n;
+		if (n == FLOW_MAX_REGIONS) {
+			slot = 0;
+			for (int r = 1; r < n; r++)
+				if (dist[r] > dist[slot])
+					slot = r;
+			if (dist[slot] <= d)
+				continue;
+		} else {
+			n++;
+		}
+		dist[slot] = d;
+		VectorCopy(lo, params->region_min[slot]);
+		VectorCopy(hi, params->region_max[slot]);
+		params->region_min[slot][3] = (float)layer;
+		params->region_max[slot][3] = (float)flow_res_class_of(res);
+	}
+
+	unsigned classes = 0;
+	for (int r = 0; r < n; r++)
+		classes |= 1u << (unsigned)params->region_max[r][3];
+	params->region_count[0] = (uint32_t)n;
+	return classes;
 }
 
 // An effect of layer `l` given this frame says (or no longer says) what the
@@ -6463,6 +6548,9 @@ static bool flow_simulate_inner(const refdef_t *fd, int set, FlowParams *params)
 				have_bubbles = have_bubbles || l == R_FLOW_BUBBLES;
 			}
 
+			// and the classes a jet of its own resolution has its layer
+			// marched at, round it (MARCH RESOLUTION BY PLACE)
+			march_classes |= flow_regions_params(params);
 			flow.march_classes = march_classes;
 
 			if (have_blocks) {
@@ -8208,6 +8296,12 @@ VkResult vkpt_flow_initialize(void)
 	   1, or 0 for each sample's block of pixels as it is. A second dispatch a
 	   class, a pixel a thread, four taps each. Live. */
 	cvar_pt_flow_res_filter = Cvar_Get("pt_flow_res_filter", "1", CVAR_ARCHIVE);
+	/* MARCH RESOLUTION BY PLACE (flow_regions_params): a fire jet's own
+	   resolution (flow edit "its res") where its flame is on the screen - 1, or
+	   0 for every jet at the map's "all jets res" as before; and how far its box
+	   reaches round the flame, times what flow_regions_params gives. Live. */
+	cvar_pt_flow_res_regions = Cvar_Get("pt_flow_res_regions", "1", 0);
+	cvar_pt_flow_res_region_pad = Cvar_Get("pt_flow_res_region_pad", "1", 0);
 	// Past this share of the pool no new Doom 3 vent, fire jet or lost soul's
 	// fire goes to Flow: Doom 3's particles draw it (flow_d3_room).
 	cvar_pt_flow_d3_budget = Cvar_Get("pt_flow_d3_budget", "0.6", 0);

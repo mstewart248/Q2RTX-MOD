@@ -1641,6 +1641,10 @@ on top; the path tracer lights it with the glowing surfaces alone. So
 */
 
 #define D3_FIXTURE_REACH    64.0f
+// A GLARE ON A GLOW (light_pass): a fogs/ glare this small (half its box, at
+// most), its light point this near a glowing triangle, colours it
+#define D3_GLARE_SIZE       64.0f
+#define D3_GLARE_REACH      16.0f
 #define D3_SCRIPTED_KEEP    12      // styles left to the flickers (SCRIPTED LIGHTS)
 #define D3_DECAL_LIFT       0.1f
 #define D3_DECAL_LAYER      0.05f   // each decal over another in its plane, this much higher (COPLANAR DECALS)
@@ -1730,6 +1734,25 @@ static const char *light_material(const d3ent_t *e)
 static bool is_light_entity(const d3ent_t *e)
 {
     return !Q_stricmp(e->classname, "light") && Q_strncasecmp(light_material(e), "fogs/", 5);
+}
+
+/* A FOG LIGHT'S OWN LAMP (Matt, 2026-12-15, comm1's annex, the two big
+   window panes high on its east wall: "The first two should flicker"). A fog
+   light lights nothing, but a model of its own is still its lamp: idLight
+   gives the model its material as the reference shader whatever material
+   that is (Light.cpp:343), and the renderer puts that material's stage-0
+   colour now in the model's parm0-2 (tr_light.cpp:1255-1270), so a "colored"
+   glow on it pulses with the light. comm1's light_4663 is fogs/glare_snd,
+   "red sound * Parm0" with the hum light_broken_06, and its brush model is
+   those two whiteblock panes; cpuboss's four cpillar*_glare (fogs/glare) are
+   the only others in both campaigns. Such a light joins light_pass's list
+   after the real lights, for its own model only: never a nearest glow's, a
+   split or shared fixture's, a borrowed lamp's, the light a surface was lit
+   by, or a fill light. d3_fog_lamps 0 (read at map load): left out, its lamp
+   steady (as before). */
+static bool fog_lamp(const d3ent_t *e)
+{
+    return !Q_stricmp(e->classname, "light") && !Q_strncasecmp(light_material(e), "fogs/", 5) && e->model[0];
 }
 
 /* A SPECTRUM'S LIGHT LIGHTS ONLY ITS SPECTRUM (d3_spectrum_lights 0, read at
@@ -2454,8 +2477,9 @@ static void borrow_lamps(d3load_t *L, const char *game, const d3material_t **mat
         lender[l] = !flickers[l] && !e->scripted && !e->start_off && !e->breakable && !e->bound &&
                     !e->script_carried;
     }
+    // (a fog light's own lamp, past numlights, is never lent or borrowed)
     for (int t = 0; t < numtris; t++)
-        if (tribest[t] >= 0)
+        if (tribest[t] >= 0 && tribest[t] < numlights)
             owned[tribest[t]]++;
 
     // the lamps: glowing world triangles of a lamp's material, not a light's own model's
@@ -2874,32 +2898,74 @@ static void light_pass(d3load_t *L, const char *game)
         light_point(e, points[numlights]);
         lights[numlights++] = i;
     }
+    // and after them the fog lights with a lamp of their own (A FOG LIGHT'S
+    // OWN LAMP): lights[numlights..numall-1], reached through entlight only
+    int numall = numlights;
+    if (Cvar_Get("d3_fog_lamps", "1", 0)->integer) {
+        for (int i = 0; i < L->ents.count; i++) {
+            d3ent_t *e = &ARRAY_AT(L->ents, d3ent_t, i);
+            if (!fog_lamp(e))
+                continue;
+            light_point(e, points[numall]);
+            lights[numall++] = i;
+        }
+    }
 
     // a light with a model of its own (comm_light_3: the lamp the light hangs
     // in, a brush model of the game's): its glows are the light's fixture
     int *entlight = Z_Malloc(sizeof(int) * max(L->ents.count, 1));
     for (int i = 0; i < L->ents.count; i++)
         entlight[i] = -1;
-    for (int l = 0; l < numlights; l++)
+    for (int l = 0; l < numall; l++)
         entlight[lights[l]] = l;
 
     split_fixtures(L, game, mats, lights, (const vec3_t *)points, numlights, entlight);
     const int numtris = L->tris.count;
 
     // SHARED FIXTURES: the lights in one place, and their slot (light + 1
-    // numbers after the map's lights)
-    int *share = Z_Mallocz(sizeof(int) * max(numlights, 1));
+    // numbers after the map's lights - all of them, fog lamps too: the
+    // client's list, bsp_t.d3lights); a fog light shares none
+    int *share = Z_Mallocz(sizeof(int) * max(numall, 1));
     int numshares = 0;
     for (int l = 0; l < numlights; l++) {
         for (int k = 0; k < l; k++) {
             if (Distance(points[k], points[l]) >= D3_SHARE_DIST)
                 continue;
-            if (!share[k] && numlights + numshares + 1 <= BSP_D3_MAX_LIVE_LIGHTS)
-                share[k] = numlights + ++numshares;
+            if (!share[k] && numall + numshares + 1 <= BSP_D3_MAX_LIVE_LIGHTS)
+                share[k] = numall + ++numshares;
             share[l] = share[k];
             break;
         }
     }
+
+    /* A GLARE ON A GLOW (Matt, 2026-12-15, comm1's annex: the six low
+       whiteblock panels along the west wall drawn red - "these panels
+       shouldn't be red"). Each has three small lights of its own: a red
+       squarelight1 (0.45 0.02 0) 38 units out in front of it at the floor,
+       which lit the recess red in Doom 3 and was taken for its fixture's light
+       (the nearest light); a grate light under the floor; and a cyan fogs/glare
+       (0.02 0.48 0.55, box 16x48x24) right on the panel - a blend light that
+       lights nothing, the mapper's colour for the panel itself. A glow with a
+       glare that small standing on it (D3_GLARE_REACH) takes the glare's
+       colour over its light's; the light it follows stays its light (on, off,
+       its flicker: LIVE LIGHTS). Its own entity's colour still comes first.
+       d3_glare_tint 0 (read at map load): its light's colour, as before. */
+    int numglares = 0;
+    int *glares = Z_Malloc(sizeof(int) * max(L->ents.count, 1));
+    vec3_t *glare_at = Z_Malloc(sizeof(vec3_t) * max(L->ents.count, 1));
+    if (Cvar_Get("d3_glare_tint", "1", 0)->integer) {
+        for (int i = 0; i < L->ents.count; i++) {
+            const d3ent_t *e = &ARRAY_AT(L->ents, d3ent_t, i);
+            if (Q_stricmp(e->classname, "light") || Q_strncasecmp(light_material(e), "fogs/", 5) ||
+                !Q_stristr(light_material(e), "glare") || e->start_off || e->hide ||
+                max(e->light_radius[0], max(e->light_radius[1], e->light_radius[2])) > D3_GLARE_SIZE ||
+                !tinting_colour(e->parms))
+                continue;
+            light_point(e, glare_at[numglares]);
+            glares[numglares++] = i;
+        }
+    }
+    int glare_tris = 0;
 
     // the flares, and whose colour they carry
     int numflares = 0;
@@ -2936,11 +3002,11 @@ static void light_pass(d3load_t *L, const char *game)
        of), and the scripted lights' groups by how many triangles stand for
        them (SCRIPTED LIGHTS) */
     int *tribest = Z_Malloc(sizeof(int) * max(numtris, 1));
-    int *lightgroup = Z_Malloc(sizeof(int) * max(numlights, 1));
+    int *lightgroup = Z_Malloc(sizeof(int) * max(numall, 1));
     d3scripted_t *groups = Z_Mallocz(sizeof(*groups) * D3_SCRIPTED_GROUPS);
     int numgroups = 0, scripted_lights = 0, scripted_tris = 0, linked_tris = 0, lit_tris = 0, lamp_tris = 0;
     const float lamp_reach = Cvar_Get("d3_lamp_light_reach", "16", 0)->value;
-    for (int l = 0; l < numlights; l++) {
+    for (int l = 0; l < numall; l++) {
         d3ent_t *e = &ARRAY_AT(L->ents, d3ent_t, lights[l]);
         lightgroup[l] = scripted_group(L, game, groups, &numgroups, lights[l]);
         e->scripted = light_changers(L, e) != 0;
@@ -3192,11 +3258,28 @@ static void light_pass(d3load_t *L, const char *game)
            its lights' colours); else, with no light in reach, its flare's
            (d3flare_t) */
         const float *colour = NULL;
+        float glare2 = D3_GLARE_REACH * D3_GLARE_REACH;
+        int glare = -1;
+        if (!owner_colour && !shared) {
+            for (int g = 0; g < numglares; g++) {
+                if (Distance(glare_at[g], mid) - rad > D3_GLARE_REACH)
+                    continue;
+                const float d2 = point_tri_dist2(glare_at[g], tri->v[0].xyz, tri->v[1].xyz, tri->v[2].xyz);
+                if (d2 < glare2) {
+                    glare2 = d2;
+                    glare = glares[g];
+                }
+            }
+        }
         if (owner_colour)
             colour = owner->parms;
         else if (shared)
             ;
-        else if (best >= 0)
+        else if (glare >= 0) {
+            // A GLARE ON A GLOW
+            colour = ARRAY_AT(L->ents, d3ent_t, glare).parms;
+            glare_tris++;
+        } else if (best >= 0)
             colour = ARRAY_AT(L->ents, d3ent_t, lights[best]).parms;
         else {
             float flare2 = D3_FIXTURE_REACH * D3_FIXTURE_REACH;
@@ -3224,9 +3307,11 @@ static void light_pass(d3load_t *L, const char *game)
     }
 
     // the .map's lights, for the client (bspd3light_t): every light it can
-    // find in the engine's list, its scripted style if it has one
+    // find in the engine's list, its scripted style if it has one; the fog
+    // lamps last (A FOG LIGHT'S OWN LAMP: client/doom3.c d3sl_own_light finds
+    // the model by the light's name)
     int on_lamps = 0;
-    for (int l = 0; l < numlights; l++) {
+    for (int l = 0; l < numall; l++) {
         const d3ent_t *e = &ARRAY_AT(L->ents, d3ent_t, lights[l]);
         bspd3light_t *out = array_push(&L->outlights);
         memset(out, 0, sizeof(*out));
@@ -3293,6 +3378,10 @@ static void light_pass(d3load_t *L, const char *game)
     Z_Free(lights);
     Z_Free(points);
     Z_Free(flares);
+    Z_Free(glares);
+    Z_Free(glare_at);
+    if (glare_tris)
+        Com_Printf("Doom 3 map: %d glow triangles in the colour of a glare on them (d3_glare_tint)\n", glare_tris);
 
     Com_DPrintf("Doom 3 map: %d decal surfaces layered over others\n", layered);
     Com_DPrintf("Doom 3 map: %d decal triangles lifted, %d lights with a glowing fixture, "

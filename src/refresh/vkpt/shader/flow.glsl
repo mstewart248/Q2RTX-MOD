@@ -310,16 +310,39 @@ bool flow_step_add(float extinction, vec3 source, vec3 glow, float step, float t
 // memory from 16 bytes to 32, and holding both layers' blocks to 48 (11-09).
 #define FLOW_MARCH_LAYERS FLOW_LAYER_HEATBEAM_VIEW
 
+// MARCH RESOLUTION BY PLACE (flow.h): the classes the boxes give layers in the
+// flow pass's sample's screen tile, set by flow_pass_main / flow_pass_filter
+// before they march or filter; 0, every layer at its own. Only a march of one
+// class reads it - every other shader's pass is FLOW_PASS_ALL, a constant.
+uint flow_tile_classes = 0u;
+
 // Whether layer `l` is marched by a march of `pass` (FLOW_PASS_ALL, or 1 + a
 // MARCH RESOLUTION class, flow.h): it has blocks, and - for the flow pass's
-// dispatches - is that dispatch's class. A layer left out here is never looked
-// up, so its bricks mark nothing either: the march passes its gas as clear air.
+// dispatches - is that dispatch's class, here (flow_tile_classes). A layer
+// left out here is never looked up, so its bricks mark nothing either: the
+// march passes its gas as clear air.
 bool flow_layer_in_pass(int l, uint pass)
 {
 	const uint info = flow_params.layers[l].info.x;
 	if (info == 0u)
 		return false;
-	return pass == FLOW_PASS_ALL || FLOW_LAYER_RES_CLASS(info) + 1u == pass;
+	if (pass == FLOW_PASS_ALL)
+		return true;
+	uint res_class = FLOW_LAYER_RES_CLASS(info);
+	if ((flow_tile_classes & (1u << (FLOW_REGION_LAYER_BIT + uint(l)))) != 0u)
+		res_class = (flow_tile_classes >> (2u * uint(l))) & 3u;
+	return res_class + 1u == pass;
+}
+
+// ...whether any layer is, the plasma beam's own (`mirror` or not) included
+bool flow_pass_has_layers(uint pass)
+{
+	for (int l = 0; l < FLOW_LAYERS; l++)
+	{
+		if (flow_layer_in_pass(l, pass))
+			return true;
+	}
+	return false;
 }
 
 /* MARCH RESOLUTION's cuts (flow_pass_main): one ray for the pixels round a

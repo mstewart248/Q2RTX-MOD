@@ -110,6 +110,28 @@ static void MenuMusicVolume( idSoundWorldLocal *world ) {
 }
 
 /*
+Q2RTX (2026-12-15): A SAMPLE PURGED UNDER A PLAYING SOUND. Matt, going from
+comm1 to recycling1: the console filled with "Called
+idSampleDecoderLocal::DecodeOGG() on idSoundSample
+'sound/monsters/cacodemon/flight_08.wav' without nonCacheData" (175 times in a
+minute; console.log). flight_08 is the flying cacodemon's looping snd_ambient
+(monster_demon_cacodemon_walk); both maps have cacodemons. A level change
+purges samples (idSoundCache::EndLevelLoad, PurgeSoundSample: its data and its
+OpenAL buffer) while a channel still plays one - a cacodemon's loop started
+during the load, or one left over from the map before. Stock loads a purged
+sample again only when a sound STARTS (snd_emitter.cpp StartSound: "if the
+sample is onDemand ... load it now"). A playing one, its hardware buffer gone,
+falls to the streaming path, decodes nothing (silence) and warns on every try
+(the failed decoder clears itself on the next call). Now each frame a playing
+channel whose sample (lead-in, or the loop it goes round) is purged loads it
+again, as StartSound would, and starts its OpenAL source over on the new
+buffer; a looping ambient restarts its loop. d3e_soundReloadPurged 0 = as
+Doom 3. Live.
+*/
+static idCVar d3e_soundReloadPurged( "d3e_soundReloadPurged", "1", CVAR_SOUND | CVAR_BOOL,
+	"load again a sample a level change purged while a sound still plays it (0 = as Doom 3: silence and a DecodeOGG warning every try). Live" );
+
+/*
 ==================
 idSoundWorldLocal::Init
 ==================
@@ -1136,6 +1158,30 @@ void idSoundWorldLocal::ForegroundUpdate( int current44kHzTime ) {
 
 		if ( !def->playing ) {
 			continue;
+		}
+
+		// A SAMPLE PURGED UNDER A PLAYING SOUND (here: idSoundShader's
+		// entries are for its friends)
+		for ( k = 0; k < SOUND_MAX_CHANNELS && d3e_soundReloadPurged.GetBool(); k++ ) {
+			idSoundChannel *chan = &def->channels[k];
+			if ( !chan->triggerState || !chan->soundShader || !chan->leadinSample ) {
+				continue;
+			}
+			bool reloaded = false;
+			if ( chan->leadinSample->purged && !chan->leadinSample->defaultSound ) {
+				chan->leadinSample->Load();
+				reloaded = true;
+			}
+			idSoundSample *loop = chan->soundShader->numEntries > 0 ? chan->soundShader->entries[0] : NULL;
+			if ( ( chan->parms.soundShaderFlags & SSF_LOOPING ) && loop && loop->purged && !loop->defaultSound ) {
+				loop->Load();
+				reloaded = true;
+			}
+			if ( reloaded ) {
+				// a fresh source on the new buffer (AddChannelContribution binds it)
+				chan->ALStop();
+				chan->triggered = true;
+			}
 		}
 
 		// update virtual origin / distance, etc

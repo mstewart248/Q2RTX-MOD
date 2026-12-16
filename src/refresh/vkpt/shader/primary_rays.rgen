@@ -757,6 +757,46 @@ flow_res_first(int at, int n)
 	return (8 * at + n - 1) / (2 * n);
 }
 
+/* MARCH RESOLUTION BY PLACE (flow.h; flow.c flow_regions_params): the classes
+   field tile `tile` (FLOW_REGION_TILE of the field's pixels each way) marches
+   layers at, for flow_tile_classes - each box its middle ray goes through gives
+   the box's layer the box's class, the finest where boxes meet. The middle ray
+   leaves out the frame's jitter, the warp under water and the aperture: the
+   same ray in every dispatch of the frame, so a tile's classes are too. */
+uint
+flow_tile_classes_of(ivec2 tile, uint field)
+{
+	const uint count = min(flow_params.region_count.x, uint(FLOW_MAX_REGIONS));
+	if (count == 0u)
+		return 0u;
+	const ivec2 field_size = ivec2(global_ubo.pt_field_offset, global_ubo.height);
+	const ivec2 p = min(tile * FLOW_REGION_TILE + FLOW_REGION_TILE / 2, field_size - 1);
+	const vec2 uv = (vec2(get_image_position_of(uvec3(p, field))) + vec2(0.5)) / vec2(get_image_size());
+	vec3 dir = projection_screen_to_view(uv, 1, false);
+	dir = normalize((global_ubo.invV * vec4(dir, 0)).xyz);
+	const vec3 inv_dir = 1.0 / mix(dir, vec3(1e-7), equal(dir, vec3(0)));
+	const vec3 origin = global_ubo.cam_pos.xyz;
+
+	uint classes = 0u;
+	for (uint i = 0u; i < count; i++)
+	{
+		const vec4 lo = flow_params.region_min[i];
+		const vec4 hi = flow_params.region_max[i];
+		const vec3 t0 = (lo.xyz - origin) * inv_dir;
+		const vec3 t1 = (hi.xyz - origin) * inv_dir;
+		const vec3 t_near = min(t0, t1), t_far = max(t0, t1);
+		if (max(max(t_near.x, t_near.y), max(t_near.z, 0.0)) > min(t_far.x, min(t_far.y, t_far.z)))
+			continue;
+		const uint l = uint(lo.w);
+		const uint c = uint(hi.w) & 3u;
+		const uint shift = 2u * l;
+		const uint have = 1u << (FLOW_REGION_LAYER_BIT + l);
+		if ((classes & have) == 0u || c < ((classes >> shift) & 3u))
+			classes = (classes & ~(3u << shift)) | have | (c << shift);
+	}
+	return classes;
+}
+
 // How much a filter tap counts for its surface's depth against this pixel's
 // (MARCH RESOLUTION FILTER): all within 5%, none past 15% and a few units.
 float
@@ -765,6 +805,17 @@ flow_filter_depth_weight(float t_own, float t_tap)
 	if (t_tap < 0.0)
 		return 0.0;     // no overlay traced there
 	return 1.0 - smoothstep(0.05 * t_own + 1.0, 0.15 * t_own + 4.0, abs(t_tap - t_own));
+}
+
+// Whether a filter tap at field pixel `tap` is of the same gas as this pixel's
+// (MARCH RESOLUTION BY PLACE): its tile marches the same layers at this class.
+// One whose tile has others holds another mix - a jet of its own resolution
+// there, or not - and is left out, as a tap across a wall's edge is.
+bool
+flow_filter_tap_same(ivec2 tap, ivec2 own_tile, uint own_classes, uint field)
+{
+	const ivec2 tile = tap / FLOW_REGION_TILE;
+	return all(equal(tile, own_tile)) || flow_tile_classes_of(tile, field) == own_classes;
 }
 
 // The filter's dispatch: a thread for each pixel of a field (MARCH RESOLUTION FILTER)
@@ -778,6 +829,13 @@ flow_pass_filter(int n, uint field)
 	const ivec2 offset = ivec2(field != 0u ? global_ubo.pt_field_offset : 0, 0);
 	const vec2 hand_off = imageLoad(IMG_PT_RAY_LENGTH, q + offset).xy;
 	if (hand_off.x < 0.0)
+		return;
+	// this tile's layers of this class (MARCH RESOLUTION BY PLACE): none, and
+	// the march stored nothing here to lay
+	const ivec2 own_tile = q / FLOW_REGION_TILE;
+	flow_tile_classes = flow_tile_classes_of(own_tile, field);
+	const uint own_classes = flow_tile_classes;
+	if (!flow_pass_has_layers(uint(5 - n)))
 		return;
 	const uvec2 own = imageLoad(IMG_PT_FLOW_FILTER, q + offset).xy;
 
@@ -813,7 +871,7 @@ flow_pass_filter(int n, uint field)
 	const float t_own = hand_off.x;
 	vec4 sum = flow_filter_unpack(own) * ((1.0 - f.x) * (1.0 - f.y));
 	float weight = (1.0 - f.x) * (1.0 - f.y);
-	if (f.x > 0.0)
+	if (f.x > 0.0 && flow_filter_tap_same(ivec2(tap.x, q.y), own_tile, own_classes, field))
 	{
 		const ivec2 p = ivec2(tap.x, q.y) + offset;
 		const float w = f.x * (1.0 - f.y) * flow_filter_depth_weight(t_own, imageLoad(IMG_PT_RAY_LENGTH, p).x);
@@ -823,7 +881,7 @@ flow_pass_filter(int n, uint field)
 			weight += w;
 		}
 	}
-	if (f.y > 0.0)
+	if (f.y > 0.0 && flow_filter_tap_same(ivec2(q.x, tap.y), own_tile, own_classes, field))
 	{
 		const ivec2 p = ivec2(q.x, tap.y) + offset;
 		const float w = (1.0 - f.x) * f.y * flow_filter_depth_weight(t_own, imageLoad(IMG_PT_RAY_LENGTH, p).x);
@@ -833,7 +891,7 @@ flow_pass_filter(int n, uint field)
 			weight += w;
 		}
 	}
-	if (f.x > 0.0 && f.y > 0.0)
+	if (f.x > 0.0 && f.y > 0.0 && flow_filter_tap_same(tap, own_tile, own_classes, field))
 	{
 		const ivec2 p = tap + offset;
 		const float w = f.x * f.y * flow_filter_depth_weight(t_own, imageLoad(IMG_PT_RAY_LENGTH, p).x);
@@ -872,6 +930,14 @@ flow_pass_main()
 	const ivec2 span = last - first;
 	const int total = span.x * span.y;
 	const ivec2 offset = ivec2(field != 0u ? global_ubo.pt_field_offset : 0, 0);
+
+	// MARCH RESOLUTION BY PLACE: the layers this class marches in this sample's
+	// tile (the sample's pixels are all in it). None, and nothing is laid - nor
+	// stored for the filter, which reads a pixel only where its tile marches the
+	// same layers as the pixel it filters (flow_filter_tap_same).
+	flow_tile_classes = flow_tile_classes_of(first / FLOW_REGION_TILE, field);
+	if (!flow_pass_has_layers(1u + res_class))
+		return;
 
 	// The pixels' surfaces - the hand-off's t_max, under 0 where no overlay was
 	// traced there - as cuts, and the ray this frame's: the first pixel with

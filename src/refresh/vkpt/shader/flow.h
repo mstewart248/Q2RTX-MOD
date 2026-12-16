@@ -66,6 +66,21 @@ with this program; if not, write to the Free Software Foundation, Inc.,
    it can be chosen. */
 #define FLOW_RES_CLASSES 4
 #define FLOW_LAYER_RES_CLASS(info) (((info) >> 1u) & 3u)
+/* MARCH RESOLUTION BY PLACE (Matt, 2026-12-15, at two of enpro's fire jets in
+   flow edit: "how come I can't customize the ray march resolution for each
+   jet?"). The cells are the layer's - one simulation - but the march need not
+   be: a jet given a resolution of its own (flow edit "its res") is a box round
+   its flame (FlowParams.region_*, flow.c flow_regions_params), and the screen's
+   tiles of FLOW_REGION_TILE pixels each way (a field's own pixels) whose middle
+   ray goes through the box march its layer at the box's class - the finest
+   box's where boxes meet - and every other tile at the layer's own. A tile
+   holds whole samples at every resolution (0.75's are one or two pixels in
+   each four), so every pixel's volume still comes from one dispatch.
+   flow.glsl flow_tile_classes: bits 2l and 2l + 1 layer l's class in this
+   tile, bit FLOW_REGION_LAYER_BIT + l set where a box gives layer l one. */
+#define FLOW_MAX_REGIONS 8
+#define FLOW_REGION_TILE 4
+#define FLOW_REGION_LAYER_BIT 18u
 /* The flow pass's push bounce: the class, and for a class below full
    resolution with pt_flow_res_filter on, which of its two dispatches (MARCH
    RESOLUTION FILTER in primary_rays.rgen): the march, keeping each pixel's
@@ -201,6 +216,10 @@ BEGIN_SHADER_STRUCT(FlowParams)
 	vec4  camera_right;         // xyz: its right; w: tan of the tiles' half height
 	vec4  camera_up;            // xyz: its up; w: pt_flow_hidden_step, the steps one sample stands for past where next to nothing shows (flow.glsl PAST WHAT SHOWS)
 	vec4  env_more;             // flow_ambient.comp: x, y the fog scale a sphere or spot light, and a polygon light, lights the smoke by when its own is 0 (pt_flow_env_fogless; 0: it does not); z: 1 when the probes' rays go through alpha-tested surfaces (pt_flow_env_masked); w: pt_flow_light_near, how far a Flow light lights the smoke straight - past it (to twice that) the probes carry it, shadowed (flow_common.glsl flow_light_near); 0 straight everywhere
+	// MARCH RESOLUTION BY PLACE (above): a box where a layer is marched at a class of its own
+	vec4  region_min[FLOW_MAX_REGIONS];     // xyz: a corner; w: the layer
+	vec4  region_max[FLOW_MAX_REGIONS];     // xyz: the opposite corner; w: the class (0 every pixel ... 3 a quarter each way)
+	uvec4 region_count;                     // x: how many boxes
 }
 END_SHADER_STRUCT(FlowParams)
 

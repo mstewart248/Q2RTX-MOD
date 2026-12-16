@@ -1,0 +1,358 @@
+
+# instance of doom3/textures/base_light/striplight5a_ed
+# recycling1, created at (1492 1609 201)
+# the model standing at (1478 1632 160) - keyed on that spot
+# Inherits everything from doom3/textures/base_light/striplight5a_ed; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight5a_ed#6b911fc1:
+#	texture_base doom3/textures/base_light/striplight5a_d.tga
+#	texture_normals d3prog/0e6210e5.tga
+#	texture_roughness d3prog/2208f63e.tga
+#	texture_emissive doom3/textures/base_light/striplight5aadd.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 5
+	light_factor 4
+#	kind REGULAR
+	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/tlight01blue#d2fff2
+# recycling1, created at (1328 1615 -636)
+# Inherits everything from doom3/textures/base_light/tlight01blue#d2fff2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/tlight01blue#d2fff2#ba748dd8:
+#	texture_base doom3/textures/base_light/tlight01blue_d.tga
+#	texture_normals doom3/textures/base_light/tlight01blue_h.tga
+#	texture_roughness d3prog/c197e887.tga
+#	texture_emissive doom3/textures/base_light/tlight01blue_add*G50*Cd2fff2.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/blinkydec1_b
+# recycling1, created at (3074 1788 -478)
+# on brush entity *3 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/base_light/blinkydec1_b; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/blinkydec1_b#654aad5e:
+#	texture_base doom3/textures/base_light/blinkydec1_b_d.tga
+#	texture_normals doom3/textures/base_light/blinkydec1_local.tga
+#	texture_roughness d3prog/0b470109.tga
+#	texture_emissive materialDev/doom3/textures/base_light/blinkydec1_b_d_emit_2.png
+#	texture_mask doom3/textures/base_light/blinkydec1_b_d*M3.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 2
+	light_factor 8
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/blinkydec1_b
+# recycling1, created at (3073 1806 -468)
+# on brush entity *3 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/base_light/blinkydec1_b; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/blinkydec1_b#0f0c3ac6:
+#	texture_base doom3/textures/base_light/blinkydec1_b_d.tga
+#	texture_normals doom3/textures/base_light/blinkydec1_local.tga
+#	texture_roughness d3prog/0b470109.tga
+#	texture_emissive materialDev/doom3/textures/base_light/blinkydec1_b_d_emit_2.png
+#	texture_mask doom3/textures/base_light/blinkydec1_b_d*M3.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 2
+	light_factor 8
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/blinkydec1_b
+# recycling1, created at (3074 1796 -450)
+# on brush entity *3 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/base_light/blinkydec1_b; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/blinkydec1_b#8c4a9c8e:
+#	texture_base doom3/textures/base_light/blinkydec1_b_d.tga
+#	texture_normals doom3/textures/base_light/blinkydec1_local.tga
+#	texture_roughness d3prog/0b470109.tga
+#	texture_emissive materialDev/doom3/textures/base_light/blinkydec1_b_d_emit_2.png
+#	texture_mask doom3/textures/base_light/blinkydec1_b_d*M3.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 2
+	light_factor 8
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/blinkydec1_b
+# recycling1, created at (3073 1778 -459)
+# on brush entity *3 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/base_light/blinkydec1_b; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/blinkydec1_b#70a1820e:
+#	texture_base doom3/textures/base_light/blinkydec1_b_d.tga
+#	texture_normals doom3/textures/base_light/blinkydec1_local.tga
+#	texture_roughness d3prog/0b470109.tga
+#	texture_emissive materialDev/doom3/textures/base_light/blinkydec1_b_d_emit_2.png
+#	texture_mask doom3/textures/base_light/blinkydec1_b_d*M3.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 2
+	light_factor 8
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/tlight01blue
+# recycling1, created at (2952 2025 -700)
+# Inherits everything from doom3/textures/base_light/tlight01blue; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/tlight01blue#674d9cfc:
+#	texture_base doom3/textures/base_light/tlight01blue_d.tga
+#	texture_normals doom3/textures/base_light/tlight01blue_h.tga
+#	texture_roughness d3prog/c197e887.tga
+#	texture_emissive doom3/textures/base_light/tlight01blue_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 2
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/glass/outdoor_glass1
+# recycling1, created at (2632 2096 -567)
+# Inherits everything from doom3/textures/glass/outdoor_glass1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/glass/outdoor_glass1#943771fc:
+#	texture_base doom3/textures/glass/glass1*W.wal
+#	texture_metallic doom3/textures/glass/glass1.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind GLASS
+#	is_light 0
+#	double_sided 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	caustic 1
+
+# instance of doom3/textures/glass/outdoor_glass1
+# recycling1, created at (2632 2096 -567)
+# Inherits everything from doom3/textures/glass/outdoor_glass1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/glass/outdoor_glass1#dcc495fc:
+#	texture_base doom3/textures/glass/glass1*W.wal
+#	texture_metallic doom3/textures/glass/glass1.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind GLASS
+#	is_light 0
+#	double_sided 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	caustic 1
+
+# instance of doom3/textures/base_light/tlight01blue#b1fffc
+# recycling1, created at (2196 2669 -653)
+# Inherits everything from doom3/textures/base_light/tlight01blue#b1fffc; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/tlight01blue#b1fffc#ff7a0deb:
+#	texture_base doom3/textures/base_light/tlight01blue_d.tga
+#	texture_normals doom3/textures/base_light/tlight01blue_h.tga
+#	texture_roughness d3prog/c197e887.tga
+#	texture_emissive doom3/textures/base_light/tlight01blue_add*G50*Cb1fffc.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 1
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/tlight01blue#b1fffc
+# recycling1, created at (2147 2761 -619)
+# Inherits everything from doom3/textures/base_light/tlight01blue#b1fffc; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/tlight01blue#b1fffc#df220651:
+#	texture_base doom3/textures/base_light/tlight01blue_d.tga
+#	texture_normals doom3/textures/base_light/tlight01blue_h.tga
+#	texture_roughness d3prog/c197e887.tga
+#	texture_emissive doom3/textures/base_light/tlight01blue_add*G50*Cb1fffc.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 1
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/sfx/enprotubeglass
+# recycling1, created at (2473 2887 -700)
+# Inherits everything from doom3/textures/sfx/enprotubeglass; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/sfx/enprotubeglass#7f084947:
+#	texture_base doom3/textures/sfx/enprotubeglass*W.wal
+#	texture_roughness d3prog/1470f13f.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind GLASS
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	caustic 1
+
+# instance of doom3/textures/base_light/tlight01blue#b1fffc
+# recycling1, created at (2390 2767 -699)
+# Inherits everything from doom3/textures/base_light/tlight01blue#b1fffc; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/tlight01blue#b1fffc#a8c022ff:
+#	texture_base doom3/textures/base_light/tlight01blue_d.tga
+#	texture_normals doom3/textures/base_light/tlight01blue_h.tga
+#	texture_roughness d3prog/c197e887.tga
+#	texture_emissive doom3/textures/base_light/tlight01blue_add*G50*Cb1fffc.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 2
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/tlight01blue#b1fffc
+# recycling1, created at (2684 2646 -700)
+# Inherits everything from doom3/textures/base_light/tlight01blue#b1fffc; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/tlight01blue#b1fffc#41bfc5af:
+#	texture_base doom3/textures/base_light/tlight01blue_d.tga
+#	texture_normals doom3/textures/base_light/tlight01blue_h.tga
+#	texture_roughness d3prog/c197e887.tga
+#	texture_emissive doom3/textures/base_light/tlight01blue_add*G50*Cb1fffc.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 2
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
