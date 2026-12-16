@@ -2750,3 +2750,103 @@ doom3/textures/base_light/blinkydec1_b:
 # doom3/models/mapobjects/swinglights/saucerlamp/saucerlamp had no entry: written by 'mat save' / mat author
 doom3/models/mapobjects/swinglights/saucerlamp/saucerlamp:
 	is_light 1
+
+# doom3/textures/object/a_conmonitorxl1blk had no entry: written by 'mat save' / mat author
+doom3/textures/object/a_conmonitorxl1blk:
+	emissive_factor 5
+	texture_emissive materialDev/doom3/textures/object/a_conmonitorxl1blk_d_emit_2.png
+
+# doom3/models/weapons/rocketlauncher/rocket had no entry: written by 'mat save' / mat author
+doom3/models/weapons/rocketlauncher/rocket:
+	metalness_factor 1
+	texture_roughness materialDev/doom3/models/weapons/rocketlauncher/rocket_rough.png
+	texture_metallic materialDev/doom3/models/weapons/rocketlauncher/rocket_metal.png
+
+# doom3/models/monsters/revenant/revenant had no entry: written by 'mat save' / mat author
+doom3/models/monsters/revenant/revenant:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/models/monsters/revenant/revenant_metal.png
+	texture_roughness materialDev/doom3/models/monsters/revenant/revenant_rough.png
+
+# doom3/textures/mcity/mchangar1 had no entry: written by 'mat save' / mat author
+doom3/textures/mcity/mchangar1:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/mcity/mchangar1_metal.png
+
+# doom3/textures/mcity/mchangar11 had no entry: written by 'mat save' / mat author
+doom3/textures/mcity/mchangar11:
+	metalness_factor 1
+
+# doom3/models/items/powerups/adrenalin had no entry: written by 'mat save' / mat author
+doom3/models/items/powerups/adrenalin:
+	metalness_factor 1
+	emissive_factor 2
+	texture_emissive materialDev/doom3/models/items/powerups/adrenalin_emit.png
+	texture_roughness materialDev/doom3/models/items/powerups/adrenalin_rough.png
+	texture_metallic materialDev/doom3/models/items/powerups/adrenalin_metal.png
+	metal_scale 1
+
+# doom3/textures/base_light/striplight6_break had no entry: written by 'mat save' / mat author
+doom3/textures/base_light/striplight6_break:
+	is_light 1
+	light_factor 2
+
+# doom3/textures/base_trim/sgirder1a had no entry: written by 'mat save' / mat author
+doom3/textures/base_trim/sgirder1a:
+	metalness_factor 1
+
+# doom3/textures/object/a_metalshelve_post had no entry: written by 'mat save' / mat author
+doom3/textures/object/a_metalshelve_post:
+	metalness_factor 1
+
+# doom3/textures/object/a_metalshelve_side had no entry: written by 'mat save' / mat author
+doom3/textures/object/a_metalshelve_side:
+	metalness_factor 1
+
+# doom3/models/monsters/revenant/revenant2 had no entry: written by 'mat save' / mat author
+doom3/models/monsters/revenant/revenant2:
+	texture_roughness materialDev/doom3/models/monsters/revenant/revenant2_rough.png
+
+# doom3/textures/sfx/radiogoop_d had no entry: written by 'mat save' / mat author
+doom3/textures/sfx/radiogoop_d:
+	kind REGULAR
+
+# doom3/textures/base_light/snpanel15light#fff2cf had no entry: written by 'mat save' / mat author
+doom3/textures/base_light/snpanel15light#fff2cf:
+	metalness_factor 1
+	emissive_factor 1
+	texture_emissive materialDev/doom3/textures/base_light/snpanel15light_d_emit_3.png
+	texture_roughness materialDev/doom3/textures/base_light/snpanel15light_d_rough.png
+
+# doom3/textures/caves/metalswatch1 had no entry: written by 'mat save' / mat author
+doom3/textures/caves/metalswatch1:
+	metalness_factor 1
+
+# doom3/textures/base_light/snpanel15light#ffecb7 had no entry: written by 'mat save' / mat author
+doom3/textures/base_light/snpanel15light#ffecb7:
+	metalness_factor 1
+	texture_roughness materialDev/doom3/textures/base_light/snpanel15light_d_rough_2.png
+	emissive_factor 1
+	texture_emissive materialDev/doom3/textures/base_light/snpanel15light_d_emit_4.png
+
+# doom3/textures/base_floor/a_sflpanel4a_01 had no entry: written by 'mat save' / mat author
+doom3/textures/base_floor/a_sflpanel4a_01:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_floor/a_sflpanel4a_d01_metal.png
+
+# doom3/textures/decals/fgrill3 had no entry: written by 'mat save' / mat author
+doom3/textures/decals/fgrill3:
+	metalness_factor 1
+
+# doom3/textures/decals/websquare had no entry: written by 'mat save' / mat author
+doom3/textures/decals/websquare:
+	texture_roughness materialDev/doom3/models/mapobjects/webs/websquare_rough.png
+
+# doom3/models/mapobjects/steve_temp/nozzle01 had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/steve_temp/nozzle01:
+	metalness_factor 1
+
+# doom3/models/weapons/rocketlauncher/rocketlauncher had no entry: written by 'mat save' / mat author
+doom3/models/weapons/rocketlauncher/rocketlauncher:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/models/weapons/rocketlauncher/rocketlauncher_metal.png

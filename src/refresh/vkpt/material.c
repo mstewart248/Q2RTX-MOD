@@ -4970,6 +4970,18 @@ static void apply_d3_material(pbr_material_t* mat, const d3material_t* d3, image
 		}
 	}
 
+	/* HOLES IN A SKIN SUIT (main.c d3_holes_instance; client doom3.c, the same
+	   title). Matt, 2026-12-15, of the revenant: "Instead of a blood decal could
+	   we just create a patch of transparency on the skin suit?" A skin suit is a
+	   model's lit colour that Doom 3 drew translucent - its light added over the
+	   bones under it (revenant2: translucent, diffusemap, bumpmap, specularmap) -
+	   and that is drawn here as a solid surface, cut out only where it is dark.
+	   Doom 3 put no wound on it (no overlays on a translucent surface without
+	   forceOverlays, Material.cpp), so its wounds are on the bones under it:
+	   where those are, its entity carries holes, and it is cut through them. */
+	mat->d3_skin_suit = cutout && d3->overlay == D3OVERLAY_ADD && d3->translucent && d3->diffuse[0] &&
+		d3->bump[0] && strstr(d3->name, "/models/") != NULL;
+
 	const bool glow_only = !mat->image_base && mat->image_emissive;
 
 	/* Glass is decided before "nothing to draw": Doom 3's panes have no

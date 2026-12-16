@@ -226,6 +226,10 @@ typedef struct pbr_material_s {
 	image_t * image_burn;
 	float burn_cut, burn_edge, burn_rate;
 	bool burn_cuts, burn_fire;
+	// HOLES IN A SKIN SUIT (main.c d3_holes_instance): a Doom 3 model's lit,
+	// translucent skin drawn solid here (the revenant's revenant2) - cut through
+	// where its entity was hit (entity_t.d3_holes)
+	bool d3_skin_suit;
 	// LIGHT STYLES: 0 = none, 1 = the face's own (its BSP styles; Doom 3's
 	// fixture), 2..MAT_LIGHT_STYLE_MAX = that light style on every face of the
 	// material, glow and light both (Matt 12-01: `mat light_styles 10`, the

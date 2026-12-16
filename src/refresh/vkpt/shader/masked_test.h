@@ -139,6 +139,33 @@ bool pt_logic_masked(int primitiveID, int instanceID, int geometryIndex, uint in
 			if (level < edge)
 				return false;
 		}
+
+		/* HOLES IN A SKIN SUIT (vkpt main.c d3_holes_instance; client doom3.c):
+		   a capsule round each wound on the bones under the suit, out along
+		   their face - inside one, the suit is not there. Every ray that meets
+		   the suit asks this, so light comes through the holes as the eye
+		   sees through them. */
+		const uint hole_count = min(instance_buffer.model_instances[triangle.instance_index].d3_hole_count,
+		                            uint(D3_HOLES_PER_INSTANCE));
+		if (hole_count != 0u)
+		{
+			const uint first = instance_buffer.model_instances[triangle.instance_index].d3_hole_first;
+			const vec3 p = triangle.positions * vec3(1.0 - bary.x - bary.y, bary.x, bary.y);
+			for (uint h = 0u; h < hole_count; h++)
+			{
+				const uint o = (first + h) * uint(D3_HOLE_FLOATS);
+				if (o + 7u >= uint(MAX_D3_HOLES * D3_HOLE_FLOATS))
+					break;
+				const vec3 a = vec3(instance_buffer.d3_holes[o], instance_buffer.d3_holes[o + 1u], instance_buffer.d3_holes[o + 2u]);
+				const float r = instance_buffer.d3_holes[o + 3u];
+				const vec3 d = vec3(instance_buffer.d3_holes[o + 4u], instance_buffer.d3_holes[o + 5u], instance_buffer.d3_holes[o + 6u]);
+				const float dd = dot(d, d);
+				const float t = dd > 0.0 ? clamp(dot(p - a, d) / dd, 0.0, 1.0) : 0.0;
+				const vec3 q = p - (a + d * t);
+				if (dot(q, q) < r * r)
+					return false;
+			}
+		}
 	}
 
 	MaterialInfo minfo = get_material_info(triangle.material_id);

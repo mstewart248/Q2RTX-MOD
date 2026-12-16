@@ -858,6 +858,13 @@ BEGIN_SHADER_STRUCT( ModelInstance )
 	// that look's share now, 0-1
 	uint fade_material;
 	float fade_amount;
+	// HOLES IN A SKIN SUIT (vkpt main.c d3_holes_instance): this mesh's holes,
+	// d3_hole_count of them from d3_hole_first in InstanceBuffer.d3_holes;
+	// 0 = none (masked_test.h pt_logic_masked cuts through them)
+	uint d3_hole_first;
+	uint d3_hole_count;
+	uint d3_hole_pad0;
+	uint d3_hole_pad1;
 }
 END_SHADER_STRUCT( ModelInstance )
 
@@ -882,6 +889,10 @@ BEGIN_SHADER_STRUCT( InstanceBuffer )
 	uint            mlight_prev_to_current   [MAX_MODEL_LIGHTS];
 	uint            tlas_instance_prim_offsets[MAX_TLAS_INSTANCES];
 	int             tlas_instance_model_indices[MAX_TLAS_INSTANCES];
+	// HOLES IN A SKIN SUIT: the frame's, D3_HOLE_FLOATS each (constants.h).
+	// Floats, not vec4s, so the C and GLSL layouts agree after the int array.
+	// In the part uploaded whole every frame (from mlight_prev_to_current on)
+	float           d3_holes                 [MAX_D3_HOLES * D3_HOLE_FLOATS];
 }
 END_SHADER_STRUCT( InstanceBuffer )
 

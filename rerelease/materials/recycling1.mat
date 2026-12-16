@@ -21,6 +21,7 @@ doom3/textures/base_light/striplight5a_ed#6b911fc1:
 	light_factor 4
 #	kind REGULAR
 	is_light 1
+	volumetric_scale 0.1
 #	light_styles 1
 #	bsp_radiance 1
 #	default_radiance 1
@@ -356,3 +357,53 @@ doom3/textures/base_light/tlight01blue#b1fffc#41bfc5af:
 #	light_styles 1
 #	bsp_radiance 0
 #	default_radiance 1
+
+# instance of doom3/textures/sfx/enprotubeglass
+# recycling1, created at (2288 2840 -699)
+# Inherits everything from doom3/textures/sfx/enprotubeglass; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/sfx/enprotubeglass#dc94a7e9:
+#	texture_base doom3/textures/sfx/enprotubeglass*W.wal
+#	texture_roughness d3prog/1470f13f.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind GLASS
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	caustic 1
+
+# instance of doom3/textures/glass/glass1
+# recycling1, created at (3098 3245 -540)
+# the model standing at (3104 3289 -614) - keyed on that spot
+# Inherits everything from doom3/textures/glass/glass1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/glass/glass1#dfa856a4:
+#	texture_base doom3/textures/glass/glass1*W.wal
+#	texture_metallic doom3/textures/glass/glass1.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind GLASS
+#	is_light 0
+#	double_sided 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	caustic 1

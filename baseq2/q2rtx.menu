@@ -934,6 +934,9 @@ begin doom3_effects
         // client/doom3.c D3 ROCKETS AS FLOW
         pairs --status "the blast of a rocket, a grenade, an exploding barrel or an air tank. 'simulated' is an NVIDIA Flow fireball that burns out into rising smoke, in place of Doom 3's particles (d3_fx_flow_rocket)" \
             "explosions" d3_fx_flow_rocket "doom 3 particles" 0 simulated 1
+        // client/doom3.c ROCKETS' FIRE IN FLIGHT (Matt, 2026-12-15)
+        pairs --status "a rocket in flight, yours or a revenant's. 'simulated' is Quake II's NVIDIA Flow rocket trail - a little fireball at its tail that cools into a column of smoke - in place of Doom 3's exhaust sparks and smoke puffs (d3_fx_flow_rocket_trail)" \
+            "rocket trails" d3_fx_flow_rocket_trail "doom 3 particles" 0 simulated 1
         // client/doom3.c THE BFG'S BLAST AS FLOW (Matt, 2026-12-14)
         pairs --status "the BFG's blast where its ball hits. 'simulated' is Quake II's NVIDIA Flow BFG blast - a flower of green plasma, lumps and jets thrown out as far as the walls let them, torn into ragged smoke - in place of Doom 3's green fireball; its shock rings stay. The ball in flight is Doom 3's either way (d3_fx_flow_bfg)" \
             "bfg blast" d3_fx_flow_bfg "doom 3 particles" 0 simulated 1

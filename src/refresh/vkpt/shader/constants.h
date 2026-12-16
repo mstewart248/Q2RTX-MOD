@@ -476,6 +476,13 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #define MAX_RESERVED_INSTANCES   16   // TLAS instances reserved for skinned geometry, particles and the like
 #define MAX_TLAS_INSTANCES       (MAX_MODEL_INSTANCES + MAX_RESERVED_INSTANCES)
 
+// HOLES IN A SKIN SUIT (client doom3.c, vkpt main.c d3_holes_instance): the
+// frame's holes, D3_HOLE_FLOATS each in InstanceBuffer.d3_holes - a capsule:
+// from (x y z) along (dx dy dz) by its length, radius r: x y z r dx dy dz 0
+#define MAX_D3_HOLES             256
+#define D3_HOLE_FLOATS           8
+#define D3_HOLES_PER_INSTANCE    32
+
 // pt_clusters (vkpt/clusters.h): the triangles of one cluster of a clustered
 // dynamic BLAS - 255 vertices, all an 8-bit index reaches. The triangle of its
 // run a ray hit is geometry index * this + primitive index.

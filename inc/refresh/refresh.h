@@ -236,6 +236,13 @@ typedef struct entity_s {
 	// d3_melt_height above it, wet blood at the edge in place of the fire
 	bool d3_melt;
 	float d3_melt_z0, d3_melt_height;
+	// ... holes in its skin suit where it was hit (client/doom3.c HOLES IN A
+	// SKIN SUIT): d3_num_holes capsules, 8 floats each - start x y z, radius,
+	// the way out x y z times its length, 0 - in the world, this frame; cut
+	// through its meshes whose material is a skin suit (pbr_material_t
+	// d3_skin_suit). NULL / 0: none.
+	const float *d3_holes;
+	int d3_num_holes;
 
 	// An md5's snapping joints (model_md5.c md5_snap_joint: muzzle flames, the
 	// Thunderbolt's arcs) on a frame of their own: that frame + 1, 0 = the

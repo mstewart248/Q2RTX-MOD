@@ -199,6 +199,8 @@ typedef struct {
     // material numbers
     int         numalive;
     int         alive_from[D3_MODAL_MATS];
+    // one of its .md5mesh's materials is a skin suit (HOLES IN A SKIN SUIT)
+    bool        suit;
     d3_fades_t  fades;                  // its own materials that cross-fade
     d3_glows_t  glows;                  // ... and that glow on a clock
 } d3_modal_t;
@@ -3980,6 +3982,10 @@ static d3_modal_t *d3_modal_for(const char *model)
             }
             if (dm)
                 d3_alive_add(mm, full, material);   // PARTS DRAWN ONLY WHILE ALIVE
+            // a lit, translucent skin, drawn solid (HOLES IN A SKIN SUIT; vkpt
+            // material.c d3_skin_suit says the same of it)
+            if (dm && dm->translucent && dm->overlay == D3OVERLAY_ADD && dm->diffuse[0] && dm->bump[0])
+                mm->suit = true;
         }
         FS_FreeFile(text);
         if (d3_show->integer == 4)
@@ -4950,6 +4956,271 @@ static bool d3_fx_rocket_replaced(const d3e_quad_t *in, int now)
     return false;
 }
 
+/*
+ROCKETS' FIRE IN FLIGHT. Matt, 2026-12-15, of a revenant's rocket in flight:
+"Can we have flow rocket fire and trails on the revenent rocket?" Quake II's
+rocket burns at its tail by Flow (cl_rocket_flame 1, effects.c CL_FlowRocket:
+an R_FLOW_TRAIL of fire, a little fireball at its nozzle that cools into a
+column of smoke). Doom 3 draws a rocket's exhaust as particles: the model's
+"zoom" surface is `deform particle2 rocketblast` (boomboom2 sparks a few units
+long, quads with the system name "rocketblast"), and the def's smoke_fly trail
+comes out of the game's smoke system - revrockettrail.prt for the revenant's
+(projectile_rev_rocket), rockettrail.prt for the player's (projectile_rocket):
+barrelpoof puffs and rocketbacklit embers left in the world for 1 to 1.2 s,
+quads with no system name.
+
+Both fly models/weapons/rocketlauncher/rocket.lwo (d3_fx_flow_rocket_trail_models),
+so both burn in Flow. A rocket is a static model the scene moves each game
+tick; one that moved at least d3_fx_flow_rocket_trail_speed units/s since the
+last scene is flying, and gets Quake II's trail every frame - keyed by its
+render entity slot, its nozzle d3_fx_flow_rocket_trail_back units behind its
+origin the way it came, d3_fx_flow_rocket_trail_size big (cl_rocket_flame_size's
+scale) - until it is gone: it went off (its slot holds rocketExplosion.prt
+then, D3 ROCKETS AS FLOW) or stopped. A slot that jumped farther than any
+rocket flies in one scene is a new rocket, not a flight. While Flow has a
+rocket's fire, its own exhaust (d3_fx_flow_rocket_trail_systems' quads within
+D3_FLYING_OWN of it) is not drawn, nor are its trail's puffs: the smoke
+system's d3_fx_flow_rocket_trail_hide pictures within
+d3_fx_flow_rocket_trail_reach of where its nozzle was while Flow had it, for as
+long as a puff lives (D3_FLYING_SMOKE_MS) - as a lost soul's smoke trail is
+(LOST SOULS' FIRE). Its light (the def's light_color, 160 units) is a Doom 3
+light the game moves with it, and stays. Refused - Flow off, out of sight, past
+pt_flow_rocket_budget - its particles are Doom 3's from the next scene.
+
+The Cyberdemon's rocket is another model (cyberdemon/cdrocket.lwo, its exhaust
+cyberrocketblast, three times the size) and is not in the lists.
+
+d3_fx_flow_rocket_trail 0 (live): Doom 3's exhaust and trail, as before.
+*/
+#define D3_FLYING_KEY       0x5d600000      // R_FLOW_TRAIL's key: this + the rocket's render entity slot
+#define D3_FLYING           32
+#define D3_FLYING_OWN       24.0f           // its exhaust's quads within this of it are its own
+#define D3_FLYING_JUMP      6000.0f         // units/s: faster is a slot taken by a new rocket
+#define D3_FLYING_SMOKE_MS  1500            // its trail's puffs live 1 to 1.2 s
+#define D3_FLYING_TRAIL     1024
+#define D3_FLYING_STEP      8.0f            // units its nozzle moves between the trail's points
+
+typedef struct {
+    int     index;          // its render entity's slot, -1 free
+    vec3_t  origin;         // where it was, the last scene it was in
+    vec3_t  heading;        // the way it flies, a unit long
+    vec3_t  nozzle;         // the last frame's emit
+    vec3_t  last_point;     // its newest point of the trail
+    bool    has_point;
+    int     time;           // that scene's game time, ms
+    bool    seen;           // in this scene
+    bool    flying;         // fast enough since the scene before
+    bool    flow;           // Flow has its fire: the last frame's emit
+    bool    sorted;         // told whose it is, the first scene it flew
+    bool    revenant;       // ...a revenant's: slower than d3_fx_flow_rocket_trail_rev_speed
+} d3_flying_t;
+
+/* A REVENANT'S ROCKET, ITS OWN SIZE (Matt, 2026-12-15: "Is there a way we
+   change the radius on just the revenent missle?"). Its model is the player's
+   (rocket.lwo), and the scene names no def, but the defs fly them at their own
+   speeds: projectile_rev_rocket 300 units/s (idGuidedProjectile, turning but
+   never faster), projectile_rocket 900. So a rocket is told by its speed the
+   first scene it flies - under d3_fx_flow_rocket_trail_rev_speed it is a
+   revenant's, and keeps that - and burns d3_fx_flow_rocket_trail_rev_size big. */
+
+static struct {
+    d3_flying_t rocket[D3_FLYING];
+    char        map[MAX_QPATH];
+    int         time;       // the last scene's game time, ms
+    int         hidden;     // this scene's exhaust and trail quads left out, for d3_show
+    struct {
+        vec3_t  at;
+        int     time;       // the scene's game time, ms
+        bool    used;
+    }           trail[D3_FLYING_TRAIL];
+    int         trail_next;
+} d3flying;
+
+static cvar_t   *d3_fx_flow_rocket_trail;           // 1: a flying rocket's fire and trail are Flow's; 0 Doom 3's particles
+static cvar_t   *d3_fx_flow_rocket_trail_models;    // words of a rocket's model path
+static cvar_t   *d3_fx_flow_rocket_trail_size;      // its trail's scale (cl_rocket_flame_size's)
+static cvar_t   *d3_fx_flow_rocket_trail_back;      // how far behind its origin the nozzle is, units
+static cvar_t   *d3_fx_flow_rocket_trail_speed;     // units/s it must move to be flying
+static cvar_t   *d3_fx_flow_rocket_trail_systems;   // its own exhaust's particle systems, hidden while Flow burns
+static cvar_t   *d3_fx_flow_rocket_trail_hide;      // its trail's smoke system pictures, hidden while Flow burns; "" kept
+static cvar_t   *d3_fx_flow_rocket_trail_reach;     // how far from its nozzle's way those are its
+static cvar_t   *d3_fx_flow_rocket_trail_rev_size;  // a revenant's rocket's trail's scale (A REVENANT'S ROCKET)
+static cvar_t   *d3_fx_flow_rocket_trail_rev_speed; // units/s: a rocket slower than this is a revenant's
+
+static bool d3_path_has_word(const char *path, const char *words);
+static bool d3_fire_listed(const cvar_t *list, const char *system);
+
+// a new map, or the game's time gone back: no rocket flying, no trail
+static void d3_flying_clear(void)
+{
+    memset(&d3flying, 0, sizeof(d3flying));
+    for (int i = 0; i < D3_FLYING; i++)
+        d3flying.rocket[i].index = -1;
+}
+
+// this scene's rockets, once a scene (d3_fx_take)
+static void d3_flying_take(const d3e_scene_t *scene)
+{
+    if (Q_stricmp(d3flying.map, d3.map) || scene->view.time < d3flying.time) {
+        d3_flying_clear();
+        Q_strlcpy(d3flying.map, d3.map, sizeof(d3flying.map));
+    }
+    d3flying.time = scene->view.time;
+    d3flying.hidden = 0;
+    for (int i = 0; i < D3_FLYING; i++)
+        d3flying.rocket[i].seen = false;
+
+    if (d3_fx_flow_rocket_trail->integer) {
+        for (int i = 0; i < scene->num_entities; i++) {
+            const d3e_entity_t *ent = &scene->entities[i];
+            if (ent->kind != D3E_MODEL_STATIC || !d3_path_has_word(ent->model, d3_fx_flow_rocket_trail_models->string))
+                continue;
+            d3_flying_t *r = NULL, *free_slot = NULL;
+            for (int k = 0; k < D3_FLYING && !r; k++) {
+                if (d3flying.rocket[k].index == ent->index)
+                    r = &d3flying.rocket[k];
+                else if (d3flying.rocket[k].index < 0 && !free_slot)
+                    free_slot = &d3flying.rocket[k];
+            }
+            vec3_t origin;
+            VectorCopy(ent->origin, origin);
+            if (r) {
+                const int dt = scene->view.time - r->time;
+                if (dt > 0) {
+                    vec3_t moved;
+                    VectorSubtract(origin, r->origin, moved);
+                    const float distance = VectorLength(moved);
+                    const float speed = distance * 1000.0f / dt;
+                    if (speed > D3_FLYING_JUMP) {
+                        // its slot taken by another rocket
+                        r->flying = false;
+                        r->has_point = false;
+                        r->sorted = false;
+                        VectorCopy(ent->axis[0], r->heading);
+                    } else {
+                        r->flying = speed >= d3_fx_flow_rocket_trail_speed->value;
+                        if (r->flying && !r->sorted) {
+                            r->sorted = true;
+                            r->revenant = speed < d3_fx_flow_rocket_trail_rev_speed->value;
+                        }
+                        if (distance > 0.5f)
+                            VectorScale(moved, 1.0f / distance, r->heading);
+                    }
+                    VectorCopy(origin, r->origin);
+                    r->time = scene->view.time;
+                }
+            } else if (free_slot) {
+                // first seen: flying from the next scene, once it has moved
+                r = free_slot;
+                memset(r, 0, sizeof(*r));
+                r->index = ent->index;
+                VectorCopy(origin, r->origin);
+                VectorCopy(ent->axis[0], r->heading);
+                r->time = scene->view.time;
+            }
+            if (r)
+                r->seen = true;
+        }
+    }
+    // gone: went off, or out of the list
+    for (int i = 0; i < D3_FLYING; i++)
+        if (!d3flying.rocket[i].seen)
+            d3flying.rocket[i].index = -1;
+}
+
+// a rocket Flow burns for, where its nozzle is now: a point of the trail once
+// it has moved a step from its newest
+static void d3_flying_trail_add(d3_flying_t *r)
+{
+    if (r->has_point && DistanceSquared(r->last_point, r->nozzle) < D3_FLYING_STEP * D3_FLYING_STEP)
+        return;
+    const int k = d3flying.trail_next;
+    d3flying.trail_next = (d3flying.trail_next + 1) % D3_FLYING_TRAIL;
+    VectorCopy(r->nozzle, d3flying.trail[k].at);
+    d3flying.trail[k].time = d3flying.time;
+    d3flying.trail[k].used = true;
+    VectorCopy(r->nozzle, r->last_point);
+    r->has_point = true;
+}
+
+// every flying rocket's fire to Flow, every frame (CL_D3_RenderView)
+static void d3_flying_emit(void)
+{
+    const bool on = d3_fx->integer && d3_fx_flow_rocket_trail->integer && R_FlowEmit;
+    for (int i = 0; i < D3_FLYING; i++) {
+        d3_flying_t *r = &d3flying.rocket[i];
+        r->flow = false;
+        if (r->index < 0 || !r->flying || !on)
+            continue;
+        r_flow_emit_t emit = {
+            .kind = R_FLOW_TRAIL,
+            .style = R_FLOW_FIRE,
+            .scale = max((r->revenant ? d3_fx_flow_rocket_trail_rev_size : d3_fx_flow_rocket_trail_size)->value, 0.01f),
+            .key = D3_FLYING_KEY + r->index,
+        };
+        VectorMA(r->origin, -d3_fx_flow_rocket_trail_back->value, r->heading, emit.origin);
+        VectorCopy(emit.origin, emit.end);
+        VectorCopy(emit.origin, r->nozzle);
+        r->flow = (R_FlowEmit(&emit) & R_FLOW_DRAWN) != 0;
+        if (r->flow)
+            d3_flying_trail_add(r);
+    }
+}
+
+// a quad Flow's fire stands in for: a rocket's own exhaust by one Flow burns
+// for, or a puff of its trail along where Flow had it
+static bool d3_flying_hides(const d3e_quad_t *in)
+{
+    if (!d3_fx_flow_rocket_trail->integer || !in->image)
+        return false;
+    vec3_t centre = { 0, 0, 0 };
+    for (int k = 0; k < 4; k++)
+        VectorAdd(centre, in->corner[k], centre);
+    VectorScale(centre, 0.25f, centre);
+
+    // its exhaust: the system its model's surface deforms into
+    if (in->system && *in->system) {
+        if (!d3_fire_listed(d3_fx_flow_rocket_trail_systems, in->system))
+            return false;
+        for (int i = 0; i < D3_FLYING; i++) {
+            const d3_flying_t *r = &d3flying.rocket[i];
+            if (r->index >= 0 && r->flow && DistanceSquared(centre, r->origin) < D3_FLYING_OWN * D3_FLYING_OWN)
+                return true;
+        }
+        return false;
+    }
+
+    // its trail: the smoke system's puffs and embers, by where they are
+    if (in->kind != D3E_QUAD_PARTICLE || !*d3_fx_flow_rocket_trail_hide->string)
+        return false;
+    const char *name = strrchr(in->image, '/');
+    if (!d3_fire_listed(d3_fx_flow_rocket_trail_hide, name ? name + 1 : in->image))
+        return false;
+    const float reach = max(d3_fx_flow_rocket_trail_reach->value, 0.0f);
+    for (int n = 1; n <= D3_FLYING_TRAIL; n++) {
+        const int k = (d3flying.trail_next - n + D3_FLYING_TRAIL) % D3_FLYING_TRAIL;
+        if (!d3flying.trail[k].used)
+            break;
+        const int age = d3flying.time - d3flying.trail[k].time;
+        if (age < 0 || age >= D3_FLYING_SMOKE_MS)
+            break;      // the rest are older
+        if (DistanceSquared(centre, d3flying.trail[k].at) <= reach * reach)
+            return true;
+    }
+    return false;
+}
+
+// this frame's flying rockets, or (flow) those Flow burns for (d3_show)
+static int d3_flying_count(bool flow)
+{
+    int n = 0;
+    for (int i = 0; i < D3_FLYING; i++) {
+        const d3_flying_t *r = &d3flying.rocket[i];
+        n += r->index >= 0 && r->flying && (!flow || r->flow);
+    }
+    return n;
+}
+
 static void d3_steam_clear(void);
 static void d3_soul_clear(void);
 static void d3_soul_trail_clear(void);
@@ -4962,6 +5233,7 @@ static void d3_fx_clear(void)
     d3fx.numimages = 0;
     memset(d3fx.hash, 0, sizeof(d3fx.hash));
     d3_fx_rockets_clear();
+    d3_flying_clear();
     d3_steam_clear();
     d3_soul_clear();
     d3_soul_trail_clear();
@@ -6678,6 +6950,7 @@ static void d3_fx_take(const d3e_scene_t *scene)
     d3fx.deformed = 0;
     d3melt.fire_hidden = 0;
     d3_fx_rockets(scene);
+    d3_flying_take(scene);
     d3_steam_take(scene);
     d3_soul_take(scene);
     if (!scene->quads)
@@ -6692,6 +6965,10 @@ static void d3_fx_take(const d3e_scene_t *scene)
         const d3e_quad_t *in = &scene->quads[i];
         if (d3_fx_rocket_replaced(in, scene->view.time))
             continue;       // Flow's fireball burns in its place (D3 ROCKETS AS FLOW)
+        if (d3_flying_hides(in)) {
+            d3flying.hidden++;
+            continue;       // a flying rocket's exhaust or trail, its fire Flow's (ROCKETS' FIRE IN FLIGHT)
+        }
         if (num_sentry_lights && d3_sentry_flare_hidden(in, sentry_lights, num_sentry_lights))
             continue;       // the sentry's lens flare (THE SENTRY'S LENS FLARE)
         if (d3_melt_hides(in, scene->view.time * 0.001f))
@@ -6867,6 +7144,109 @@ it on the albedo of the skin under it, as the blood splats' darkening is
 #define D3_MAX_WOUND_POSES  1024
 #define D3_WOUND_LIFT       0.3f
 
+/*
+HOLES IN A SKIN SUIT. Matt, 2026-12-15, of the revenant's skin (revenant2,
+translucent in Doom 3, drawn solid here because "it looks better not
+transparent"): "It would be cool if it could lose skin as it takes damage",
+"or just where ever you hit it the skin disapears where the bullet holes are",
+"Instead of a blood decal could we just create a patch of transparency on the
+skin suit?" Doom 3 put no wound on the suit - no overlay on a translucent
+surface without forceOverlays (Material.cpp) - but on the bones under it
+(revenant: forceOverlays), each wound a parallel projection along the shot
+whose image's middle, (s, t) (0.5, 0.5), is where the shot crossed that
+surface (idEntity::ProjectOverlay; its (s, t) run 1 across its size, 20 units
+for hurt02). So each wound triangle holding (0.5, 0.5) gives a hole there, on
+the body as drawn this frame: a capsule from just under the bone out along its
+face (its corners' skinned normals) d3_suit_hole_depth units - past the suit
+over it, wherever that lies - d3_suit_hole_size of the wound's half-width
+round (its size: the smaller stretch of its (s, t) on that triangle, which a
+slant only lengthens). Two within half a radius are one. The renderer cuts each
+of the body's skin-suit meshes through them (entity_t.d3_holes; vkpt main.c
+d3_holes_instance, masked_test.h), for every ray, so light comes through as
+the eye sees through; the blood on the bone under it is the wound's own. Only
+a model that wears a suit (d3_modal_t.suit) and only while its wounds last -
+Doom 3 keeps 16 a material, and takes them all when the body burns, as the
+suit goes then (PARTS DRAWN ONLY WHILE ALIVE). d3_suit_holes 0 (live): the
+suit whole, as before.
+*/
+#define D3_MAX_HOLES        256     // the frame's: vkpt MAX_D3_HOLES
+#define D3_HOLES_PER_BODY   32      // vkpt D3_HOLES_PER_INSTANCE
+#define D3_HOLE_FLOATS      8
+
+static struct {
+    float       list[D3_MAX_HOLES][D3_HOLE_FLOATS];
+    int         num;
+} d3holes;
+
+static cvar_t   *d3_suit_holes;         // 1: a skin suit has holes where its body was hit; 0 whole
+static cvar_t   *d3_suit_hole_size;     // a hole's radius against its wound's half-width
+static cvar_t   *d3_suit_hole_depth;    // how far out from the bone a hole reaches, units
+
+/* wound triangle (p, vn: its corners in the world and their normals; st its
+   image's coordinates) holding its image's middle: a hole there, for the body
+   whose holes start at `first` */
+static void d3_hole_add(const vec3_t p[3], const vec3_t vn[3], const float st[3][2], int first)
+{
+    // (0.5, 0.5) in the triangle's (s, t)
+    const float e1s = st[1][0] - st[0][0], e1t = st[1][1] - st[0][1];
+    const float e2s = st[2][0] - st[0][0], e2t = st[2][1] - st[0][1];
+    const float det = e1s * e2t - e2s * e1t;
+    if (fabsf(det) < 1e-8f)
+        return;
+    const float cs = 0.5f - st[0][0], ct = 0.5f - st[0][1];
+    const float l1 = (cs * e2t - e2s * ct) / det, l2 = (e1s * ct - cs * e1t) / det, l0 = 1.0f - l1 - l2;
+    const float eps = -0.01f;
+    if (l0 < eps || l1 < eps || l2 < eps)
+        return;
+
+    vec3_t centre, n, e1, e2, ps, pt;
+    for (int k = 0; k < 3; k++) {
+        centre[k] = l0 * p[0][k] + l1 * p[1][k] + l2 * p[2][k];
+        n[k] = l0 * vn[0][k] + l1 * vn[1][k] + l2 * vn[2][k];
+    }
+    // its size: (s, t) to the world on this triangle, its smaller stretch
+    VectorSubtract(p[1], p[0], e1);
+    VectorSubtract(p[2], p[0], e2);
+    for (int k = 0; k < 3; k++) {
+        ps[k] = (e2t * e1[k] - e1t * e2[k]) / det;
+        pt[k] = (e1s * e2[k] - e2s * e1[k]) / det;
+    }
+    const float a = DotProduct(ps, ps), b = DotProduct(ps, pt), c = DotProduct(pt, pt);
+    const float small = 0.5f * ((a + c) - sqrtf(max((a - c) * (a - c) + 4.0f * b * b, 0.0f)));
+    const float size = sqrtf(max(small, 0.0f));
+    const float radius = max(d3_suit_hole_size->value, 0.0f) * 0.5f * size;
+    if (radius < 0.25f || radius > 64.0f)
+        return;
+    // out along its face: the corners' normals, else the triangle's toward them
+    if (VectorNormalize(n) < 0.5f) {
+        vec3_t sum;
+        VectorAdd(vn[0], vn[1], sum);
+        VectorAdd(sum, vn[2], sum);
+        CrossProduct(e1, e2, n);
+        if (VectorNormalize(n) < 1e-6f)
+            return;
+        if (DotProduct(n, sum) < 0)
+            VectorInverse(n);
+    }
+    // one already here
+    for (int h = first; h < d3holes.num; h++) {
+        const float *o = d3holes.list[h];
+        vec3_t d = { centre[0] - (o[0] + o[4] / max(d3_suit_hole_depth->value + 1.0f, 1.0f)),
+                     centre[1] - (o[1] + o[5] / max(d3_suit_hole_depth->value + 1.0f, 1.0f)),
+                     centre[2] - (o[2] + o[6] / max(d3_suit_hole_depth->value + 1.0f, 1.0f)) };
+        if (DotProduct(d, d) < 0.25f * radius * radius)
+            return;
+    }
+    if (d3holes.num >= D3_MAX_HOLES || d3holes.num - first >= D3_HOLES_PER_BODY)
+        return;
+    const float depth = max(d3_suit_hole_depth->value, 0.0f);
+    float *h = d3holes.list[d3holes.num++];
+    VectorMA(centre, -1.0f, n, h);          // from just under the bone
+    h[3] = radius;
+    VectorScale(n, depth + 1.0f, h + 4);    // out past the suit
+    h[7] = 0.0f;
+}
+
 static struct {
     r_quad_t    quads[D3_MAX_WOUND_QUADS];
     int         num;
@@ -6878,12 +7258,14 @@ static void d3_wounds_begin(void)
 {
     d3wound.num = 0;
     d3wound.next = 0;
+    d3holes.num = 0;
 }
 
-static void d3_wounds_put(const d3e_wound_t *list, int count, const entity_t *e);
+static void d3_wounds_put(const d3e_wound_t *list, int count, entity_t *e, bool suit);
 
-// scene entity i's wounds, on its pose as drawn (e)
-static void d3_wounds_add(const d3e_scene_t *scene, int i, const entity_t *e)
+// scene entity i's wounds, on its pose as drawn (e), and the holes in its
+// skin suit they make (HOLES IN A SKIN SUIT)
+static void d3_wounds_add(const d3e_scene_t *scene, int i, entity_t *e)
 {
     // past those of the entities not drawn before it
     while (d3wound.next < scene->num_wounds && scene->wounds[d3wound.next].entity < i)
@@ -6891,14 +7273,21 @@ static void d3_wounds_add(const d3e_scene_t *scene, int i, const entity_t *e)
     const int first = d3wound.next;
     while (d3wound.next < scene->num_wounds && scene->wounds[d3wound.next].entity == i)
         d3wound.next++;
-    d3_wounds_put(scene->wounds + first, d3wound.next - first, e);
+    const char *model = scene->entities[i].model;
+    d3_wounds_put(scene->wounds + first, d3wound.next - first, e, model && *model && d3_modal_for(model)->suit);
 }
 
 // wounds on the body drawn as e (its pose, place and turn)
-static void d3_wounds_put(const d3e_wound_t *list, int count, const entity_t *e)
+static void d3_wounds_put(const d3e_wound_t *list, int count, entity_t *e, bool suit)
 {
-    if (count <= 0 || !d3_wounds->integer || !e->joints)
+    e->d3_holes = NULL;
+    e->d3_num_holes = 0;
+    const bool marks = d3_wounds->integer != 0;
+    // a body that wears a skin suit, not yet burning (HOLES IN A SKIN SUIT)
+    const bool holes = suit && d3_suit_holes->integer && !e->d3_burning;
+    if (count <= 0 || (!marks && !holes) || !e->joints)
         return;
+    const int first_hole = d3holes.num;
 
     const model_t *model = MOD_ForHandle(e->model);
     const iqm_model_t *iqm = model ? model->iqmData : NULL;
@@ -6910,7 +7299,9 @@ static void d3_wounds_put(const d3e_wound_t *list, int count, const entity_t *e)
     AngleVectors(e->angles, f, r, u);
     const float scale = e->scale ? e->scale : 1.0f;
 
-    for (int w = 0; w < count && d3wound.num < D3_MAX_WOUND_QUADS; w++) {
+    for (int w = 0; w < count; w++) {
+        if ((!marks || d3wound.num >= D3_MAX_WOUND_QUADS) && !holes)
+            break;
         const d3e_wound_t *in = &list[w];
         if (in->mesh < 0 || in->mesh >= (int)iqm->num_meshes)
             continue;
@@ -6934,6 +7325,17 @@ static void d3_wounds_put(const d3e_wound_t *list, int count, const entity_t *e)
             VectorMA(vn[k],  local_n[2], u, vn[k]);
         }
         if (!ok)
+            continue;
+        // the hole in the suit over it, at its middle (HOLES IN A SKIN SUIT)
+        if (holes) {
+            vec3_t vnu[3];
+            for (int k = 0; k < 3; k++) {
+                VectorCopy(vn[k], vnu[k]);
+                VectorNormalize(vnu[k]);
+            }
+            d3_hole_add(p, vnu, in->st, first_hole);
+        }
+        if (!marks || d3wound.num >= D3_MAX_WOUND_QUADS)
             continue;
         const qhandle_t image = d3_fx_image(in->image);
         if (!image)
@@ -7001,6 +7403,11 @@ static void d3_wounds_put(const d3e_wound_t *list, int count, const entity_t *e)
             q->blend = DECAL_DARKEN;
             break;
         }
+    }
+    // its holes, this frame's (HOLES IN A SKIN SUIT)
+    if (d3holes.num > first_hole) {
+        e->d3_holes = d3holes.list[first_hole];
+        e->d3_num_holes = d3holes.num - first_hole;
     }
 }
 
@@ -7583,7 +7990,7 @@ static void d3_bodies_draw(int frame, float time)
         d3_entity_remap(&b->ent, frame, time, &e, false);
         e.d3_tint = d3sl_entity_tint(&b->ent);
         V_AddEntity(&e);
-        d3_wounds_put(b->wounds, b->num_wounds, &e);
+        d3_wounds_put(b->wounds, b->num_wounds, &e, false);    // dead: no suit to hole
     }
 }
 
@@ -8581,6 +8988,8 @@ void CL_D3_RenderView(void)
     }
     if (d3_fx->integer) {
         int nquads = d3fx.num;
+        // the flying rockets' fire (ROCKETS' FIRE IN FLIGHT)
+        d3_flying_emit();
         // the lost souls' fire (LOST SOULS' FIRE), and Doom 3's flames where
         // Flow will not take a soul's
         d3_soul_emit();
@@ -8626,6 +9035,12 @@ void CL_D3_RenderView(void)
                    scene->num_quads, d3fx.num, d3fx.skipped,
                    d3fx.deformed, d3fx.num_weapon, d3steam.as_gas, d3steam.num_vents, d3steam.hidden,
                    d3soul.num, d3_soul_count(false), d3_soul_count(true), d3soul.hidden, d3soul.smoke_hidden);
+        // ROCKETS' FIRE IN FLIGHT
+        int revenants = 0;
+        for (int i = 0; i < D3_FLYING; i++)
+            revenants += d3flying.rocket[i].index >= 0 && d3flying.rocket[i].flying && d3flying.rocket[i].revenant;
+        Com_Printf("  %d rockets flying (%d as Flow fire, %d a revenant's), %d of their exhaust and trail quads hidden\n",
+                   d3_flying_count(false), d3_flying_count(true), revenants, d3flying.hidden);
         // each steam vent (VENT STEAM) and fire jet (FIRE JETS): its mouth
         // and blow, and where its own particles are this scene, drawn or not
         for (int v = 0; v < d3steam.num_vents && v < 8; v++) {
@@ -9085,6 +9500,11 @@ void CL_D3_Init(void)
     d3_fx_deform = Cvar_Get("d3_fx_deform", "1", 0);
     d3_fx_depth_hack = Cvar_Get("d3_fx_depth_hack", "1", 0);
     d3_wounds = Cvar_Get("d3_wounds", "1", CVAR_ARCHIVE);
+    // HOLES IN A SKIN SUIT (Matt, 2026-12-15): on; a hole half the wound's
+    // half-width round (hurt02, 20 across: 5 units), reaching 12 out from the bone
+    d3_suit_holes = Cvar_Get("d3_suit_holes", "1", 0);
+    d3_suit_hole_size = Cvar_Get("d3_suit_hole_size", "0.5", 0);
+    d3_suit_hole_depth = Cvar_Get("d3_suit_hole_depth", "12", 0);
     // KEPT BODIES: the humanoids' bodies stay (and do not burn)
     d3_keep_bodies = Cvar_Get("d3_keep_bodies", "0", CVAR_ARCHIVE);
     d3_keep_bodies_models = Cvar_Get("d3_keep_bodies_models",
@@ -9125,6 +9545,23 @@ void CL_D3_Init(void)
     // Flow rows are; the Doom 3 Effects page turns it off
     d3_fx_flow_bfg = Cvar_Get("d3_fx_flow_bfg", "1", CVAR_ARCHIVE);
     d3_fx_flow_bfg_scale = Cvar_Get("d3_fx_flow_bfg_scale", "1", 0);
+    // ROCKETS' FIRE IN FLIGHT (Matt, 2026-12-15): on, as the page's other Flow rows are
+    d3_fx_flow_rocket_trail = Cvar_Get("d3_fx_flow_rocket_trail", "1", CVAR_ARCHIVE);
+    d3_fx_flow_rocket_trail_models = Cvar_Get("d3_fx_flow_rocket_trail_models", "rocketlauncher/rocket.lwo", 0);
+    /* Half Quake II's (Matt, 2026-12-15: at 1 "it's basically engulfing the
+       entire rocket"): a puff is pt_flow_rocket_radius (8) x this, made for
+       Quake II's rocket, ~18 units long; rocket.lwo is ~8.7. At 0.5 the puff
+       (4, Flow's cells 3) is to it what Quake II's is to its own, and 6 behind
+       its middle puts the ball at its tail, not round it. */
+    d3_fx_flow_rocket_trail_size = Cvar_Get("d3_fx_flow_rocket_trail_size", "0.5", 0);
+    d3_fx_flow_rocket_trail_back = Cvar_Get("d3_fx_flow_rocket_trail_back", "6", 0);
+    d3_fx_flow_rocket_trail_speed = Cvar_Get("d3_fx_flow_rocket_trail_speed", "100", 0);
+    d3_fx_flow_rocket_trail_systems = Cvar_Get("d3_fx_flow_rocket_trail_systems", "rocketblast", 0);
+    d3_fx_flow_rocket_trail_hide = Cvar_Get("d3_fx_flow_rocket_trail_hide", "barrelpoof rocketbacklit", 0);
+    d3_fx_flow_rocket_trail_reach = Cvar_Get("d3_fx_flow_rocket_trail_reach", "24", 0);
+    // A REVENANT'S ROCKET: its own size, as the player's until Matt sets it
+    d3_fx_flow_rocket_trail_rev_size = Cvar_Get("d3_fx_flow_rocket_trail_rev_size", "0.5", 0);
+    d3_fx_flow_rocket_trail_rev_speed = Cvar_Get("d3_fx_flow_rocket_trail_rev_speed", "600", 0);
     d3_timed =Cvar_Get("d3_timed", "1", 0);
     // PARTS DRAWN ONLY WHILE ALIVE: gone when the burn begins (0: until the body is taken)
     d3_burn_alive_parts = Cvar_Get("d3_burn_alive_parts", "1", 0);

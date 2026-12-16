@@ -4335,6 +4335,40 @@ static void d3_burn_instance(ModelInstance* instance, const entity_t* entity, ui
 	}
 }
 
+/* HOLES IN A SKIN SUIT (client doom3.c, the same title; material.c
+   d3_skin_suit). An entity's holes (entity_t.d3_holes, in the world, this
+   frame) go into the frame's list (InstanceBuffer.d3_holes) for each of its
+   meshes whose material is a skin suit, up to D3_HOLES_PER_INSTANCE, while the
+   list has room; the mesh's instance names its share, and the cut-out test
+   (masked_test.h pt_logic_masked) lets a ray through inside any of them. Such a
+   mesh takes the masked pass (process_regular_entity's mesh loop, `holed`) whatever
+   its material's mask. */
+static int d3_holes_used;     // this frame's, in InstanceBuffer.d3_holes (prepare_entities)
+
+static bool d3_mesh_holed(const entity_t* entity, uint32_t material_id)
+{
+	if (entity->d3_num_holes <= 0 || !entity->d3_holes)
+		return false;
+	const pbr_material_t* m = MAT_ForIndex((int)(material_id & MATERIAL_INDEX_MASK));
+	return m && m->d3_skin_suit;
+}
+
+static void d3_holes_instance(ModelInstance* instance, const entity_t* entity, uint32_t material_id)
+{
+	instance->d3_hole_first = instance->d3_hole_count = 0;
+	instance->d3_hole_pad0 = instance->d3_hole_pad1 = 0;
+	if (!d3_mesh_holed(entity, material_id))
+		return;
+	const int n = min(min(entity->d3_num_holes, D3_HOLES_PER_INSTANCE), MAX_D3_HOLES - d3_holes_used);
+	if (n <= 0)
+		return;
+	memcpy(vkpt_refdef.uniform_instance_buffer.d3_holes + d3_holes_used * D3_HOLE_FLOATS, entity->d3_holes,
+		sizeof(float) * D3_HOLE_FLOATS * n);
+	instance->d3_hole_first = (uint32_t)d3_holes_used;
+	instance->d3_hole_count = (uint32_t)n;
+	d3_holes_used += n;
+}
+
 /* A CROSS-FADE (client doom3.c d3_fade_swaps; Matt, 2026-12-07, Poppy in
    enpro: "The change in her skin is supposed to fade in but it just switches
    instantly"). Doom 3 draws such a material as two looks at once, each by its
@@ -4554,6 +4588,8 @@ static void fill_model_instance(ModelInstance* instance, const entity_t* entity,
 	d3_burn_instance(instance, entity, material_id);
 	// a Doom 3 material part of the way to its second look (A CROSS-FADE)
 	d3_fade_instance(instance, entity, material_id);
+	// holes in a Doom 3 skin suit where it was hit (HOLES IN A SKIN SUIT)
+	d3_holes_instance(instance, entity, material_id);
 
 	// If this is a static wall light model, the renderer creates a custom set of light polys
 	// for this model. Mark the material with the light flag to avoid double contribution and noise
@@ -5502,6 +5538,7 @@ static void process_bsp_entity(const entity_t* entity, int* instance_count)
 	mi->melt_z0 = mi->melt_height = 0.f;
 	mi->fade_material = 0;
 	mi->fade_amount = 0.f;
+	mi->d3_hole_first = mi->d3_hole_count = mi->d3_hole_pad0 = mi->d3_hole_pad1 = 0;
 
 	const int first_model_light = num_model_lights;
 	instance_model_lights(model->num_light_polys, model->light_polys, transform, hash, NULL, false, NULL, NULL);
@@ -5710,7 +5747,10 @@ static void process_regular_entity(
 			}
 		}
 
-		if ((MAT_IsMasked(material_id) || burning) && !transparent_kind)
+		// holes in a skin suit (HOLES IN A SKIN SUIT): the masked pass's test cuts them
+		const bool holed = !use_static_blas && d3_mesh_holed(entity, material_id);
+
+		if ((MAT_IsMasked(material_id) || burning || holed) && !transparent_kind)
 		{
 			if (contains_masked)
 				*contains_masked = true;
@@ -6027,6 +6067,7 @@ prepare_entities(EntityUploadInfo* upload_info)
 {
 	entity_frame_num = !entity_frame_num;
 	memset(model_instance_bsp_model[entity_frame_num], 0, sizeof(model_instance_bsp_model[entity_frame_num]));
+	d3_holes_used = 0;      // HOLES IN A SKIN SUIT: the frame's list starts empty
 	model_light_fixture_frame++;
 	vkpt_caustics_begin_frame();
 
