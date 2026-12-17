@@ -987,6 +987,10 @@ begin doom3_effects
     range --status "how much light the plasma gun's balls throw as they fly, against the power of its flash at its peak; 0 for none (d3_plasma_ball_light)" \
         -p -f "%.0f%%" "plasma ball light" d3_plasma_ball_light 0 2 0.1
     blank
+    // vkpt/main.c d3_eye_adapt, shader/tone_mapping_curve.comp HOW MUCH THE EYE ADAPTS
+    range --status "how much the view's brightness follows what you look at. A hit, a fireball or a muzzle flash in your face darkens the view while your eye adjusts: 100% is as before, lower darkens it less, 0% is off - a flash never darkens the view, and only a new room's light moves it, over about 10 seconds (d3_eye_adapt; d3_eye_settle sets the seconds)" \
+        -p -f "%.0f%%" "eye adaptation" d3_eye_adapt 0 1 0.05
+    blank
     // vkpt/material.c
     range --status "how brightly the zombified Z-Secs' solid goggles glow red; 0.00001 is red glass that barely glows, 0 leaves them Doom 3's dark goggles. Turned up from 0, they glow from the next map (pt_d3_zombie_visor)" \
         -f "%.5f" "zombie goggle glow" pt_d3_zombie_visor 0 0.001 0.00001

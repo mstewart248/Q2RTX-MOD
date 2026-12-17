@@ -7179,7 +7179,7 @@ static struct {
 } d3holes;
 
 static cvar_t   *d3_suit_holes;         // 1: a skin suit has holes where its body was hit; 0 whole
-static cvar_t   *d3_suit_hole_size;     // a hole's radius against its wound's half-width
+static cvar_t   *d3_suit_hole_size;     // a hole's radius against its wound's half-width: 1 = the decal's size
 static cvar_t   *d3_suit_hole_depth;    // how far out from the bone a hole reaches, units
 
 /* wound triangle (p, vn: its corners in the world and their normals; st its
@@ -9041,6 +9041,9 @@ void CL_D3_RenderView(void)
             revenants += d3flying.rocket[i].index >= 0 && d3flying.rocket[i].flying && d3flying.rocket[i].revenant;
         Com_Printf("  %d rockets flying (%d as Flow fire, %d a revenant's), %d of their exhaust and trail quads hidden\n",
                    d3_flying_count(false), d3_flying_count(true), revenants, d3flying.hidden);
+        // HOLES IN A SKIN SUIT: the wounds the engine gave, and the holes they cut
+        Com_Printf("  %d wound triangles on the bodies in view, %d holes in skin suits (d3_suit_hole_size %.2f)\n",
+                   scene->num_wounds, d3holes.num, d3_suit_hole_size->value);
         // each steam vent (VENT STEAM) and fire jet (FIRE JETS): its mouth
         // and blow, and where its own particles are this scene, drawn or not
         for (int v = 0; v < d3steam.num_vents && v < 8; v++) {
@@ -9500,10 +9503,13 @@ void CL_D3_Init(void)
     d3_fx_deform = Cvar_Get("d3_fx_deform", "1", 0);
     d3_fx_depth_hack = Cvar_Get("d3_fx_depth_hack", "1", 0);
     d3_wounds = Cvar_Get("d3_wounds", "1", CVAR_ARCHIVE);
-    // HOLES IN A SKIN SUIT (Matt, 2026-12-15): on; a hole half the wound's
-    // half-width round (hurt02, 20 across: 5 units), reaching 12 out from the bone
+    // HOLES IN A SKIN SUIT (Matt, 2026-12-15): on; a hole as wide as the wound's
+    // blood decal (hurt02, 20 across: 10 units round - Matt, 12-16: "Damage
+    // should poke large holes in the skin the size of the blood decales"; 0.5,
+    // 10 across, was too small to see), reaching 12 out from the bone (the
+    // suit lies a median 2 units over the revenant's bones, 93% within 13)
     d3_suit_holes = Cvar_Get("d3_suit_holes", "1", 0);
-    d3_suit_hole_size = Cvar_Get("d3_suit_hole_size", "0.5", 0);
+    d3_suit_hole_size = Cvar_Get("d3_suit_hole_size", "1", 0);
     d3_suit_hole_depth = Cvar_Get("d3_suit_hole_depth", "12", 0);
     // KEPT BODIES: the humanoids' bodies stay (and do not burn)
     d3_keep_bodies = Cvar_Get("d3_keep_bodies", "0", CVAR_ARCHIVE);

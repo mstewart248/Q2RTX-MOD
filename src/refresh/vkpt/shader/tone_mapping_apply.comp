@@ -196,6 +196,12 @@ void main()
     
     input_color /= STORAGE_SCALE_HDR;
 
+    // HOW MUCH THE EYE ADAPTS (d3_eye_adapt, tone_mapping_curve.comp): the frame
+    // lifted toward the slow eye's exposure before any of the mapping below, so
+    // the curve, the Reinhard term and HDR all see it alike. 0 (exactly 1x) at
+    // 100%, off Doom 3 maps and after a reset.
+    input_color *= exp2(tonemap_buffer.eye_log_scale);
+
     // Mix in full screen blend color. Scale it up so it's noticeable against bright pixels as well.
     vec4 blend_color = global_ubo.fs_blend_color;
     blend_color.rgb *= tonemap_buffer.adapted_luminance / max(luminance(blend_color.rgb), exp2(min_log_luminance));

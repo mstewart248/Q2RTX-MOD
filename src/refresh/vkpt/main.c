@@ -275,6 +275,8 @@ cvar_t *cvar_ray_tracing_api = NULL;
 cvar_t *cvar_vk_validation = NULL;
 cvar_t *cvar_tm_exposure_speed_bots = NULL;	// prepare_ubo: the eye's speed-up in a Bot Match
 static cvar_t *cvar_tm_readback_jump = NULL;	// R_RenderFrame_RTX: a one-frame exposure readback spike
+static cvar_t *cvar_d3_eye_adapt = NULL;	// prepare_ubo: how much the eye adapts on Doom 3 maps, 0..1
+static cvar_t *cvar_d3_eye_settle = NULL;	// prepare_ubo: the slow eye's time constant, seconds
 
 extern uiStatic_t uis;
 
@@ -8364,6 +8366,18 @@ prepare_ubo(refdef_t *fd, mleaf_t* viewleaf, const reference_mode_t* ref_mode, c
 		ubo->tm_exposure_speed_down *= k;
 	}
 
+	// d3_eye_adapt: how much the eye adapts on a Doom 3 map (Matt, 12-16: "if
+	// you are hit with anything you are blind for a very long time"). 1 = as
+	// before; lower lifts the picture back toward a slow eye that follows the
+	// room over d3_eye_settle seconds, so a hit or a fireball darkens it that
+	// much less, and 0 leaves the slow eye alone. Live; tone_mapping_curve.comp
+	// says how. Every other map keeps the usual eye.
+	{
+		const bool d3_map = vkpt_refdef.bsp_mesh_world_loaded && vkpt_refdef.bsp_mesh_world.d3;
+		ubo->eye_adapt_lift = d3_map ? 1.f - Cvar_ClampValue(cvar_d3_eye_adapt, 0.f, 1.f) : 0.f;
+		ubo->eye_adapt_settle = max(cvar_d3_eye_settle->value, 0.f);
+	}
+
 	// A Quake III sun lights the haze as brightly as at pt_q3_sun_scale 0.1 (Matt liked
 	// q3dm1's fog; only the light on the ground was too bright). Skybox mode only: that
 	// is where the map's own sun is used (vkpt_evaluate_sun_light).
@@ -12801,6 +12815,9 @@ vkpt_init_frontend(void)
 	// a readback this many times off the last, either way, waits a frame to
 	// be believed (R_RenderFrame_RTX); 0 = take every one, as before
 	cvar_tm_readback_jump = Cvar_Get("tm_readback_jump", "3", 0);
+	// the Doom 3 effects page's "eye adaptation" slider: 1 = as before (prepare_ubo)
+	cvar_d3_eye_adapt = Cvar_Get("d3_eye_adapt", "1", CVAR_ARCHIVE);
+	cvar_d3_eye_settle = Cvar_Get("d3_eye_settle", "10", CVAR_ARCHIVE);
 
 	cvar_flt_temporal_hf->changed = temporal_cvar_changed;
 	cvar_flt_temporal_lf->changed = temporal_cvar_changed;

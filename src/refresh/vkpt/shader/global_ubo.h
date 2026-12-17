@@ -279,7 +279,8 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 	UBO_CVAR_DO(pt_water_warp_fade, 6.0) /* how fast the warp eases in and out as you break the surface, in 1/seconds. Snapping it on would move every pixel sample position in one frame and discard the whole screen history; 0 snaps anyway. */ \
 	UBO_CVAR_DO(pt_water_warp_zoom, 0) /* amplitude of the slow breathing zoom - the FOV-wobble half of the original effect - as a fraction of the screen. Off by default. */ \
 	UBO_CVAR_DO(pt_water_warp_zoom_speed, 0.2) /* breathing zoom rate, in Hz */ \
-	UBO_CVAR_DO(pt_fog_const_density, 0.25) /* The constant density pt_fog_const_src 17 uses. A cvar rather than a literal so the MAGNITUDE can be swept without a rebuild, which matters because stage 17 is a saturation control and is worthless unless its brightness matches the real fog. Procedure: run an arm through fogtmp/auto, read the FIRST shot mean luma out of the score, and compare against a healthy control frame (0.130 on xswamp). A fully collapsed frame sits at 0.070 with no fog at all, so the fog contributes (luma - 0.070). The first attempt hard-coded 0.25 from exactly that arithmetic and landed at 0.263 instead of 0.130 - the model was 2x out, because density drives the extinction the integrate pass accumulates as well as the in-scatter. Sweep it, do not predict it. APPENDED AT THE END - see the alignment note at the top. */ \ \
+	UBO_CVAR_DO(pt_fog_const_density, 0.25) /* The constant density pt_fog_const_src 17 uses. A cvar rather than a literal so the MAGNITUDE can be swept without a rebuild, which matters because stage 17 is a saturation control and is worthless unless its brightness matches the real fog. Procedure: run an arm through fogtmp/auto, read the FIRST shot mean luma out of the score, and compare against a healthy control frame (0.130 on xswamp). A fully collapsed frame sits at 0.070 with no fog at all, so the fog contributes (luma - 0.070). The first attempt hard-coded 0.25 from exactly that arithmetic and landed at 0.263 instead of 0.130 - the model was 2x out, because density drives the extinction the integrate pass accumulates as well as the in-scatter. Sweep it, do not predict it. APPENDED AT THE END - see the alignment note at the top. */ \
+ \
 	UBO_CVAR_DO(pt_fog_hoist_sky, 0.0) /* HOIST TEST for the control-flow fault. 1 = ALSO call fog_sky_inscatter from main's z-loop, OUTSIDE the density gate and outside the fog_lights / fog_mode nest, with its result discarded. This exists to settle whether the same function runs when it is called unconditionally and fails when it is called inside that nest. Debug view 39 reads the two separately: green is "the hoisted call ran", blue is "the nested call ran". Green at 100% with blue at ~5% is proof that the branch structure is the fault rather than anything in the fog, and reduces the repro to four lines. Costs a second sky evaluation per cell while on, so it is a diagnostic and not a setting. APPENDED AT THE END - see the alignment note at the top. */ \
 	/* SCREEN BLENDING WHILE SUBMERGED. tm_blend_enable switches the full-screen blend on and off globally, and tm_blend_scale_center/border ramp it from the middle of the screen out to the edges. All of it applies to EVERY blend the game sends - the damage flash, a powerup and the liquid tint alike - and there is no way to treat the liquid tint differently, which is what these two add. The tint is on CONTINUOUSLY while you swim, so the border ramp stops reading as a flash at the edge of vision and becomes a permanent dark ring. NOTE that the game sums the liquid tint and any damage flash into ONE blend colour before the renderer ever sees it, so a hit taken underwater is treated as underwater. APPENDED AT THE END - see the alignment note at the top. */ \
 	UBO_CVAR_DO(tm_blend_water_enable, 1) /* tm_blend_enable, but scoped to when the eye is in water, slime or lava. 0 drops the full-screen blend while submerged and leaves it alone everywhere else. */ \
@@ -802,9 +803,13 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 	/* then their light_polys indices four to a vec4 (floats - exact this far). */ \
 	/* The froxel grid leaves exactly these out (fog_window_marched). 0 while   */ \
 	/* fog_window_in_march() is off. Full std140 slots.                         */ \
+	/* The first two pads after the count are now THE EYE (main.c d3_eye_adapt, */ \
+	/* tone_mapping_curve.comp): 1 - how much it adapts, so 0 (a zeroed UBO, and */ \
+	/* every map but Doom 3's) is the usual eye; and the slow eye's time        */ \
+	/* constant in seconds (0 = it holds).                                      */ \
 	GLOBAL_UBO_VAR_LIST_DO(int,             fog_num_windows) \
-	GLOBAL_UBO_VAR_LIST_DO(int,             fog_window_pad0) \
-	GLOBAL_UBO_VAR_LIST_DO(int,             fog_window_pad1) \
+	GLOBAL_UBO_VAR_LIST_DO(float,           eye_adapt_lift) \
+	GLOBAL_UBO_VAR_LIST_DO(float,           eye_adapt_settle) \
 	GLOBAL_UBO_VAR_LIST_DO(int,             fog_window_pad2) \
 	GLOBAL_UBO_VAR_LIST_DO(vec4,            fog_window_lights[MAX_FOG_WINDOWS / 4]) \
 	\

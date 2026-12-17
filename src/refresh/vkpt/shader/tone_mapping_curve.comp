@@ -288,6 +288,7 @@ void main()
     // maximum luminance estimate levels:
     log_target_lum = clamp(log_target_lum, log2(global_ubo.tm_min_luminance),
                                            log2(global_ubo.tm_max_luminance));
+    const float log_measured_lum = log_target_lum;  // this frame's, before the eye's lag
 
     // If we are not resetting the curve, blend the luminance over time to
     // provide for eye adaptation:
@@ -309,7 +310,51 @@ void main()
     {
         float adapted_luminance = exp2(log_target_lum);
         tonemap_buffer.adapted_luminance = adapted_luminance;
-        readback.adapted_luminance = adapted_luminance;
+
+        /* HOW MUCH THE EYE ADAPTS (amount = 1 - eye_adapt_lift: main.c
+           d3_eye_adapt, 1 off Doom 3 maps). Matt, 2026-12-16: "in doom3 if you
+           are hit with anything you are blind for a very long time". A fireball
+           in the face takes the
+           measured luminance to tm_max_luminance, up to 10 stops over a Doom 3
+           room (recycling1 sits near 0.009, recycling2 near 0.0012); the eye
+           above goes after it at tm_exposure_speed_up 2 a second and comes back
+           at _down 1, so the room is several stops dark for a second or two.
+
+           Beside that eye, a slow one follows the same measurement with a time
+           constant of eye_adapt_settle seconds (0: it holds where it is), so a
+           flash barely moves it, but a new room's light does, in time. The
+           picture is lifted from the usual eye's exposure toward the slow eye's
+           by 1 - amount, in log2: 1 = as before, 0.5 = half the darkening, 0 =
+           the slow eye alone. For the map's first EYE_WARMUP seconds the slow
+           eye is the usual one, so a map never opens at the exposure of a black
+           first frame. tone_mapping_apply.comp scales the frame by
+           exp2(eye_log_scale) before the whole tone mapping, which reads the
+           curve and the adapted luminance as if the scene were that much
+           brighter - the exposure the slider asks for. Kept for every map, so
+           moving the slider mid-game starts from where the slow eye already is. */
+        {
+            const float EYE_WARMUP = 3.0;
+            const bool reset = PUSH_RESET_CURVE != 0.0;
+            float log_slow = tonemap_buffer.eye_slow_log_lum;
+            float age = reset ? 0.0 : tonemap_buffer.eye_age;
+
+            if(reset || age < EYE_WARMUP)
+                log_slow = log_target_lum;
+            else if(global_ubo.eye_adapt_settle > 0.0)
+                log_slow = mix(log_measured_lum, log_slow, exp(-PUSH_FRAME_TIME / global_ubo.eye_adapt_settle));
+
+            const float lift = clamp(global_ubo.eye_adapt_lift, 0.0, 1.0);    // 1 - amount
+            const float eye_log_scale = lift * (log_target_lum - log_slow);
+
+            tonemap_buffer.eye_slow_log_lum = log_slow;
+            tonemap_buffer.eye_age = min(age + max(PUSH_FRAME_TIME, 0.0), 1e6);
+            tonemap_buffer.eye_log_scale = eye_log_scale;
+
+            // what the picture is exposed for: every glow, sprite and effect
+            // scaled by the exposure (main.c prev_adapted_luminance) keeps its
+            // look on screen
+            readback.adapted_luminance = exp2(log_target_lum - eye_log_scale);
+        }
     }
 
 
