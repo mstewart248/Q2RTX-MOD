@@ -285,21 +285,32 @@ float fog_debug_sky_vis  = 0.0;
 
    Returns -1 when the volume cannot answer: not baked yet, switched off, outside
    the baked box, or no neighbour can see the point (a pocket thinner than a
-   voxel). The caller then falls back to the straight-up ray. */
+   voxel). The caller then falls back to the straight-up ray.
+
+   THE SIGHT TEST (pt_fog_sky_exposure_sight, Matt 2026-12-17, mars_city1's shut
+   hangar: "But it shouldn't leak"). Axis by axis is a plus sign, not a line:
+   from a voxel centre above and outside a curved rock rim, +x runs clear over
+   the roof and -z clear down outside the wall, so a point inside, under the
+   rim, took that voxel's sky through the rim's corner - 172 dark points lit
+   5-100% offline, with mars_city1's 368-unit voxels. With (sight), when some
+   neighbours are lit, one short ray from the point to their exposure-weighted
+   centre against the static world settles it: blocked, and they are on the
+   other side of something - dropped. The point keeps its unlit neighbours or,
+   with none, gets -1 (the straight-up ray). Leaks offline: 0. */
 layout(set = GOD_RAYS_DESC_SET_IDX, binding = 10, r32ui) uniform readonly uimage3D IMG_SKY_EXPOSURE_READ;
 
-float fog_sky_exposure_read(vec3 p);
+float fog_sky_exposure_read(vec3 p, bool sight);
 
-float fog_sky_exposure_lookup(vec3 p)
+float fog_sky_exposure_lookup(vec3 p, bool sight)
 {
 	if (global_ubo.pt_fog_sky_exposure <= 0.0)
 		return -1.0;
-	return fog_sky_exposure_read(p);
+	return fog_sky_exposure_read(p, sight);
 }
 
 // the volume itself, whoever asks: the sky term (above, under
 // pt_fog_sky_exposure) or a Doom 3 map's haze colour (pt_fog_d3_sky_tint)
-float fog_sky_exposure_read(vec3 p)
+float fog_sky_exposure_read(vec3 p, bool sight)
 {
 	if (global_ubo.sky_exposure_ready == 0)
 		return -1.0;
@@ -319,6 +330,11 @@ float fog_sky_exposure_read(vec3 p)
 
 	float sum = 0.0;
 	float wsum = 0.0;
+	// the lit neighbours on their own, for THE SIGHT TEST
+	const float SIGHT_LIT = 0.02;
+	float lit_sum = 0.0;
+	float lit_wsum = 0.0;
+	vec3 lit_centre = vec3(0.0);
 
 	for (int k = 0; k < 8; k++)
 	{
@@ -349,14 +365,42 @@ float fog_sky_exposure_read(vec3 p)
 		if (!sees)
 			continue;
 
-		sum  += w * (float(t & 255u) / 255.0);
+		float e = float(t & 255u) / 255.0;
+		sum  += w * e;
 		wsum += w;
+		if (e > SIGHT_LIT)
+		{
+			lit_sum    += w * e;
+			lit_wsum   += w;
+			lit_centre += (w * e) * (global_ubo.sky_exposure_origin + (vec3(c) + vec3(0.5)) * global_ubo.sky_exposure_voxel);
+		}
 	}
 
 	if (wsum < 0.02)
 		return -1.0;
 
-	return sum / wsum;
+	if (sight && global_ubo.pt_fog_sky_exposure_sight != 0.0 && lit_sum > 0.0)
+	{
+		vec3 to = lit_centre / lit_sum - p;
+		float dist = length(to);
+		if (dist > 2.0)
+		{
+			rayQueryEXT rq;
+			rayQueryInitializeEXT(rq, FOG_TLAS, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT,
+				AS_FLAG_WORLD_STATIC,
+				p, 1.0, to / dist, dist);
+			while (rayQueryProceedEXT(rq)) {}
+			if (rayQueryGetIntersectionTypeEXT(rq, true) != gl_RayQueryCommittedIntersectionNoneEXT)
+			{
+				sum  -= lit_sum;
+				wsum -= lit_wsum;
+				if (wsum < 0.02)
+					return -1.0;
+			}
+		}
+	}
+
+	return max(sum, 0.0) / wsum;
 }
 
 /* What the bake cannot know: MOVING geometry overhead. One ray straight up
@@ -366,8 +410,15 @@ float fog_sky_exposure_read(vec3 p)
    the spinning fan's shadow in the sky fog (fog-sky-moving-shadows).
 
    Static world = BSP model 0: custom index VERTEX_BUFFER_WORLD with no model
-   instance. Brush models share VERTEX_BUFFER_WORLD but carry one. */
-float fog_sky_dynamic_visibility(vec3 p)
+   instance. Brush models share VERTEX_BUFFER_WORLD but carry one.
+
+   What is straight above: 0 = the sky, or nothing; 1 = the static world (the
+   point is under a roof the bake knows - THE SIGHT TEST's cue); 2 = something
+   moving. */
+#define FOG_SKY_UP_OPEN   0
+#define FOG_SKY_UP_STATIC 1
+#define FOG_SKY_UP_MOVING 2
+int fog_sky_up_hit(vec3 p)
 {
 	rayQueryEXT rq;
 	rayQueryInitializeEXT(rq, FOG_TLAS, gl_RayFlagsOpaqueEXT,
@@ -377,15 +428,29 @@ float fog_sky_dynamic_visibility(vec3 p)
 	while (rayQueryProceedEXT(rq)) {}
 
 	if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT)
-		return 1.0;
+		return FOG_SKY_UP_OPEN;
 
 	int instance = rayQueryGetIntersectionInstanceIdEXT(rq, true);
 	int custom   = rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true);
 
 	bool static_world = custom == VERTEX_BUFFER_WORLD
 	                 && instance_buffer.tlas_instance_model_indices[instance] < 0;
+	if (!static_world)
+		return FOG_SKY_UP_MOVING;
 
-	return static_world ? 1.0 : 0.0;
+	// the sky faces are static-world instances too (same custom index, no
+	// model): told apart by their material
+	int model_index;
+	uint prim_offset;
+	get_model_index_and_prim_offset(instance, rayQueryGetIntersectionGeometryIndexEXT(rq, true), model_index, prim_offset);
+	uint material_id = primitive_buffers[nonuniformEXT(custom)]
+		.primitives[prim_offset + uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, true))].material_id;
+	return ((material_id & MATERIAL_KIND_MASK) == MATERIAL_KIND_SKY) ? FOG_SKY_UP_OPEN : FOG_SKY_UP_STATIC;
+}
+
+float fog_sky_dynamic_visibility(vec3 p)
+{
+	return (fog_sky_up_hit(p) == FOG_SKY_UP_MOVING) ? 0.0 : 1.0;
 }
 
 /*
@@ -424,13 +489,32 @@ float getSkyVisibility(vec3 p)
 
 	/* pt_fog_sky_exposure 1 - HOW MUCH sky this point sees, not WHETHER the one
 	   ray straight up escapes. See fog_sky_exposure_lookup and global_ubo.h. */
-	float exposure = fog_sky_exposure_lookup(p);
+	float exposure = fog_sky_exposure_lookup(p, false);
+
+	/* One ray straight up, when the point has any sky: something MOVING overhead
+	   (pt_fog_sky_exposure_dynamic) puts it in that thing's sky shadow; the
+	   STATIC world overhead means it is under a roof, the one place a voxel on
+	   the far side of a wall can leak in - so the read is done again with THE
+	   SIGHT TEST (pt_fog_sky_exposure_sight). Under open sky it is not needed,
+	   and is not paid for. If the sight test leaves no neighbour, the
+	   straight-up ray below answers. */
+	if (exposure > 0.0)
+	{
+		const bool dynamic = global_ubo.pt_fog_sky_exposure_dynamic != 0.0;
+		const bool sight = global_ubo.pt_fog_sky_exposure_sight != 0.0;
+		if (dynamic || sight)
+		{
+			const int up = fog_sky_up_hit(p);
+			if (dynamic && up == FOG_SKY_UP_MOVING)
+				exposure = 0.0;
+			else if (sight && up == FOG_SKY_UP_STATIC)
+				exposure = fog_sky_exposure_lookup(p, true);
+		}
+	}
+
 	if (exposure >= 0.0)
 	{
 		exposure = 1.0 - pow(1.0 - exposure, max(global_ubo.pt_fog_sky_exposure_curve, 0.01));
-
-		if (exposure > 0.0 && global_ubo.pt_fog_sky_exposure_dynamic != 0.0)
-			exposure *= fog_sky_dynamic_visibility(p);
 
 		fog_debug_sky_traced = 1.0;
 		fog_debug_sky_path = (exposure > 0.0) ? 2.0 : 3.0;
@@ -2138,7 +2222,8 @@ vec3 getFogColorMap(vec3 p)
 		vec3 white = vec3(global_ubo.fog_color_r, global_ubo.fog_color_g, global_ubo.fog_color_b);
 		vec3 sky = vec3(global_ubo.fog_sky_r, global_ubo.fog_sky_g, global_ubo.fog_sky_b);
 		float sky_peak = max(sky.r, max(sky.g, sky.b));
-		float e = fog_sky_exposure_read(p);
+		// with THE SIGHT TEST: the haze inside the shut hangar went red the same way
+		float e = fog_sky_exposure_read(p, true);
 		if (e <= 0.0 || sky_peak <= 1e-6)
 			return white;
 		float w = 1.0 - pow(1.0 - clamp(e, 0.0, 1.0), global_ubo.pt_fog_d3_sky_tint);
