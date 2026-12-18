@@ -244,6 +244,7 @@ doom3/textures/base_trim/strim:
 doom3/models/weapons/pistol/pistol:
 	texture_metallic materialDev/doom3/models/weapons/pistol/pistol_metal.png
 	metalness_factor 1
+	texture_roughness materialDev/doom3/models/items/bullet_ammo/bullet_small_rough.png
 
 # doom3/textures/common/entitygui@69 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@69:
@@ -492,6 +493,8 @@ doom3/textures/base_wall/mcuswatch:
 # doom3/textures/base_wall/mcuswatch_y had no entry: written by 'mat save' / mat author
 doom3/textures/base_wall/mcuswatch_y:
 	texture_roughness materialDev/doom3/textures/base_wall/mcuswatch_rough.png
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/mcuswatch_y_d_metal.png
 
 # doom3/textures/common/entitygui@257 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@257:
@@ -3066,3 +3069,30 @@ doom3/textures/common/entitygui2@97:
 doom3/textures/mcity/mcityc6_2:
 	metalness_factor 1
 	texture_metallic materialDev/doom3/textures/mcity/mcityc6_2_metal.png
+
+# doom3/models/items/bullet_ammo/bullet_small had no entry: written by 'mat save' / mat author
+doom3/models/items/bullet_ammo/bullet_small:
+	texture_roughness materialDev/doom3/models/items/bullet_ammo/bullet_small_rough.png
+
+# doom3/textures/common/entitygui@81 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@81:
+	is_light 1
+
+# doom3/textures/base_trim/a_sfltrim5_d03 had no entry: written by 'mat save' / mat author
+doom3/textures/base_trim/a_sfltrim5_d03:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_trim/a_sfltrim5_d03_metal.png
+
+# doom3/textures/sfx/act1glass3 had no entry: written by 'mat save' / mat author
+doom3/textures/sfx/act1glass3:
+	caustic 1
+
+# doom3/models/outdoors/tram/tram_gui had no entry: written by 'mat save' / mat author
+doom3/models/outdoors/tram/tram_gui:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/models/outdoors/tram/tram_gui_metal.png
+
+# doom3/textures/outside/tram3tex had no entry: written by 'mat save' / mat author
+doom3/textures/outside/tram3tex:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/outside/tram3tex_metal.png

@@ -147,6 +147,8 @@ extern cvar_t* cvar_pt_fog_sky_exposure_rays;
 // voxels baked per frame; the bake is spread over frames so loading a map does
 // not cost one long GPU stall
 static cvar_t* cvar_pt_fog_sky_exposure_bake = NULL;
+// pt_fog_sky_exposure_log: print "sky exposure: baked ..." per finished bake
+static cvar_t* cvar_pt_fog_sky_exposure_log = NULL;
 
 /* THE SKY-EXPOSURE BAKE'S STATE. See sky_exposure_bake.comp for what it computes.
 
@@ -225,6 +227,9 @@ void vkpt_god_rays_init_cvars(void)
 	god_rays.enable = Cvar_Get("gr_enable", "1", 0);
 
 	cvar_pt_fog_sky_exposure_bake = Cvar_Get("pt_fog_sky_exposure_bake", "16384", 0);
+	// 1 = report each finished bake in the console (Matt, 2026-12-18: the Doom 3
+	// architecture rebakes printed one line each, over and over in a cinematic)
+	cvar_pt_fog_sky_exposure_log = Cvar_Get("pt_fog_sky_exposure_log", "0", 0);
 
 	/* THE FROXEL GRID'S SIZE (fog menu "fog grid detail" / "fog grid depth"). Live:
 	   vkpt_froxel_ensure remakes the volumes the next frame. See froxel_shared.h
@@ -1123,10 +1128,11 @@ void vkpt_god_rays_prepare_ubo(
 	if (finished && !sky_exposure.reported)
 	{
 		sky_exposure.reported = true;
-		Com_Printf("sky exposure: baked %u voxels at %d rays in %u frames%s\n",
-			sky_exposure.total, sky_exposure.rays,
-			sky_exposure.done_frame - sky_exposure.start_frame + 1,
-			sky_exposure.arch_rebake ? " (again: Doom 3 architecture moved)" : "");
+		if (cvar_pt_fog_sky_exposure_log && cvar_pt_fog_sky_exposure_log->integer)
+			Com_Printf("sky exposure: baked %u voxels at %d rays in %u frames%s\n",
+				sky_exposure.total, sky_exposure.rays,
+				sky_exposure.done_frame - sky_exposure.start_frame + 1,
+				sky_exposure.arch_rebake ? " (again: Doom 3 architecture moved)" : "");
 		sky_exposure.arch_rebake = false;
 	}
 

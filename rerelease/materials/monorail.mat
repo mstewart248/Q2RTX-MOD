@@ -125,14 +125,14 @@ doom3/textures/base_light/striplight3#a6df0de1:
 #	metalness_factor 0
 #	specular_factor 1
 #	base_factor 1
-#	emissive_factor 2
+	emissive_factor 1
 	light_factor 4
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
 #	bsp_radiance 0
 #	default_radiance 1
-	volumetric_scale 0.1
+	volumetric_scale 0.05
 
 # instance of doom3/textures/mcity/mcityc29rusty
 # monorail, created at (-1311 -5735 419)
@@ -526,8 +526,8 @@ doom3/textures/mcity/mcityc29rusty#22b3a5a5:
 #	metalness_factor 0
 #	specular_factor 1
 #	base_factor 1
-#	emissive_factor 2
-#	light_factor 8
+	emissive_factor 1
+	light_factor 1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1

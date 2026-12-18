@@ -356,6 +356,20 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 // on through it as through a multiply decal, and its glow is added to the
 // surface it lies on (primary_rays.rgen skip_multiply_decals, pt_d3_decal_glow)
 #define MATERIAL_W13_DECAL_GLOW      0x00200000
+/* THE DECAL WALK (primary_rays.rgen skip_multiply_decals, reflect_refract.rgen
+   walk_multiply_decals). A decal's own surface is under it, D3_DECAL_SUPPORT
+   at most: a ray that next meets something further than that from the
+   decal's plane has gone past its edge (behind the wall it meets), and is
+   traced again from just before the decal without the see-through faces.
+   D3_DECAL_WALK: how many decals over one another a ray goes through. Past
+   the last it stops ON a decal, which is then drawn as the floor: a
+   hard-edged box of the decal's own picture. 4 held the airlock floor's
+   stains; the invasion's blood (func_static_52965) lays up to 6 splats over 3
+   stains there - 9 over one point, 12,073 of its sample points past 4 (Matt,
+   2026-12-02: "a bunch of squares and noisy boxes"). Each step is one more
+   trace, for the pixels with that many decals only. */
+#define D3_DECAL_SUPPORT 2.0
+#define D3_DECAL_WALK    12
 
 #define CHECKERBOARD_FLAG_PRIMARY    1
 #define CHECKERBOARD_FLAG_REFLECTION 2

@@ -267,16 +267,11 @@ vec3 texture_scroll_prev_offset(Triangle triangle, vec2 tex_coord)
    that shows there, else the nearest (readback.decal_*). 'mat author' paints
    one that is its target (author_mask_bits says it shows the map): the
    brush's outline and what is under the cursor are the decal's, not the
-   floor's (DECAL_FLAG_AUTHOR). */
-#define D3_DECAL_SUPPORT 2.0
-/* How many decals over one another the camera ray goes through. Past the last
-   it stops ON a decal, which is then drawn as the floor: a hard-edged box of
-   the decal's own picture. 4 held the airlock floor's stains; the invasion's
-   blood (func_static_52965) lays up to 6 splats over 3 stains there - 9 over
-   one point, 12,073 of its sample points past 4 (Matt, 2026-12-02: "a bunch
-   of squares and noisy boxes"). Each step is one more trace, for the pixels
-   with that many decals only. */
-#define D3_DECAL_WALK 12
+   floor's (DECAL_FLAG_AUTHOR).
+
+   D3_DECAL_SUPPORT and D3_DECAL_WALK are in constants.h: a ray through glass
+   or off a mirror walks the same decals (reflect_refract.rgen
+   walk_multiply_decals, pt_d3_decal_through). */
 
 // What skip_multiply_decals found, in the top byte of the tint it returns,
 // stored CLEARED: the byte is 0xff with none, so 0xffffffff still says "no decal"
@@ -1715,7 +1710,11 @@ main()
 		// the note at PT_PRIMARY_DIST in global_textures.h. Written in both branches
 		// of this shader, so it is valid for every pixel including the sky.
 		imageStore(IMG_PT_PRIMARY_DIST, ipos, vec4(PRIMARY_RAY_T_MAX));
-		imageStore(IMG_PT_GODRAYS_THROUGHPUT_DIST, ipos, vec4(1, 1, 1, PRIMARY_RAY_T_MAX));
+		// how far the fog march (god_rays.comp) goes: to the sky face this ray
+		// hit (pt_fog_sky_stop), not on through it into the void behind
+		imageStore(IMG_PT_GODRAYS_THROUGHPUT_DIST, ipos, vec4(1, 1, 1,
+			(global_ubo.pt_fog_sky_stop != 0.0 && found_intersection(ray_payload_geometry))
+				? min(ray_payload_geometry.hit_distance, PRIMARY_RAY_T_MAX) : PRIMARY_RAY_T_MAX));
 		imageStore(IMG_PT_VIEW_DIRECTION, ipos, vec4(direction, 0));
 		imageStore(IMG_PT_SHADING_POSITION, ipos, vec4(global_ubo.cam_pos.xyz + direction * PRIMARY_RAY_T_MAX, 0));
 		imageStore(IMG_PT_MOTION, ipos, vec4(motion, 0, 0));
