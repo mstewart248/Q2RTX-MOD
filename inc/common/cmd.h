@@ -120,6 +120,7 @@ typedef struct cmdreg_s {
 // BEFORE exec'ing maps/default.cfg and maps/<mapname>.cfg.
 void Cmd_RestoreMapCvars(void);
 const char *Cmd_GetMapCvarSaved(const char *name);
+bool Cmd_SetMapCvar(const char *name, const char *value);
 void Cmd_ClearMapCvarOverride(const char *name);
 
 // The server's own mapcvar, for one GAME: Cmd_SetGameCvar just before SV_InitGame,

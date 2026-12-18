@@ -36,6 +36,128 @@ layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 #include "utils.glsl"
 #include "brdf.glsl"
 
+/* pt_dlss_guide_albedo_share 3 (global_ubo.h): EACH LAYER'S LIGHT, OVER TIME.
+
+   A split pixel (glass, water) is two pictures summed, field 0 the reflection and
+   field 1 what is seen through, and DLSS-RR's albedo guide mixes the two layers'
+   albedos by how much of the light each brings. Measuring that from one frame is what
+   put a lattice of dots on glass reflections: one sample of light a pixel, half of
+   them dark under pt_sparse, is far too noisy for the guide, and RR keeps whatever is
+   in its guide.
+
+   So each field pixel of a split keeps a running mean of the square root of its
+   layer's light (the square root so a firefly counts for little, as the one-frame
+   share has it), in PT_LAYER_LIGHT_A/B:
+     - only the frames pt_sparse lit the pixel count; on the others the history is
+       carried on as it is. Counting a dark frame as "no light" is what made the
+       one-frame share swing with how many of its taps happened to be lit.
+     - the history is taken from where THIS LAYER's pixel was last frame: PT_MOTION at
+       a field pixel is that layer's own vector, the mirrored one for a reflection. So
+       it holds up while the camera moves, which is when the dots showed, and the
+       reflection's history never smears over the room behind the pane.
+     - and it is mixed with its four neighbours' history, weighted by how many frames
+       each holds. Repeated every frame that spreads each sample over a few pixels,
+       which is where most of the noise goes; the combine pass then needs only 3x3.
+
+   The combine pass (checkerboard_interleave.comp reflection_light_share_history)
+   squares the two means. Only this frame's split pixels are written; the frame stamp
+   in each word makes every other pixel read as empty. */
+bool layer_light_history_on()
+{
+	return global_ubo.pt_dlss != 0
+		&& global_ubo.pt_fullres_fields == PT_FIELDS_FULLRES
+		&& int(global_ubo.pt_dlss_guide_albedo_share) >= 3;
+}
+
+// path_tracer_rgen.h's sparse_pixel_active(), which a compute shader cannot include.
+// The two must stay the same test.
+bool layer_light_sparse_lit(ivec2 ipos)
+{
+	float rate = global_ubo.pt_sparse;
+	if(rate <= 0.0 || rate >= 1.0)
+		return true;
+
+	ivec2 p = (ipos + ivec2(97, 131)) & ivec2(BLUE_NOISE_RES - 1);
+	float noise = texelFetch(TEX_BLUE_NOISE, ivec3(p, 0), 0).r;
+	float shift = float((uint(global_ubo.current_frame_idx) * 0x9E3779B9u) >> 8) * (1.0 / 16777216.0);
+	return fract(noise + shift) < rate;
+}
+
+// `color`: this frame's colour of the field pixel without the 1 / pt_sparse weight,
+// in the storage scale. `lit`: whether this frame lit the pixel at all.
+void layer_light_accumulate(ivec2 ipos, vec3 color, bool lit)
+{
+	// last frame's field, as direct_lighting.rgen's reservoir lookup has it
+	int field_left = 0;
+	int field_right = global_ubo.pt_prev_field_offset;
+	if(ipos.x >= global_ubo.pt_field_offset)
+	{
+		field_left = field_right;
+		field_right = global_ubo.pt_prev_field_offset * 2;
+	}
+
+	float mean_sqrt = 0.0;
+	float frames = 0.0;
+
+	vec2 motion = texelFetch(TEX_PT_MOTION, ipos, 0).xy;
+	// NaN and Inf fail lessThan, so the bound doubles as the finite check
+	if(all(lessThan(abs(motion), vec2(4.0))))
+	{
+		ivec2 pos_prev = ivec2(floor(((vec2(ipos) + vec2(0.5)) * vec2(global_ubo.inv_width, global_ubo.inv_height) + motion)
+			* vec2(global_ubo.pt_prev_field_offset, global_ubo.prev_height)));
+
+		if(pos_prev.x >= field_left && pos_prev.x < field_right && pos_prev.y >= 0 && pos_prev.y < global_ubo.prev_height)
+		{
+			float depth = texelFetch(TEX_PT_VIEW_DEPTH_A, ipos, 0).x;
+			float depth_prev = texelFetch(TEX_PT_VIEW_DEPTH_B, pos_prev, 0).x;
+
+			if(abs(depth_prev - depth) < 0.1 * abs(depth))
+			{
+				// the pixel's own history 4 parts, each neighbour's 1, by frames held
+				const ivec2 taps[5] = ivec2[5](ivec2(0, 0), ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
+				float sum_weight = 0.0;
+				float sum_frames = 0.0;
+				float sum_light = 0.0;
+				for(int i = 0; i < 5; i++)
+				{
+					ivec2 q = pos_prev + taps[i];
+					if(q.x < field_left || q.x >= field_right || q.y < 0 || q.y >= global_ubo.prev_height)
+						continue;
+
+					float tap_light, tap_frames;
+					if(!layer_light_unpack(texelFetch(TEX_PT_LAYER_LIGHT_B, q, 0).x,
+							global_ubo.current_frame_idx - 1, tap_light, tap_frames))
+						continue;
+
+					float w = (i == 0) ? 4.0 : 1.0;
+					sum_weight += w;
+					sum_frames += w * tap_frames;
+					sum_light += w * tap_frames * tap_light;
+				}
+				if(sum_frames > 0.0)
+				{
+					mean_sqrt = sum_light / sum_frames;
+					frames = sum_frames / sum_weight;
+				}
+			}
+		}
+	}
+
+	if(lit)
+	{
+		float l = luminance(max(color, vec3(0)));
+		// NaN and Inf fail the comparison and are left out
+		if(l >= 0.0 && l < 1e6)
+		{
+			frames = min(frames + 1.0, clamp(global_ubo.pt_dlss_guide_share_frames, 1.0, LAYER_LIGHT_MAX_FRAMES));
+			mean_sqrt += (sqrt(l) - mean_sqrt) / frames;
+		}
+	}
+
+	imageStore(IMG_PT_LAYER_LIGHT_A, ipos,
+		uvec4(layer_light_pack(mean_sqrt, frames, global_ubo.current_frame_idx)));
+}
+
 void
 main()
 {
@@ -51,12 +173,14 @@ main()
 	   the other ~95% of field 1 is composited for nothing. Nothing else reads these
 	   two images there: the god-rays march reuses ASVGF_COLOR but rewrites what it
 	   reads first, and PT_BEFORE_TRANSPARENT is cleared every frame. */
+	bool field1_of_split = false;
 	if(global_ubo.pt_fullres_fields != 0 && ipos.x >= global_ubo.pt_field_offset)
 	{
 		ivec2 field0_pos = ivec2(ipos.x - global_ubo.pt_field_offset, ipos.y);
 		int field0_flags = int(texelFetch(TEX_PT_VIEW_DIRECTION, field0_pos, 0).w);
 		if(bitCount(field0_flags & CHECKERBOARD_FLAG_FIELD_MASK) <= 1)
 			return;
+		field1_of_split = true;
 	}
 
 	// Load the surface parameters
@@ -121,6 +245,24 @@ main()
 	//imageStore(IMG_PT_ALBEDO, ipos, vec4(base_color.rgb, 0));
 
 	final_color *= STORAGE_SCALE_HDR;
+
+	// pt_dlss_guide_albedo_share 3: this layer's light joins its history (see above)
+	// Field 0's flags say whether the pixel is split, as the combine pass reads them.
+	if(layer_light_history_on()
+		&& (field1_of_split || bitCount(checkerboard_flags & CHECKERBOARD_FLAG_FIELD_MASK) > 1))
+	{
+		bool lit = layer_light_sparse_lit(ipos);
+		vec3 layer_color = final_color;
+		if(lit && global_ubo.pt_sparse > 0.0 && global_ubo.pt_sparse < 1.0)
+		{
+			// the light as it is, not weighted 1 / rate: the overlay (fog, sky,
+			// emissive) is not weighted, and the two layers' shares would shift
+			float rate = global_ubo.pt_sparse;
+			layer_color = composite_color(base_color.rgb, metal_rough.r, throughput,
+				low_freq * rate, high_freq * rate, specular * rate, transparent) * STORAGE_SCALE_HDR;
+		}
+		layer_light_accumulate(ipos, layer_color, lit);
+	}
 
 	imageStore(IMG_ASVGF_COLOR, ipos, vec4(final_color, checkerboard_flags));
 	imageStore(IMG_PT_BEFORE_TRANSPARENT, ipos, vec4(color_no_transparency.rgb * STORAGE_SCALE_HDR, scene_share));

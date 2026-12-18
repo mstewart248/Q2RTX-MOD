@@ -37,7 +37,12 @@ struct AtmosphereParameters
 	float		MieHenyeyGreensteinG;			// G term of the Henyey-Greensteing Mie phase function approximation
 	float		SqDistanceToHorizontalBoundary;	// Square distance from the view point to the top atmosphere boundary in horizontal direction
 	float		AtmosphereHeight;					// Height of the atmhosphere layer
-	float		reserved;
+	float		TableFormat;			// 0 NVIDIA's tables (Earth, Stroggos), 1 tools/skygen's dusty ones (Mars); precomputed_sky_params.h
+
+	float		NuSize;					// format 1: view-sun slices in each half of the scattering table
+	float		MuSA;					// format 1: the sun-zenith axis' A, from the lowest sun the table holds
+	float		reserved0;
+	float		reserved1;
 };
 
 layout(set = PRECOMPUTED_SKY_UBO_DESC_SET_IDX, binding = PRECOMPUTED_SKY_BINDING_IDX, std140) uniform SKY_UBO{
@@ -196,11 +201,15 @@ vec4 GetScatteringUVWZ(AtmosphereParameters atmosphere,	float PointHeight, float
 	float d_min = atmosphere.AtmosphereHeight;
 	float d_max = H;
 	float a = (d - d_min) / (d_max - d_min);
-	float A = 0.41582 * atmosphere.PlanetSurfaceRadius / (d_max - d_min);
+	// format 1's tables reach a lower sun (Mars' long twilight), so A is theirs
+	float A = atmosphere.TableFormat == 0 ? 0.41582 * atmosphere.PlanetSurfaceRadius / (d_max - d_min) : atmosphere.MuSA;
 	float dy = max(1.0 - a / A, 0.0) / (1.0 + a);
 	float u_SunZenithAngleCos = RANGED_SCATTERING_SUN(dy);
 
-	float u_SunViewAngleCos = (SunViewAngleCos + 1.0) / 2.0;
+	// format 1: the view-sun slices crowd toward the sun, where dust scatters
+	// most of its light (u = 1 - sqrt(angle / pi))
+	float u_SunViewAngleCos = atmosphere.TableFormat == 0 ? (SunViewAngleCos + 1.0) / 2.0 :
+		1.0 - sqrt(acos(clamp(SunViewAngleCos, -1.0, 1.0)) / SM_PI);
 	return vec4(u_SunViewAngleCos, u_SunZenithAngleCos, u_ViewToZeinthCos, u_Height);
 }
 
@@ -231,6 +240,43 @@ vec3 Sample4D(
 	out vec3 OutMieScattering)
 {
 	vec4 uvwz = GetScatteringUVWZ(atmosphere, PointHeight, ViewAngleCos, SunZenithAngleCos, SunViewAngleCos, IntersectsGround);
+
+	if (atmosphere.TableFormat != 0)
+	{
+		// format 1: NuSize slices of Rayleigh + multiple scattering, then as
+		// many of the dust's single scattering, in all three colours.
+		// Blended Catmull-Rom across the slices, not linearly: away from the
+		// sun they are 20-40 degrees apart, and a straight line between them
+		// creases the sky at each one - a dark line from the horizon up where
+		// its dimmest angle (some 115 degrees from the sun) meets a slice.
+		// Mirrored at both ends, where the sky is even in the angle (at the
+		// sun and opposite it). tools/skygen/preview.py does the same.
+		float nu_size = atmosphere.NuSize;
+		float last = nu_size - 1.0;
+		float ux = uvwz.x * last;
+		float offset = floor(ux);
+		float t = ux - offset;
+		float t2 = t * t, t3 = t2 * t;
+		vec4 weight = vec4(-0.5 * t3 + t2 - 0.5 * t,
+		                   1.5 * t3 - 2.5 * t2 + 1.0,
+		                   -1.5 * t3 + 2.0 * t2 + 0.5 * t,
+		                   0.5 * t3 - 0.5 * t2);
+		vec4 slice = abs(vec4(offset - 1.0, offset, offset + 1.0, offset + 2.0));
+		slice = last - abs(last - slice);
+		float slices = 2.0 * nu_size;
+
+		vec3 rayleigh_multiple = vec3(0);
+		vec3 dust = vec3(0);
+		for (int k = 0; k < 4; k++)
+		{
+			float x = (slice[k] + uvwz.y) / slices;
+			rayleigh_multiple += weight[k] * texture(scattering_texture, vec3(x, uvwz.z, uvwz.w)).rgb;
+			dust += weight[k] * texture(scattering_texture, vec3(x + nu_size / slices, uvwz.z, uvwz.w)).rgb;
+		}
+		OutMieScattering = max(dust, vec3(0));
+		return max(rayleigh_multiple, vec3(0));
+	}
+
 	float ux = uvwz.x * float(SCATTERING_TEXTURE_NU_SIZE - 1);
 	float offset = floor(ux);
 	float frac_t = fract(ux);
@@ -257,6 +303,24 @@ float MiePhaseFunction(float g, float nu)
 {
 	float k = 3.0 / (8.0 * SM_PI) * (1.0 - g * g) / (2.0 + g * g);
 	return k * (1.0 + nu * nu) / pow(1.0 + g * g - 2.0 * g * nu, 1.5);
+}
+
+// The Mie (dust) phase function per colour. Format 0: the one Cornette-Shanks
+// lobe. Format 1: the table tools/skygen keeps in the transmittance table's
+// alpha, one row per colour, at angle = pi * (i / 255)^2 - Martian dust
+// scatters blue into a far narrower, brighter forward peak than red, which is
+// the blue glow round the Martian sun.
+vec3 MiePhase3(AtmosphereParameters atmosphere, sampler2D transmittance_texture, float nu)
+{
+	if (atmosphere.TableFormat == 0)
+		return vec3(MiePhaseFunction(atmosphere.MieHenyeyGreensteinG, nu));
+
+	float u = sqrt(acos(clamp(nu, -1.0, 1.0)) / SM_PI);
+	float x = (u * (TRANSMITTANCE_TEXTURE_WIDTH - 1.0) + 0.5) / TRANSMITTANCE_TEXTURE_WIDTH;
+	return vec3(
+		texture(transmittance_texture, vec2(x, 0.5 / TRANSMITTANCE_TEXTURE_HEIGHT)).a,
+		texture(transmittance_texture, vec2(x, 1.5 / TRANSMITTANCE_TEXTURE_HEIGHT)).a,
+		texture(transmittance_texture, vec2(x, 2.5 / TRANSMITTANCE_TEXTURE_HEIGHT)).a);
 }
 
 // ----------------------------------------------------------------------------
@@ -317,7 +381,7 @@ vec3 GetSkyRadiance(
 		PointHeight, ViewAngleCos, SunZenithAngleCos, SunViewAngleCos, IntersectsGround,
 		single_mie_scattering);
 
-	vec3 result = scattering * RayleighPhaseFunction(SunViewAngleCos) + single_mie_scattering * MiePhaseFunction(atmosphere.MieHenyeyGreensteinG, SunViewAngleCos);
+	vec3 result = scattering * RayleighPhaseFunction(SunViewAngleCos) + single_mie_scattering * MiePhase3(atmosphere, transmittance_texture, SunViewAngleCos);
 	result /= atmosphere.StarIrradiance * (SUN_SPECTRAL_RADIANCE_TO_LUMINANCE / SKY_SPECTRAL_RADIANCE_TO_LUMINANCE);
 	result *= SKY_IRRADIANCE_TO_RADIANCE;
 	return result;
@@ -433,7 +497,7 @@ vec3 GetSkyRadianceToPoint(
     single_mie_scattering = single_mie_scattering *
       smoothstep(0.0f, 0.01f, SunZenithCos);
 
-    vec3 result = scattering * RayleighPhaseFunction(ViewSunCos) + single_mie_scattering * MiePhaseFunction(atmosphere.MieHenyeyGreensteinG, ViewSunCos);
+    vec3 result = scattering * RayleighPhaseFunction(ViewSunCos) + single_mie_scattering * MiePhase3(atmosphere, transmittance_texture, ViewSunCos);
 	result /= atmosphere.StarIrradiance * (SUN_SPECTRAL_RADIANCE_TO_LUMINANCE / SKY_SPECTRAL_RADIANCE_TO_LUMINANCE);
 	result *= SKY_IRRADIANCE_TO_RADIANCE;
     return result;

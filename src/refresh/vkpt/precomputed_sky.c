@@ -288,6 +288,8 @@ bool LoadImageFromDDS(const char* FileName, uint32_t Binding, struct ImageGPUInf
 			PixelFormat = VK_FORMAT_R32_SFLOAT;
 		else if (dxt10->dxgiFormat == DXGI_FORMAT_R32G32B32A32_FLOAT)
 			PixelFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
+		else if (dxt10->dxgiFormat == DXGI_FORMAT_R16G16B16A16_FLOAT)	// tools/skygen's Mars scattering tables
+			PixelFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 		else
 		{
 			Com_EPrintf("File %s uses an unsupported pixel format (%d)\n", FileName, dxt10->dxgiFormat);
@@ -549,6 +551,13 @@ const struct AtmosphereParameters *SkySelectPreset(SkyPreset preset, const char 
 	{
 		Planet = "stroggos";
 		Constants = &Params_Stroggos;
+	}
+	else if (preset >= SKY_MARS_CLEAR && preset <= SKY_MARS_STORM)
+	{
+		// tools/skygen's tables, one set per dust level, all on Params_Mars
+		static const char *const dust[] = { "mars_clear", "mars_typical", "mars_dusty", "mars_storm" };
+		Planet = dust[preset - SKY_MARS_CLEAR];
+		Constants = &Params_Mars;
 	}
 
 	if (planet)

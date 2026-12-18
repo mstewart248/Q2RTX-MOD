@@ -237,6 +237,17 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 	IMG_DO(PT_RESTIR_GI_ORIGIN_B,    NUM_IMAGES_BASE + 39, R32G32B32A32_SFLOAT, rgba32f, IMG_WIDTH_MGPU,      IMG_HEIGHT     ) \
 	IMG_DO(PT_REFLECT_FLOW_A,        NUM_IMAGES_BASE + 40, R32G32B32A32_SFLOAT, rgba32f, IMG_WIDTH,           IMG_HEIGHT     ) \
 	IMG_DO(PT_REFLECT_FLOW_B,        NUM_IMAGES_BASE + 41, R32G32B32A32_SFLOAT, rgba32f, IMG_WIDTH,           IMG_HEIGHT     ) \
+	IMG_DO(PT_LAYER_LIGHT_A,         NUM_IMAGES_BASE + 42, R32_UINT,            r32ui,   IMG_WIDTH,           IMG_HEIGHT     ) \
+	IMG_DO(PT_LAYER_LIGHT_B,         NUM_IMAGES_BASE + 43, R32_UINT,            r32ui,   IMG_WIDTH,           IMG_HEIGHT     ) \
+
+/* PT_LAYER_LIGHT_A/B: pt_dlss_guide_albedo_share 3 - how bright each layer of a split
+   pixel (field 0 the reflection, field 1 what is seen through) has been over the last
+   frames, per field pixel, carried along that layer's own motion vector. Written by
+   compositing.comp for split pixels only, read by the combine in
+   checkerboard_interleave.comp. One word a pixel, layer_light_pack() in utils.glsl:
+   the mean square root of the light as a half float, how many frames went into it,
+   and the frame that wrote it - which is what makes a word nobody wrote this frame
+   read as empty, so nothing has to clear the image. */
 
 #define LIST_IMAGES_B_A \
 	IMG_DO(PT_VISBUF_PRIM_B,          NUM_IMAGES_BASE + 0,  R32G32_UINT,         rg32ui,  IMG_WIDTH_MGPU,      IMG_HEIGHT     ) \
@@ -281,8 +292,10 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 	IMG_DO(PT_RESTIR_GI_ORIGIN_A,    NUM_IMAGES_BASE + 39, R32G32B32A32_SFLOAT, rgba32f, IMG_WIDTH_MGPU,      IMG_HEIGHT     ) \
 	IMG_DO(PT_REFLECT_FLOW_B,        NUM_IMAGES_BASE + 40, R32G32B32A32_SFLOAT, rgba32f, IMG_WIDTH,           IMG_HEIGHT     ) \
 	IMG_DO(PT_REFLECT_FLOW_A,        NUM_IMAGES_BASE + 41, R32G32B32A32_SFLOAT, rgba32f, IMG_WIDTH,           IMG_HEIGHT     ) \
+	IMG_DO(PT_LAYER_LIGHT_B,         NUM_IMAGES_BASE + 42, R32_UINT,            r32ui,   IMG_WIDTH,           IMG_HEIGHT     ) \
+	IMG_DO(PT_LAYER_LIGHT_A,         NUM_IMAGES_BASE + 43, R32_UINT,            r32ui,   IMG_WIDTH,           IMG_HEIGHT     ) \
 
-#define NUM_IMAGES (NUM_IMAGES_BASE + 42) /* this really sucks but I don't know how to fix it
+#define NUM_IMAGES (NUM_IMAGES_BASE + 44) /* this really sucks but I don't know how to fix it
                                              counting with enum does not work in GLSL */
 
 // todo: make naming consistent!

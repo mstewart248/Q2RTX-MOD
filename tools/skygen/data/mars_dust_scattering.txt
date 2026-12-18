@@ -1,0 +1,18 @@
+# From CosmoScout VR (CC0), plugins/csp-atmospheres/scattering-table-generator/
+# output/mars_cosmoscout_aerosols_realistic_scattering.csv, by tools/skygen/prep_mars.py.
+# scattering coefficient at density 1 (the ground), 1/km, by wavelength in nm
+360.00 0.0191079386
+393.57 0.0192789058
+427.14 0.0202973765
+460.71 0.022051983
+494.29 0.023411035
+527.86 0.0241155932
+561.43 0.0262824109
+595.00 0.027617119
+628.57 0.0286280873
+662.14 0.0299038416
+695.71 0.0305731662
+729.29 0.0306851794
+762.86 0.0311600826
+796.43 0.0313310676
+830.00 0.0310056737

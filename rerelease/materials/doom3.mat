@@ -1322,6 +1322,8 @@ doom3/textures/common/entitygui@1:
 doom3/textures/object/elec_box1:
 	emissive_factor 2
 	texture_emissive materialDev/doom3/textures/base_trim/elec_box1_d_emit.png
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_trim/elec_box1_d_metal.png
 
 # doom3/textures/object/elec_box3 had no entry: written by 'mat save' / mat author
 doom3/textures/object/elec_box3:
@@ -2979,8 +2981,9 @@ doom3/textures/base_floor/a_diafloor_1b_fin:
 
 # doom3/textures/mcity/mcityc29rusty had no entry: written by 'mat save' / mat author
 doom3/textures/mcity/mcityc29rusty:
-	emissive_factor 1
+	emissive_factor 2
 	texture_emissive materialDev/doom3/textures/mcity/mcityc29rusty_d_emit_3.png
+	light_factor 8
 
 # doom3/textures/mcity/mcity3_grn#fff09c had no entry: written by 'mat save' / mat author
 doom3/textures/mcity/mcity3_grn#fff09c:
@@ -2996,3 +2999,39 @@ doom3/textures/outside/tram8tex:
 doom3/models/monsters/zombie/commando/com1_d:
 	metalness_factor 1
 	texture_metallic materialDev/doom3/models/monsters/zombie/commando/com1_d_metal.png
+
+# doom3/textures/outside/tram6tex had no entry: written by 'mat save' / mat author
+doom3/textures/outside/tram6tex:
+	texture_metallic materialDev/doom3/textures/outside/tram6tex_metal.png
+
+# doom3/textures/outside/track had no entry: written by 'mat save' / mat author
+doom3/textures/outside/track:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/outside/track_metal.png
+
+# doom3/textures/outside/outpipe1 had no entry: written by 'mat save' / mat author
+doom3/textures/outside/outpipe1:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/outside/outpipe1_metal.png
+
+# doom3/textures/base_trim/a_reactorpipe64_03_fin had no entry: written by 'mat save' / mat author
+doom3/textures/base_trim/a_reactorpipe64_03_fin:
+	metalness_factor 1
+
+# doom3/textures/object/a_conmonitorxl1blk#d9e0ff had no entry: written by 'mat save' / mat author
+doom3/textures/object/a_conmonitorxl1blk#d9e0ff:
+	emissive_factor 5
+	texture_emissive materialDev/doom3/textures/object/a_conmonitorxl1blk_d_emit_3.png
+
+# doom3/textures/base_light/blinkydec1#ff0800 had no entry: written by 'mat save' / mat author
+doom3/textures/base_light/blinkydec1#ff0800:
+	emissive_factor 0.2
+	texture_emissive materialDev/doom3/textures/base_light/blinkydec1_d_emit_6.png
+
+# doom3/models/items/armor/armor had no entry: written by 'mat save' / mat author
+doom3/models/items/armor/armor:
+	metalness_factor 1
+
+# doom3/particles/mono_ventsteam_wide_colored/smokepuff had no entry: written by 'mat save' / mat author
+doom3/particles/mono_ventsteam_wide_colored/smokepuff:
+	light_factor 1

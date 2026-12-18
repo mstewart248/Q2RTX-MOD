@@ -109,11 +109,15 @@ float HenyeyGreenstein(float mu, float inG) {
 #define FINE_RAY_LENGTH (CLOUD_HEIGHT / CLOUDS_FINE_COUNT)
 #define SUN_RAY_LENGTH (CLOUD_HEIGHT / (CLOUDS_SKY_SUN_COUNT * 4))
 
+/* The sky's camera: 100 m over the planet's ground (6360.1 on Earth and
+   Stroggos, which share a radius; Mars is smaller) */
+#define SKY_CAMERA_HEIGHT (SkyParams.PlanetSurfaceRadius + 0.1)
+
 /* Height over the planet surface*/
 float GetW(vec3 p)
 {
     float l = length(p);
-    return clamp((p.z - 6360.1 - CLOUD_START) / CLOUD_HEIGHT,0,1);
+    return clamp((p.z - SKY_CAMERA_HEIGHT - CLOUD_START) / CLOUD_HEIGHT,0,1);
 }
 
 /* 
@@ -379,7 +383,7 @@ void main() {
     const float TerrainSizeMultiplier = 0.0;
     if (TerrainWorldPos.x == 0 && TerrainWorldPos.y == 0 && TerrainWorldPos.z == 0)
     {
-        vec3 camera = vec3(0,0,6360.1);
+        vec3 camera = vec3(0,0,SKY_CAMERA_HEIGHT);
         vec3 sun_transmittance = vec3(0,0,0);
 
         vec3 radiance = GetSkyRadiance(SkyParams, TEX_SKY_TRANSMITTANCE, TEX_SKY_SCATTERING, camera, eyeVec.xyz, sun.direction, sun_transmittance);
@@ -393,8 +397,8 @@ void main() {
         float CloudsVisible = dot(normalize(camera), eyeVec);
         if (CloudsVisible > -0.02 && drawClouds()) 
         {
-            const float ATM_START = 6360.1+CLOUD_START;
-            const float ATM_END = ATM_START+CLOUD_HEIGHT;
+            float ATM_START = SKY_CAMERA_HEIGHT+CLOUD_START;
+            float ATM_END = ATM_START+CLOUD_HEIGHT;
 
             float distToAtmStart = intersectSphere(camera, eyeVec, vec3(0.0, 0.0, 0.0), ATM_START);
             float distToAtmEnd = intersectSphere(camera, eyeVec, vec3(0.0, 0.0, 0.0), ATM_END);
@@ -428,7 +432,7 @@ void main() {
     }
     else
     {
-        vec3 earth_offset = vec3(0, 0, 6360.0f) + TERRAIN_CAMERA_POS;
+        vec3 earth_offset = vec3(0, 0, SkyParams.PlanetSurfaceRadius) + TERRAIN_CAMERA_POS;
         vec3 camera = earth_offset;
         vec3 spoint = camera + TerrainWorldPos;
         vec3 sun_transmittance = vec3(0,0,0);

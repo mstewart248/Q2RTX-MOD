@@ -71,10 +71,17 @@ begin environment
     // physical_sky.c turns sky_type 0 into stroggos everywhere else.
     ifeq fs_rerelease 1
         pairs --status "rerelease: every map that ships a skybox uses it, except boss2 which keeps the Q2RTX space sky (sky_type)" \
-            "sky type" sky_type "rerelease" 0 "original env.map" 1 earth 2 stroggos 3
+            "sky type" sky_type "rerelease" 0 "original env.map" 1 earth 2 stroggos 3 mars 4
     endif
     ifneq fs_rerelease 1
-        pairs --status "(sky_type)" "sky type" sky_type "original env.map" 1 earth 2 stroggos 3
+        pairs --status "(sky_type)" "sky type" sky_type "original env.map" 1 earth 2 stroggos 3 mars 4
+    endif
+    // Mars' sky is baked per dust level (tools/skygen); physical_sky.c loads
+    // the level's tables on the next frame. sky_mars_active: Mars picked here,
+    // or a map's (a Doom 3 Mars map, d3_mars_sky)
+    ifeq sky_mars_active 1
+        pairs --status "how much dust hangs in the Martian sky: clear (optical depth 0.3), typical (0.6, most days), dusty (1.5) or a dust storm (4) (sky_mars_dust)" \
+            "mars dust" sky_mars_dust clear 0 typical 1 dusty 2 storm 3
     endif
     // EV stops only mean something against the procedural sky's own sun and
     // atmosphere. When the map's own skybox is what gets rendered, its light is
@@ -986,6 +993,10 @@ begin doom3_effects
         -f "%.2f" "muzzle flash light" d3_muzzle_light 0 3 0.25
     range --status "how much light the plasma gun's balls throw as they fly, against the power of its flash at its peak; 0 for none (d3_plasma_ball_light)" \
         -p -f "%.0f%%" "plasma ball light" d3_plasma_ball_light 0 2 0.1
+    blank
+    // vkpt/physical_sky.c A DOOM 3 MAP ON MARS GETS THE MARS SKY
+    pairs --status "the sky over Mars. 'physical' is a real Martian sky - thin CO2 and dust, a small sun with a blue glow round it, the dust's colour moving with the time of day (the environment menu's 'mars dust' sets how dusty) - in place of Doom 3's painted sky. Hell keeps its own (d3_mars_sky)" \
+        "mars sky" d3_mars_sky "doom 3 painted" 0 physical 1
     blank
     // vkpt/main.c d3_eye_adapt, shader/tone_mapping_curve.comp HOW MUCH THE EYE ADAPTS
     range --status "how much the view's brightness follows what you look at. A hit, a fireball or a muzzle flash in your face darkens the view while your eye adjusts: 100% is as before, lower darkens it less, 0% is off - a flash never darkens the view, and only a new room's light moves it, over about 10 seconds (d3_eye_adapt; d3_eye_settle sets the seconds)" \

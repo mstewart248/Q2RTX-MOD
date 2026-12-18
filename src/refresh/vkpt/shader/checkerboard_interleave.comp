@@ -341,6 +341,196 @@ float reflection_light_share(ivec2 opos, float fallback)
     return (r2 + t2 > 1e-8) ? r2 / (r2 + t2) : fallback;
 }
 
+/* pt_dlss_guide_albedo_share 3: THE SAME SHARE FROM EACH LAYER'S HISTORY.
+
+   The share above is one frame's: 25 taps at every second pixel, so the four interleaved
+   pixel grids each read their own 25 pixels and come out with their own answer, and RR
+   keeps the difference as a lattice of dots, because it is in its albedo guide (Matt,
+   12-17, glass in motion; stronger under pt_sparse, where each grid also counts a
+   different number of lit taps for each layer). Replayed offline with the game's blue
+   noise, two layers of equal light: +-0.16 from pixel to pixel at pt_sparse 0.5, +-0.07
+   with it off. A dense kernel over the same frame keeps that error and spreads it into
+   blotches (the 11-25 box, the 11-27 blocks), so the kernel was never the lever: the
+   noise is.
+
+   compositing.comp now keeps each layer's light over time per field pixel, along that
+   layer's own motion and spread a little wider every frame (layer_light_accumulate,
+   PT_LAYER_LIGHT_A). Here that is read over 3x3, every pixel, so neighbours share their
+   taps and there is no grid to show: the two layers' means, each weighted by the frames
+   it holds, squared as above. Same replay: +-0.010.
+
+   `confidence` is how far to trust it: 0 with no history yet, 1 from about 8 lit frames
+   in both layers. The caller fills the rest in with the one-frame share, so a pixel that
+   has just come into view is at worst what it was before. False = no history here at
+   all (the denoiser's compositing, a frame just after a cut). */
+bool reflection_light_share_history(ivec2 opos, out float share, out float confidence)
+{
+    const float tap_weight[3] = float[3](1.0, 2.0, 1.0);
+
+    float sum_reflect = 0.0, frames_reflect = 0.0, weight_reflect = 0.0;
+    float sum_refract = 0.0, frames_refract = 0.0, weight_refract = 0.0;
+    for(int oy = -1; oy <= 1; oy++)
+    {
+        for(int ox = -1; ox <= 1; ox++)
+        {
+            ivec2 q = opos + ivec2(ox, oy);
+            if(q.x < 0 || q.y < 0 || q.x >= global_ubo.width || q.y >= global_ubo.height)
+                continue;
+            float w = tap_weight[ox + 1] * tap_weight[oy + 1];
+
+            // a pixel compositing.comp did not write this frame - not a split - is empty
+            float light, frames;
+            if(layer_light_unpack(texelFetch(TEX_PT_LAYER_LIGHT_A, q, 0).x,
+                    global_ubo.current_frame_idx, light, frames))
+            {
+                sum_reflect += w * frames * light;
+                frames_reflect += w * frames;
+                weight_reflect += w;
+            }
+            if(layer_light_unpack(texelFetch(TEX_PT_LAYER_LIGHT_A, q + ivec2(global_ubo.pt_field_offset, 0), 0).x,
+                    global_ubo.current_frame_idx, light, frames))
+            {
+                sum_refract += w * frames * light;
+                frames_refract += w * frames;
+                weight_refract += w;
+            }
+        }
+    }
+
+    share = 0.0;
+    confidence = 0.0;
+    if(frames_reflect <= 0.0 || frames_refract <= 0.0)
+        return false;
+
+    float r = sum_reflect / frames_reflect;
+    float t = sum_refract / frames_refract;
+    float r2 = r * r;
+    float t2 = t * t;
+    if(!(r2 + t2 > 1e-8))
+        return false;
+
+    share = r2 / (r2 + t2);
+    // the mean frames held by the pixels that have any: at a pane's edge the taps
+    // beyond it are empty, and must not count against the ones on it
+    confidence = clamp(min(frames_reflect / weight_reflect, frames_refract / weight_refract) * (1.0 / 8.0), 0.0, 1.0);
+    return true;
+}
+
+/* pt_dlss_guide_albedo_share 4: THE HISTORY, READ WIDER WHERE IT IS SHORT.
+
+   Matt, 12-17, with 3: "it actually looks better. I can still see it in motion. The
+   monorail ride through the outside areas kind of really show it off". What 3 does with
+   scenery that has just come into view is hand it back to the one-frame share until it
+   holds 8 lit frames - 16 frames at pt_sparse 0.5 - and on the ride the scenery behind
+   the window is new all the time: at 24 pixels a frame, a band 380 pixels wide behind
+   the edge it enters at still has the dots, fading across it. (Replayed that way with
+   the real RR: the share is off by +-0.121 in scenery 1-4 frames old with 3, against
+   +-0.159 with 2; +-0.035 with this, and the same as 3 from 16 frames on.)
+
+   New scenery has few frames; it can have more pixels instead. One layer at a time: 3x3
+   as before where that holds 8 frames, and where it does not the 5x5 ring comes in, then
+   the 7x7 one, each only as far as the history is still short (weighted in gradually, so
+   no line shows where a ring starts). Every pixel, so neighbours share nearly all their
+   taps and nothing alternates from one pixel to the next; and only the layer that is
+   new is read wide - on the ride the reflection of the cabin keeps its 3x3. Even on a
+   layer's first frame the pixels pt_sparse lit hold one frame each, so the one-frame
+   share is left for a pixel with next to nothing round it.
+
+   The brightest pixel with under 3 frames is left out of a widened gather: a firefly
+   there has nothing yet to average it down, and counted in it would stamp the whole
+   window (the squares of the 11-25 dense kernel).
+
+   `mass` is how much history went in: 256 = 3x3 holding 16 frames. */
+#define LAYER_LIGHT_GATHER_MASS 128.0   // 3x3 holding 8 frames: enough, no ring is read
+
+float layer_light_gather(ivec2 opos, int field_x, out float mass)
+{
+    float sum_light = 0.0;
+    float sum_mass = 0.0;
+    float drop_light = 0.0;
+    float drop_mass = 0.0;
+    float widen = 0.0;
+
+    for(int ring = 0; ring < 3; ring++)
+    {
+        float ring_weight = 1.0;
+        if(ring > 0)
+        {
+            ring_weight = clamp((LAYER_LIGHT_GATHER_MASS - sum_mass) * (2.0 / LAYER_LIGHT_GATHER_MASS), 0.0, 1.0);
+            if(ring == 1)
+                widen = ring_weight;
+        }
+        if(ring_weight <= 0.0)
+            continue;
+
+        int n = ring + 1;
+        for(int oy = -n; oy <= n; oy++)
+        {
+            for(int ox = -n; ox <= n; ox++)
+            {
+                // rings 1 and 2: their outline only, the inside is already in
+                if(ring > 0 && max(abs(ox), abs(oy)) != n)
+                    continue;
+                ivec2 q = opos + ivec2(ox, oy);
+                if(q.x < 0 || q.y < 0 || q.x >= global_ubo.width || q.y >= global_ubo.height)
+                    continue;
+
+                float light, frames;
+                if(!layer_light_unpack(texelFetch(TEX_PT_LAYER_LIGHT_A, q + ivec2(field_x, 0), 0).x,
+                        global_ubo.current_frame_idx, light, frames))
+                    continue;
+
+                // the 3x3 is the 1 2 1 binomial of reflection_light_share_history
+                float w = ring_weight;
+                if(ring == 0)
+                    w = float((2 - abs(ox)) * (2 - abs(oy)));
+                w *= frames;
+
+                sum_light += w * light;
+                sum_mass += w;
+                if(frames <= 2.0 && light > drop_light)
+                {
+                    drop_light = light;
+                    drop_mass = w;
+                }
+            }
+        }
+    }
+
+    // by as much as the gather was widened, so this too comes in gradually
+    if(widen > 0.0 && drop_mass > 0.0 && sum_mass - drop_mass >= 4.0)
+    {
+        sum_light -= widen * drop_mass * drop_light;
+        sum_mass -= widen * drop_mass;
+    }
+
+    mass = sum_mass;
+    return (sum_mass > 0.0) ? sum_light / sum_mass : 0.0;
+}
+
+// As reflection_light_share_history. `confidence` is 1 from a mass of 16 - one frame
+// over a 3x3, or the lit half of a first frame's 5x5.
+bool reflection_light_share_adaptive(ivec2 opos, out float share, out float confidence)
+{
+    float mass_reflect, mass_refract;
+    float r = layer_light_gather(opos, 0, mass_reflect);
+    float t = layer_light_gather(opos, global_ubo.pt_field_offset, mass_refract);
+
+    share = 0.0;
+    confidence = 0.0;
+    if(mass_reflect <= 0.0 || mass_refract <= 0.0)
+        return false;
+
+    float r2 = r * r;
+    float t2 = t * t;
+    if(!(r2 + t2 > 1e-8))
+        return false;
+
+    share = r2 / (r2 + t2);
+    confidence = clamp(min(mass_reflect, mass_refract) * (1.0 / 16.0), 0.0, 1.0);
+    return true;
+}
+
 void combine_fullres_fields(ivec2 opos)
 {
     ivec2 p_reflect = opos;
@@ -622,7 +812,31 @@ void combine_fullres_fields(ivec2 opos)
     if(paths_split && fresnel_split && !mix_albedo_by_fresnel && !blood_split && !camera_fields
         && albedo_share_mode != 0 && (albedo_share_mode >= 2 || !glass_split))
     {
-        float light_share = reflection_light_share(opos, fresnel_weight);
+        /* 3 = from each layer's history (reflection_light_share_history), the one-frame
+           share filling in while a pixel's history is short. Full-resolution fields
+           only: half-resolution fields trace alternate rows on alternate frames, so
+           a row has no history where it was last frame, and they keep the one-frame
+           share. compositing.comp's layer_light_history_on() is the same condition. */
+        float light_share;
+        float history_share = 0.0;
+        float history_confidence = 0.0;
+        bool history_found = false;
+        if(albedo_share_mode >= 3 && global_ubo.pt_fullres_fields == PT_FIELDS_FULLRES)
+        {
+            // 4 = read wider where the history is short (layer_light_gather)
+            if(albedo_share_mode >= 4)
+                history_found = reflection_light_share_adaptive(opos, history_share, history_confidence);
+            else
+                history_found = reflection_light_share_history(opos, history_share, history_confidence);
+        }
+        if(history_found)
+        {
+            light_share = history_share;
+            if(history_confidence < 1.0)
+                light_share = mix(reflection_light_share(opos, fresnel_weight), history_share, history_confidence);
+        }
+        else
+            light_share = reflection_light_share(opos, fresnel_weight);
         guide_albedo.rgb = mix(imageLoad(IMG_PT_ALBEDO, p_refract).rgb,
                                imageLoad(IMG_PT_ALBEDO, p_reflect).rgb, light_share);
         guide_spec_albedo.rgb = mix(imageLoad(IMG_PT_SPECULAR_ALBEDO, p_refract).rgb,

@@ -29,10 +29,15 @@ typedef enum
 {
 	SKY_NONE,
 	SKY_EARTH,
-	SKY_STROGGOS
+	SKY_STROGGOS,
+	// Mars, one set of tables per dust level (sky_mars_dust in physical_sky.c)
+	SKY_MARS_CLEAR,
+	SKY_MARS_TYPICAL,
+	SKY_MARS_DUSTY,
+	SKY_MARS_STORM
 } SkyPreset;
 
-// struct AtmosphereParameters, Params_Earth and Params_Stroggos
+// struct AtmosphereParameters, Params_Earth, Params_Stroggos and Params_Mars
 #include "precomputed_sky_params.h"
 
 

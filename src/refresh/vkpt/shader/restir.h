@@ -345,7 +345,8 @@ process_selected_light_restir(
 		L = normalize(global_ubo.sun_direction + global_ubo.sun_tangent * disk.x + global_ubo.sun_bitangent * disk.y);
 		polygonal_light_pdfw = global_ubo.sun_solid_angle;
 		pos_on_light_polygonal = position + L * 10000;
-		contrib_polygonal = env_map(L, false) * polygonal_light_pdfw * global_ubo.pt_env_scale;
+		// sun_cone_gain: a sun smaller than its disc (Mars), physical_sky.c
+		contrib_polygonal = env_map(L, false) * polygonal_light_pdfw * global_ubo.pt_env_scale * (1.0 + global_ubo.sun_cone_gain);
 		// the sky's clouds passing between it and the sun, as get_sunlight
 		contrib_polygonal *= q3_cloud_shadow(position);
 

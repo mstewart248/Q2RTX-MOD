@@ -82,6 +82,9 @@ void vkpt_q1_sun_load(const char *entitystring);
 #define MAP_SKYBOX_OTHER      2
 
 void vkpt_physical_sky_set_map_skybox(int scope);
+// The loaded map's Doom 3 sky material ("textures/skies/..."), NULL for any
+// other sky; a Mars one gets the physical Mars sky (d3_mars_sky).
+void vkpt_physical_sky_set_d3_sky(const char *material);
 bool vkpt_physical_sky_uses_skybox(void);
 
 void InitialiseSkyCVars(void);

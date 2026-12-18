@@ -14175,6 +14175,8 @@ R_SetSky_RTX(const char *name, float rotate, int autorotate, const vec3_t axis)
 	// A Quake 1 map's sky - its texture's clouds or its rerelease skybox - is
 	// the same, and so is a Doom 3 map's.
 	const bool own_sky = name[0] == '*' || name[0] == '%' || name[0] == '&' || !Q_strncasecmp(name, "id1/", 4);
+	// a Doom 3 map over Mars gets the physical Mars sky (d3_mars_sky)
+	vkpt_physical_sky_set_d3_sky(name[0] == '&' ? name + 1 : NULL);
 	vkpt_physical_sky_set_map_skybox(!complete ? MAP_SKYBOX_NONE :
 		(Q_stricmp(cl.gamedir, "rerelease") == 0 || own_sky) ? MAP_SKYBOX_RERELEASE : MAP_SKYBOX_OTHER);
 }

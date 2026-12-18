@@ -2062,30 +2062,24 @@ void Cmd_RestoreGameCvars(void)
     num_game_cvars = 0;
 }
 
-static void Cmd_MapCvar_f(void)
+/*
+=================
+Cmd_SetMapCvar
+
+What "mapcvar <name> <value>" does, for code: set a cvar for the current map
+only, latching the player's own value so the next map load puts it back. The
+renderer seeds a map's Mars dust level with it (physical_sky.c, apply_map_sun),
+since a map only gets a say over the sky in "rerelease" sky mode and that is
+known only once the map is up. Returns false for an unknown cvar.
+=================
+*/
+bool Cmd_SetMapCvar(const char *name, const char *value)
 {
-    const char *name, *value;
-    cvar_t     *var;
-    bool        latched = false;
+    cvar_t *var = Cvar_FindVar(name);
+    bool    latched = false;
 
-    if (Cmd_Argc() < 3) {
-        Com_Printf("Usage: mapcvar <name> <value>\n");
-        Com_Printf("Sets a cvar until the next map load, then restores it.\n");
-        return;
-    }
-
-    name  = Cmd_Argv(1);
-    // the rest of the line, as "set" takes it: "mapcvar pt_q3_sun_color 255 255
-    // 150" is one value of three words. Only exactly one word was taken before,
-    // and that line printed the usage and set nothing (Matt's q3dm6 and q3dm5
-    // sun colours, 2026-11-17).
-    value = Cmd_ArgsFrom(2);
-
-    var = Cvar_FindVar(name);
-    if (!var) {
-        Com_WPrintf("mapcvar: unknown cvar %s\n", name);
-        return;
-    }
+    if (!var)
+        return false;
 
     // latch the entry value, once per map
     for (int i = 0; i < num_map_cvars; i++) {
@@ -2106,6 +2100,28 @@ static void Cmd_MapCvar_f(void)
     }
 
     Cvar_SetEx(name, value, FROM_CODE);
+    return true;
+}
+
+static void Cmd_MapCvar_f(void)
+{
+    const char *name, *value;
+
+    if (Cmd_Argc() < 3) {
+        Com_Printf("Usage: mapcvar <name> <value>\n");
+        Com_Printf("Sets a cvar until the next map load, then restores it.\n");
+        return;
+    }
+
+    name  = Cmd_Argv(1);
+    // the rest of the line, as "set" takes it: "mapcvar pt_q3_sun_color 255 255
+    // 150" is one value of three words. Only exactly one word was taken before,
+    // and that line printed the usage and set nothing (Matt's q3dm6 and q3dm5
+    // sun colours, 2026-11-17).
+    value = Cmd_ArgsFrom(2);
+
+    if (!Cmd_SetMapCvar(name, value))
+        Com_WPrintf("mapcvar: unknown cvar %s\n", name);
 }
 
 /*

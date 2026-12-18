@@ -41,13 +41,27 @@ struct AtmosphereParameters
 	float mie_phase_function_g;
 	float SqDistanceToHorizontalBoundary;
 	float AtmosphereHeight;
-	float reserved;
+	/* Which tables these are (precomputed_sky.glsl's TableFormat):
+	   0  NVIDIA's (Earth, Stroggos): rgb = Rayleigh + multiple / its phase,
+	      a = Mie's red, one Cornette-Shanks g, 8 view-sun slices, linear.
+	   1  tools/skygen's dusty ones (Mars): a second half of the scattering
+	      table holds the dust's own rgb, its phase is a table per colour (the
+	      transmittance table's alpha, rows 0..2), the view-sun slices are
+	      nu_size of them, dense near the sun, and the lowest sun is mu_s_A's.
+	   0 leaves every lookup exactly as it was. */
+	float table_format;
+
+	float nu_size;          /* format 1: view-sun slices in each half */
+	float mu_s_A;           /* format 1: the sun-zenith axis' A (skygen prints it) */
+	float reserved[2];
 };
 
 #define EARTH_SURFACE_RADIUS (6360.0f)
 #define EARTH_ATMOSPHERE_RADIUS (6420.f)
 #define STROGGOS_SURFACE_RADIUS (6360.0f)
 #define STROGGOS_ATMOSPHERE_RADIUS (6520.f)
+#define MARS_SURFACE_RADIUS (3389.5f)
+#define MARS_ATMOSPHERE_RADIUS (3469.5f)
 #define DIST_TO_HORIZON(LOW,HIGH) ( HIGH*HIGH - LOW*LOW )
 
 static const struct AtmosphereParameters Params_Earth = {
@@ -72,6 +86,27 @@ static const struct AtmosphereParameters Params_Stroggos = {
 	.mie_phase_function_g = 0.9f,
 	.SqDistanceToHorizontalBoundary = DIST_TO_HORIZON(STROGGOS_SURFACE_RADIUS, STROGGOS_ATMOSPHERE_RADIUS),
 	.AtmosphereHeight = STROGGOS_ATMOSPHERE_RADIUS - STROGGOS_SURFACE_RADIUS,
+};
+
+/* Mars (tools/skygen/mars.cfg): CO2 and Martian dust, from 80 km down. Every
+   dust level - clear, typical, dusty, storm, each its own three tables
+   (env/inscatter_mars_typical.dds and so on, see SkySelectPreset) - is made
+   with these. The sun is Earth's at 1.524 AU: 43% of the light, 0.35
+   degrees across. The scattering numbers are for reference only (format 1
+   reads none of them): CO2, and the dust at the typical level, tau 0.6. */
+static const struct AtmosphereParameters Params_Mars = {
+	.solar_irradiance = { 0.634704f, 0.796782f, 0.823299f },
+	.sun_angular_radius = 0.003054f,
+	.rayleigh_scattering = { 0.000100666f, 0.000235835f, 0.000578378f },
+	.bottom_radius = MARS_SURFACE_RADIUS,
+	.mie_scattering = { 0.124405f, 0.105020f, 0.0862104f },
+	.top_radius = MARS_ATMOSPHERE_RADIUS,
+	.mie_phase_function_g = 0.75f,
+	.SqDistanceToHorizontalBoundary = DIST_TO_HORIZON(MARS_SURFACE_RADIUS, MARS_ATMOSPHERE_RADIUS),
+	.AtmosphereHeight = MARS_ATMOSPHERE_RADIUS - MARS_SURFACE_RADIUS,
+	.table_format = 1.f,
+	.nu_size = 16.f,
+	.mu_s_A = 3.3218077f,   // the lowest sun 0.3 below the horizon (mu_s_min -0.3)
 };
 
 #endif  /*__PRECOMPUTED_SKY_PARAMS_H__*/

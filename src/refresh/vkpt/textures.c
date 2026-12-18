@@ -3569,6 +3569,39 @@ LIST_IMAGES_A_B
 
 	}
 
+	/* PT_LAYER_LIGHT_A/B (pt_dlss_guide_albedo_share 3) start empty. Only split
+	   (glass, water) pixels are ever written, and a word is taken for history when
+	   its frame stamp matches: whatever the memory held would, at a pixel nobody
+	   writes, match one frame in 1024 for ever, and a neighbouring pane would mix
+	   it into its own history. All zeroes reads as "no frames". (D3D12 creates its
+	   screen images zeroed.) */
+	{
+		const VkClearColorValue empty = { .uint32 = { 0, 0, 0, 0 } };
+		const VkImage layer_light[2] = {
+			qvk.images[VKPT_IMG_PT_LAYER_LIGHT_A],
+			qvk.images[VKPT_IMG_PT_LAYER_LIGHT_B],
+		};
+		for (int i = 0; i < 2; i++) {
+			IMAGE_BARRIER(cmd_buf,
+				.image = layer_light[i],
+				.subresourceRange = subresource_range,
+				.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+				.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+				.oldLayout = VK_IMAGE_LAYOUT_GENERAL,
+				.newLayout = VK_IMAGE_LAYOUT_GENERAL,
+			);
+			vkCmdClearColorImage(cmd_buf, layer_light[i], VK_IMAGE_LAYOUT_GENERAL, &empty, 1, &subresource_range);
+			IMAGE_BARRIER(cmd_buf,
+				.image = layer_light[i],
+				.subresourceRange = subresource_range,
+				.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+				.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+				.oldLayout = VK_IMAGE_LAYOUT_GENERAL,
+				.newLayout = VK_IMAGE_LAYOUT_GENERAL,
+			);
+		}
+	}
+
 	/* dstAccessMask is 0, not HOST_READ. VK_ACCESS_HOST_READ_BIT is only valid
 	   with VK_PIPELINE_STAGE_HOST_BIT, which ALL_COMMANDS (what IMAGE_BARRIER
 	   uses) does NOT include, so validation rejects the pairing:

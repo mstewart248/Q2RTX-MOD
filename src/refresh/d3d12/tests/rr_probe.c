@@ -358,10 +358,184 @@ static const config_t configs5[] = {
     { "YR3_blocks_darkMove",    1, 17, 0, 1, 0, 5, 0.15f, 1.50f, 0.0f, 1.0f },
     { "YR4_blocksEma_darkMove", 1, 18, 0, 1, 0, 5, 0.15f, 1.50f, 0.0f, 1.0f },
     { "V0_floor_fire",          0, 0,  0, 0, 0, 3, 0.15f, 0.30f, 0.0f, 1.0f },
+    // 12-17: guides 19 = the share from each layer's history (pt_dlss_guide_albedo_share 3);
+    // noise 6 = noise 5 with the floor layer under its own sparse mask, as the game has it.
+    // G still, H the reflection moving, I fireflies, J pt_sparse off, K heavy-tailed light.
+    { "G0_exact",               0, 8,  0, 0, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "G1_stride2",             0, 14, 0, 0, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "G2_history",             0, 19, 0, 0, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "G3_floor",               0, 0,  0, 0, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "H0_exact_move",          1, 8,  0, 1, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "H1_stride2_move",        1, 14, 0, 1, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "H2_history_move",        1, 19, 0, 1, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "H3_floor_move",          1, 0,  0, 1, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "I1_stride2_moveFire",    1, 14, 0, 1, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "I2_history_moveFire",    1, 19, 0, 1, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "J0_exact_moveFull",      1, 8,  0, 1, 0, 4, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "J1_stride2_moveFull",    1, 14, 0, 1, 0, 4, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "J2_history_moveFull",    1, 19, 0, 1, 0, 4, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "K0_exact_moveHarsh",     1, 8,  0, 1, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "K1_stride2_moveHarsh",   1, 14, 0, 1, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "K2_history_moveHarsh",   1, 19, 0, 1, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    // 12-17, the monorail: "Scroll" = the layer seen through streams past at 24 px a frame
+    // (new scenery enters at the right edge every frame, so a pixel x from it is
+    // (RW - x) / 24 frames old), the reflection stands still. guides 20 = guides 19 with
+    // the gather widened where the history is short (pt_dlss_guide_albedo_share 4).
+    { "L0_exact_Scroll",        0, 8,  0, 2, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "L1_stride2_Scroll",      0, 14, 0, 2, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "L2_history_Scroll",      0, 19, 0, 2, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "L3_adaptive_Scroll",     0, 20, 0, 2, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "M1_stride2_ScrollFire",  0, 14, 0, 2, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "M2_history_ScrollFire",  0, 19, 0, 2, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "M3_adaptive_ScrollFire", 0, 20, 0, 2, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "N3_adaptive_ScrollHarsh",0, 20, 0, 2, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "N2_history_ScrollHarsh", 0, 19, 0, 2, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "N1_stride2_ScrollHarsh", 0, 14, 0, 2, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "G4_adaptive",            0, 20, 0, 0, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "H4_adaptive_move",       1, 20, 0, 1, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "K4_adaptive_moveHarsh",  1, 20, 0, 1, 0, 6, 0.15f, 1.50f, 0.0f, 1.0f },
+    { "J4_adaptive_moveFull",   1, 20, 0, 1, 0, 4, 0.15f, 1.50f, 0.0f, 1.0f },
 };
 #define BW ((RW + 3) / 4)
 #define BH ((RH + 3) / 4)
 static float *blk_r, *blk_t, *blk_er, *blk_et;
+
+/* guides 19, ported from compositing.comp layer_light_accumulate and
+   checkerboard_interleave.comp reflection_light_share_history. [0] the reflection,
+   [1] the floor seen through. */
+static float *h_acc[2], *h_n[2], *h_pacc[2], *h_pn[2];
+static float *raw_l[2];     // the layer's luminance without the 1 / pt_sparse weight
+static uint8_t *lit_l[2];   // whether pt_sparse lit the pixel this frame
+static float *flow_r;       // the reflection's motion this frame, px
+static float *true_share;   // the share with no noise in the light, to score a guide against
+static float g_hist_frames = 16.0f;   // pt_dlss_guide_share_frames
+static float g_scroll;      // "Scroll": px a frame the layer seen through moves left
+
+static void history_accumulate(int layer, int moving)
+{
+    memcpy(h_pacc[layer], h_acc[layer], sizeof(float) * RW * RH);
+    memcpy(h_pn[layer], h_n[layer], sizeof(float) * RW * RH);
+    int y;
+    #pragma omp parallel for schedule(dynamic, 8)
+    for (y = 0; y < RH; y++)
+        for (int x = 0; x < RW; x++) {
+            const size_t i = (size_t)y * RW + x;
+            float mx = 0, my = 0;
+            if (moving) { mx = flow_r[i * 2]; my = flow_r[i * 2 + 1]; }
+            if (layer == 1) mx += g_scroll;
+            const int px = (int)floorf(x + 0.5f + mx), py = (int)floorf(y + 0.5f + my);
+            float mean = 0, frames = 0;
+            if (px >= 0 && py >= 0 && px < RW && py < RH) {
+                static const int taps[5][2] = { { 0, 0 }, { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+                float sw = 0, sf = 0, sl = 0;
+                for (int k = 0; k < 5; k++) {
+                    const int qx = px + taps[k][0], qy = py + taps[k][1];
+                    if (qx < 0 || qy < 0 || qx >= RW || qy >= RH) continue;
+                    const size_t q = (size_t)qy * RW + qx;
+                    if (h_pn[layer][q] <= 0.0f) continue;
+                    const float w = k == 0 ? 4.0f : 1.0f;
+                    sw += w; sf += w * h_pn[layer][q]; sl += w * h_pn[layer][q] * h_pacc[layer][q];
+                }
+                if (sf > 0.0f) { mean = sl / sf; frames = sf / sw; }
+            }
+            if (lit_l[layer][i]) {
+                frames = fminf(frames + 1.0f, g_hist_frames);
+                mean += (sqrtf(raw_l[layer][i]) - mean) / frames;
+            }
+            h_acc[layer][i] = mean;
+            h_n[layer][i] = floorf(fminf(frames + 0.5f, 63.0f));   // the word holds whole frames
+        }
+}
+
+static int history_share(int xx, int yy, float *share, float *conf)
+{
+    static const float tw[3] = { 1, 2, 1 };
+    float s[2] = { 0, 0 }, fr[2] = { 0, 0 }, wt[2] = { 0, 0 };
+    for (int oy = -1; oy <= 1; oy++)
+        for (int ox = -1; ox <= 1; ox++) {
+            const int qx = xx + ox, qy = yy + oy;
+            if (qx < 0 || qy < 0 || qx >= RW || qy >= RH) continue;
+            const size_t q = (size_t)qy * RW + qx;
+            const float w = tw[ox + 1] * tw[oy + 1];
+            for (int l = 0; l < 2; l++)
+                if (h_n[l][q] > 0.0f) { s[l] += w * h_n[l][q] * h_acc[l][q]; fr[l] += w * h_n[l][q]; wt[l] += w; }
+        }
+    if (fr[0] <= 0.0f || fr[1] <= 0.0f) return 0;
+    const float r = s[0] / fr[0], t = s[1] / fr[1], r2 = r * r, t2 = t * t;
+    if (!(r2 + t2 > 1e-12f)) return 0;
+    *share = r2 / (r2 + t2);
+    const float c = fminf(fr[0] / wt[0], fr[1] / wt[1]) / 8.0f;
+    *conf = c < 0.0f ? 0.0f : c > 1.0f ? 1.0f : c;
+    return 1;
+}
+
+/* guides 20 = pt_dlss_guide_albedo_share 4, ported from checkerboard_interleave.comp
+   layer_light_gather: one layer's light round (xx, yy) from its history. 3x3 where the
+   history is long; where it is short (scenery just come into view) the 5x5 and 7x7
+   rings come in, so the answer is made of about as many samples either way, and the
+   brightest young pixel is left out (a firefly with nothing yet to average it down). */
+#define GATHER_MASS 128.0f      // 3x3 holding 8 frames each
+static void history_gather(int l, int xx, int yy, float *light, float *mass)
+{
+    static const float tw[3] = { 1, 2, 1 };
+    float s = 0, m = 0, dv = 0, dm = 0, widen = 0;
+    for (int ring = 0; ring < 3; ring++) {
+        float a = 1.0f;
+        if (ring > 0) {
+            a = (GATHER_MASS - m) / (0.5f * GATHER_MASS);
+            a = a < 0.0f ? 0.0f : a > 1.0f ? 1.0f : a;
+            if (a <= 0.0f) continue;
+            if (ring == 1) widen = a;
+        }
+        const int n = ring + 1;
+        for (int oy = -n; oy <= n; oy++)
+            for (int ox = -n; ox <= n; ox++) {
+                const int ao = abs(ox) > abs(oy) ? abs(ox) : abs(oy);
+                if (ring > 0 && ao != n) continue;
+                const int qx = xx + ox, qy = yy + oy;
+                if (qx < 0 || qy < 0 || qx >= RW || qy >= RH) continue;
+                const size_t q = (size_t)qy * RW + qx;
+                const float f = h_n[l][q];
+                if (f <= 0.0f) continue;
+                const float w = (ring == 0 ? tw[ox + 1] * tw[oy + 1] : a) * f;
+                const float v = h_acc[l][q];
+                s += w * v; m += w;
+                if (f <= 2.0f && v > dv) { dv = v; dm = w; }
+            }
+    }
+    // only the widened gather drops its brightest, and by as much as it is widened
+    if (widen > 0.0f && dm > 0.0f && m - dm >= 4.0f) { s -= widen * dm * dv; m -= widen * dm; }
+    *light = m > 0.0f ? s / m : 0.0f;
+    *mass = m;
+}
+
+static int history_share_adaptive(int xx, int yy, float *share, float *conf)
+{
+    float r, t, mr, mt;
+    history_gather(0, xx, yy, &r, &mr);
+    history_gather(1, xx, yy, &t, &mt);
+    if (mr <= 0.0f || mt <= 0.0f) return 0;
+    const float r2 = r * r, t2 = t * t;
+    if (!(r2 + t2 > 1e-12f)) return 0;
+    *share = r2 / (r2 + t2);
+    const float c = fminf(mr, mt) / 16.0f;
+    *conf = c < 0.0f ? 0.0f : c > 1.0f ? 1.0f : c;
+    return 1;
+}
+
+// reflection_light_share: the square of the summed square roots, `n` taps each way `st` apart
+static float share_taps(int xx, int yy, int st, int n, float fallback)
+{
+    float sr = 0, stt = 0;
+    for (int oy = -n; oy <= n; oy++)
+        for (int ox = -n; ox <= n; ox++) {
+            const int qx = xx + ox * st, qy = yy + oy * st;
+            if (qx < 0 || qy < 0 || qx >= RW || qy >= RH) continue;
+            sr += sqrtf(lum_r[(size_t)qy * RW + qx]); stt += sqrtf(lum_t[(size_t)qy * RW + qx]);
+        }
+    const float r = sr * sr, tt = stt * stt;
+    return (r + tt) > 1e-6f ? r / (r + tt) : fallback;
+}
 
 static const config_t configs4[] = {
     // refl_mv 4 = reflect_flow.comp's search, ported; 5 = the same, 3x3 median after
@@ -544,12 +718,24 @@ int main(int argc, char **argv)
     lum_r = malloc(sizeof(float) * RW * RH); lum_t = malloc(sizeof(float) * RW * RH);
     ema_r = malloc(sizeof(float) * RW * RH); ema_t = malloc(sizeof(float) * RW * RH);
     alb_r = malloc(sizeof(float) * RW * RH * 3); alb_t = malloc(sizeof(float) * RW * RH * 3);
+    for (int l = 0; l < 2; l++) {
+        h_acc[l] = calloc((size_t)RW * RH, sizeof(float)); h_n[l] = calloc((size_t)RW * RH, sizeof(float));
+        h_pacc[l] = calloc((size_t)RW * RH, sizeof(float)); h_pn[l] = calloc((size_t)RW * RH, sizeof(float));
+        raw_l[l] = calloc((size_t)RW * RH, sizeof(float)); lit_l[l] = calloc((size_t)RW * RH, 1);
+    }
+    flow_r = calloc((size_t)RW * RH * 2, sizeof(float));
+    true_share = calloc((size_t)RW * RH, sizeof(float));
+    if (getenv("RR_HIST_FRAMES")) g_hist_frames = (float)atof(getenv("RR_HIST_FRAMES"));
     for (int c = 0; c < ntable; c++) {
         const config_t *cf = &table[c];
         if (only && !strstr(cf->name, only))
             continue;
         g_ripple = cf->ripple;
-        g_dark = cf->name[0] == 'Y' || cf->name[0] == 'Z';
+        g_dark = cf->name[0] == 'Y' || cf->name[0] == 'Z' || (set5 && cf->name[0] >= 'G' && cf->name[0] <= 'N');
+        g_scroll = strstr(cf->name, "Scroll") ? 24.0f : 0.0f;
+        for (int l = 0; l < 2; l++) {
+            memset(h_acc[l], 0, sizeof(float) * RW * RH); memset(h_n[l], 0, sizeof(float) * RW * RH);
+        }
         g_nograin = set5 && cf->name[0] != 'Z';
 
         NVSDK_NGX_Handle *feature = NULL;
@@ -594,7 +780,7 @@ int main(int argc, char **argv)
                     if (cf->noise >= 4 && g_bn) {
                         // the game: blue noise for the light sample, and (5) sparse_pixel_active's mask
                         L = -logf(1.0f - bn_at(x, y, (uint32_t)f, 1) * 0.999f);
-                        if (cf->noise == 5)
+                        if (cf->noise >= 5)
                             sparse_gain = bn_at(x + 97, y + 131, (uint32_t)f, 0) < 0.5f ? 2.0f : 0.0f;
                         if (strstr(cf->name, "Fire") && rnd((uint32_t)x + 333u, (uint32_t)y + 444u, (uint32_t)f * 941u + 7u) < 0.002f)
                             fire = 200.0f;
@@ -603,32 +789,62 @@ int main(int argc, char **argv)
                         sparse_gain = rnd((uint32_t)x + 111u, (uint32_t)y + 222u, (uint32_t)f * 613u + 3u) < 0.5f ? 2.0f : 0.0f;
                     if (cf->noise >= 3 && rnd((uint32_t)x + 333u, (uint32_t)y + 444u, (uint32_t)f * 941u + 7u) < 0.002f)
                         fire = 200.0f;
+                    // "Harsh": a heavy tail on top (mean 1), nearer the game's light than exponential
+                    const int harsh = strstr(cf->name, "Harsh") != NULL;
+                    if (harsh)
+                        L *= 0.25f / fmaxf(rnd((uint32_t)x + 77u, (uint32_t)y + 88u, (uint32_t)f * 3571u + 11u), 0.01f) / 1.4013f;
+                    const float Lraw = L * fire;
                     L *= sparse_gain * fire;
+                    // noise 6: the layer seen through is lit on its own frames (the game tests
+                    // field 1 at x + pt_field_offset, 1816 at Matt's size: 24 into the next tile)
+                    float sparse_gain2 = sparse_gain;
+                    if (cf->noise == 6 && g_bn)
+                        sparse_gain2 = bn_at(x + 97 + 24, y + 131, (uint32_t)f, 0) < 0.5f ? 2.0f : 0.0f;
                     float falb[3] = { 0, 0, 0 };
                     if (cf->F > 0.0f) {
-                        floor_scene(sx, sy, falb);
+                        floor_scene(sx + g_scroll * t, sy, falb);
                         float u2 = rnd((uint32_t)x + 5000u, (uint32_t)y + 7000u, (uint32_t)f * 104729u + 5u);
                         float L2 = cf->noise ? -logf(1.0f - u2 * 0.999f) : 1.0f;
                         if (cf->noise >= 4 && g_bn) L2 = -logf(1.0f - bn_at(x, y, (uint32_t)f, 2) * 0.999f);
-                        L2 *= sparse_gain;
-                        float cr[3], ct[3];
+                        if (harsh)
+                            L2 *= 0.25f / fmaxf(rnd((uint32_t)x + 99u, (uint32_t)y + 66u, (uint32_t)f * 4801u + 17u), 0.01f) / 1.4013f;
+                        if (g_scroll > 0.0f && strstr(cf->name, "Fire") && rnd((uint32_t)x + 555u, (uint32_t)y + 666u, (uint32_t)f * 787u + 9u) < 0.002f)
+                            L2 *= 200.0f;
+                        const float L2raw = L2;
+                        L2 *= sparse_gain2;
+                        float cr[3], ct[3], rr[3], rt[3];
                         for (int k = 0; k < 3; k++) {
                             cr[k] = cf->F * (alb[k] * L + emis[k]);
                             ct[k] = (1.0f - cf->F) * falb[k] * L2 * cf->floor_gain;
+                            rr[k] = cf->F * (alb[k] * Lraw + emis[k]);
+                            rt[k] = (1.0f - cf->F) * falb[k] * L2raw * cf->floor_gain;
                             color.cpu[i * 4 + k] = cr[k] + ct[k];
                             alb_r[i * 3 + k] = alb[k]; alb_t[i * 3 + k] = falb[k];
                         }
                         lum_r[i] = 0.25f * cr[0] + 0.5f * cr[1] + 0.25f * cr[2];
                         lum_t[i] = 0.25f * ct[0] + 0.5f * ct[1] + 0.25f * ct[2];
+                        raw_l[0][i] = 0.25f * rr[0] + 0.5f * rr[1] + 0.25f * rr[2];
+                        raw_l[1][i] = 0.25f * rt[0] + 0.5f * rt[1] + 0.25f * rt[2];
+                        lit_l[0][i] = sparse_gain > 0.0f; lit_l[1][i] = sparse_gain2 > 0.0f;
+                        {
+                            float nr = 0, nt = 0;
+                            static const float lw[3] = { 0.25f, 0.5f, 0.25f };
+                            for (int k = 0; k < 3; k++) {
+                                nr += lw[k] * cf->F * (alb[k] + emis[k]);
+                                nt += lw[k] * (1.0f - cf->F) * falb[k] * cf->floor_gain;
+                            }
+                            true_share[i] = nr / (nr + nt);
+                        }
                     } else
                     for (int k = 0; k < 3; k++)
                         color.cpu[i * 4 + k] = alb[k] * L + emis[k];
                     color.cpu[i * 4 + 3] = 1.0f;
 
                     float mv[2] = { 0, 0 };
-                    if (cf->ripple && (cf->primary_mv || cf->refl_mv == 1 || cf->refl_mv == 3))
+                    if (cf->ripple && (cf->primary_mv || cf->refl_mv == 1 || cf->refl_mv == 3 || cf->guides == 19))
                         true_flow(x + 0.5f, y + 0.5f, t, mv);
-                    motion.cpu[i * 2 + 0] = cf->primary_mv ? mv[0] / RW : 0.0f;
+                    flow_r[i * 2] = mv[0]; flow_r[i * 2 + 1] = mv[1];
+                    motion.cpu[i * 2 + 0] = cf->primary_mv ? mv[0] / RW : g_scroll / RW;   // the surface seen through
                     motion.cpu[i * 2 + 1] = cf->primary_mv ? mv[1] / RH : 0.0f;
                     float rs = cf->refl_mv == 1 ? 1.0f : cf->refl_mv == 3 ? -1.0f : 0.0f;
                     float ex = 0, ey = 0;
@@ -721,6 +937,7 @@ int main(int argc, char **argv)
                 pjx = jx; pjy = jy;
             }
             memcpy(pos_prev, pos_now, sizeof(float) * RW * RH * 2);
+            float *share_out = (f == frames - 1 && cf->F > 0.0f && cf->guides >= 9) ? malloc(sizeof(float) * RW * RH) : NULL;
             if (cf->F > 0.0f && cf->guides >= 9) {
                 const int g = cf->guides;
                 if (g == 12 || g == 13) {
@@ -757,21 +974,29 @@ int main(int argc, char **argv)
                             blk_r[bi] = blk_er[bi]; blk_t[bi] = blk_et[bi];
                         }
                 }
+                if (g == 19 || g == 20) {
+                    history_accumulate(0, cf->ripple);
+                    history_accumulate(1, 0);
+                }
                 for (int yy = 0; yy < RH; yy++)
                     for (int xx = 0; xx < RW; xx++) {
                         const size_t i = (size_t)yy * RW + xx;
-                        float r, tt;
-                        if (g == 14 || g == 16) {
-                            // reflection_light_share: the square of the summed square roots
-                            const int st = g == 14 ? 2 : 1, n = g == 14 ? 2 : 4;
-                            float sr = 0, stt = 0;
-                            for (int oy = -n; oy <= n; oy++)
-                                for (int ox = -n; ox <= n; ox++) {
-                                    const int qx = xx + ox * st, qy = yy + oy * st;
-                                    if (qx < 0 || qy < 0 || qx >= RW || qy >= RH) continue;
-                                    sr += sqrtf(lum_r[(size_t)qy * RW + qx]); stt += sqrtf(lum_t[(size_t)qy * RW + qx]);
-                                }
-                            r = sr * sr; tt = stt * stt;
+                        float r = 0, tt = 0, w = -1.0f;
+                        if (g == 19) {
+                            // the history, the one-frame share filling in while it is short
+                            float hs = 0, hc = 0;
+                            if (history_share(xx, yy, &hs, &hc))
+                                w = hc < 1.0f ? share_taps(xx, yy, 2, 2, cf->F) * (1.0f - hc) + hs * hc : hs;
+                            else
+                                w = share_taps(xx, yy, 2, 2, cf->F);
+                        } else if (g == 20) {
+                            float hs = 0, hc = 0;
+                            if (history_share_adaptive(xx, yy, &hs, &hc))
+                                w = hc < 1.0f ? share_taps(xx, yy, 2, 2, cf->F) * (1.0f - hc) + hs * hc : hs;
+                            else
+                                w = share_taps(xx, yy, 2, 2, cf->F);
+                        } else if (g == 14 || g == 16) {
+                            w = share_taps(xx, yy, g == 14 ? 2 : 1, g == 14 ? 2 : 4, cf->F);
                         } else if (g == 17 || g == 18) {
                             // a tent over the 2x2 blocks round the pixel
                             float fx = (xx + 0.5f) / 4.0f - 0.5f, fy = (yy + 0.5f) / 4.0f - 0.5f;
@@ -789,10 +1014,19 @@ int main(int argc, char **argv)
                         else if (g == 10) { r = box(sat_r, xx, yy, 2); tt = box(sat_t, xx, yy, 2); }
                         else if (g == 11) { r = box(sat_r, xx, yy, 8); tt = box(sat_t, xx, yy, 8); }
                         else { r = ema_r[i]; tt = ema_t[i]; }
-                        const float w = (r + tt) > 1e-6f ? r / (r + tt) : cf->F;
+                        if (w < 0.0f) w = (r + tt) > 1e-6f ? r / (r + tt) : cf->F;
+                        if (share_out) share_out[i] = w;
                         for (int k = 0; k < 3; k++)
                             dalb.cpu[i * 4 + k] = w * alb_r[i * 3 + k] + (1.0f - w) * alb_t[i * 3 + k];
                     }
+            }
+            if (share_out) {
+                char sname[128];
+                snprintf(sname, sizeof(sname), "share_%s", cf->name);
+                write_raw(outdir, sname, share_out, RW, RH, 1);
+                snprintf(sname, sizeof(sname), "sharetrue_%s", cf->name);
+                write_raw(outdir, sname, true_share, RW, RH, 1);
+                free(share_out);
             }
             upload(&color); upload(&depth); upload(&motion); upload(&dalb); upload(&salb);
             upload(&normal); upload(&rough); upload(&hitd); upload(&rmotion); upload(&ralb);
@@ -843,7 +1077,7 @@ int main(int argc, char **argv)
                         scene(px + d[0], py + d[1], alb, emis);
                         if (cf->F > 0.0f) {
                             float falb[3];
-                            floor_scene(px, py, falb);
+                            floor_scene(px + g_scroll * tl, py, falb);
                             for (int k = 0; k < 3; k++) acc[k] += cf->F * (alb[k] + emis[k]) + (1.0f - cf->F) * falb[k] * cf->floor_gain;
                         } else
                         for (int k = 0; k < 3; k++) acc[k] += alb[k] + emis[k];

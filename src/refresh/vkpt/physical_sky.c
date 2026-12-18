@@ -71,6 +71,11 @@ static cvar_t *pt_sky_light_scale;
 // rendered, 0 while the map's own skybox is. See publish_sky_state.
 static cvar_t *sky_procedural_active;
 
+// Read-only, published for the menu: 1 while the sky rendered is Mars' - picked
+// in the menu, or a map's (a Doom 3 Mars map, use_procedural_sky mars) - so the
+// dust row shows wherever it does something. See publish_sky_state.
+static cvar_t *sky_mars_active;
+
 // Read-only, published for the menu: 1 while sun_animate is something the player
 // can actually reach. It is reachable on the Custom preset, as it always was, and
 // everywhere in rerelease sky mode, where the preset control is hidden and the
@@ -89,10 +94,97 @@ static cvar_t *sky_type;
 #define SKY_TYPE_ENVMAP     1
 #define SKY_TYPE_EARTH      2
 #define SKY_TYPE_STROGGOS   3
+#define SKY_TYPE_MARS       4
 
 // index into skyPresets, i.e. a physical_sky value - not a SKY_TYPE_
 #define SKY_EARTH_PRESET    1
 #define SKY_STROGGOS_PRESET 2
+#define SKY_MARS_PRESET     3
+
+// HOW DUSTY THE MARTIAN SKY IS: which of the four Mars table sets the Mars
+// preset loads (tools/skygen bakes one per dust level - the sky's whole look
+// is in them, nothing about the dust can change at run time):
+//
+//   0  clear    dust optical depth 0.3
+//   1  typical  0.6 - what the rovers see most days (the default)
+//   2  dusty    1.5
+//   3  storm    4
+//
+// Archived: a preference. The tables are loaded on the next frame - see
+// sky_tables_for in vkpt_evaluate_sun_light.
+static cvar_t *sky_mars_dust;
+
+// [rerelease] THIS MAP'S WEATHER, set from its own maps/<name>.cfg alongside
+// its hour (sky_map_sun_elevation / _azimuth):
+//
+//     mapcvar sky_map_mars_dust 3        (or clear / typical / dusty / storm)
+//
+// Empty (the default) is no opinion: the player's sky_mars_dust stands. Like
+// the hour it is a STARTING POINT, put into sky_mars_dust once when the map
+// loads - the "mars dust" row still moves it, and a change there is the
+// player's own (Cmd_ClearMapCvarOverride) - and like the hour it only bites in
+// "rerelease" sky mode. It goes in through Cmd_SetMapCvar, so the player's own
+// level comes back on the next map and is what their config keeps. See
+// apply_map_sun. NOT archived - it describes a map.
+static cvar_t *sky_map_mars_dust;
+
+// sky_map_mars_dust as a sky_mars_dust level, -1 for none or not understood
+static int map_mars_dust_level(void)
+{
+	static const char *const names[4] = { "clear", "typical", "dusty", "storm" };
+	const char *s = sky_map_mars_dust ? sky_map_mars_dust->string : "";
+
+	if (!s[0])
+		return -1;
+	for (int i = 0; i < 4; i++)
+		if (!Q_stricmp(s, names[i]) || (s[0] == '0' + i && !s[1]))
+			return i;
+
+	Com_WPrintf("sky_map_mars_dust \"%s\" not understood; "
+		"expected 0-3 or clear, typical, dusty, storm\n", s);
+	return -1;
+}
+
+// Whether a Mars dust level's tables are installed (baseq2/env, loose): a
+// load that fails has already let the old tables go, which leaves the sky
+// pass sampling nothing. Asked once per level and remembered.
+static bool mars_tables_installed(int tables)
+{
+	static signed char known[4];    // 0 not asked, 1 there, -1 missing
+	static const char *const stem[4] = { "mars_clear", "mars_typical", "mars_dusty", "mars_storm" };
+	const int i = tables - SKY_MARS_CLEAR;
+
+	if (!known[i]) {
+		bool all = true;
+		for (int t = 0; t < 3; t++) {
+			static const char *const table[3] = { "transmittance", "inscatter", "irradiance" };
+			char path[MAX_QPATH];
+			Q_snprintf(path, sizeof(path), "env/%s_%s.dds", table[t], stem[i]);
+			all &= FS_FileExists(path) != 0;
+		}
+		known[i] = all ? 1 : -1;
+		if (!all)
+			Com_WPrintf("Mars sky: the %s tables (env/*_%s.dds) are not installed\n", stem[i] + 5, stem[i]);
+	}
+	return known[i] > 0;
+}
+
+// The SkyPreset whose tables a preset draws with: the preset's own, except
+// Mars, whose dust level picks one of four. A level whose tables are missing
+// draws with the typical one, and with Stroggos' sky if those are missing too
+// (its own atmosphere then, at Mars' sun - wrong, but a sky).
+static int sky_tables_for(const PhysicalSkyDesc_t *desc)
+{
+	if (desc->preset != SKY_MARS_TYPICAL || !sky_mars_dust)
+		return desc->preset;
+
+	const int tables = SKY_MARS_CLEAR + max(0, min(3, sky_mars_dust->integer));
+	if (mars_tables_installed(tables))
+		return tables;
+	if (mars_tables_installed(SKY_MARS_TYPICAL))
+		return SKY_MARS_TYPICAL;
+	return SKY_STROGGOS;
+}
 
 // WHY A CVAR AND NOT THE "sky" COMMAND. Pointing a map cfg's "sky" command at a
 // basename that does not exist cannot hold: the target_sky a map's drop pod
@@ -131,6 +223,45 @@ static cvar_t *use_procedural_sky;
 // What use_procedural_sky asks for.
 #define MAP_SKY_NONE      (-1)
 
+// [Doom 3] A DOOM 3 MAP ON MARS GETS THE MARS SKY. Doom 3's own skies are
+// painted cube maps, and the ones over Mars look flat; d3_mars_sky 1 puts the
+// physical Mars sky (tools/skygen: CO2, Martian dust, the small sun and its
+// blue glow) in their place, as though the map's cfg had said
+// "use_procedural_sky mars". 0 is Doom 3's painted sky, for an A/B.
+//
+// Which skies are Mars is the sky MATERIAL's to say (R_SetSky_RTX hands it to
+// vkpt_physical_sky_set_d3_sky): Mars City's commoutside (mars_city1/2,
+// mc_underground, comm1, commoutside, recycling1, erebus6) and the desert
+// one (alphalabs2, delta1, delta5, enpro, monorail, recycling2, site3).
+// Hell's skies (hellsky*: hell1, hellhole, deltax, erebus1, hell) keep their
+// own, and so does Phobos: Resurrection of Evil's phobos1-3 borrow
+// commoutside, but Phobos has no air to light up.
+//
+// Like use_procedural_sky it holds in "rerelease" sky mode, where the map
+// owns its sky; any other sky type is the player's pick and wins. Archived: a
+// preference.
+static cvar_t *d3_mars_sky;
+static bool map_d3_mars_sky;    // the loaded map's sky is a Doom 3 Mars one
+
+void physical_sky_cvar_changed(cvar_t *self);
+
+void vkpt_physical_sky_set_d3_sky(const char *material)
+{
+	static const char *const mars[] = {
+		"textures/skies/commoutside", "textures/skies/desert", "textures/skies/mars",
+	};
+	bool on = false;
+	for (int i = 0; material && i < (int)q_countof(mars); i++)
+		if (!Q_strncasecmp(material, mars[i], strlen(mars[i])))
+			on = true;
+	if (!Q_strncasecmp(cl.mapname, "d3xp/phobos", 11))
+		on = false;
+	if (on != map_d3_mars_sky) {
+		map_d3_mars_sky = on;
+		physical_sky_cvar_changed(NULL);
+	}
+}
+
 // Returns a physical_sky preset index, or MAP_SKY_NONE when the map has no
 // opinion. `out_space` additionally reports the space sky, which is a separate
 // axis from the preset - it is composited over the Stroggos atmosphere.
@@ -139,8 +270,12 @@ static int map_procedural_sky(bool *out_space)
 	if (out_space)
 		*out_space = false;
 
-	if (!use_procedural_sky || !use_procedural_sky->string[0])
+	if (!use_procedural_sky || !use_procedural_sky->string[0]) {
+		// no cfg opinion: a Doom 3 Mars map's own (d3_mars_sky)
+		if (map_d3_mars_sky && d3_mars_sky && d3_mars_sky->integer)
+			return SKY_MARS_PRESET;
 		return MAP_SKY_NONE;
+	}
 
 	const char *s = use_procedural_sky->string;
 
@@ -152,6 +287,9 @@ static int map_procedural_sky(bool *out_space)
 
 	if (!Q_stricmp(s, "stroggos"))
 		return SKY_STROGGOS_PRESET;
+
+	if (!Q_stricmp(s, "mars"))
+		return SKY_MARS_PRESET;
 
 	if (!Q_stricmp(s, "space")) {
 		if (out_space)
@@ -165,7 +303,7 @@ static int map_procedural_sky(bool *out_space)
 	if (strcmp(complained, s)) {
 		Q_strlcpy(complained, s, sizeof(complained));
 		Com_WPrintf("use_procedural_sky \"%s\" not understood; "
-			"expected earth, stroggos, space or none\n", s);
+			"expected earth, stroggos, mars, space or none\n", s);
 	}
 
 	return MAP_SKY_NONE;
@@ -490,6 +628,22 @@ static uint32_t physical_sky_planet_normal_map = 0;
 static time_t latched_local_time;
 
 static int current_preset = 0;
+static int current_tables = SKY_NONE;  // the SkyPreset loaded for it (sky_tables_for)
+
+// The mean of physical_sky.comp's sun disc (its brightness over transmittance /
+// sun_solid_angle) across a cap round the sun's middle reaching cos_cap. Over a
+// cap the cosine is spread evenly, so this is a mean over cos theta.
+static float sun_disc_mean(float cos_half, float cos_cap)
+{
+	enum { N = 64 };
+	double sum = 0.0;
+	for (int i = 0; i < N; i++) {
+		const double c = 1.0 - (1.0 - cos_cap) * (i + 0.5) / N;
+		const double x = (c - cos_half) * 1000.0 + 0.875;
+		sum += pow(x < 0.0 ? 0.0 : x > 1.0 ? 1.0 : x, 10.0);
+	}
+	return (float)(sum / N);
+}
 
 
 void vkpt_physical_sky_latch_local_time()
@@ -772,6 +926,7 @@ VkResult
 vkpt_physical_sky_initialize()
 {
 	current_preset = 0;
+	current_tables = SKY_NONE;
 
 	SkyInitializeDataGPU();
 
@@ -824,6 +979,7 @@ VkResult
 vkpt_physical_sky_destroy()
 {
 	current_preset = 0;
+	current_tables = SKY_NONE;
 
 	ReleaseShadowmapResources();
 	SkyReleaseDataGPU();
@@ -1050,6 +1206,7 @@ void vkpt_physical_sky_set_needs_update(bool needs_update)
 void vkpt_physical_sky_reset(void)
 {
 	current_preset = 0;
+	current_tables = SKY_NONE;
 	skyNeedsUpdate = VK_TRUE;
 }
 
@@ -1389,6 +1546,7 @@ static void sky_type_changed(cvar_t *self)
 	case SKY_TYPE_ENVMAP:
 	case SKY_TYPE_EARTH:
 	case SKY_TYPE_STROGGOS:
+	case SKY_TYPE_MARS:
 		// an explicit pick wins everywhere, so a map's own skybox must not
 		// override it
 		Cvar_SetInteger(sky_use_map_skybox, 0, FROM_CODE);
@@ -1396,7 +1554,7 @@ static void sky_type_changed(cvar_t *self)
 		break;
 
 	default:
-		Com_WPrintf("sky_type %d is out of range, expected 0..3\n", self->integer);
+		Com_WPrintf("sky_type %d is out of range, expected 0..4\n", self->integer);
 		return;
 	}
 
@@ -1439,11 +1597,13 @@ map's sun instead of its own 15 / 285:
 */
 static bool map_sun_pending = false;    // a map was loaded, not yet handled
 static bool map_hour_applied = false;   // this map's stated hour is in place
+static bool map_dust_applied = false;   // this map's stated dust level is in place
 
 void vkpt_physical_sky_begin_map(void)
 {
 	map_sun_pending = true;
 	map_hour_applied = false;
+	map_dust_applied = false;
 }
 
 static void apply_map_sun(void)
@@ -1484,6 +1644,19 @@ static void apply_map_sun(void)
 		Cvar_SetValue(sun_elevation, sky_map_sun_elevation->value, FROM_CODE);
 		Cvar_SetValue(sun_azimuth, sky_map_sun_azimuth->value, FROM_CODE);
 	}
+
+	// AND ITS WEATHER: a map that states a dust level (sky_map_mars_dust) puts
+	// sky_mars_dust there, by the same rules - once its cfg has run, once per
+	// load, rerelease sky mode only. Through the mapcvar latch, so the player's
+	// own level is back on the next map.
+	if (!map_dust_applied && sky_mode_is_rerelease()
+		&& Cmd_GetMapCvarSaved("sky_map_mars_dust") != NULL)
+	{
+		map_dust_applied = true;
+		const int level = map_mars_dust_level();
+		if (level >= 0 && level != sky_mars_dust->integer)
+			Cmd_SetMapCvar("sky_mars_dust", va("%d", level));
+	}
 }
 
 // Publishes the answer above so the menu can grey out the controls that do not
@@ -1496,6 +1669,11 @@ static void publish_sky_state(void)
 
 	if (sky_procedural_active->integer != procedural)
 		Cvar_SetInteger(sky_procedural_active, procedural, FROM_CODE);
+
+	int mars = procedural && !vkpt_physical_sky_space_enabled()
+		&& GetSkyPreset(effective_physical_sky())->preset == SKY_MARS_TYPICAL;
+	if (sky_mars_active->integer != mars)
+		Cvar_SetInteger(sky_mars_active, mars, FROM_CODE);
 
 	// The menu has no OR between conditions - they are ANDed - so "Custom or
 	// rerelease" has to arrive as one value rather than as two tests.
@@ -1694,10 +1872,12 @@ vkpt_evaluate_sun_light(sun_light_t* light, const vec3_t sky_matrix[3], float ti
 		return;
 	}
 
-	if (skyIndex != current_preset)
+	const int tables = sky_tables_for(skyDesc);
+	if (skyIndex != current_preset || tables != current_tables)
 	{
-		vkpt_prep_backend->load_sky_preset(skyDesc->preset);
+		vkpt_prep_backend->load_sky_preset(tables);
 		current_preset = skyIndex;
+		current_tables = tables;
 	}
 
 	process_gamepad_input();
@@ -2017,6 +2197,34 @@ vkpt_physical_sky_update_ubo(QVKUniformBuffer_t * ubo, const sun_light_t* light,
     ubo->sun_bounce_scale = sun_bounce->value;
 	ubo->sun_tan_half_angle = tanf(light->angular_size_rad * 0.5f);
 	ubo->sun_cos_half_angle = cosf(light->angular_size_rad * 0.5f);
+
+	/* SUN SIZE BELOW A DEGREE. The sun's size is floored at 1 degree
+	   everywhere (angular_size_rad), and for its light that floor has to stay:
+	   the sky pass draws the disc as a soft glow some 5 degrees across whatever
+	   its size, at radiance transmittance / sun_solid_angle, and both the
+	   resolved sun colour (the glow's sum) and the path tracer (the sky texture
+	   at a point on the disc, times sun_solid_angle) take the sun's light from
+	   it - tuned on Earth's 1 degree. The glow's shape does not shrink with the
+	   sun, so at 0.35 degrees its sum would be 5 times the light while the path
+	   tracer's (radiance x solid angle) stayed where it is.
+	   Mars' sun is 0.35 degrees across, though, and what that changes on the
+	   ground is how sharp the shadows are. So on Mars the cone the shadow and
+	   highlight rays are aimed into (sun_tan_half_angle, all its readers sample
+	   a disk with it) is the real one, and its light stays Earth-calibrated:
+	   the middle of the drawn disc is brighter than its edge, so a cone that
+	   only sees the middle would take about a fifth more light than the whole
+	   disc gives, and sun_cone_gain takes it back off (get_sunlight, ReSTIR). */
+	ubo->sun_cone_gain = 0.f;
+	if (light->use_physical_sky && skyDesc->preset == SKY_MARS_TYPICAL && !physical_sky_space->integer)
+	{
+		const float cone = max(0.1f, min(10.f, sun_angle->value)) * (float)M_PI / 360.f;
+		if (cone < light->angular_size_rad * 0.5f)
+		{
+			ubo->sun_tan_half_angle = tanf(cone);
+			ubo->sun_cone_gain = sun_disc_mean(ubo->sun_cos_half_angle, ubo->sun_cos_half_angle)
+				/ sun_disc_mean(ubo->sun_cos_half_angle, cosf(cone)) - 1.f;
+		}
+	}
 	ubo->sun_solid_angle = 2 * M_PI * (float)(1.0 - cos(light->angular_size_rad * 0.5)); // use double for precision
 	//ubo->sun_solid_angle = max(ubo->sun_solid_angle, 1e-3f);
 
@@ -2209,6 +2417,7 @@ void InitialiseSkyCVars()
 
 	// engine state, not a setting - CVAR_ROM keeps a config from writing it
 	sky_procedural_active = Cvar_Get("sky_procedural_active", "1", CVAR_ROM);
+	sky_mars_active = Cvar_Get("sky_mars_active", "0", CVAR_ROM);
 	sun_animate_available = Cvar_Get("sun_animate_available", "0", CVAR_ROM);
 
 	// 0 = always use the procedural sky, 1 = show the map's own skybox on
@@ -2221,6 +2430,14 @@ void InitialiseSkyCVars()
 	sky_type = Cvar_Get("sky_type", "0", CVAR_ARCHIVE);
 	sky_type->changed = sky_type_changed;
 	sky_type_changed(sky_type);
+
+	// which Mars tables (see sky_tables_for); the sky is re-rendered on a change
+	sky_mars_dust = Cvar_Get("sky_mars_dust", "1", CVAR_ARCHIVE);
+	sky_mars_dust->changed = physical_sky_cvar_changed;
+
+	// a Doom 3 Mars map's sky: the physical one (1) or Doom 3's painted cube (0)
+	d3_mars_sky = Cvar_Get("d3_mars_sky", "1", CVAR_ARCHIVE);
+	d3_mars_sky->changed = physical_sky_cvar_changed;
 
 	// Maps that get the procedural sky even in "rerelease" sky mode, and the sun
 	// they start with. use_procedural_sky needs physical_sky_cvar_changed
@@ -2237,6 +2454,10 @@ void InitialiseSkyCVars()
 	// which vkpt_evaluate_sun_light recomputes every frame anyway, and it raises
 	// skyNeedsUpdate itself on the first frame it runs, by the angle rule.
 	sky_map_sun_animate = Cvar_Get("sky_map_sun_animate", "0", 0);
+
+	// a map's Mars dust level (clear .. storm), seeded once per load like the
+	// hour; it only ever writes sky_mars_dust, which carries the callback
+	sky_map_mars_dust = Cvar_Get("sky_map_mars_dust", "", 0);
 
 	sun_animate_step = Cvar_Get("sun_animate_step", "0.05", CVAR_ARCHIVE);
 	sun_animate_step_day = Cvar_Get("sun_animate_step_day", "3", 0);
@@ -2268,7 +2489,7 @@ void UpdatePhysicalSkyCVars()
 // Sky presets
 //
 
-static PhysicalSkyDesc_t skyPresets[3] = {
+static PhysicalSkyDesc_t skyPresets[4] = {
     { 
 		.flags = PHYSICAL_SKY_FLAG_USE_SKYBOX,
 		.preset = SKY_NONE,
@@ -2286,6 +2507,18 @@ static PhysicalSkyDesc_t skyPresets[3] = {
 		.groundAlbedo = {0.133, 0.101, 0.047},
 		.flags = PHYSICAL_SKY_FLAG_DRAW_MOUNTAINS,
 		.preset = SKY_STROGGOS,
+	},
+	{
+		// mars: Earth's sun at 1.524 AU - 43% of the light, so 0.4306 x Earth's
+		// colour (which is its StarIrradiance x SUN_SPECTRAL_RADIANCE_TO_LUMINANCE,
+		// the scale its tables are made to). 0.35 degrees across: see SUN SIZE
+		// BELOW A DEGREE. Red basaltic dust underfoot. The dust level is
+		// sky_mars_dust's, see sky_tables_for.
+		.sunColor = {0.6236f, 0.5574f, 0.5473f},
+		.sunAngularDiameter = 0.35f,
+		.groundAlbedo = {0.30f, 0.14f, 0.07f},
+		.flags = PHYSICAL_SKY_FLAG_DRAW_MOUNTAINS,
+		.preset = SKY_MARS_TYPICAL,
 	},
 };
 

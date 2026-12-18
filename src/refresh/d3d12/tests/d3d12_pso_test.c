@@ -26,6 +26,9 @@
 #include "../bindings.c"
 #include "../passes.c"
 
+// passes.c reads the froxel grid, which god_rays.c owns in the game
+int vkpt_froxel_grid[3] = { FROXEL_GRID_DEFAULT_X, FROXEL_GRID_DEFAULT_Y, FROXEL_GRID_DEFAULT_Z };
+
 static char messages[16384];
 static size_t messages_len;
 

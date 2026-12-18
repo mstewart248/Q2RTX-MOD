@@ -65,6 +65,10 @@ bool d3d12_dds_parse(const void *file, size_t file_size, d3d12_dds_t *dds, char 
             dds->format = DXGI_FORMAT_R32G32B32A32_FLOAT;
             dds->bytes_per_pixel = 16;
             break;
+        case DXGI_FORMAT_R16G16B16A16_FLOAT:    // tools/skygen's Mars scattering tables
+            dds->format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+            dds->bytes_per_pixel = 8;
+            break;
         default:
             snprintf(error, error_size, "an unsupported pixel format (%u)", dxgi);
             return false;

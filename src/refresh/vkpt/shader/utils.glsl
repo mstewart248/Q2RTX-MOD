@@ -550,5 +550,32 @@ void perturb_tex_coord(uint material_id, uint texture_flags, float time, inout v
     }
 }
 
+// PT_LAYER_LIGHT_A/B (global_textures.h, pt_dlss_guide_albedo_share 3): one word per
+// field pixel of a split (glass, water) pixel -
+//   bits 0-15   the mean square root of that layer's light, a half float
+//   bits 16-21  how many lit frames went into it, 0 = none yet
+//   bits 22-31  the frame that wrote the word, mod 1024
+// Written by compositing.comp, read back by it a frame later and by
+// checkerboard_interleave.comp in the same frame.
+#define LAYER_LIGHT_MAX_FRAMES 63.0
+
+uint layer_light_pack(float mean_sqrt, float frames, int frame_idx)
+{
+    return (packHalf2x16(vec2(mean_sqrt, 0.0)) & 0xffffu)
+        | (uint(clamp(frames + 0.5, 0.0, LAYER_LIGHT_MAX_FRAMES)) << 16)
+        | ((uint(frame_idx) & 0x3ffu) << 22);
+}
+
+// False when frame `frame_idx` did not write `word`, or wrote that it has nothing. An
+// image never written holds whatever the memory held: the bounds take a NaN, an Inf
+// or a stray large number for empty too.
+bool layer_light_unpack(uint word, int frame_idx, out float mean_sqrt, out float frames)
+{
+    mean_sqrt = unpackHalf2x16(word & 0xffffu).x;
+    frames = float((word >> 16) & 63u);
+    return (word >> 22) == (uint(frame_idx) & 0x3ffu)
+        && frames > 0.0 && mean_sqrt >= 0.0 && mean_sqrt < 1e4;
+}
+
 
 #endif /*_GLSL_UTILS_GLSL*/

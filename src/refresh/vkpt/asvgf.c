@@ -399,6 +399,10 @@ vkpt_compositing(VkCommandBuffer cmd_buf)
 	END_PERF_MARKER(cmd_buf, PROFILER_COMPOSITING);
 
 	BARRIER_COMPUTE(cmd_buf, qvk.images[VKPT_IMG_ASVGF_COLOR]);
+	// pt_dlss_guide_albedo_share 3: each layer's light history, which the interleave
+	// reads next. Both halves of the pair: which one is _A swaps every frame.
+	BARRIER_COMPUTE(cmd_buf, qvk.images[VKPT_IMG_PT_LAYER_LIGHT_A]);
+	BARRIER_COMPUTE(cmd_buf, qvk.images[VKPT_IMG_PT_LAYER_LIGHT_B]);
 
 	return VK_SUCCESS;
 }

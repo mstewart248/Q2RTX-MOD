@@ -147,6 +147,14 @@ REQUIRED_BASEQ2 = [
     'baseq2/shaders.pkz',
 ]
 
+# The Mars sky's tables (sky_type 4, Doom 3's Mars maps): tools/skygen's, one
+# set per dust level, loose in baseq2/env. Tracked like the rest of baseq2/,
+# but *.dds is in .gitignore, so each was added with git add -f - listed here
+# so a release without them fails instead of quietly drawing Stroggos' sky.
+REQUIRED_BASEQ2 += ['baseq2/env/%s_mars_%s.dds' % (t, d)
+                    for d in ('clear', 'typical', 'dusty', 'storm')
+                    for t in ('transmittance', 'inscatter', 'irradiance')]
+
 # The stock media: required, and what --media-out splits into a zip of its own.
 MEDIA = [
     'baseq2/q2rtx_media.pkz',

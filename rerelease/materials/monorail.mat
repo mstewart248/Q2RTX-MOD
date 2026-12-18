@@ -132,7 +132,7 @@ doom3/textures/base_light/striplight3#a6df0de1:
 #	light_styles 1
 #	bsp_radiance 0
 #	default_radiance 1
-#	volumetric_scale 0.5
+	volumetric_scale 0.1
 
 # instance of doom3/textures/mcity/mcityc29rusty
 # monorail, created at (-1311 -5735 419)
@@ -154,7 +154,7 @@ doom3/textures/mcity/mcityc29rusty#da5201d3:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 2
-	light_factor 4
+	light_factor 8
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -208,7 +208,326 @@ doom3/textures/mcity/mcityc29rusty#8a25c2c2:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 2
+	light_factor 8
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/mcity/mcityc29rusty
+# monorail, created at (-1302 1169 408)
+# on brush entity *185 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/mcity/mcityc29rusty; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/mcity/mcityc29rusty#7b191066:
+#	texture_base doom3/textures/mcity/mcityc29rusty_d.tga
+#	texture_normals d3prog/c73a4ecb.tga
+#	texture_roughness d3prog/cb0f31f5.tga
+#	texture_emissive materialDev/doom3/textures/mcity/mcityc29rusty_d_emit_3.png
+#	texture_mask doom3/textures/mcity/mcityc29rusty_d*M3.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 2
+	light_factor 8
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlamp2
+# monorail, created at (-1124 1522 344)
+# Inherits everything from doom3/textures/base_door/doorlamp2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlamp2#f827ea37:
+#	texture_base doom3/textures/base_door/doorlamp2_d.tga
+#	texture_normals doom3/textures/base_door/doorlamp2_local.tga
+#	texture_roughness d3prog/f5fa1934.tga
+#	texture_emissive doom3/textures/base_door/doorlamp2_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 2.5
 	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/mcity/mcityc29rusty
+# monorail, created at (2750 3215 420)
+# on brush entity *165 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/mcity/mcityc29rusty; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/mcity/mcityc29rusty#7e468d95:
+#	texture_base doom3/textures/mcity/mcityc29rusty_d.tga
+#	texture_normals d3prog/c73a4ecb.tga
+#	texture_roughness d3prog/cb0f31f5.tga
+#	texture_emissive materialDev/doom3/textures/mcity/mcityc29rusty_d_emit_3.png
+#	texture_mask doom3/textures/mcity/mcityc29rusty_d*M3.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 2
+	light_factor 8
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/mcity/mcityc29rusty
+# monorail, created at (3151 3289 417)
+# on brush entity *166 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/mcity/mcityc29rusty; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/mcity/mcityc29rusty#f8cb9a82:
+#	texture_base doom3/textures/mcity/mcityc29rusty_d.tga
+#	texture_normals d3prog/c73a4ecb.tga
+#	texture_roughness d3prog/cb0f31f5.tga
+#	texture_emissive materialDev/doom3/textures/mcity/mcityc29rusty_d_emit_3.png
+#	texture_mask doom3/textures/mcity/mcityc29rusty_d*M3.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 2
+	light_factor 8
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/mcity/mcityc29rusty
+# monorail, created at (3753 3290 410)
+# on brush entity *167 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/mcity/mcityc29rusty; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/mcity/mcityc29rusty#58731c60:
+#	texture_base doom3/textures/mcity/mcityc29rusty_d.tga
+#	texture_normals d3prog/c73a4ecb.tga
+#	texture_roughness d3prog/cb0f31f5.tga
+#	texture_emissive materialDev/doom3/textures/mcity/mcityc29rusty_d_emit_3.png
+#	texture_mask doom3/textures/mcity/mcityc29rusty_d*M3.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 2
+	light_factor 8
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/mcity/mcityc29rusty
+# monorail, created at (7853 7327 431)
+# on brush entity *169 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/mcity/mcityc29rusty; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/mcity/mcityc29rusty#eeb80539:
+#	texture_base doom3/textures/mcity/mcityc29rusty_d.tga
+#	texture_normals d3prog/c73a4ecb.tga
+#	texture_roughness d3prog/cb0f31f5.tga
+#	texture_emissive materialDev/doom3/textures/mcity/mcityc29rusty_d_emit_3.png
+#	texture_mask doom3/textures/mcity/mcityc29rusty_d*M3.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 2
+	light_factor 8
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplightxl1
+# monorail, created at (-1533 -6460 324)
+# the model standing at (-1472 -6448 544) - keyed on that spot
+# Inherits everything from doom3/textures/base_light/striplightxl1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplightxl1#6b6ec21a:
+#	texture_base doom3/textures/base_light/striplightxl1_d.tga
+#	texture_normals d3prog/cc799c2b.tga
+#	texture_roughness d3prog/6a3de84f.tga
+#	texture_emissive doom3/textures/base_light/striplightxl1_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.5
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplightxl1
+# monorail, created at (-1500 -6561 324)
+# the model standing at (-1472 -6656 544) - keyed on that spot
+# Inherits everything from doom3/textures/base_light/striplightxl1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplightxl1#fb35f32a:
+#	texture_base doom3/textures/base_light/striplightxl1_d.tga
+#	texture_normals d3prog/cc799c2b.tga
+#	texture_roughness d3prog/6a3de84f.tga
+#	texture_emissive doom3/textures/base_light/striplightxl1_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.5
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight3
+# monorail, created at (-1717 -6723 402)
+# Inherits everything from doom3/textures/base_light/striplight3; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3#a485b2c4:
+#	texture_base doom3/textures/base_light/striplight3_d.tga
+#	texture_normals doom3/textures/base_light/striplight3_local.tga
+#	texture_roughness d3prog/49362049.tga
+#	texture_emissive doom3/textures/base_light/striplight3_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.5
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+#	volumetric_scale 0.5
+
+# instance of doom3/textures/base_light/striplight3
+# monorail, created at (-1633 -6306 324)
+# on brush entity *112 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/base_light/striplight3; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3#14bc6cc2:
+#	texture_base doom3/textures/base_light/striplight3_d.tga
+#	texture_normals doom3/textures/base_light/striplight3_local.tga
+#	texture_roughness d3prog/49362049.tga
+#	texture_emissive doom3/textures/base_light/striplight3_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+#	volumetric_scale 0.5
+
+# instance of doom3/textures/mcity/mcityc29rusty
+# monorail, created at (-1331 -6190 414)
+# on brush entity *111 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/mcity/mcityc29rusty; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/mcity/mcityc29rusty#a5a9acba:
+#	texture_base doom3/textures/mcity/mcityc29rusty_d.tga
+#	texture_normals d3prog/c73a4ecb.tga
+#	texture_roughness d3prog/cb0f31f5.tga
+#	texture_emissive materialDev/doom3/textures/mcity/mcityc29rusty_d_emit_3.png
+#	texture_mask doom3/textures/mcity/mcityc29rusty_d*M3.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 1
+	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/mcity/mcityc29rusty
+# monorail, created at (-1327 -7047 386)
+# on brush entity *107 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/mcity/mcityc29rusty; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/mcity/mcityc29rusty#22b3a5a5:
+#	texture_base doom3/textures/mcity/mcityc29rusty_d.tga
+#	texture_normals d3prog/c73a4ecb.tga
+#	texture_roughness d3prog/cb0f31f5.tga
+#	texture_emissive materialDev/doom3/textures/mcity/mcityc29rusty_d_emit_3.png
+#	texture_mask doom3/textures/mcity/mcityc29rusty_d*M3.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 2
+#	light_factor 8
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1

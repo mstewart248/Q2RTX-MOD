@@ -2241,7 +2241,8 @@ get_sunlight(
 
 		vec3 envmap = textureLod(TEX_PHYSICAL_SKY, envmap_direction.xzy, 0).rgb;
 
-		radiance = (global_ubo.sun_solid_angle * global_ubo.pt_env_scale) * envmap;
+		// sun_cone_gain: a sun smaller than its disc (Mars), physical_sky.c
+		radiance = (global_ubo.sun_solid_angle * global_ubo.pt_env_scale * (1.0 + global_ubo.sun_cone_gain)) * envmap;
 	}
 #else
 	// Fetch the average sun color from the resolved UBO - it's faster.
