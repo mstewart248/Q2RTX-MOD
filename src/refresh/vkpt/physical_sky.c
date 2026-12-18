@@ -555,6 +555,19 @@ static bool  have_last_sun_angles = false;
 // from whatever sun_elevation / sun_azimuth were just set to.
 static bool sun_cycle_restart = false;
 
+// THE SUN GOES WHERE IT IS PUT (Matt, 2026-12-17, Doom 3 mars_city1, sun
+// animation 1x: "I can't make it night by changing the sky elevation", then
+// "I changed to custom and change the time of day went back to custom now it's
+// black"). Under sun_animate the Custom sun is sun_elevation / sun_azimuth PLUS
+// everything the clock has added since it last started - and moving either cvar
+// did not restart that clock, so the slider only moved the START: 20 minutes
+// into a map at 1x (4.2 deg a minute) -20 on the slider was the sun 63 deg up.
+// Picking another time of day and back restarted the clock, which is why the
+// same slider then went straight to night. Raised by sun_angle_cvar_changed (a
+// menu slider, the console, the gamepad's sun stick, a map's stated hour);
+// vkpt_evaluate_sun_light restarts the Custom cycle from the new angle.
+static bool sun_angle_moved = false;
+
 // Whether the sky currently in use is the one the map gets to speak for. In
 // "rerelease" mode the map owns the sun outright; any other sky_type is the
 // player having asked for one particular sky, and a map does not overrule that.
@@ -1946,6 +1959,15 @@ vkpt_evaluate_sun_light(sun_light_t* light, const vec3_t sky_matrix[3], float ti
 		clock_new_preset = true;
 	}
 
+	// the Custom sun was moved by hand: it starts again from there
+	// (sun_angle_moved). A time of day keeps its own clock (sun_day).
+	if (sun_angle_moved)
+	{
+		sun_angle_moved = false;
+		if (preset == SUN_PRESET_NONE)
+			start_time = time;
+	}
+
 	if ((preset == SUN_PRESET_CURRENT_TIME) || (preset == SUN_PRESET_FAST_TIME))
 	{
 		bool fast_time = (preset == SUN_PRESET_FAST_TIME);
@@ -2354,6 +2376,14 @@ void physical_sky_cvar_changed(cvar_t *self)
     vkpt_reset_accumulation();
 }
 
+// sun_elevation / sun_azimuth: re-render, and restart the Custom sun's cycle
+// from the new angle (sun_angle_moved)
+static void sun_angle_cvar_changed(cvar_t *self)
+{
+    physical_sky_cvar_changed(self);
+    sun_angle_moved = true;
+}
+
 void InitialiseSkyCVars()
 {
     static char _rgb[3] = {'r', 'g', 'b'};
@@ -2368,10 +2398,10 @@ void InitialiseSkyCVars()
     }
 
     sun_elevation = Cvar_Get("sun_elevation", "45", 0);
-    sun_elevation->changed = physical_sky_cvar_changed;
+    sun_elevation->changed = sun_angle_cvar_changed;
 
     sun_azimuth = Cvar_Get("sun_azimuth", "345", 0); 
-    sun_azimuth->changed = physical_sky_cvar_changed;
+    sun_azimuth->changed = sun_angle_cvar_changed;
 
     sun_angle = Cvar_Get("sun_angle", "1.0", 0); 
     sun_angle->changed = physical_sky_cvar_changed;
