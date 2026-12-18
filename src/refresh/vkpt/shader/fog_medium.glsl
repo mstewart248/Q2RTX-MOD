@@ -292,14 +292,35 @@ float fog_debug_sky_vis  = 0.0;
    from a voxel centre above and outside a curved rock rim, +x runs clear over
    the roof and -z clear down outside the wall, so a point inside, under the
    rim, took that voxel's sky through the rim's corner - 172 dark points lit
-   5-100% offline, with mars_city1's 368-unit voxels. With (sight), when some
-   neighbours are lit, one short ray from the point to their exposure-weighted
-   centre against the static world settles it: blocked, and they are on the
-   other side of something - dropped. The point keeps its unlit neighbours or,
-   with none, gets -1 (the straight-up ray). Leaks offline: 0. */
+   5-100% offline, with mars_city1's 368-unit voxels. With (sight), a short ray
+   against the static world from the point to each LIT neighbour's centre
+   (pt_fog_sky_exposure_sight 1): blocked, and that one is on the other side of
+   something - dropped. The point keeps the rest or, with none, gets -1 (the
+   straight-up ray). 2 = one ray to the lit neighbours' exposure-weighted
+   centre, dropping them all if it is blocked: cheaper, but under the rim of an
+   OPEN roof that centre sits above the rim and the point lost the sky it sees
+   past it. Offline, doors shut: leaks 176 -> 2 (1 or 2); doors open: points
+   darkened 30-50% below what they see, 12 with 2, 1 with 1, at 3.3 rays a
+   tested point against 1. Only tested where pt_fog_sky_exposure's caller
+   finds the static world straight above (getSkyVisibility). */
 layout(set = GOD_RAYS_DESC_SET_IDX, binding = 10, r32ui) uniform readonly uimage3D IMG_SKY_EXPOSURE_READ;
 
 float fog_sky_exposure_read(vec3 p, bool sight);
+
+// THE SIGHT TEST's ray: is the static world between (p) and (target)?
+bool fog_sky_sight_blocked(vec3 p, vec3 target)
+{
+	vec3 to = target - p;
+	float dist = length(to);
+	if (dist <= 2.0)
+		return false;
+	rayQueryEXT rq;
+	rayQueryInitializeEXT(rq, FOG_TLAS, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT,
+		AS_FLAG_WORLD_STATIC,
+		p, 1.0, to / dist, dist);
+	while (rayQueryProceedEXT(rq)) {}
+	return rayQueryGetIntersectionTypeEXT(rq, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+}
 
 float fog_sky_exposure_lookup(vec3 p, bool sight)
 {
@@ -330,7 +351,9 @@ float fog_sky_exposure_read(vec3 p, bool sight)
 
 	float sum = 0.0;
 	float wsum = 0.0;
-	// the lit neighbours on their own, for THE SIGHT TEST
+	// THE SIGHT TEST: 1 = a ray to each lit neighbour, 2 = one to their centre
+	const int sight_mode = sight ? int(global_ubo.pt_fog_sky_exposure_sight) : 0;
+	// the lit neighbours on their own, for sight_mode 2
 	const float SIGHT_LIT = 0.02;
 	float lit_sum = 0.0;
 	float lit_wsum = 0.0;
@@ -366,38 +389,31 @@ float fog_sky_exposure_read(vec3 p, bool sight)
 			continue;
 
 		float e = float(t & 255u) / 255.0;
+		vec3 centre = global_ubo.sky_exposure_origin + (vec3(c) + vec3(0.5)) * global_ubo.sky_exposure_voxel;
+
+		// a lit neighbour on the far side of something lends no sky
+		if (sight_mode == 1 && e > SIGHT_LIT && fog_sky_sight_blocked(p, centre))
+			continue;
+
 		sum  += w * e;
 		wsum += w;
 		if (e > SIGHT_LIT)
 		{
 			lit_sum    += w * e;
 			lit_wsum   += w;
-			lit_centre += (w * e) * (global_ubo.sky_exposure_origin + (vec3(c) + vec3(0.5)) * global_ubo.sky_exposure_voxel);
+			lit_centre += (w * e) * centre;
 		}
 	}
 
 	if (wsum < 0.02)
 		return -1.0;
 
-	if (sight && global_ubo.pt_fog_sky_exposure_sight != 0.0 && lit_sum > 0.0)
+	if (sight_mode >= 2 && lit_sum > 0.0 && fog_sky_sight_blocked(p, lit_centre / lit_sum))
 	{
-		vec3 to = lit_centre / lit_sum - p;
-		float dist = length(to);
-		if (dist > 2.0)
-		{
-			rayQueryEXT rq;
-			rayQueryInitializeEXT(rq, FOG_TLAS, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT,
-				AS_FLAG_WORLD_STATIC,
-				p, 1.0, to / dist, dist);
-			while (rayQueryProceedEXT(rq)) {}
-			if (rayQueryGetIntersectionTypeEXT(rq, true) != gl_RayQueryCommittedIntersectionNoneEXT)
-			{
-				sum  -= lit_sum;
-				wsum -= lit_wsum;
-				if (wsum < 0.02)
-					return -1.0;
-			}
-		}
+		sum  -= lit_sum;
+		wsum -= lit_wsum;
+		if (wsum < 0.02)
+			return -1.0;
 	}
 
 	return max(sum, 0.0) / wsum;
@@ -2222,8 +2238,10 @@ vec3 getFogColorMap(vec3 p)
 		vec3 white = vec3(global_ubo.fog_color_r, global_ubo.fog_color_g, global_ubo.fog_color_b);
 		vec3 sky = vec3(global_ubo.fog_sky_r, global_ubo.fog_sky_g, global_ubo.fog_sky_b);
 		float sky_peak = max(sky.r, max(sky.g, sky.b));
-		// with THE SIGHT TEST: the haze inside the shut hangar went red the same way
-		float e = fog_sky_exposure_read(p, true);
+		// without THE SIGHT TEST: here it would run on every outdoor sample (no
+		// straight-up ray to tell open sky from a roof), and this colour is only
+		// used under a Doom 3 map's own painted sky, not the Mars physical one
+		float e = fog_sky_exposure_read(p, false);
 		if (e <= 0.0 || sky_peak <= 1e-6)
 			return white;
 		float w = 1.0 - pow(1.0 - clamp(e, 0.0, 1.0), global_ubo.pt_fog_d3_sky_tint);

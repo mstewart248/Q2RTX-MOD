@@ -727,7 +727,24 @@ void main()
 	// sub-samples walk back over the step and must not follow it there.
 	float ray_begin = offset;
 
-	offset += getStep(offset, density) * (rand(pixelPos.xy) - 1);
+	/* AT MOST pt_fog_max_steps STEPS A RAY (Matt, 2026-12-17, photo mode out on
+	   Doom 3's mars_city1: volumetrics 322 ms, 514 ms looking at the sky, against
+	   19.5 ms on Quake II - "This has to be a bug"). getStep is a fixed length
+	   (no map fog: no_map_fog density 1 -> 5 x pt_fog_step 8 = 40 units) and
+	   the march walks every step of it out to whatever the ray hits; mars_city1's
+	   sky box stands 10-25 thousand units out, so a sky pixel was hundreds of
+	   steps, each with its light picks, light ray and sky lookups. The cost was
+	   ray LENGTH (11-27 mpterra 149 ms, 12-14 enpro 65-150 ms: the same).
+	   A ray longer than pt_fog_max_steps of its own steps takes longer ones
+	   instead: the same number of steps out to the sky box as across a big room.
+	   Every sum in the loop is per unit of length (stepLength * density), so
+	   nothing changes but how finely a long ray is sampled, and the jitter
+	   below moves the samples every frame, so photo mode's accumulation still
+	   fills in between them. 0 = no cap, as before. */
+	const float min_step = (global_ubo.pt_fog_max_steps > 0.0)
+		? max(distance - offset, 0.0) / global_ubo.pt_fog_max_steps : 0.0;
+
+	offset += max(getStep(offset, density), min_step) * (rand(pixelPos.xy) - 1);
 
 	// Where this ray goes in the shadow map (ShadowUVZ), and the density each step
 	// is taken with: read where the one before it ended (GetMarchMedium), the
@@ -751,7 +768,7 @@ void main()
 		while (true)
 		{
 			float density = next_density;
-			float stepLength = getStep(offset, density);
+			float stepLength = max(getStep(offset, density), min_step);
 			offset += stepLength;
 			if (offset >= distance)
 				break;
@@ -777,7 +794,7 @@ void main()
 	else while(true)
 	{
 		float density = next_density;
-		float stepLength = getStep(offset, density);
+		float stepLength = max(getStep(offset, density), min_step);
 
 		float seg_begin = max(offset, ray_begin);
 		offset += stepLength;
