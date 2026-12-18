@@ -1611,6 +1611,8 @@ doom3/textures/common/entitygui@93:
 # doom3/textures/common/entitygui@96 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@96:
 	emissive_factor 0.1
+	kind GLASS
+	is_light 1
 
 # doom3/textures/base_wall/sopanel19#ffae15 had no entry: written by 'mat save' / mat author
 doom3/textures/base_wall/sopanel19#ffae15:
@@ -3035,3 +3037,32 @@ doom3/models/items/armor/armor:
 # doom3/particles/mono_ventsteam_wide_colored/smokepuff had no entry: written by 'mat save' / mat author
 doom3/particles/mono_ventsteam_wide_colored/smokepuff:
 	light_factor 1
+
+# doom3/textures/object/modconsole4 had no entry: written by 'mat save' / mat author
+doom3/textures/object/modconsole4:
+	kind REGULAR
+
+# doom3/models/mapobjects/dropship/dropshipglassns had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/dropship/dropshipglassns:
+	kind CHROME
+	texture_roughness materialDev/doom3/textures/sfx/paneglass1_W_rough.png
+	texture_metallic materialDev/doom3/textures/sfx/paneglass1_W_metal.png
+
+# doom3/models/mapobjects/dropship/dropshipns had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/dropship/dropshipns:
+	metalness_factor 1
+
+# doom3/particles/bioscan_beam/bioscansmoke had no entry: written by 'mat save' / mat author
+doom3/particles/bioscan_beam/bioscansmoke:
+	emissive_factor 5
+	is_light 1
+
+# doom3/textures/common/entitygui2@97 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui2@97:
+	kind GLASS
+	is_light 1
+
+# doom3/textures/mcity/mcityc6_2 had no entry: written by 'mat save' / mat author
+doom3/textures/mcity/mcityc6_2:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/mcity/mcityc6_2_metal.png

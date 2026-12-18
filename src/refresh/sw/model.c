@@ -41,7 +41,7 @@ static void ProcessTexinfo(bsp_t *bsp)
     mtexinfo_t *tex;
     int i;
     vec_t len1, len2;
-    char name[MAX_QPATH];
+    char name[MAX_OSPATH];      // "textures/../doom3/<material>.wal" before it is normalized
     imageflags_t flags;
 
     tex = bsp->texinfo;

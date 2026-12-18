@@ -276,7 +276,7 @@ cvar_t *cvar_vk_validation = NULL;
 cvar_t *cvar_tm_exposure_speed_bots = NULL;	// prepare_ubo: the eye's speed-up in a Bot Match
 static cvar_t *cvar_tm_readback_jump = NULL;	// R_RenderFrame_RTX: a one-frame exposure readback spike
 static cvar_t *cvar_d3_eye_adapt = NULL;	// prepare_ubo: how much the eye adapts on Doom 3 maps, 0..1
-static cvar_t *cvar_d3_eye_settle = NULL;	// prepare_ubo: the slow eye's time constant, seconds
+static cvar_t *cvar_d3_eye_hold = NULL;	// prepare_ubo: seconds a brightening must last before the steady eye follows it
 
 extern uiStatic_t uis;
 
@@ -4582,6 +4582,9 @@ static void fill_model_instance(ModelInstance* instance, const entity_t* entity,
 	// the invisibility powerup: water all over (compute_mesh_material_flags)
 	if (entity->flags & RF_CLOAK)
 		instance->texture_flags |= TEXTURE_FLAG_CLOAK;
+	// Doom 3 architecture the fog's sky bake counts as solid (pt_fog_sky_exposure_arch)
+	if (entity->d3_sky_bake && cvar_pt_fog_sky_exposure_arch && cvar_pt_fog_sky_exposure_arch->integer)
+		instance->texture_flags |= TEXTURE_FLAG_SKY_BAKE;
 	instance->instance_pad0 = instance->instance_pad1 = instance->instance_pad2 = 0;
 	instance->melt_z0 = instance->melt_height = 0.f;
 	instance->fade_material = 0;
@@ -8368,14 +8371,17 @@ prepare_ubo(refdef_t *fd, mleaf_t* viewleaf, const reference_mode_t* ref_mode, c
 
 	// d3_eye_adapt: how much the eye adapts on a Doom 3 map (Matt, 12-16: "if
 	// you are hit with anything you are blind for a very long time"). 1 = as
-	// before; lower lifts the picture back toward a slow eye that follows the
-	// room over d3_eye_settle seconds, so a hit or a fireball darkens it that
-	// much less, and 0 leaves the slow eye alone. Live; tone_mapping_curve.comp
-	// says how. Every other map keeps the usual eye.
+	// before; lower lifts the picture back toward a steady eye that ignores any
+	// brightening shorter than d3_eye_hold seconds (a hit, a fireball, muzzle
+	// flashes), so they darken it that much less, and 0 leaves the steady eye
+	// alone: no flash darkens the view. It is never darker than the usual eye
+	// (12-17: the first version's 10-second slow eye was, after every flash -
+	// "darken but never recover"). Live; tone_mapping_curve.comp says how.
+	// Every other map keeps the usual eye.
 	{
 		const bool d3_map = vkpt_refdef.bsp_mesh_world_loaded && vkpt_refdef.bsp_mesh_world.d3;
 		ubo->eye_adapt_lift = d3_map ? 1.f - Cvar_ClampValue(cvar_d3_eye_adapt, 0.f, 1.f) : 0.f;
-		ubo->eye_adapt_settle = max(cvar_d3_eye_settle->value, 0.f);
+		ubo->eye_adapt_hold = max(cvar_d3_eye_hold->value, 0.f);
 	}
 
 	// A Quake III sun lights the haze as brightly as at pt_q3_sun_scale 0.1 (Matt liked
@@ -9261,6 +9267,39 @@ static void fog_window_list(QVKUniformBuffer_t *ubo, bool run_froxel, const vec3
 		ubo->fog_window_lights[k >> 2][k & 3] = (float)best_index[k];
 }
 
+/* THE ARCHITECTURE SETTLES (god_rays.c, pt_fog_sky_exposure_arch): the Doom 3
+   models the fog's sky bake counts as solid (entity_t.d3_sky_bake) as one
+   number - which, where, in what pose - so god_rays.c can tell when they move
+   and when they have stopped. 0 = none, or the cvar off. */
+static uint32_t sky_bake_hash(uint32_t h, const void* data, size_t size)
+{
+	const byte* b = data;
+	for (size_t i = 0; i < size; i++)
+		h = (h ^ b[i]) * 16777619u;     // FNV-1a
+	return h;
+}
+
+static uint32_t sky_bake_signature(const refdef_t* fd)
+{
+	if (!cvar_pt_fog_sky_exposure_arch || !cvar_pt_fog_sky_exposure_arch->integer || !fd)
+		return 0;
+	uint32_t h = 2166136261u;
+	bool any = false;
+	for (int i = 0; i < fd->num_entities; i++)
+	{
+		const entity_t* e = fd->entities + i;
+		if (!e->d3_sky_bake)
+			continue;
+		any = true;
+		h = sky_bake_hash(h, &e->model, sizeof(e->model));
+		h = sky_bake_hash(h, e->origin, sizeof(e->origin));
+		h = sky_bake_hash(h, e->angles, sizeof(e->angles));
+		if (e->joints && e->num_joints > 0)
+			h = sky_bake_hash(h, e->joints, (size_t)e->num_joints * 12 * sizeof(float));
+	}
+	return any ? (h ? h : 1u) : 0u;
+}
+
 /* THE FRAME'S CPU HALF, shared with the D3D12 renderer: everything
    R_RenderFrame_RTX did before its first command buffer, except what is
    Vulkan's own (cpu_bench's screen, the async-fog queue switch, NVIDIA Flow).
@@ -9712,6 +9751,12 @@ vkpt_prepare_frame(refdef_t *fd, int waterLevel, vkpt_frame_prep_t *prep)
 		shadowmap_view_proj,
 		&shadowmap_depth_scale,
 		ref_mode.enable_accumulation && num_accumulated_frames > 1);
+
+	// THE ARCHITECTURE SETTLES (god_rays.c): where the Doom 3 models the fog's
+	// sky bake counts stand now - before prepare_ubo decides what is baked
+	// (not the menu's model view, which has none of them)
+	if (render_world)
+		vkpt_sky_exposure_architecture(sky_bake_signature(fd));
 
 	vkpt_god_rays_prepare_ubo(
 		ubo,
@@ -12817,7 +12862,7 @@ vkpt_init_frontend(void)
 	cvar_tm_readback_jump = Cvar_Get("tm_readback_jump", "3", 0);
 	// the Doom 3 effects page's "eye adaptation" slider: 1 = as before (prepare_ubo)
 	cvar_d3_eye_adapt = Cvar_Get("d3_eye_adapt", "1", CVAR_ARCHIVE);
-	cvar_d3_eye_settle = Cvar_Get("d3_eye_settle", "10", CVAR_ARCHIVE);
+	cvar_d3_eye_hold = Cvar_Get("d3_eye_hold", "2", CVAR_ARCHIVE);
 
 	cvar_flt_temporal_hf->changed = temporal_cvar_changed;
 	cvar_flt_temporal_lf->changed = temporal_cvar_changed;

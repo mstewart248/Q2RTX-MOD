@@ -169,6 +169,14 @@ static struct {
 	bool     started;
 	bool     reported;
 	bool     wanted;      // pt_fog_sky_exposure as resolved for this frame's sky
+	bool     readable;    // a bake of this map has finished: read it while another runs
+	// THE ARCHITECTURE SETTLES: the marked Doom 3 models as last seen, whether
+	// they have moved since the last bake, and for how many frames they have
+	// stood still since
+	uint32_t arch_signature;
+	bool     arch_moved;
+	int      arch_still;
+	bool     arch_rebake; // this bake is for them (its report says so)
 } sky_exposure;
 
 enum {
@@ -799,6 +807,36 @@ void vkpt_sky_exposure_restart(void)
 	restart_sky_exposure_bake();
 }
 
+/* THE ARCHITECTURE SETTLES (pt_fog_sky_exposure_arch; Matt, 2026-12-17,
+   mars_city1's hangar). The bake counts the Doom 3 models the client marks
+   (entity_t.d3_sky_bake) as they stood when it ran. When they move - the
+   hangar's doors opening for the shuttle and shutting behind it - it bakes
+   again once they have stood still SKY_EXPOSURE_ARCH_SETTLE frames, so it bakes
+   the place as it is now rather than every step of the way. The fog reads the
+   old bake while the new one runs (sky_exposure.readable). (signature) is
+   main.c sky_bake_signature's, every frame: 0 = none marked, or the cvar off -
+   turning it on or off is a move like any other. */
+#define SKY_EXPOSURE_ARCH_SETTLE    30
+
+void vkpt_sky_exposure_architecture(uint32_t signature)
+{
+	if (signature != sky_exposure.arch_signature)
+	{
+		sky_exposure.arch_signature = signature;
+		sky_exposure.arch_moved = true;
+		sky_exposure.arch_still = 0;
+		return;
+	}
+	if (!sky_exposure.arch_moved || ++sky_exposure.arch_still < SKY_EXPOSURE_ARCH_SETTLE)
+		return;
+	sky_exposure.arch_moved = false;
+	if (sky_exposure.have_map)
+	{
+		restart_sky_exposure_bake();
+		sky_exposure.arch_rebake = true;
+	}
+}
+
 /*
 =================
 vkpt_sky_exposure_fit_map
@@ -830,6 +868,12 @@ bool vkpt_sky_exposure_fit_map(bsp_t* bsp, const aabb_t* world_aabb, uint32_t* b
 	sky_exposure.have_map = false;
 	sky_exposure.total = 0;
 	restart_sky_exposure_bake();
+	// a new map: nothing of its baked yet, and its architecture not yet seen
+	sky_exposure.readable = false;
+	sky_exposure.arch_signature = 0;
+	sky_exposure.arch_moved = false;
+	sky_exposure.arch_still = 0;
+	sky_exposure.arch_rebake = false;
 
 	if (!bsp || !bsp->nodes || !world_aabb || !bits)
 		return false;
@@ -1063,16 +1107,27 @@ void vkpt_god_rays_prepare_ubo(
 		&& (int)cvar_pt_fog_sky_exposure_rays->value != sky_exposure.rays)
 		restart_sky_exposure_bake();
 
-	bool baked = sky_exposure.have_map && god_rays.froxel_initialized
+	const bool finished = sky_exposure.have_map && god_rays.froxel_initialized
 	          && sky_exposure.next >= sky_exposure.total
 	          && sky_exposure.frame - sky_exposure.done_frame > MAX_FRAMES_IN_FLIGHT;
 
-	if (baked && !sky_exposure.reported)
+	/* A BAKE OVER A FINISHED ONE (THE ARCHITECTURE SETTLES, a changed ray count,
+	   D3D12's dropped batch) is read while it runs: each voxel is whole, the old
+	   bake's or the new one's. Only a map's first waits for its last batch. */
+	if (!sky_exposure.have_map || !god_rays.froxel_initialized)
+		sky_exposure.readable = false;
+	else if (finished)
+		sky_exposure.readable = true;
+	const bool baked = finished || sky_exposure.readable;
+
+	if (finished && !sky_exposure.reported)
 	{
 		sky_exposure.reported = true;
-		Com_Printf("sky exposure: baked %u voxels at %d rays in %u frames\n",
+		Com_Printf("sky exposure: baked %u voxels at %d rays in %u frames%s\n",
 			sky_exposure.total, sky_exposure.rays,
-			sky_exposure.done_frame - sky_exposure.start_frame + 1);
+			sky_exposure.done_frame - sky_exposure.start_frame + 1,
+			sky_exposure.arch_rebake ? " (again: Doom 3 architecture moved)" : "");
+		sky_exposure.arch_rebake = false;
 	}
 
 	VectorCopy(sky_exposure.origin, ubo->sky_exposure_origin);

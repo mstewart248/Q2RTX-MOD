@@ -314,41 +314,74 @@ void main()
         /* HOW MUCH THE EYE ADAPTS (amount = 1 - eye_adapt_lift: main.c
            d3_eye_adapt, 1 off Doom 3 maps). Matt, 2026-12-16: "in doom3 if you
            are hit with anything you are blind for a very long time". A fireball
-           in the face takes the
-           measured luminance to tm_max_luminance, up to 10 stops over a Doom 3
-           room (recycling1 sits near 0.009, recycling2 near 0.0012); the eye
-           above goes after it at tm_exposure_speed_up 2 a second and comes back
-           at _down 1, so the room is several stops dark for a second or two.
+           in the face takes the measured luminance to tm_max_luminance, up to 10
+           stops over a Doom 3 room (recycling1 sits near 0.009, recycling2 near
+           0.0012); the eye above goes after it at tm_exposure_speed_up 2 a second
+           and comes back at _down 1, so the room is several stops dark for a
+           second or two.
 
-           Beside that eye, a slow one follows the same measurement with a time
-           constant of eye_adapt_settle seconds (0: it holds where it is), so a
-           flash barely moves it, but a new room's light does, in time. The
-           picture is lifted from the usual eye's exposure toward the slow eye's
-           by 1 - amount, in log2: 1 = as before, 0.5 = half the darkening, 0 =
-           the slow eye alone. For the map's first EYE_WARMUP seconds the slow
-           eye is the usual one, so a map never opens at the exposure of a black
-           first frame. tone_mapping_apply.comp scales the frame by
-           exp2(eye_log_scale) before the whole tone mapping, which reads the
-           curve and the adapted luminance as if the scene were that much
-           brighter - the exposure the slider asks for. Kept for every map, so
-           moving the slider mid-game starts from where the slow eye already is. */
+           THE STEADY EYE, beside it, is the same eye with flashes taken out: it
+           follows the measurement at the same speeds, except that while the
+           measurement stands more than EYE_FLASH_STOPS over it, it waits - for
+           eye_adapt_hold seconds of that without a break - before following it
+           up. A hit, a fireball, an explosion or a burst of muzzle flashes is
+           over before then and never moves it; a brighter room, or a light you
+           keep looking at, does, that much later. Darker, it follows at once.
+           And it is never above the usual eye, so it can only take darkening
+           away, never add any.
+
+           12-17 (Matt: "makes the lighten darken but never recover. It should
+           prevent the darkening"): the first version's slow eye followed the
+           measurement with a 10-second time constant both ways, so every flash
+           pushed it up a little and the picture was then exposed for that,
+           darker than the usual eye, for tens of seconds after - several hits,
+           several times over. Same with walking from a bright room into a dark
+           one.
+
+           The picture is lifted from the usual eye's exposure toward the steady
+           eye's by 1 - amount, in log2: 1 = as before, 0 = the steady eye
+           alone. For the map's first EYE_WARMUP seconds the steady eye is the
+           usual one, so a map never opens at the exposure of a black first
+           frame. tone_mapping_apply.comp scales the frame by exp2(eye_log_scale)
+           before the whole tone mapping, which reads the curve and the adapted
+           luminance as if the scene were that much brighter - the exposure the
+           slider asks for. Kept for every map, so moving the slider mid-game
+           starts from where the steady eye already is. */
         {
             const float EYE_WARMUP = 3.0;
+            const float EYE_FLASH_STOPS = 0.5;    // a rise past this is a flash until it has lasted
             const bool reset = PUSH_RESET_CURVE != 0.0;
-            float log_slow = tonemap_buffer.eye_slow_log_lum;
+            const float dt = max(PUSH_FRAME_TIME, 0.0);
+            float log_steady = tonemap_buffer.eye_steady_log_lum;
             float age = reset ? 0.0 : tonemap_buffer.eye_age;
+            float flash_time = reset ? 0.0 : tonemap_buffer.eye_flash_time;
 
             if(reset || age < EYE_WARMUP)
-                log_slow = log_target_lum;
-            else if(global_ubo.eye_adapt_settle > 0.0)
-                log_slow = mix(log_measured_lum, log_slow, exp(-PUSH_FRAME_TIME / global_ubo.eye_adapt_settle));
+            {
+                log_steady = log_target_lum;
+                flash_time = 0.0;
+            }
+            else
+            {
+                const bool flash = log_measured_lum > log_steady + EYE_FLASH_STOPS;
+                flash_time = flash ? flash_time + dt : 0.0;
+
+                // waits out a flash; otherwise the usual eye's own step
+                if(!flash || flash_time >= global_ubo.eye_adapt_hold)
+                {
+                    const float speed = (log_steady < log_measured_lum) ? global_ubo.tm_exposure_speed_up : global_ubo.tm_exposure_speed_down;
+                    log_steady = mix(log_measured_lum, log_steady, exp(-dt * speed));
+                }
+                log_steady = min(log_steady, log_target_lum);
+            }
 
             const float lift = clamp(global_ubo.eye_adapt_lift, 0.0, 1.0);    // 1 - amount
-            const float eye_log_scale = lift * (log_target_lum - log_slow);
+            const float eye_log_scale = lift * (log_target_lum - log_steady);  // >= 0: only ever brighter
 
-            tonemap_buffer.eye_slow_log_lum = log_slow;
-            tonemap_buffer.eye_age = min(age + max(PUSH_FRAME_TIME, 0.0), 1e6);
+            tonemap_buffer.eye_steady_log_lum = log_steady;
+            tonemap_buffer.eye_age = min(age + dt, 1e6);
             tonemap_buffer.eye_log_scale = eye_log_scale;
+            tonemap_buffer.eye_flash_time = min(flash_time, 1e6);
 
             // what the picture is exposed for: every glow, sprite and effect
             // scaled by the exposure (main.c prev_adapted_luminance) keeps its

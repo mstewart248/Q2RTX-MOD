@@ -197,7 +197,7 @@ void main()
     input_color /= STORAGE_SCALE_HDR;
 
     // HOW MUCH THE EYE ADAPTS (d3_eye_adapt, tone_mapping_curve.comp): the frame
-    // lifted toward the slow eye's exposure before any of the mapping below, so
+    // lifted toward the steady eye's exposure before any of the mapping below, so
     // the curve, the Reinhard term and HDR all see it alike. 0 (exactly 1x) at
     // 100%, off Doom 3 maps and after a reset.
     input_color *= exp2(tonemap_buffer.eye_log_scale);

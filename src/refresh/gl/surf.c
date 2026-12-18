@@ -936,7 +936,7 @@ void GL_FreeWorld(void)
 
 void GL_LoadWorld(const char *name)
 {
-    char buffer[MAX_QPATH];
+    char buffer[MAX_OSPATH];    // "textures/../doom3/<material>.wal" before it is normalized
     size_t size;
     bsp_t *bsp;
     mtexinfo_t *info;

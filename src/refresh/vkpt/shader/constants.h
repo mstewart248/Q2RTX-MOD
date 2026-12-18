@@ -311,6 +311,11 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 // glows only (MATERIAL_W13_D3_COLORED): a model the game draws, from its
 // instance (ModelInstance.texture_flags), never over a face's own light
 #define TEXTURE_FLAG_D3_TINT         0x40000000
+// THE SKY BAKE SEES DOOM 3'S MOVING ARCHITECTURE (pt_fog_sky_exposure_arch): a
+// model the client marked (entity_t.d3_sky_bake - mars_city1's hangar roof),
+// from its instance (ModelInstance.texture_flags). sky_exposure_bake.comp
+// counts its triangles as solid, as it does the static level's.
+#define TEXTURE_FLAG_SKY_BAKE        0x20000000
 #define TEXTURE_FLAG_D3_LIGHT_BITS   (TEXTURE_FLAG_D3_LIGHT | TEXTURE_FLAG_D3_TINT | ((MAX_D3_LIGHTS - 1) << TEXTURE_FLAG_D3_LIGHT_SHIFT))
 #define MAX_D3_LIGHTS                2048       // bsp.h BSP_D3_MAX_LIVE_LIGHTS
 // the lights that show Doom 3's spectrum glows (client doom3.c D3_SPECTRUM_LIGHTS)

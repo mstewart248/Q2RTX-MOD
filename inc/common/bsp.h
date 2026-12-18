@@ -43,7 +43,12 @@ typedef struct mtexinfo_s {  // used internally due to name len probs //ZOID
     // MAX_QPATH rather than the on-disk MAX_TEXNAME: a Quake III map names its
     // surfaces by shader path ("base_wall/c_met5_2" with "textures/" taken
     // off, or "../models/mapobjects/..."), and those run past 32 characters.
-    char                name[MAX_QPATH];
+    // Twice that since 2026-12-17: a Doom 3 map's is "../doom3/<material>"
+    // (bsp_d3.c), and mars_city1's loading platform under the crates,
+    // "models/mapobjects/lab/loadingplatform/loadingplatformtex", came to 65 -
+    // cut short, it found no material and drew nothing, though it still stood
+    // there to walk on (Matt: "These boxes in mars city are floating").
+    char                name[MAX_QPATH * 2];
 
 #if USE_REF
     int                 radiance;

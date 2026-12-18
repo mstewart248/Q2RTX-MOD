@@ -2439,3 +2439,36 @@ doom3/models/mapobjects/swinglights/swinglighttex2#edfe961c:
 #	light_styles 1
 #	bsp_radiance 1
 #	default_radiance 1
+
+# instance of doom3/textures/common/entitygui@256
+# mars_city1, created at (-3597 -3626 247)
+# the model standing at (-3616 -3632 192) - keyed on that spot
+# Inherits everything from doom3/textures/common/entitygui@256; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/common/entitygui@256#dc5b3dbd:
+	# a solid screen: no cut-out where the GUI draws nothing (the man behind
+	# showed through it)
+	texture_mask 0
+	# not a mirror: slot 256's painted roughness (black_K_rough_3.png, doom3.mat)
+	# is 0 everywhere; this is the floor under it
+	roughness_override 0.5
+#	texture_base d3gui/black*K.wal
+#	texture_roughness materialDev/d3gui/black_K_rough_3.png
+#	texture_emissive **d3gui_256**
+#	texture_mask **d3guimask_256**
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.1
+#	light_factor 8
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 0.1

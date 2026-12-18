@@ -40,6 +40,17 @@ edge for the depth slices to quantise.
 STATIC WORLD ONLY (AS_FLAG_WORLD_STATIC). Doors, the fan, monsters and items are
 left out; fog_sky_dynamic_visibility adds the moving part back per sample.
 
+...AND DOOM 3'S MOVING ARCHITECTURE (pt_fog_sky_exposure_arch; Matt, 2026-12-17,
+mars_city1's hangar). The hangar's roof is a cinematic model whose doors open
+only while the shuttle lands. Left out, the bake saw the sky through the shut
+doors, and the one ray straight up per sample put it back only right under
+them: everywhere that ray met the level instead - the rock walls, the roof's
+static rim - the haze was lit by sky seen past the doors at an angle. A model
+the client marks (entity_t.d3_sky_bake) carries TEXTURE_FLAG_SKY_BAKE on its
+triangles; the bake's level ray counts those as solid too. god_rays.c bakes
+again once the marked models have stood still after moving (THE ARCHITECTURE
+SETTLES), so the bake is of the doors as they now are.
+
 "REACHES A SKY FACE", NOT "ESCAPES": the same rule as FOG_SKY_REQUIRE_HIT. Trace
 the sky faces alone for their distance, then the level up to it. A direction
 that escapes into nothing is not sky.
@@ -68,15 +79,22 @@ half-converged - it is simply not read until the last batch has landed.
 
 #version 460
 #extension GL_GOOGLE_include_directive    : enable
+#extension GL_EXT_nonuniform_qualifier    : enable
 #extension GL_EXT_ray_query               : enable
 
 #include "constants.h"
+#include "utils.glsl"
 
 #define GOD_RAYS_DESC_SET_IDX 0
 #include "god_rays_shared.h"
 
 #define GLOBAL_UBO_DESC_SET_IDX 2
 #include "global_ubo.h"
+
+// the marked architecture's triangles (pt_fog_sky_exposure_arch)
+#define VERTEX_BUFFER_DESC_SET_IDX 1
+#define VERTEX_READONLY 1
+#include "vertex_buffer.h"
 
 layout(set = GOD_RAYS_DESC_SET_IDX, binding = 10, r32ui) uniform writeonly uimage3D IMG_SKY_EXPOSURE;
 
@@ -95,6 +113,76 @@ uint hash_u32(uint x)
 	return x;
 }
 
+/* A candidate the level ray met (pt_fog_sky_exposure_arch): solid if it is the
+   static world - as the old ray, which traced nothing else - or a triangle of
+   a marked model (TEXTURE_FLAG_SKY_BAKE). A static mesh's instance holds its
+   flags; a posed one's were copied onto each triangle (instance_geometry.comp).
+   Same lookup as masked_test.h get_model_index_and_prim_offset. */
+bool candidate_is_solid(int instance, int custom, int geometry, int prim)
+{
+	int model_index = instance_buffer.tlas_instance_model_indices[instance];
+	if (custom == VERTEX_BUFFER_WORLD && model_index < 0)
+		return true;
+
+	uint prim_offset;
+	uint flags = 0u;
+	if (model_index >= 0)
+	{
+		model_index += geometry;
+		prim_offset = instance_buffer.model_instances[model_index].render_prim_offset;
+		flags = instance_buffer.model_instances[model_index].texture_flags;
+	}
+	else
+	{
+		prim_offset = instance_buffer.tlas_instance_prim_offsets[instance]
+		            + uint(geometry) * PT_CLUSTER_TRIANGLES;
+	}
+	flags |= primitive_buffers[nonuniformEXT(custom)].primitives[prim_offset + uint(prim)].texture_flags;
+	return (flags & TEXTURE_FLAG_SKY_BAKE) != 0u;
+}
+
+/* Where the first solid thing lies along (dir) from (p), between t_min and
+   t_max: the static level, and with pt_fog_sky_exposure_arch the marked
+   architecture too. -1 = nothing. (closest) = the nearest; otherwise any one,
+   for a yes-or-no test (cheaper: it stops at the first). */
+float level_hit(vec3 p, float t_min, vec3 dir, float t_max, bool closest)
+{
+	const uint stop = closest ? 0u : gl_RayFlagsTerminateOnFirstHitEXT;
+	rayQueryEXT rq;
+	if (global_ubo.pt_fog_sky_exposure_arch == 0.0)
+	{
+		rayQueryInitializeEXT(rq, FOG_TLAS, stop | gl_RayFlagsOpaqueEXT,
+			AS_FLAG_WORLD_STATIC,
+			p, t_min, dir, t_max);
+		while (rayQueryProceedEXT(rq)) {}
+	}
+	else
+	{
+		// every opaque instance's triangles as candidates, the solid ones confirmed
+		rayQueryInitializeEXT(rq, FOG_TLAS, stop | gl_RayFlagsNoOpaqueEXT,
+			AS_FLAG_OPAQUE,
+			p, t_min, dir, t_max);
+		while (rayQueryProceedEXT(rq))
+		{
+			if (rayQueryGetIntersectionTypeEXT(rq, false) != gl_RayQueryCandidateIntersectionTriangleEXT)
+				continue;
+			if (candidate_is_solid(rayQueryGetIntersectionInstanceIdEXT(rq, false),
+			                       rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false),
+			                       rayQueryGetIntersectionGeometryIndexEXT(rq, false),
+			                       rayQueryGetIntersectionPrimitiveIndexEXT(rq, false)))
+				rayQueryConfirmIntersectionEXT(rq);
+		}
+	}
+	if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT)
+		return -1.0;
+	return rayQueryGetIntersectionTEXT(rq, true);
+}
+
+bool level_blocks(vec3 p, float t_min, vec3 dir, float t_max)
+{
+	return level_hit(p, t_min, dir, t_max, false) >= 0.0;
+}
+
 bool direction_sees_sky(vec3 p, vec3 dir)
 {
 	rayQueryEXT rs;
@@ -109,31 +197,21 @@ bool direction_sees_sky(vec3 p, vec3 dir)
 
 	float t_sky = rayQueryGetIntersectionTEXT(rs, true);
 
-	rayQueryEXT rq;
-	rayQueryInitializeEXT(rq, FOG_TLAS,
-		gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT,
-		AS_FLAG_WORLD_STATIC,
-		p, 0.5, dir, t_sky);
-
-	while (rayQueryProceedEXT(rq)) {}
-
-	return rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT;
+	return !level_blocks(p, 0.5, dir, t_sky);
 }
 
-// How far the level lets this point see along dir, in 15ths of max_t, floored.
+/* How far the level lets this point see along dir, in 15ths of max_t, floored.
+   The marked architecture counts here too (pt_fog_sky_exposure_arch): the
+   clearances are what keep the lookup from blending a voxel into the one past a
+   roof, and mars_city1's voxels are 368 units - its sky box stands 11000 units
+   over the hangar - so the open-sky voxel just over the shut doors was blended
+   into the hangar under them, a column of haze (Matt, 2026-12-17: "Fog is still
+   leaking inside" after the bake itself counted the doors). */
 uint clearance(vec3 p, vec3 dir, float max_t)
 {
-	rayQueryEXT rq;
-	rayQueryInitializeEXT(rq, FOG_TLAS, gl_RayFlagsOpaqueEXT,
-		AS_FLAG_WORLD_STATIC,
-		p, 0.0, dir, max_t);
-
-	while (rayQueryProceedEXT(rq)) {}
-
-	if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT)
+	float t = level_hit(p, 0.0, dir, max_t, true);
+	if (t < 0.0)
 		return 15u;
-
-	float t = rayQueryGetIntersectionTEXT(rq, true);
 	return uint(clamp(floor(t / max_t * 15.0), 0.0, 14.0));
 }
 

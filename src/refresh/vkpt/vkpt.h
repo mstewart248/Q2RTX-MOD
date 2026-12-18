@@ -1787,6 +1787,8 @@ bool vkpt_sky_exposure_fit_map(bsp_t* bsp, const aabb_t* world_aabb, uint32_t* b
 // recorded. The restart is for a frame that took one and was not drawn.
 bool vkpt_sky_exposure_next_batch(uint32_t* first, uint32_t* count);
 void vkpt_sky_exposure_restart(void);
+// THE ARCHITECTURE SETTLES (god_rays.c): the marked Doom 3 models' signature this frame
+void vkpt_sky_exposure_architecture(uint32_t signature);
 void vkpt_god_rays_prepare_ubo(
 	QVKUniformBuffer_t * ubo, 
 	const aabb_t* world_aabb,

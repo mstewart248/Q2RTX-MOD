@@ -250,6 +250,16 @@ void vkpt_physical_sky_set_d3_sky(const char *material)
 	static const char *const mars[] = {
 		"textures/skies/commoutside", "textures/skies/desert", "textures/skies/mars",
 	};
+	/* The name comes with its game directory in front (client precache.c
+	   CL_D3Sky: "doom3/textures/skies/commoutside", or "d3xp/..."), so that
+	   comes off first. 12-17: it did not, nothing matched, and in rerelease sky
+	   mode every Doom 3 map kept its painted sky (Matt: "I switched to the
+	   rerelease sky and got doom3 mars sky"). */
+	if (material) {
+		const char *slash = strchr(material, '/');
+		if (slash && !Q_strncasecmp(slash + 1, "textures/", 9))
+			material = slash + 1;
+	}
 	bool on = false;
 	for (int i = 0; material && i < (int)q_countof(mars); i++)
 		if (!Q_strncasecmp(material, mars[i], strlen(mars[i])))

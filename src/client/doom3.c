@@ -8772,6 +8772,15 @@ void CL_D3_RenderView(void)
         // its eyes, as drawn (THE EYES, MEASURED: "d3_eyes")
         if (d3_eyes_pending && ent->kind == D3E_MODEL_MD5 && !(e.flags & RF_WEAPONMODEL))
             d3_eyes_measure(&e, ent);
+        /* ARCHITECTURE IN THE SKY BAKE (Matt, 2026-12-17, mars_city1's hangar:
+           "It looks like the fog and dust is leaking inside"). A cinematic's
+           own model - models/md5/cinematics/: the hangar's roof and its doors,
+           a bridge, the rover - is part of the place, though the game poses
+           it; the hangar's doors stand shut but while the shuttle lands. The
+           fog's sky bake counts it as solid (pt_fog_sky_exposure_arch), so
+           the haze under the shut roof sees no sky. */
+        e.d3_sky_bake = ent->kind == D3E_MODEL_MD5 && !(ent->flags & D3E_ENT_WEAPON) &&
+            !Q_strncasecmp(ent->model, "models/md5/cinematics/", 22);
         V_AddEntity(&e);
         drawn++;
     }

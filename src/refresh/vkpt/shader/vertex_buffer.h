@@ -238,13 +238,14 @@ BEGIN_SHADER_STRUCT( ToneMappingBuffer )
 	float hdr_knee_value;       // the SDR curve's output there (1 = SDR white)
 	float hdr_knee_slope;       // the SDR curve's log-log slope there
 	float hdr_knee_pad;
-	/* HOW MUCH THE EYE ADAPTS (d3_eye_adapt, tone_mapping_curve.comp): a slow
-	   eye beside the usual one, and how far the picture is lifted back toward
-	   it. All zero after a reset, which is "no lift". */
-	float eye_slow_log_lum;     // log2 of the slow eye's luminance
+	/* HOW MUCH THE EYE ADAPTS (d3_eye_adapt, tone_mapping_curve.comp): a
+	   steady eye beside the usual one (flashes taken out), and how far the
+	   picture is lifted back toward it. All zero after a reset, which is "no
+	   lift". */
+	float eye_steady_log_lum;   // log2 of the steady eye's luminance
 	float eye_age;              // seconds of tone mapping since the last reset
 	float eye_log_scale;        // log2 of what tone_mapping_apply.comp scales the frame by
-	float eye_pad;
+	float eye_flash_time;       // seconds the measurement has stood over the steady eye
 }
 END_SHADER_STRUCT( ToneMappingBuffer )
 

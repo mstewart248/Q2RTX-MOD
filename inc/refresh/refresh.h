@@ -244,6 +244,12 @@ typedef struct entity_s {
 	const float *d3_holes;
 	int d3_num_holes;
 
+	// Doom 3 (client/doom3.c ARCHITECTURE IN THE SKY BAKE): a model that is part
+	// of the building though the game moves it - mars_city1's hangar roof, its
+	// doors shut but while the shuttle lands. The fog's sky-exposure bake counts
+	// it as solid (pt_fog_sky_exposure_arch) and bakes again once it stops.
+	bool d3_sky_bake;
+
 	// An md5's snapping joints (model_md5.c md5_snap_joint: muzzle flames, the
 	// Thunderbolt's arcs) on a frame of their own: that frame + 1, 0 = the
 	// nearer of frame and oldframe as usual. The Thunderbolt's arcs flicker

@@ -999,7 +999,7 @@ begin doom3_effects
         "mars sky" d3_mars_sky "doom 3 painted" 0 physical 1
     blank
     // vkpt/main.c d3_eye_adapt, shader/tone_mapping_curve.comp HOW MUCH THE EYE ADAPTS
-    range --status "how much the view's brightness follows what you look at. A hit, a fireball or a muzzle flash in your face darkens the view while your eye adjusts: 100% is as before, lower darkens it less, 0% is off - a flash never darkens the view, and only a new room's light moves it, over about 10 seconds (d3_eye_adapt; d3_eye_settle sets the seconds)" \
+    range --status "how much the view's brightness follows what you look at. A hit, a fireball or a muzzle flash in your face darkens the view while your eye adjusts: 100% is as before, lower darkens it less, 0% is off - a flash never darkens the view; only light that lasts 2 seconds (a brighter room) does, and darker rooms brighten as usual (d3_eye_adapt; d3_eye_hold sets the seconds)" \
         -p -f "%.0f%%" "eye adaptation" d3_eye_adapt 0 1 0.05
     blank
     // vkpt/material.c
