@@ -101,7 +101,8 @@ existing Quake II RTX install.
   `pk4` files, path traced: Doom 3's own engine and game code run the
   campaign, with its menus, saves and loading screens, while every glowing
   panel, screen and sign lights the room, flickering and switching as the game
-  drives its lights.
+  drives its lights. Out on Mars, a [physical Mars sky](#mars-sky) replaces
+  Doom 3's painted one, with each map's own weather and time of day.
 * **A stronger [path tracer](#path-tracer)**: ReSTIR direct and global
   illumination, multi-bounce lighting from a radiance cache (SHaRC), full
   materials on bounces, parallax occlusion mapping, and an animated sky with a
@@ -538,7 +539,7 @@ guns while everyone else keeps their own.
   compiler baked into the map are [map lights](#standing-in-for-the-maps-own-lights),
   ready to be stood in for with `light replace`.
 * **Skies**: each map's two-layer scrolling sky, or its skybox, in Quake's own
-  colours, under **sky type** → **rerelease**. On a Quake map the environment
+  colours, under **sky type** → **overdrive**. On a Quake map the environment
   menu sets how bright it looks (`pt_q1_sky_brightness`), the light it casts and
   its colour (`pt_q1_sky_light`, `_r`, `_g`, `_b`), and how much it lights the
   fog (`pt_q1_sky_fog`). A foggy map's sky is tinted toward the fog's colour as
@@ -587,9 +588,10 @@ the **original** Doom 3 (Steam's *DOOM 3*, or a CD or GOG copy patched to
 
 On Steam these are the `base` and `d3xp` folders in `steamapps/common/DOOM 3`;
 copying the two whole folders is fine. The *BFG Edition*'s data is different
-and does not load. Start the rerelease campaign (`+set game rerelease`, or from
-the menu), where Doom 3's materials, map settings and lights live, and
-**Single player** offers **doom 3** and **doom 3: resurrection of evil**.
+and does not load. Play from the rerelease game directory, where Doom 3's
+materials, map settings and lights live (with the rerelease installed, Q2RTX
+starts there), and **Single player** offers **doom 3** and **doom 3:
+resurrection of evil**.
 Without the paks, neither shows.
 
 ### How it runs
@@ -630,6 +632,55 @@ muzzle flash and plasma lights are, what dead monsters do (Doom 3's burn-away
 or a melt into blood, and how long they lie first), whether bodies and spent
 casings stay, wounds on bodies, and the screens' brightness and reflection.
 The defaults are Doom 3's own.
+
+### Mars sky
+
+Doom 3 painted its sky over Mars onto a cube, and it can look flat. On the
+Mars maps a physical Martian sky takes its place. It is the same kind of sky as
+Quake II RTX's Earth and Stroggos: it lights the level, the sun's light and
+shadows come from it, and it changes with the time of day.
+
+* **Thin CO2 and dust.** The dust colours the sky and the horizon; round the
+  sun, and at sunset, it scatters blue, as it does on Mars.
+* **The sun as seen from Mars.** Its light is 43% of Earth's, and its shadows
+  are cast by a sun 0.35° across, about two thirds of its size from Earth, so
+  they are sharper.
+* **Four kinds of weather** (`sky_mars_dust`): `0` clear (a dust optical depth
+  of 0.3), `1` typical (0.6, the default), `2` dusty (1.5) and `3` a dust storm
+  (4), where the sun is only a glow and the light comes from the whole sky.
+* **Each map's own weather and hour**, set in `rerelease/maps/d3/<map>.cfg`
+  with `sky_map_mars_dust`, `sky_map_sun_elevation` and `sky_map_sun_azimuth`
+  (see [per-map settings](#per-map-settings-mapcvar)). The first day runs from
+  a storm at dawn over Mars City to a clear sunset over Recycling, and the
+  monorail leaves the next morning under a clear sky. A map sets its weather as
+  it loads; the **mars dust** row under **Options** → **environment setup**
+  changes it until the next map.
+
+The same two views at each dust level, rendered in photo mode:
+
+| Weather | | |
+|---|---|---|
+| **clear** (`0`) | ![Mars sky, clear](https://github.com/mstewart248/Q2RTX-MOD/blob/master/rerelease/screenshots/MarsClear.jpg) | ![Mars sky, clear](https://github.com/mstewart248/Q2RTX-MOD/blob/master/rerelease/screenshots/MarsClear2.jpg) |
+| **typical** (`1`) | ![Mars sky, typical](https://github.com/mstewart248/Q2RTX-MOD/blob/master/rerelease/screenshots/MarsTypical.jpg) | ![Mars sky, typical](https://github.com/mstewart248/Q2RTX-MOD/blob/master/rerelease/screenshots/MarsTypical2.jpg) |
+| **dusty** (`2`) | ![Mars sky, dusty](https://github.com/mstewart248/Q2RTX-MOD/blob/master/rerelease/screenshots/MarsDusty.jpg) | ![Mars sky, dusty](https://github.com/mstewart248/Q2RTX-MOD/blob/master/rerelease/screenshots/MarsDusty2.jpg) |
+| **dust storm** (`3`) | ![Mars sky, dust storm](https://github.com/mstewart248/Q2RTX-MOD/blob/master/rerelease/screenshots/MarsStorm.jpg) | ![Mars sky, dust storm](https://github.com/mstewart248/Q2RTX-MOD/blob/master/rerelease/screenshots/MarsStorm2.jpg) |
+
+Doom 3's sky material decides which maps are on Mars: Mars City's
+`commoutside` and the `desert` sky. Hell keeps its own sky, and so does Phobos
+in *Resurrection of Evil*, which has no air to light. **Effects** → **doom 3
+effects** → **mars sky** (`d3_mars_sky`) switches back to Doom 3's painted sky.
+All this holds in the **overdrive** sky type, where each map picks its own sky.
+**mars** under **Options** → **environment setup** → **sky type** (`sky_type 4`,
+or `use_procedural_sky mars` in a map's cfg) puts the Martian sky over any map,
+Quake II's included.
+
+The sky's tables, one set per dust level in `baseq2/env/*_mars_*.dds`, are
+precomputed by `tools/skygen`. It is a rebuild of Bruneton's precomputed
+atmospheric scattering, and from Earth's settings it gives back the Earth
+tables Quake II RTX ships with, to within about 2%. The Mars data (CO2, and Mie
+theory for Martian dust) is from
+[CosmoScout VR](https://github.com/cosmoscout/cosmoscout-vr)'s CC0 tables, and
+`tools/skygen/mars.cfg` holds the settings.
 
 ### Modding
 
@@ -703,8 +754,10 @@ Doom 3 maps use the same tools as Quake II's, from `rerelease`:
   Quake 1 maps have few lights under water, and the murkiness that suits other
   maps leaves theirs pitch black. `1` makes Quake 1 the same as every other
   map.
-* **Sky system**: `sky_type` selects between the procedural sky and the map's
-  own skybox; `sky_use_map_skybox` controls whether rerelease maps show their
+* **Sky system**: `sky_type` selects between the procedural sky (Earth,
+  Stroggos or [Mars](#mars-sky)) and each map's own sky (**overdrive**, `0`, in
+  both the original game and the rerelease); `sky_use_map_skybox`
+  controls whether rerelease maps show their
   authored skybox (`1`) or always the procedural one (`0`);
   `sky_map_sun_azimuth` / `sky_map_sun_elevation` place the sun on maps with no
   sun entity; `pt_sky_light_scale` scales the radiance a map skybox casts into
@@ -1806,8 +1859,15 @@ Q2RTX/
 
 On Steam the source folder is `steamapps/common/Quake 2/rerelease`; the `.exe`
 and `.dll` files it contains are ignored and can be left in place or deleted.
-Then launch with `+set game rerelease`, or pick the rerelease campaign from the
-menu.
+
+Then launch Q2RTX as usual. When it finds the rerelease's data in `rerelease`, it
+starts in that game directory with no `+set game rerelease` needed, and
+**Single player → quake ii** lists both games: **quake ii original**, then
+**quake ii rerelease** and the rerelease's expansions and *Quake II 64*. Picking
+the original game switches to `baseq2` before it starts and keeps your
+settings: both games use `rerelease/q2config.cfg`, and `baseq2/q2config.cfg` is
+left alone. `+set game baseq2` (or `+game baseq2`) still starts in the original
+game, with its own config.
 
 Unpacking `pak0.pak` by hand still works exactly as before, and loose files
 always take priority over the archives, so anything this project ships in

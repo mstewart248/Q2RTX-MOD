@@ -864,6 +864,12 @@ void Cvar_WriteVariables(qhandle_t f, int mask, bool modified)
         if (modified && !strcmp(s, var->default_string))
             continue;
 
+        // at the running game's own default: left out, so the original game
+        // and the rerelease, which share one config, each keep theirs
+        // (FS_IsGameDefault)
+        if (!strcmp(s, var->default_string) && FS_IsGameDefault(var->name))
+            continue;
+
         a = !modified && (var->flags & CVAR_ARCHIVE) ? "a" : "";
         FS_FPrintf(f, "set%s %s \"%s\"\n", a, var->name, s);
     }

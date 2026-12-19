@@ -2451,7 +2451,7 @@ doom3/textures/common/entitygui@256#dc5b3dbd:
 	texture_mask 0
 	# not a mirror: slot 256's painted roughness (black_K_rough_3.png, doom3.mat)
 	# is 0 everywhere; this is the floor under it
-	roughness_override 0.5
+	roughness_override 1
 #	texture_base d3gui/black*K.wal
 #	texture_roughness materialDev/d3gui/black_K_rough_3.png
 #	texture_emissive **d3gui_256**

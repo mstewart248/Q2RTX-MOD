@@ -357,8 +357,12 @@ static bool arcade_start(int game)
         }
         len += Q_snprintf(cmd + len, sizeof(cmd) - len, " +set homedir %s", path);
     }
+    // the original game too, by name: without +game a client starts in the
+    // rerelease when it is installed (files.c FS_Init)
     const char *gamedir = Cvar_VariableString("game");
-    if (gamedir[0] && !strchr(gamedir, ' '))
+    if (!gamedir[0])
+        gamedir = BASEGAME;
+    if (!strchr(gamedir, ' '))
         len += Q_snprintf(cmd + len, sizeof(cmd) - len, " +set game %s", gamedir);
     if (len >= sizeof(cmd)) {
         Com_WPrintf("Arcade machine: command line too long\n");

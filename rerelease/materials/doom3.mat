@@ -1269,6 +1269,7 @@ doom3/models/mapobjects/cpu/comrack:
 # doom3/textures/common/entitygui@94 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@94:
 	emissive_factor 0.1
+	kind GLASS
 
 # doom3/textures/base_floor/stetile4 had no entry: written by 'mat save' / mat author
 doom3/textures/base_floor/stetile4:
@@ -1610,6 +1611,7 @@ doom3/textures/object/sopbox1:
 # doom3/textures/common/entitygui@93 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@93:
 	emissive_factor 0.1
+	kind GLASS
 
 # doom3/textures/common/entitygui@96 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@96:
@@ -3096,3 +3098,17 @@ doom3/models/outdoors/tram/tram_gui:
 doom3/textures/outside/tram3tex:
 	metalness_factor 1
 	texture_metallic materialDev/doom3/textures/outside/tram3tex_metal.png
+
+# doom3/textures/common/entitygui@110 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui@110:
+	is_light 1
+
+# doom3/textures/enpro/enwall13b had no entry: written by 'mat save' / mat author
+doom3/textures/enpro/enwall13b:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/enpro/enwall13b_metal.png
+
+# doom3/textures/mcity/mcityc13a had no entry: written by 'mat save' / mat author
+doom3/textures/mcity/mcityc13a:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/mcity/mcityc13a_metal.png

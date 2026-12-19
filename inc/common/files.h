@@ -108,6 +108,9 @@ void    FS_Init(void);
 void    FS_Shutdown(void);
 void    FS_Restart(bool total);
 
+// a cvar whose default is the running game's (cl_fog: on in the rerelease)
+bool    FS_IsGameDefault(const char *name);
+
 #if USE_CLIENT
 int FS_RenameFile(const char *from, const char *to);
 #endif

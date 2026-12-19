@@ -67,15 +67,15 @@ color disabled #7f7f7f
 begin environment
     background #212F3CD0
     style --compact
-    // "rerelease" (the map's own skybox) is offered in the rerelease game only;
-    // physical_sky.c turns sky_type 0 into stroggos everywhere else.
-    ifeq fs_rerelease 1
-        pairs --status "rerelease: every map that ships a skybox uses it, except boss2 which keeps the Q2RTX space sky (sky_type)" \
-            "sky type" sky_type "rerelease" 0 "original env.map" 1 earth 2 stroggos 3 mars 4
-    endif
-    ifneq fs_rerelease 1
-        pairs --status "(sky_type)" "sky type" sky_type "original env.map" 1 earth 2 stroggos 3 mars 4
-    endif
+    // "overdrive" (sky_type 0; Matt, 12-18 - it was "rerelease", and the
+    // rerelease game's only): each map's own sky. A map that ships a skybox or
+    // sky shader shows it (a rerelease, Quake, Quake III or Doom 3 map; boss2
+    // keeps the Q2RTX space sky), Doom 3's Mars gets the physical Mars sky, a
+    // map's cfg states its hour and weather, and an original Quake II map gets
+    // the procedural sky - Stroggos unless another sky type was picked. In
+    // both games, now that they share one config (files.c fs_config_home).
+    pairs --status "overdrive: each map's own sky - its skybox where it ships one (boss2 keeps the Q2RTX space sky), the physical Mars sky over Doom 3's Mars, the physical sky everywhere else, and the hour and weather its map sets (sky_type)" \
+        "sky type" sky_type "overdrive" 0 "original env.map" 1 earth 2 stroggos 3 mars 4
     // Mars' sky is baked per dust level (tools/skygen); physical_sky.c loads
     // the level's tables on the next frame. sky_mars_active: Mars picked here,
     // or a map's (a Doom 3 Mars map, d3_mars_sky)
@@ -103,7 +103,7 @@ begin environment
         range --status "how bright the MAP's skybox LOOKS - does not change the light it casts (pt_sky_brightness)" \
             "map sky brightness" pt_sky_brightness 0 2 0.1
     endif
-    // A Quake 1 map's own sky - its scrolling clouds, in sky type "rerelease"
+    // A Quake 1 map's own sky - its scrolling clouds, in sky type "overdrive"
     // (the renderer publishes sky_q1_active). Its look, its light and its fog
     // each on their own, over the two map sky settings above; any other sky
     // type shows the Q2RTX sky and these are hidden (vkpt main.c, pt_q1_sky_*).
@@ -121,7 +121,7 @@ begin environment
         range --status "how much the QUAKE sky lights the fog - does not change how it looks or the light on the level (pt_q1_sky_fog)" \
             "quake sky fog" pt_q1_sky_fog 0 4 0.1
     endif
-    // WHERE THE SUN IS, is the MAP's to say in "rerelease" sky mode, so none of
+    // WHERE THE SUN IS, is the MAP's to say in "overdrive" sky mode, so none of
     // these four are shown there. A rerelease map states its own hour or carries
     // the previous map's, and the way to overrule that is to pick a different sky
     // type above - not to fight it one map at a time. active_sun_preset() reports
@@ -142,7 +142,7 @@ begin environment
     endif
     // HOW FAST IT MOVES is the player's to say in either mode. Shown on the
     // Custom preset, where sun_animate has always worked, and throughout
-    // rerelease mode, where the preset control above is hidden and the sun runs
+    // overdrive mode, where the preset control above is hidden and the sun runs
     // on the Custom path anyway. ifeqor tests both against the values the
     // controls above are ABOUT to write, so the block appears the moment either
     // is changed here. (It used to read the renderer's sun_animate_available,
@@ -159,13 +159,13 @@ begin environment
     // ...and on a time of day (night to dusk, 3-8), which since 11-17 is the hour
     // the cycle starts from (physical_sky.c sun_preset_day_start). The same two
     // controls as above: ifeqor takes one pair of tests, and this case never
-    // overlaps that one (sky type not rerelease, preset not Custom). Current time
+    // overlaps that one (sky type not overdrive, preset not Custom). Current time
     // and 12x current time follow the clock, so neither shows them.
     //
     // Plus what a level change does to that day (11-24, sun_animate_carry): start
     // it over at the time of day, or carry it on. Only while the sun is moving -
     // a still sun is at the time of day on every level either way. Custom carries
-    // its sun on already, and rerelease mode leaves the hour to the map.
+    // its sun on already, and overdrive mode leaves the hour to the map.
     ifneq sky_type 0
     ifge sun_preset 3
         range -f "%.0fx" --status "0 = off. Speed of the day/night cycle, starting from the time of day above - 1x is one full turn every ~86 minutes (sun_animate)" "sun animation speed" sun_animate 0 25 1
@@ -1908,11 +1908,14 @@ end
 
 // The GAME menu, by game (Matt, 11-20: "Quake, Quake2, Quake 3 Arena, Bot
 // match"): Quake opens 'quake1', every Quake campaign installed; Quake II opens
-// 'quake2', its campaigns, or with only the one (no rerelease) goes straight
-// to the difficulty; Quake III Arena goes straight to its own single player
-// game; Bot Match to 'botmatch', where each bot has its own skill. A game
-// whose data is not installed has no row. A Quake II campaign goes on to
-// 'skill' below, with the command that starts it in _ui_campaign.
+// 'quake2' when the rerelease is installed (fs_rerelease_installed, files.c) -
+// the original game and the rerelease's campaigns together, from either game
+// directory - or with only the original goes straight to the difficulty;
+// Quake III Arena goes straight to its own single player game; Bot Match to
+// 'botmatch', where each bot has its own skill. A game whose data is not
+// installed has no row. A Quake II campaign goes on to 'skill' below, with
+// the alias that starts it in _ui_campaign and the game directory it plays in
+// in _ui_campaign_game (ui_newgame, client/main.c).
 // fs_rerelease is set by the filesystem from the active game directory.
 //
 // The rerelease's campaigns: 'newgame' plays the intro cinematic and starts
@@ -1934,10 +1937,10 @@ begin singleplayer
     ifneq fs_quake1 0
         action "quake" pushmenu quake1
     endif
-    ifeq fs_rerelease 1
+    ifeq fs_rerelease_installed 1
         action "quake ii" pushmenu quake2
     endif
-    ifneq fs_rerelease 1
+    ifneq fs_rerelease_installed 1
         action "quake ii" "set _ui_campaign newgame; pushmenu skill"
     endif
     // Quake III Arena's own single player game, in its own menus
@@ -1974,18 +1977,24 @@ begin singleplayer
     action "save game..." "set _ui_save_game auto; pushmenu savegame"
 end
 
-// Quake II's campaigns, in the rerelease (the only game directory that has
-// more than the one): the game, its three expansions and Quake II 64, each
-// on to the difficulty.
+// Quake II's campaigns with the rerelease installed, from either game
+// directory (Matt, 12-18: "list under episodes Quake2 original Quake2
+// Rerelease"): the original game, then the rerelease's - the game, its three
+// expansions and Quake II 64 - each on to the difficulty. _ui_campaign_game
+// is the directory the campaign plays in: ui_newgame (client/main.c) goes
+// there first when another one is running, on the settings this session
+// started with (files.c fs_config_home). "load game..." lists the saves of
+// the directory running now.
 begin quake2
     background #212F3CD0
     style --compact
     banner m_banner_game
-    action "quake ii" "set _ui_campaign newgame; pushmenu skill"
-    action "call of the machine" "set _ui_campaign newgame_mg2; pushmenu skill"
-    action "the reckoning" "set _ui_campaign newgame_xatrix; pushmenu skill"
-    action "ground zero" "set _ui_campaign newgame_rogue; pushmenu skill"
-    action "quake ii 64" "set _ui_campaign newgame_n64; pushmenu skill"
+    action "quake ii original" "set _ui_campaign_game baseq2; set _ui_campaign newgame; pushmenu skill"
+    action "quake ii rerelease" "set _ui_campaign_game rerelease; set _ui_campaign newgame; pushmenu skill"
+    action "call of the machine" "set _ui_campaign_game rerelease; set _ui_campaign newgame_mg2; pushmenu skill"
+    action "the reckoning" "set _ui_campaign_game rerelease; set _ui_campaign newgame_xatrix; pushmenu skill"
+    action "ground zero" "set _ui_campaign_game rerelease; set _ui_campaign newgame_rogue; pushmenu skill"
+    action "quake ii 64" "set _ui_campaign_game rerelease; set _ui_campaign newgame_n64; pushmenu skill"
     blank
     action "load game..." "set _ui_save_game quake2; pushmenu loadgame"
 end
@@ -2045,14 +2054,16 @@ begin arcade_pick
     action "quake ii" "arcade_play 2"
 end
 
+// The difficulty, then the campaign picked: ui_newgame (client/main.c) runs
+// _ui_campaign, in _ui_campaign_game's directory when that is set.
 begin skill
     background #212F3CD0
     style --compact
     banner m_banner_game
-    action easy "skill 0; deathmatch 0; coop 0; maxclients 1; set bot_match 0; set sp_campaign 0; $_ui_campaign"
-    action medium "skill 1; deathmatch 0; coop 0; maxclients 1; set bot_match 0; set sp_campaign 0; $_ui_campaign"
-    action hard "skill 2; deathmatch 0; coop 0; maxclients 1; set bot_match 0; set sp_campaign 0; $_ui_campaign"
-    action nightmare "skill 3; deathmatch 0; coop 0; maxclients 1; set bot_match 0; set sp_campaign 0; $_ui_campaign"
+    action easy "skill 0; deathmatch 0; coop 0; maxclients 1; set bot_match 0; set sp_campaign 0; ui_newgame"
+    action medium "skill 1; deathmatch 0; coop 0; maxclients 1; set bot_match 0; set sp_campaign 0; ui_newgame"
+    action hard "skill 2; deathmatch 0; coop 0; maxclients 1; set bot_match 0; set sp_campaign 0; ui_newgame"
+    action nightmare "skill 3; deathmatch 0; coop 0; maxclients 1; set bot_match 0; set sp_campaign 0; ui_newgame"
 end
 
 // Deathmatch against bots (src/baseq2/g_bot.c). The game reads bot_count,

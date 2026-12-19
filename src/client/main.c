@@ -3100,6 +3100,54 @@ void cl_timeout_changed(cvar_t *self)
     self->integer = 1000 * Cvar_ClampValue(self, 0, 24 * 24 * 60 * 60);
 }
 
+/*
+=================
+CL_UiNewGame_f
+
+THE GAME MENU'S QUAKE II PAGE, ACROSS TWO GAME DIRECTORIES (Matt, 2026-12-18:
+"list under episodes Quake2 original Quake2 Rerelease"). The difficulty page
+ends on this: it starts the campaign the page picked (_ui_campaign, an alias
+such as newgame_mg2), in the game it belongs to (_ui_campaign_game: rerelease,
+baseq2 for the original, empty for the one running). Another game first goes
+to that game's directory - the server and this client leave, as "connect"
+does it, since the directory only changes with neither running, and "game"
+restarts the filesystem and runs that game's configs (fs_game_changed) on the
+settings this session started with (files.c fs_config_home). Only then is
+the campaign queued: its alias may be the new game's own (newgame_mg2 is the
+rerelease's default.cfg), and anything behind "game" in the buffer would run
+in the middle of those configs. A client command, not the menu's: the
+restart takes the menu down and brings it back.
+=================
+*/
+static void CL_UiNewGame_f(void)
+{
+    char campaign[MAX_QPATH], want[MAX_QPATH];
+
+    Q_strlcpy(campaign, Cvar_VariableString("_ui_campaign"), sizeof(campaign));
+    Q_strlcpy(want, Cvar_VariableString("_ui_campaign_game"), sizeof(want));
+    if (!campaign[0]) {
+        Com_Printf("No campaign picked (_ui_campaign).\n");
+        return;
+    }
+
+    if (want[0]) {
+        // the original game's directory is "" to the filesystem
+        const char *dir = Q_stricmp(want, BASEGAME) ? want : "";
+
+        if (Q_stricmp(dir, fs_game->string)) {
+            SV_Shutdown("Server was killed.\n", ERR_DISCONNECT);
+            CL_Disconnect(ERR_RECONNECT);
+            Cvar_SetEx("game", dir, FROM_CONSOLE);  // FROM_CODE would not restart
+            if (Q_stricmp(dir, fs_game->string)) {
+                Com_WPrintf("Couldn't switch to the %s game directory.\n", want);
+                return;
+            }
+        }
+    }
+
+    Cbuf_AddText(&cmd_buffer, va("%s\n", campaign));
+}
+
 static const cmdreg_t c_client[] = {
     { "cmd", CL_ForwardToServer_f },
     { "pause", CL_Pause_f },
@@ -3108,6 +3156,7 @@ static const cmdreg_t c_client[] = {
     { "userinfo", CL_Userinfo_f },
     { "snd_restart", CL_RestartSound_f },
     { "play", CL_PlaySound_f, CL_PlaySound_c },
+    { "ui_newgame", CL_UiNewGame_f },
     //{ "changing", CL_Changing_f },
     { "disconnect", CL_Disconnect_f },
     { "connect", CL_Connect_f, CL_Connect_c },

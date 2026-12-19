@@ -278,9 +278,32 @@ cvar_t              *fs_game;
 
 cvar_t              *fs_shareware;
 
+// the game directory the rerelease content is installed in
+#define REREL_GAME  "rerelease"
+
 // 1 when the active game directory is the rerelease. The menu script keys the
 // campaign chooser off this - see the 'singleplayer' menu in q2rtx.menu.
 cvar_t              *fs_rerelease;
+
+// 1 when the rerelease's data is in <basedir>/rerelease, whichever game
+// directory is running (rerelease_installed). A launch without +game then
+// starts in the rerelease (FS_Init), and the GAME menu's Quake II page lists
+// the original game and the rerelease together (q2rtx.menu 'quake2').
+cvar_t              *fs_rerelease_installed;
+
+/* THE ORIGINAL GAME PLAYS ON THE RERELEASE'S SETTINGS (Matt, 2026-12-18: "I
+   want to keep my rerelease config settings"). The two are separate game
+   directories, each with its own q2config.cfg, and a switch from one to the
+   other (the Quake II page's "quake ii original", client/main.c ui_newgame,
+   or a server's gamedir) brought up the other's - on Matt's machine a stale
+   baseq2 set: Vulkan instead of D3D12, another window, 207 settings apart.
+   So a session keeps the q2config.cfg of the directory it started in: in the
+   other of the two, reading or writing "q2config.cfg" opens that one
+   (config_home_path). A launch without +game starts in the rerelease when it
+   is installed, so its config is the one both play on, and baseq2's is left
+   alone. A mod's directory keeps its own config, as before. Empty: the
+   session did not start in either. */
+static char         fs_config_home[MAX_OSPATH];
 
 #if USE_ZLIB
 // local stream used for all file loads
@@ -930,6 +953,30 @@ static int64_t open_file_write_gzip(file_t *file, const char *fullpath, const ch
 #endif
 }
 
+// "q2config.cfg" in the original game or the rerelease, when the session
+// started in the other one: that one's file (fs_config_home). Explicitly
+// baseq2's (FS_PATH_BASE alone) is still baseq2's.
+static bool config_home_path(const file_t *file, const char *normalized, char *fullpath, size_t size)
+{
+    if (!fs_config_home[0] || Q_stricmp(normalized, COM_CONFIG_CFG))
+        return false;
+    if ((file->mode & FS_PATH_MASK) == FS_PATH_BASE)
+        return false;
+    if ((file->mode & FS_TYPE_MASK) == FS_TYPE_PAK)
+        return false;
+    // the two Quake II games only; a mod's directory has its own. By the
+    // directory mounted, not the "game" cvar: leaving a game, the config is
+    // written with the cvar already naming the next one (CL_RestartFilesystem).
+    const char *dir = strrchr(fs_gamedir, '/');
+    dir = dir ? dir + 1 : fs_gamedir;
+    if (Q_stricmp(dir, BASEGAME) && Q_stricmp(dir, REREL_GAME))
+        return false;
+    // at home: the usual path
+    if (!Q_stricmp(fs_config_home, fs_gamedir))
+        return false;
+    return Q_concat(fullpath, size, fs_config_home, "/" COM_CONFIG_CFG) < size;
+}
+
 static int64_t open_file_write(file_t *file, const char *name)
 {
     char normalized[MAX_OSPATH], fullpath[MAX_OSPATH];
@@ -955,7 +1002,9 @@ static int64_t open_file_write(file_t *file, const char *name)
     }
 
     // expand the path
-    if (!Q_strncasecmp(normalized, "baseq3/", 7) && fs_quake3 && fs_quake3->integer) {
+    if (config_home_path(file, normalized, fullpath, sizeof(fullpath))) {
+        len = strlen(fullpath);
+    } else if (!Q_strncasecmp(normalized, "baseq3/", 7) && fs_quake3 && fs_quake3->integer) {
         // Quake III Arena's own directory, as "baseq3/" reads from it (see
         // open_file_read): the light editor and the material tools save a
         // Quake III map's files beside its data, not in the game directory
@@ -1907,9 +1956,13 @@ static bool doom3_open_file_read(file_t *file, const char *normalized, size_t na
 
 static int64_t open_file_read(file_t *file, const char *normalized, size_t namelen)
 {
+    char    fullpath[MAX_OSPATH];
     size_t  skip;
     int     code;
     int64_t ret;
+
+    if (config_home_path(file, normalized, fullpath, sizeof(fullpath)))
+        return open_from_disk(file, fullpath);
 
     if (doom3_open_file_read(file, normalized, namelen, &ret))
         return ret;
@@ -3048,9 +3101,6 @@ fail2:
     return NULL;
 }
 #endif
-
-// the game directory the rerelease content is installed in
-#define REREL_GAME  "rerelease"
 
 // Picks the loader by looking inside the container rather than trusting its
 // extension. The rerelease ships two of them and neither uses one of our names:
@@ -4923,6 +4973,39 @@ static void set_game_defaults(bool rerelease)
     }
 }
 
+// One of the cvars above. Cvar_WriteVariables leaves them out of q2config.cfg
+// while they sit at the running game's default: the original game and the
+// rerelease share one config (fs_config_home), and a written value would pin
+// the one game's default on the other.
+bool FS_IsGameDefault(const char *name)
+{
+    for (int i = 0; i < q_countof(rerelease_defaults); i++)
+        if (!Q_stricmp(name, rerelease_defaults[i].name))
+            return true;
+    return false;
+}
+
+// The rerelease's data in <basedir>/rerelease: its pak, where the remaster
+// keeps it or copied up a level (as add_rerelease_players looks for it), or
+// unpacked by hand. Q2RTX's own files in rerelease/ (materials, map settings)
+// are not the game, so the folder alone does not count.
+static bool rerelease_installed(void)
+{
+    static const char *const probes[] = {
+        REREL_GAME "/" BASEGAME "/pak0.pak",
+        REREL_GAME "/pak0.pak",
+        REREL_GAME "/maps/base1.bsp",
+    };
+    char path[MAX_OSPATH];
+
+    for (int i = 0; i < q_countof(probes); i++) {
+        if (Q_concat(path, sizeof(path), sys_basedir->string, "/", probes[i]) < sizeof(path) &&
+            Sys_IsFile(path))
+            return true;
+    }
+    return false;
+}
+
 // this is called when local server starts up and gets it's latched variables,
 // client receives a serverdata packet, or user changes the game by hand while
 // disconnected
@@ -4944,15 +5027,24 @@ static void fs_game_changed(cvar_t *self)
     // rather than in the first time startup branch below, so that it follows a
     // runtime gamedir switch too.
     Cvar_Set("fs_rerelease", Q_stricmp(self->string, REREL_GAME) ? "0" : "1");
-    set_game_defaults(fs_rerelease->integer);
+    if (fs_rerelease->integer)
+        Cvar_Set("fs_rerelease_installed", "1");   // it is running, so it is there
 
     // check for the first time startup
     if (!fs_base_searchpaths) {
+        set_game_defaults(fs_rerelease->integer);
+
         // start up with baseq2 by default
         setup_base_paths();
 
         // check for game override
         setup_game_paths();
+
+        // the config this session reads and writes in either Quake II game
+        // (fs_config_home)
+        fs_config_home[0] = 0;
+        if (!self->string[0] || !Q_stricmp(self->string, REREL_GAME))
+            Q_strlcpy(fs_config_home, fs_gamedir, sizeof(fs_config_home));
 
         FS_Path_f();
 
@@ -4973,8 +5065,12 @@ static void fs_game_changed(cvar_t *self)
         return;
     }
 
-    // otherwise, restart the filesystem
+    // otherwise, restart the filesystem. That writes the config of the game
+    // being left (CL_WriteConfig), so the new game's defaults come after it:
+    // before, the old game's config got the new one's (cl_fog 0 written into
+    // the rerelease's on the way to the original game).
     CL_RestartFilesystem(false);
+    set_game_defaults(fs_rerelease->integer);
 
     Com_AddConfigFile(COM_DEFAULT_CFG, FS_PATH_GAME);
     Com_AddConfigFile(COM_Q2RTX_CFG, 0);
@@ -5020,9 +5116,24 @@ void FS_Init(void)
     fs_doom3 = Cvar_Get("fs_doom3", "0", CVAR_ROM);
     fs_doom3_xp = Cvar_Get("fs_doom3_xp", "0", CVAR_ROM);
     fs_quake1_games = Cvar_Get("fs_quake1_games", "", CVAR_ROM);
+    fs_rerelease_installed = Cvar_Get("fs_rerelease_installed", rerelease_installed() ? "1" : "0", CVAR_ROM);
 
     // get the game cvar and start the filesystem
+    bool game_given = Cvar_FindVar("game") != NULL;     // +game / +set game
     fs_game = Cvar_Get("game", DEFGAME, CVAR_LATCH | CVAR_SERVERINFO);
+
+    /* NO +game AND THE RERELEASE INSTALLED: START IN IT (Matt, 2026-12-18: "so
+       I can just load q2rtx without using +game rerelease"). Its campaigns,
+       Doom 3's materials and map settings, and the config the original game
+       plays on too (fs_config_home) all live there; the GAME menu's Quake II
+       page goes to the original game from it (client/main.c ui_newgame).
+       "+game baseq2" still starts in the original - as does the arcade
+       machine's child, which passes its parent's game (arcade.c). A dedicated
+       server stays where it was told. Set before ->changed, so this is still
+       the first time startup below and not a restart. */
+    if (!game_given && !COM_DEDICATED && fs_rerelease_installed->integer)
+        Cvar_SetByVar(fs_game, REREL_GAME, FROM_CODE);
+
     fs_game->changed = fs_game_changed;
     fs_game_changed(fs_game);
 
