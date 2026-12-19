@@ -64,6 +64,10 @@ to baseq2/ and rerelease/.
     project adds. Loose files always take priority over the archives, so the
     overrides win regardless of which order you copy in.
 
+    Once rerelease/baseq2/pak0.pak is in place, q2rtx.exe starts in the
+    remaster by itself, and the original Quake II is still in its menu
+    (see 2).
+
 (d) MUSIC AND CINEMATICS  -  optional
 
     Copy music/ and video/ from the remaster if you want them. They are large
@@ -104,21 +108,29 @@ to baseq2/ and rerelease/.
 
     Doom 3 itself runs in d3engine/, which this archive ships (built from
     dhewm3; see licenses/doom3). Its materials, map settings and lights are in
-    rerelease/, so start the game in the rerelease campaign (step 1c, and 2
-    below), then pick Single Player -> doom 3 (or doom 3: resurrection of
-    evil). Those entries appear once the pk4s are in place. Doom 3 keeps its
-    own settings and savegames in d3save/.
+    rerelease/, so install the remaster too (step 1c); the game then starts
+    in it (2 below). Pick Single Player -> doom 3 (or doom 3: resurrection
+    of evil). Those entries appear once the pk4s are in place. Doom 3 keeps
+    its own settings and savegames in d3save/.
 
 
 --------------------------------------------------------------------------------
  2. RUNNING IT
 --------------------------------------------------------------------------------
 
-    q2rtx.exe                          original Quake II campaign
-    q2rtx.exe +set game rerelease      the 2023 remaster campaign
+    q2rtx.exe                       the 2023 remaster, when it is installed
+                                    (1c); otherwise the original Quake II
+    q2rtx.exe +set game baseq2      the original Quake II, always
 
-You can also pick the rerelease campaign from the in-game menu. Doom 3 and
-Resurrection of Evil (1f) are under Single Player, in the rerelease campaign.
+With the remaster installed, Single Player -> quake ii lists both games:
+quake ii original, then quake ii rerelease, call of the machine, the
+reckoning, ground zero and quake ii 64. Pick the original there and the game
+switches over to it before it starts. Both games use the same settings,
+rerelease/q2config.cfg, so nothing changes when you go from one to the other.
+Started with +set game baseq2, the original keeps its own settings in
+baseq2/q2config.cfg.
+
+Doom 3 and Resurrection of Evil (1f) are under Single Player as well.
 
 If something does not load, run  path  in the console to see the search order,
 and  whereis <file>  to find out which archive or directory a given file came
