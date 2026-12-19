@@ -622,12 +622,44 @@ static float effective_sun_animate(void)
 	return 0.f;
 }
 
+/* OVERDRIVE'S QUAKE II SKY IS STROGGOS (Matt, 2026-12-19: "the overdrive
+   environment setting should be showing the stroggos physical sky for the demo
+   maps. There was rule we had where Quake2 levels got the stroggos physical
+   sky"). In overdrive a Quake II map that does not get its own skybox - an
+   original game's map, or ANY demo (a demo's serverdata names no game
+   directory, so even the remaster's are MAP_SKYBOX_OTHER, declined at
+   sky_use_map_skybox 1) - and whose cfg names no sky fell to physical_sky,
+   which overdrive leaves as it was: Matt's held 3, Mars, from Doom 3, so
+   rdemo1/2 (rbase1, rsewer2) and xdemo1-3 (xhangar2, refinery, xcompnd1) were
+   under the Martian sky. demo1/2 and newdemo1/2 (base2, waste2, base1) were
+   Stroggos only by their cfgs' use_procedural_sky. The old rule (sky_type
+   "rerelease" rewritten to Stroggos outside the remaster, removed 12-18) was
+   the original game's alone, and it was the CVAR it rewrote, which the two
+   games now share. This is the map's: a Quake II map in overdrive is under
+   Stroggos' sky unless it shows its own; physical_sky is untouched, and a
+   Doom 3, Quake or Quake III map keeps every rule it had. Set from the BSP at
+   map load (vkpt_begin_registration). */
+static bool map_quake2;
+
+void vkpt_physical_sky_set_map_quake2(bool quake2)
+{
+	if (map_quake2 != quake2)
+	{
+		map_quake2 = quake2;
+		physical_sky_cvar_changed(NULL);
+	}
+}
+
 // The preset that actually gets rendered, which is not always the one
 // physical_sky names. Every read of physical_sky->integer goes through this.
 static int effective_physical_sky(void)
 {
 	if (sky_map_forces_procedural())
 		return map_procedural_sky(NULL);
+
+	// OVERDRIVE'S QUAKE II SKY IS STROGGOS
+	if (sky_mode_is_rerelease() && map_quake2)
+		return SKY_STROGGOS_PRESET;
 
 	return physical_sky->integer;
 }

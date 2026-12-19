@@ -2976,6 +2976,10 @@ doom3/models/monsters/mancubus/mancubus_metal:
 doom3/textures/outside/tram1tex:
 	metalness_factor 1
 	texture_metallic materialDev/doom3/textures/outside/tram1tex_metal.png
+	emissive_factor 2
+	texture_emissive materialDev/doom3/textures/outside/tram1tex_emit.png
+	is_light 1
+	light_factor 2
 
 # doom3/textures/base_light/striplightxl1 had no entry: written by 'mat save' / mat author
 doom3/textures/base_light/striplightxl1:
@@ -3024,6 +3028,7 @@ doom3/textures/outside/outpipe1:
 # doom3/textures/base_trim/a_reactorpipe64_03_fin had no entry: written by 'mat save' / mat author
 doom3/textures/base_trim/a_reactorpipe64_03_fin:
 	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_trim/a_reactorpipe64_03_fin_metal.png
 
 # doom3/textures/object/a_conmonitorxl1blk#d9e0ff had no entry: written by 'mat save' / mat author
 doom3/textures/object/a_conmonitorxl1blk#d9e0ff:
@@ -3112,3 +3117,23 @@ doom3/textures/enpro/enwall13b:
 doom3/textures/mcity/mcityc13a:
 	metalness_factor 1
 	texture_metallic materialDev/doom3/textures/mcity/mcityc13a_metal.png
+
+# doom3/textures/base_trim/bluetex4n_ed had no entry: written by 'mat save' / mat author
+doom3/textures/base_trim/bluetex4n_ed:
+	metalness_factor 1
+
+# doom3/models/monsters/zombie/commando/com1_eye had no entry: written by 'mat save' / mat author
+doom3/models/monsters/zombie/commando/com1_eye:
+	is_light 1
+	emissive_factor 10
+	texture_emissive materialDev/doom3/models/monsters/zombie/commando/com1_eye_emit.png
+	light_factor 2
+
+# doom3/models/weapons/plasmagun/plasmagun had no entry: written by 'mat save' / mat author
+doom3/models/weapons/plasmagun/plasmagun:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/models/weapons/plasmagun/plasmagun_d_metal.png
+
+# doom3/textures/outside/tram5tex had no entry: written by 'mat save' / mat author
+doom3/textures/outside/tram5tex:
+	metalness_factor 1

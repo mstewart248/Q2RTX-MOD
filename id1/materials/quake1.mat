@@ -1464,7 +1464,7 @@ textures/q1/cop4_3:
 # Remix mat_E2E09835CE5D0536: crate0_side
 textures/q1/crate0_side:
 	texture_base materialDev/textures/q1/crate0_side.png
-	specular_factor 0.5
+	specular_factor 0.25
 #	Remix roughness constant 0.715 - off, Q2RTX roughness = the maps: texture_roughness 0
 #	roughness_override 0.715
 #	Remix metallic constant 1 - off, Q2RTX shades a metal map only:

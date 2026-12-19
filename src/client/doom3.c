@@ -5388,7 +5388,8 @@ typedef struct {
     float   size[2];        // a particle's size, at birth and at death
     float   life;           // seconds
     float   longest;        // the longest life of any of its stages, seconds (A VENT THAT STOPS)
-    float   gravity;        // units/s^2 down its model's z, or the world's
+    float   far;            // how far from the emitter any stage's particles get, smoke too (A FIRE'S OWN SMOKE)
+    float   gravity;       // units/s^2 down its model's z, or the world's
     bool    world_gravity;
     vec3_t  color;
 } d3_steam_decl_t;
@@ -5594,7 +5595,7 @@ static void d3_steam_parse(d3_steam_decl_t *d, const char *text)
             continue;
         if (Q_stricmp(COM_Parse(&p), d->name) || strcmp(COM_Parse(&p), "{"))
             continue;
-        float best = -1.0f, longest = 0.0f, ember_best = -1.0f;
+        float best = -1.0f, longest = 0.0f, ember_best = -1.0f, far = 0.0f;
         d3_steam_decl_t ember_stage;
         memset(&ember_stage, 0, sizeof(ember_stage));
         for (int depth = 1; p && depth > 0; ) {
@@ -5608,6 +5609,24 @@ static void d3_steam_parse(d3_steam_decl_t *d, const char *text)
                 char material[MAX_QPATH];
                 d3_steam_stage(&stage, &p, material, sizeof(material));
                 longest = max(longest, stage.life);
+                /* A FIRE'S OWN SMOKE (Matt, 2026-12-19, monorail's crashed car:
+                   "when Flow is being used lets turn off the game smoke
+                   particles"). pfire's dust stage starts 60 units up and rises
+                   on gravity world -40 for 3 s - 360 units, its puffs 100
+                   across - and a jet hid its particles only within its flame's
+                   reach (206): the smoke reappeared once it had climbed past
+                   that. Every stage's furthest: its offset, thrown at its
+                   faster speed, carried by its gravity (Doom 3 moves a particle
+                   gravity x age^2), spread and half its size. */
+                {
+                    const float life = max(stage.life, 0.0f);
+                    const float spread = max(stage.dist[0], max(stage.dist[1], stage.dist[2]));
+                    const float reach_all = VectorLength(stage.offset) +
+                        max(fabsf(stage.speed[0]), fabsf(stage.speed[1])) * life +
+                        fabsf(stage.gravity) * life * life + spread +
+                        0.5f * max(max(stage.size[0], stage.size[1]), 0.0f);
+                    far = max(far, reach_all);
+                }
                 if (!d->jet) {
                     if (!d->found) {
                         *d = stage;
@@ -5646,6 +5665,7 @@ static void d3_steam_parse(d3_steam_decl_t *d, const char *text)
             d->found = true;
         }
         d->longest = longest;
+        d->far = far;
         return;
     }
 }
@@ -5858,8 +5878,10 @@ static void d3_fire_jet(const d3e_entity_t *ent, const d3_steam_decl_t *d, d3_st
     VectorSet(e->tint, 1, 1, 1);
 
     v->decl = d;
-    // its particles: every stage's, smoke too, near the nozzle and along it
-    v->reach = e->half[0] + 0.5f * end_size + 32.0f;
+    // its particles: every stage's, smoke too, near the nozzle and along it -
+    // and wherever its smoke drifts (A FIRE'S OWN SMOKE: from the nozzle, the
+    // way back to the emitter and out to the furthest any stage's get)
+    v->reach = max(e->half[0] + 0.5f * end_size, VectorLength(d->offset) + d->far) + 32.0f;
     v->drawn = false;
     v->follows = false;
     v->tail = false;
@@ -9484,7 +9506,14 @@ void CL_D3_Init(void)
     // comm_fire2's sibling in ktest.prt - the same rising pfirebig2 flames and
     // dust, with a ball of flame and embers over it (EMBERS, ONLY WHERE THERE
     // IS NO FLAME). comm1 4, cpu 7, delta1 1, hell1 4, site3 3.
-    d3_fire_systems = Cvar_Get("d3_fire_systems", "firejet firejet_small hh_fire1small2 enpro_fire comm_fire2 comm_fire1", 0);
+    // + pfire and monounderfire (Matt, 2026-12-19, the crashed monorail car:
+    // "can we use the flow fire effect that we have been using for the rest
+    // of the fires"): monorail's fire_particle_1/3 (pfire, in and under the
+    // car) and fire_particle_2 (monounderfire), hidden until
+    // map_monorail.script shows them after the crash. Rising pfirebig2 flames
+    // (gravity world -94, 1.1 s: 114 units, A FIRE THAT RISES) - alphalabs1's
+    // hh_fire1small2 cage fire again - with a dust cloud and embers over them.
+    d3_fire_systems = Cvar_Get("d3_fire_systems", "firejet firejet_small hh_fire1small2 enpro_fire comm_fire2 comm_fire1 pfire monounderfire", 0);
     // FIRE JETS' LAMPS: the map's lamp for a jet, live while Flow has it. Off:
     // the flame lights the room itself now (vkpt flow.c A FIRE JET'S LIGHT,
     // pt_flow_d3_jet_light) - Matt, 2026-12-02: "the actual effect should be

@@ -14343,6 +14343,9 @@ vkpt_begin_registration(const char *name)
 		Com_Error(ERR_DROP, "BSP not vis'd; this is required for Q2RTX.");
 	}
 	bsp_world_model = bsp;
+	// overdrive puts a Quake II map under Stroggos' sky (physical_sky.c
+	// OVERDRIVE'S QUAKE II SKY IS STROGGOS)
+	vkpt_physical_sky_set_map_quake2(!bsp->q1 && !bsp->q3 && !bsp->d3);
 	vkpt_fog_set_world(bsp);  // a Quake III map's fog brushes
 	vkpt_flow_set_bsp(bsp);   // the view's PVS: Flow skips effects out of sight
 	vkpt_q1_sun_load(bsp->q1 ? bsp->entitystring : NULL);  // a Quake 1 map's sun
