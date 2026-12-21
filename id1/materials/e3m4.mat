@@ -1,0 +1,265 @@
+
+# instance of textures/q1/light3_3
+# e3m4, created at (250 -1194 -153)
+# Inherits everything from textures/q1/light3_3; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/light3_3#87b63ab2:
+#	texture_base materialDev/textures/q1/light3_3.png
+#	texture_emissive materialDev/textures/q1/light3_3_emit.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 2
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/light3_3
+# e3m4, created at (253 -1245 -164)
+# Inherits everything from textures/q1/light3_3; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/light3_3#f4d508e6:
+#	texture_base materialDev/textures/q1/light3_3.png
+#	texture_emissive materialDev/textures/q1/light3_3_emit.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 2
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/rune2_4
+# e3m4, created at (167 -611 -504)
+# Inherits everything from textures/q1/rune2_4; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/rune2_4#7282d7b5:
+#	texture_base materialDev/remix/TextureDev2/rune2_4.png
+#	texture_normals materialDev/remix/TextureDev2/rune2_4_n.png
+#	texture_roughness materialDev/remix/TextureDev2/rune2_4_rough.png
+#	texture_metallic materialDev/remix/TextureDev2/rune2_4_metal.png
+#	texture_emissive materialDev/remix/TextureDev2/rune2_4_emissive.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.25
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/+abutn
+# e3m4, created at (-136 -778 -218)
+# on brush entity *46 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from textures/q1/+abutn; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/+abutn#c3575915:
+#	texture_base materialDev/textures/q1/+abutn.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/light3_6
+# e3m4, created at (-261 -379 -11)
+# Inherits everything from textures/q1/light3_6; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/light3_6#c60ea1bd:
+#	texture_base materialDev/textures/q1/light3_6.png
+#	texture_emissive materialDev/remix/TextureDev3/BigCrossLight_emissive.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 2.5
+	light_factor 2
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	texture_roughness materialDev/textures/q1/light3_6_rough.png
+	texture_metallic materialDev/textures/q1/light3_6_metal.png
+	volumetric_scale 0.5
+	texture_normals materialDev/textures/q1/light3_6_n.png
+
+# instance of textures/q1/light3_6
+# e3m4, created at (-198 -344 -10)
+# Inherits everything from textures/q1/light3_6; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/light3_6#24f3a9bd:
+#	texture_base materialDev/textures/q1/light3_6.png
+#	texture_emissive materialDev/remix/TextureDev3/BigCrossLight_emissive.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 2.5
+	light_factor 2
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	volumetric_scale 0.5
+
+# instance of textures/q1/light3_6
+# e3m4, created at (-143 -346 -14)
+# Inherits everything from textures/q1/light3_6; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/light3_6#c86735bd:
+#	texture_base materialDev/textures/q1/light3_6.png
+#	texture_emissive materialDev/remix/TextureDev3/BigCrossLight_emissive.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 2.5
+	light_factor 2
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	volumetric_scale 0.5
+
+# instance of textures/q1/light3_6
+# e3m4, created at (-96 -350 -15)
+# Inherits everything from textures/q1/light3_6; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/light3_6#de028bbd:
+#	texture_base materialDev/textures/q1/light3_6.png
+#	texture_emissive materialDev/remix/TextureDev3/BigCrossLight_emissive.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 2.5
+	light_factor 2
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	volumetric_scale 0.5
+
+# instance of textures/q1/light3_6
+# e3m4, created at (25 -353 -18)
+# Inherits everything from textures/q1/light3_6; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/light3_6#0b1e19bd:
+#	texture_base materialDev/textures/q1/light3_6.png
+#	texture_emissive materialDev/remix/TextureDev3/BigCrossLight_emissive.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 2.5
+	light_factor 2
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	volumetric_scale 0.5
+
+# instance of textures/q1/light3_6
+# e3m4, created at (25 -353 -18)
+# Inherits everything from textures/q1/light3_6; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/light3_6#0f49b3bd:
+#	texture_base materialDev/textures/q1/light3_6.png
+#	texture_emissive materialDev/remix/TextureDev3/BigCrossLight_emissive.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 2.5
+	light_factor 2
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	volumetric_scale 0.5
+
+# instance of textures/q1/#lava1
+# e3m4, created at (233 -1675 -9)
+# Inherits everything from textures/q1/#lava1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/#lava1#bb0fa04f:
+#	texture_base materialDev/textures/q1/#lava1.png
+#	texture_emissive materialDev/remix/TextureDev/Lava.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 0.075
+#	kind LAVA
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1

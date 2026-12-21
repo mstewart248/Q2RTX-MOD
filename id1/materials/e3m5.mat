@@ -1,0 +1,174 @@
+
+# instance of textures/q1/rune_a
+# e3m5, created at (581 -2291 -570)
+# Inherits everything from textures/q1/rune_a; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/rune_a#6e30917b:
+#	texture_base materialDev/textures/q1/rune_a.png
+#	texture_normals materialDev/remix/TextureDev3/RuinChevronRed_normal.png
+#	texture_roughness materialDev/textures/q1/rune_a_rough.png
+#	texture_metallic materialDev/textures/q1/rune_a_metal.png
+#	texture_emissive materialDev/remix/TextureDev3/RuinChevronRed_emissive.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1.25
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/rune_a
+# e3m5, created at (666 -2271 -592)
+# Inherits everything from textures/q1/rune_a; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/rune_a#18971901:
+#	texture_base materialDev/textures/q1/rune_a.png
+#	texture_normals materialDev/remix/TextureDev3/RuinChevronRed_normal.png
+#	texture_roughness materialDev/textures/q1/rune_a_rough.png
+#	texture_metallic materialDev/textures/q1/rune_a_metal.png
+#	texture_emissive materialDev/remix/TextureDev3/RuinChevronRed_emissive.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1.25
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/rune_a
+# e3m5, created at (666 -2271 -592)
+# Inherits everything from textures/q1/rune_a; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/rune_a#ddbb511b:
+#	texture_base materialDev/textures/q1/rune_a.png
+#	texture_normals materialDev/remix/TextureDev3/RuinChevronRed_normal.png
+#	texture_roughness materialDev/textures/q1/rune_a_rough.png
+#	texture_metallic materialDev/textures/q1/rune_a_metal.png
+#	texture_emissive materialDev/remix/TextureDev3/RuinChevronRed_emissive.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1.25
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of id1/id1/progs/flame2_mdl_00_00
+# e3m5, created at (-507 -2396 585)
+# the model standing at (-508 -2498 616) - keyed on that spot
+# Inherits everything from id1/id1/progs/flame2_mdl_00_00; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+id1/id1/progs/flame2_mdl_00_00#71bbf477:
+#	texture_base materialDev/progs/flame2_mdl_00_00.png
+#	texture_emissive materialDev/remix/TextureDev/Fire_crop300x194.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of id1/id1/progs/flame2_mdl_00_00
+# e3m5, created at (-507 -2381 581)
+# the model standing at (-614 -2498 616) - keyed on that spot
+# Inherits everything from id1/id1/progs/flame2_mdl_00_00; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+id1/id1/progs/flame2_mdl_00_00#795bc57c:
+#	texture_base materialDev/progs/flame2_mdl_00_00.png
+#	texture_emissive materialDev/remix/TextureDev/Fire_crop300x194.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/light1_8
+# e3m5, created at (592 -1517 -118)
+# Inherits everything from textures/q1/light1_8; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/light1_8#41fc8317:
+#	texture_base materialDev/textures/q1/light1_8.png
+#	texture_emissive materialDev/textures/q1/light1_8_emit.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 2
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	volumetric_scale 0.5
+
+# instance of textures/q1/light1_8
+# e3m5, created at (544 -2810 -111)
+# Inherits everything from textures/q1/light1_8; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/light1_8#35fa8003:
+#	texture_base materialDev/textures/q1/light1_8.png
+#	texture_emissive materialDev/textures/q1/light1_8_emit.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 2
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+	volumetric_scale 0.5

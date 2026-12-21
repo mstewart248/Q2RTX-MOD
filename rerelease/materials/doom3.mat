@@ -938,6 +938,7 @@ doom3/models/mapobjects/airlock/airlockdoor:
 # doom3/textures/outside/outfactory11 had no entry: written by 'mat save' / mat author
 doom3/textures/outside/outfactory11:
 	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/outside/outfactory11_d_metal.png
 
 # doom3/textures/outside/outfactory14 had no entry: written by 'mat save' / mat author
 doom3/textures/outside/outfactory14:
@@ -3137,3 +3138,84 @@ doom3/models/weapons/plasmagun/plasmagun:
 # doom3/textures/outside/tram5tex had no entry: written by 'mat save' / mat author
 doom3/textures/outside/tram5tex:
 	metalness_factor 1
+
+# doom3/textures/base_wall/steribwall1blulight2 had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/steribwall1blulight2:
+	emissive_factor 1
+	texture_emissive materialDev/doom3/textures/base_wall/steribwall1blulight2_d_emit.png
+
+# doom3/models/mapobjects/cpu/pullhandle had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/cpu/pullhandle:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/models/mapobjects/cpu/pullhandle_metal.png
+
+# doom3/models/characters/male_npc/marine/marine had no entry: written by 'mat save' / mat author
+doom3/models/characters/male_npc/marine/marine:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/models/characters/male_npc/marine/marine_metal.png
+
+# doom3/models/characters/sarge2/helmet had no entry: written by 'mat save' / mat author
+doom3/models/characters/sarge2/helmet:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/models/characters/sarge2/helmet_metal.png
+
+# doom3/models/mapobjects/cpu/comrack2 had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/cpu/comrack2:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/models/mapobjects/cpu/comrack2_metal.png
+
+# doom3/textures/base_floor/ghotile3 had no entry: written by 'mat save' / mat author
+doom3/textures/base_floor/ghotile3:
+	metalness_factor 1
+
+# doom3/models/mapobjects/cpu/serverplate had no entry: written by 'mat save' / mat author
+doom3/models/mapobjects/cpu/serverplate:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/models/mapobjects/cpu/serverplate_metal.png
+
+# doom3/textures/washroom/rffloorgrate01 had no entry: written by 'mat save' / mat author
+doom3/textures/washroom/rffloorgrate01:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/washroom/rffloorgrate01_metal.png
+
+# doom3/textures/outside/tram2tex had no entry: written by 'mat save' / mat author
+doom3/textures/outside/tram2tex:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/outside/tram2tex_metal.png
+
+# doom3/textures/base_trim/gotrustcol1 had no entry: written by 'mat save' / mat author
+doom3/textures/base_trim/gotrustcol1:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_trim/gotrustcol1_d_metal.png
+
+# doom3/textures/outside/outfactory19 had no entry: written by 'mat save' / mat author
+doom3/textures/outside/outfactory19:
+	metalness_factor 1
+
+# doom3/textures/outside/outfactory4 had no entry: written by 'mat save' / mat author
+doom3/textures/outside/outfactory4:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/outside/outfactory4_d_metal.png
+
+# doom3/textures/outside/outfactory13 had no entry: written by 'mat save' / mat author
+doom3/textures/outside/outfactory13:
+	metalness_factor 1
+
+# doom3/textures/outside/outfactory16 had no entry: written by 'mat save' / mat author
+doom3/textures/outside/outfactory16:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/outside/outfactory16_d_metal.png
+
+# doom3/textures/caves/cavwafpanel3 had no entry: written by 'mat save' / mat author
+doom3/textures/caves/cavwafpanel3:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/caves/cavwafpanel3_d_metal.png
+
+# doom3/textures/outside/outfactory12 had no entry: written by 'mat save' / mat author
+doom3/textures/outside/outfactory12:
+	metalness_factor 1
+
+# doom3/textures/outside/outfactory15 had no entry: written by 'mat save' / mat author
+doom3/textures/outside/outfactory15:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/outside/outfactory15_d_metal.png

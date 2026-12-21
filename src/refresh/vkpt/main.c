@@ -2583,6 +2583,35 @@ append_string_list(const char** dst, uint32_t* dst_count, uint32_t dst_capacity,
 	*dst_count += src_count;
 }
 
+/* How much a device is preferred for the path tracer, by kind: a real GPU over a
+   CPU rasteriser, a discrete GPU over an integrated one. See the device pick in
+   init_vulkan (issue #62). */
+static int
+device_type_rank(VkPhysicalDeviceType type)
+{
+	switch (type)
+	{
+	case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:   return 4;
+	case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: return 3;
+	case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:    return 2;
+	case VK_PHYSICAL_DEVICE_TYPE_CPU:            return 0;
+	default:                                     return 1;
+	}
+}
+
+static const char *
+device_type_name(VkPhysicalDeviceType type)
+{
+	switch (type)
+	{
+	case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:   return "discrete GPU";
+	case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: return "integrated GPU";
+	case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:    return "virtual GPU";
+	case VK_PHYSICAL_DEVICE_TYPE_CPU:            return "CPU";
+	default:                                     return "other";
+	}
+}
+
 bool
 init_vulkan(void)
 {
@@ -2865,12 +2894,24 @@ init_vulkan(void)
 	qvk.device_count = 1;
 #endif
 
+	/* PICKING THE DEVICE (issue #62: Intel UHD 630 + llvmpipe + GTX 1660 Ti, Linux).
+	   It used to take the FIRST device in the list with the ray tracing API. Mesa's
+	   llvmpipe (lavapipe) has offered both APIs since Mesa 24 and enumerated before the
+	   NVIDIA card, so the game picked a CPU rasteriser. Now, among the devices offering
+	   an API, the best kind of device wins (device_type_rank); ties keep list order, so
+	   a machine with one kind of GPU picks exactly as before.
+	   The optional extensions (Reflex, present id, FSE, fault reports, memory budget,
+	   PTLAS, clusters) are read off the PICKED device after this loop. They used to be
+	   OR'd over every device here, so the 1660 Ti's VK_NV_low_latency2 was requested on
+	   llvmpipe and vkCreateDevice failed with VK_ERROR_EXTENSION_NOT_PRESENT. */
 	int picked_device_with_ray_pipeline = -1;
 	int picked_device_with_ray_query = -1;
+	int rank_ray_pipeline = -1;
+	int rank_ray_query = -1;
 	VkDriverId picked_driver_ray_query = VK_DRIVER_ID_MAX_ENUM;
 	qvk.use_ray_query = false;
 
-	for(int i = 0; i < num_devices; i++) 
+	for(int i = 0; i < num_devices; i++)
 	{
 		VkPhysicalDeviceDriverProperties driver_properties = {
 			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES,
@@ -2886,7 +2927,11 @@ init_vulkan(void)
 		VkPhysicalDeviceFeatures dev_features;
 		vkGetPhysicalDeviceFeatures(devices[i], &dev_features);
 
-		Com_Printf("Physical device %d: %s\n", i, dev_properties2.properties.deviceName);
+		const VkPhysicalDeviceType dev_type = dev_properties2.properties.deviceType;
+		const int rank = device_type_rank(dev_type);
+
+		Com_Printf("Physical device %d: %s (%s)\n", i, dev_properties2.properties.deviceName,
+			device_type_name(dev_type));
 
 		uint32_t num_ext;
 		vkEnumerateDeviceExtensionProperties(devices[i], NULL, &num_ext, NULL);
@@ -2894,105 +2939,54 @@ init_vulkan(void)
 		VkExtensionProperties *ext_properties = alloca(sizeof(VkExtensionProperties) * num_ext);
 		vkEnumerateDeviceExtensionProperties(devices[i], NULL, &num_ext, ext_properties);
 
+		bool has_ray_pipeline = false;
+		bool has_ray_query = false;
+
 		Com_Printf("Supported Vulkan device extensions:\n");
-		for(int j = 0; j < num_ext; j++) 
+		for(int j = 0; j < num_ext; j++)
 		{
 			Com_Printf("  %s\n", ext_properties[j].extensionName);
 
-			if(!strcmp(ext_properties[j].extensionName, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME)) 
-			{
-				if (picked_device_with_ray_pipeline < 0)
-				{
-					picked_device_with_ray_pipeline = i;
-				}
-			}
+			if (!strcmp(ext_properties[j].extensionName, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME))
+				has_ray_pipeline = true;
 
 			if (!strcmp(ext_properties[j].extensionName, VK_KHR_RAY_QUERY_EXTENSION_NAME))
-			{
-				if (picked_device_with_ray_query < 0)
-				{
-					picked_device_with_ray_query = i;
-					picked_driver_ray_query = driver_properties.driverID;
-				}
-			}
+				has_ray_query = true;
+		}
 
-#ifdef _WIN32
-			if (!strcmp(ext_properties[j].extensionName, VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME))
-				qvk.supports_fse = true;
-#endif
+		if (has_ray_pipeline && rank > rank_ray_pipeline)
+		{
+			picked_device_with_ray_pipeline = i;
+			rank_ray_pipeline = rank;
+		}
 
-			if (!strcmp(ext_properties[j].extensionName, VK_NV_LOW_LATENCY_2_EXTENSION_NAME))
-				qvk.supports_low_latency = true;
-
-			if (!strcmp(ext_properties[j].extensionName, VK_KHR_PRESENT_ID_EXTENSION_NAME))
-				qvk.supports_present_id = true;
-
-			// the partitioned TLAS (pt_ptlas); its feature is asked at device creation.
-			// Off on Vulkan, so never asked for: VKPT_PTLAS in vkpt.h (issue #27)
-			if (VKPT_PTLAS && !strcmp(ext_properties[j].extensionName, VK_NV_PARTITIONED_ACCELERATION_STRUCTURE_EXTENSION_NAME))
-				qvk.supports_ptlas = true;
-
-			// clustered dynamic geometry (pt_clusters); its feature is asked at device creation
-			if (!strcmp(ext_properties[j].extensionName, VK_NV_CLUSTER_ACCELERATION_STRUCTURE_EXTENSION_NAME))
-				qvk.supports_clusters = true;
-
-			/* vk_gpu_diag - HOW MUCH GPU-FAULT INSTRUMENTATION TO ASK FOR.
-
-			   Gated because the instrumentation is not free of side effects, and
-			   the first session under it did not reproduce the fault it was added
-			   to catch. Enabling VK_EXT_device_fault makes the driver track
-			   faults, which can move allocations; a checkpoint is a token in the
-			   command stream between passes, which perturbs scheduling. Either
-			   can hide a race, and this bug already looks race-shaped - it is
-			   suppressed by the same things that suppress the fog fade.
-
-			     0 - neither. Byte-for-byte the behaviour before any of this, for
-			         reproducing the crash.
-			     1 - device fault only. No command-stream change at all, so the
-			         frame is scheduled exactly as at 0, but a lost device still
-			         reports its address. Try this FIRST when 2 will not crash.
-			     2 - both, so a fault also names the pass that was in flight.
-
-			   CVAR_REFRESH: both are requested at device creation, so a change
-			   needs a vid_restart.
-
-			   Default 0 since 2026-11-04: Matt measured 1-2 fps from 2 -> 0, and the
-			   hangs this was added for were overclock-related. Set 2 when hunting a
-			   device loss. */
-			const int gpu_diag = Cvar_Get("vk_gpu_diag", "0",
-				CVAR_REFRESH | CVAR_ARCHIVE)->integer;
-
-			if (gpu_diag >= 1 && !strcmp(ext_properties[j].extensionName, VK_EXT_DEVICE_FAULT_EXTENSION_NAME))
-				qvk.supports_device_fault = true;
-
-			/* Every memory bind and unbind - images and driver-internal
-			   allocations included - with its address range, so a fault address
-			   can be named even when it is in no buffer this engine created. */
-			if (gpu_diag >= 1 && !strcmp(ext_properties[j].extensionName, VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME))
-				qvk.supports_address_binding_report = true;
-
-			if (gpu_diag >= 2 && !strcmp(ext_properties[j].extensionName, VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME))
-				qvk.supports_checkpoints = true;
-
-			// the game's video memory against Windows' budget for it (vk_vram_usage)
-			if (!strcmp(ext_properties[j].extensionName, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME))
-				qvk.supports_memory_budget = true;
+		if (has_ray_query && rank > rank_ray_query)
+		{
+			picked_device_with_ray_query = i;
+			rank_ray_query = rank;
+			picked_driver_ray_query = driver_properties.driverID;
 		}
 	}
 
 	int picked_device = -1;
+	const int best_rank = max(rank_ray_query, rank_ray_pipeline);
 
-	if (!Q_strcasecmp(cvar_ray_tracing_api->string, "query") && picked_device_with_ray_query >= 0)
+	/* An explicit ray_tracing_api is honoured on the best kind of device that has ray
+	   tracing at all - never by moving the game onto a CPU device while a GPU offers
+	   the other API. */
+	if (!Q_strcasecmp(cvar_ray_tracing_api->string, "query") && picked_device_with_ray_query >= 0
+		&& rank_ray_query == best_rank)
 	{
 		qvk.use_ray_query = true;
 		picked_device = picked_device_with_ray_query;
 	}
-	else if (!Q_strcasecmp(cvar_ray_tracing_api->string, "pipeline") && picked_device_with_ray_pipeline >= 0)
+	else if (!Q_strcasecmp(cvar_ray_tracing_api->string, "pipeline") && picked_device_with_ray_pipeline >= 0
+		&& rank_ray_pipeline == best_rank)
 	{
 		qvk.use_ray_query = false;
 		picked_device = picked_device_with_ray_pipeline;
 	}
-	
+
 	if (picked_device < 0)
 	{
 		if (Q_strcasecmp(cvar_ray_tracing_api->string, "auto"))
@@ -3000,17 +2994,24 @@ init_vulkan(void)
 			Com_WPrintf("Requested Ray Tracing API (%s) is not available, switching to automatic selection.\n", cvar_ray_tracing_api->string);
 		}
 
-		if (picked_driver_ray_query == VK_DRIVER_ID_NVIDIA_PROPRIETARY)
+		if (picked_device_with_ray_query >= 0 && rank_ray_query == best_rank
+			&& picked_driver_ray_query == VK_DRIVER_ID_NVIDIA_PROPRIETARY)
 		{
 			// Pick KHR_ray_query on NVIDIA drivers, if available.
 			qvk.use_ray_query = true;
 			picked_device = picked_device_with_ray_query;
 		}
-		else if (picked_device_with_ray_pipeline >= 0)
+		else if (picked_device_with_ray_pipeline >= 0 && rank_ray_pipeline == best_rank)
 		{
 			// Pick KHR_ray_tracing_pipeline otherwise
 			qvk.use_ray_query = false;
 			picked_device = picked_device_with_ray_pipeline;
+		}
+		else if (picked_device_with_ray_query >= 0)
+		{
+			// The best device has ray query only
+			qvk.use_ray_query = true;
+			picked_device = picked_device_with_ray_query;
 		}
 	}
 
@@ -3021,14 +3022,96 @@ init_vulkan(void)
 
 	qvk.physical_device = devices[picked_device];
 
-	/* Checked on the picked device only: the loop above ORs its flags across every GPU,
-	   and a mixed AMD + NVIDIA system must not request NVX extensions on the AMD one. */
+	/* The optional extensions, checked on the picked device only (see the top of the
+	   device pick): a mixed system must not request one GPU's extensions on another.
+	   Reset first, so a vid_restart after a vk_gpu_diag change drops what it no longer
+	   asks for. */
 	{
 		uint32_t num_ext;
 		vkEnumerateDeviceExtensionProperties(qvk.physical_device, NULL, &num_ext, NULL);
 		VkExtensionProperties *ext_properties = alloca(sizeof(VkExtensionProperties) * num_ext);
 		vkEnumerateDeviceExtensionProperties(qvk.physical_device, NULL, &num_ext, ext_properties);
 
+		/* vk_gpu_diag - HOW MUCH GPU-FAULT INSTRUMENTATION TO ASK FOR.
+
+		   Gated because the instrumentation is not free of side effects, and
+		   the first session under it did not reproduce the fault it was added
+		   to catch. Enabling VK_EXT_device_fault makes the driver track
+		   faults, which can move allocations; a checkpoint is a token in the
+		   command stream between passes, which perturbs scheduling. Either
+		   can hide a race, and this bug already looks race-shaped - it is
+		   suppressed by the same things that suppress the fog fade.
+
+		     0 - neither. Byte-for-byte the behaviour before any of this, for
+		         reproducing the crash.
+		     1 - device fault only. No command-stream change at all, so the
+		         frame is scheduled exactly as at 0, but a lost device still
+		         reports its address. Try this FIRST when 2 will not crash.
+		     2 - both, so a fault also names the pass that was in flight.
+
+		   CVAR_REFRESH: both are requested at device creation, so a change
+		   needs a vid_restart.
+
+		   Default 0 since 2026-11-04: Matt measured 1-2 fps from 2 -> 0, and the
+		   hangs this was added for were overclock-related. Set 2 when hunting a
+		   device loss. */
+		const int gpu_diag = Cvar_Get("vk_gpu_diag", "0",
+			CVAR_REFRESH | CVAR_ARCHIVE)->integer;
+
+		qvk.supports_fse = false;
+		qvk.supports_low_latency = false;
+		qvk.supports_present_id = false;
+		qvk.supports_ptlas = false;
+		qvk.supports_clusters = false;
+		qvk.supports_device_fault = false;
+		qvk.supports_address_binding_report = false;
+		qvk.supports_checkpoints = false;
+		qvk.supports_memory_budget = false;
+
+		for (uint32_t k = 0; k < num_ext; k++)
+		{
+			const char *ext_name = ext_properties[k].extensionName;
+
+#ifdef _WIN32
+			if (!strcmp(ext_name, VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME))
+				qvk.supports_fse = true;
+#endif
+
+			// NVIDIA Reflex (reflex.c)
+			if (!strcmp(ext_name, VK_NV_LOW_LATENCY_2_EXTENSION_NAME))
+				qvk.supports_low_latency = true;
+
+			if (!strcmp(ext_name, VK_KHR_PRESENT_ID_EXTENSION_NAME))
+				qvk.supports_present_id = true;
+
+			// the partitioned TLAS (pt_ptlas); its feature is asked at device creation.
+			// Off on Vulkan, so never asked for: VKPT_PTLAS in vkpt.h (issue #27)
+			if (VKPT_PTLAS && !strcmp(ext_name, VK_NV_PARTITIONED_ACCELERATION_STRUCTURE_EXTENSION_NAME))
+				qvk.supports_ptlas = true;
+
+			// clustered dynamic geometry (pt_clusters); its feature is asked at device creation
+			if (!strcmp(ext_name, VK_NV_CLUSTER_ACCELERATION_STRUCTURE_EXTENSION_NAME))
+				qvk.supports_clusters = true;
+
+			if (gpu_diag >= 1 && !strcmp(ext_name, VK_EXT_DEVICE_FAULT_EXTENSION_NAME))
+				qvk.supports_device_fault = true;
+
+			/* Every memory bind and unbind - images and driver-internal
+			   allocations included - with its address range, so a fault address
+			   can be named even when it is in no buffer this engine created. */
+			if (gpu_diag >= 1 && !strcmp(ext_name, VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME))
+				qvk.supports_address_binding_report = true;
+
+			if (gpu_diag >= 2 && !strcmp(ext_name, VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME))
+				qvk.supports_checkpoints = true;
+
+			// the game's video memory against Windows' budget for it (vk_vram_usage)
+			if (!strcmp(ext_name, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME))
+				qvk.supports_memory_budget = true;
+		}
+
+		/* NGX's extensions: a mixed AMD + NVIDIA system must not request NVX
+		   extensions on the AMD one. */
 		int found = 0;
 		for (int j = 0; j < LENGTH(vk_requested_device_extensions_ngx); j++)
 		{
@@ -3062,7 +3145,8 @@ init_vulkan(void)
 		// Store the timestamp period to get correct profiler results
 		qvk.timestampPeriod = dev_properties2.properties.limits.timestampPeriod;
 
-		Com_Printf("Picked physical device %d: %s\n", picked_device, dev_properties2.properties.deviceName);
+		Com_Printf("Picked physical device %d: %s (%s)\n", picked_device, dev_properties2.properties.deviceName,
+			device_type_name(dev_properties2.properties.deviceType));
 		Com_Printf("Using %s\n", (qvk.use_ray_query ? VK_KHR_RAY_QUERY_EXTENSION_NAME : VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME));
 
 #ifdef _WIN32
@@ -8726,21 +8810,50 @@ static struct {
 static int mlight_track_count;
 static float mlight_track_time;
 
-// whether the light changed cluster within the last `hold` seconds
+/* NEWCOMERS WAIT THE HOLD (Matt, 2026-12-19, Dimension of the Machine's start
+   map: "bad cpu performance" - light lists 18.95 ms on a frame, the kept lists
+   (7.0M entries) built 14 of the last 64 frames). Its nine misc_fireball
+   spawners throw a lava ball every 3-8 s each: progs/lavaball.mdl, 20 glowing
+   triangles. A new entity is a fixture until it has gone 96 units or faster
+   than 400 u/s (model_light_is_fixture), and a light first seen joined the
+   kept lists at once - so each ball built them as it appeared, and again as
+   its triangles crossed into other clusters and left. Offline (scratchpad
+   mg1start/lavasim.py: the map's own clusters and spawners, the ball's
+   triangles, 70 fps): 3.2 builds a second, 3 of every 64 frames.
+   Now a SMALL arrival - fewer than pt_light_list_split_admit fixture lights
+   first seen in one frame - rides this frame's lists for the hold, as a light
+   that moved does, and is kept only if it then still stands where it was: a
+   ball is gone or moving before then, so it builds nothing. A large arrival -
+   a map's first frame, the table started again, a room's worth come into view
+   - is kept at once, as before (this frame's part has room for only an eighth
+   of the lists). 0 = every newcomer kept at once, as before. Live. */
+static cvar_t *cvar_pt_light_list_split_admit;
+static int mlight_new_slot[MAX_MODEL_LIGHTS];    // this frame's newcomers: their track slots
+static int mlight_new_light[MAX_MODEL_LIGHTS];   // ... and their model lights
+static int mlight_new_count;
+
+// whether the light changed cluster within the last `hold` seconds; one first
+// seen has, when `wait_new` (NEWCOMERS WAIT THE HOLD), until let in below
 static bool
-mlight_moved(uint32_t ident, int cluster, float now, float hold)
+mlight_moved(uint32_t ident, int cluster, float now, float hold, bool wait_new, int light)
 {
 	const uint32_t mask = (1u << MLIGHT_TRACK_BITS) - 1;
 	for (uint32_t s = (ident * 2654435761u) >> (32 - MLIGHT_TRACK_BITS);; s = (s + 1) & mask)
 	{
 		if (mlight_track[s].ident == 0)
 		{
-			// first seen: where it is, never moved
+			// first seen: where it is, never moved - or, waiting, just come
 			mlight_track[s].ident = ident;
 			mlight_track[s].cluster = cluster;
 			mlight_track[s].changed = -1e30f;
 			mlight_track_count++;
-			return false;
+			if (!wait_new || mlight_new_count >= MAX_MODEL_LIGHTS)
+				return false;
+			mlight_track[s].changed = now;
+			mlight_new_slot[mlight_new_count] = (int)s;
+			mlight_new_light[mlight_new_count] = light;
+			mlight_new_count++;
+			return true;
 		}
 		if (mlight_track[s].ident != ident)
 			continue;
@@ -8766,10 +8879,12 @@ partition_bmodel_lights(void)
 	{
 		cvar_pt_light_list_split = Cvar_Get("pt_light_list_split", "1", 0);
 		cvar_pt_light_list_split_hold = Cvar_Get("pt_light_list_split_hold", "1", 0);
+		cvar_pt_light_list_split_admit = Cvar_Get("pt_light_list_split_admit", "256", 0);
 	}
 	const bool split = cvar_pt_light_list_split->integer != 0;
 	const float now = vkpt_refdef.fd ? vkpt_refdef.fd->time : 0.f;
 	const float hold = cvar_pt_light_list_split_hold->value;
+	const int admit = cvar_pt_light_list_split_admit->integer;
 	// a new map, a demo started again (the clock went back), or the table full of
 	// entities long gone: start the table again - each light where it is, unmoved
 	if (split && (now < mlight_track_time || mlight_track_count > (3 << MLIGHT_TRACK_BITS) / 4))
@@ -8778,22 +8893,43 @@ partition_bmodel_lights(void)
 		mlight_track_count = 0;
 	}
 	mlight_track_time = now;
+	mlight_new_count = 0;
+	const bool wait_new = split && admit > 0 && hold > 0.f;
 
 	// 0 a fixture that stays put (kept), 1 a fixture that moved within the hold
-	// (split only), 2 a light the fog reads every frame (a moving editor light,
-	// the client's own under pt_fog_dyn_smooth), 3 any other
-	bool in_order = true;
+	// or came within it (split only), 2 a light the fog reads every frame (a
+	// moving editor light, the client's own under pt_fog_dyn_smooth), 3 any other
 	for (int i = 0; i < num_model_lights; i++)
 	{
 		int g = model_light_group(i, ids);
 		if (g > 0)
 			g++;
-		else if (split && model_light_ident[i] && mlight_moved(model_light_ident[i], model_lights[i].cluster, now, hold))
+		else if (split && model_light_ident[i] && mlight_moved(model_light_ident[i], model_lights[i].cluster, now, hold, wait_new, i))
 			g = 1;
 		groups[i] = (uint8_t)g;
 		count[g]++;
-		if (i > 0 && g < groups[i - 1])
+	}
+
+	// NEWCOMERS WAIT THE HOLD - but not a large arrival: kept now, as before
+	if (mlight_new_count >= admit)
+	{
+		for (int k = 0; k < mlight_new_count; k++)
+		{
+			mlight_track[mlight_new_slot[k]].changed = -1e30f;
+			groups[mlight_new_light[k]] = 0;
+		}
+		count[1] -= mlight_new_count;
+		count[0] += mlight_new_count;
+	}
+
+	bool in_order = true;
+	for (int i = 1; i < num_model_lights; i++)
+	{
+		if (groups[i] < groups[i - 1])
+		{
 			in_order = false;
+			break;
+		}
 	}
 	memset(model_light_ident, 0, sizeof(uint32_t) * num_model_lights);    // for the next frame's
 	num_bmodel_lights = count[0] + count[1];

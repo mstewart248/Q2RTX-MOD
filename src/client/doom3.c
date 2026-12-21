@@ -4152,8 +4152,32 @@ the meshes drawn with that material by it, and their light polys (vkpt main.c
 d3_glow_slot). A level of about 1 takes no slot. A sound-driven one reads a
 steady 0.75, as the world's do unheard. d3_glow_anim 0 (live): held still, as
 before.
-*/
-static cvar_t *d3_glow_anim;
+
+IN PHOTO MODE, A LONG EXPOSURE (d3_glow_photo, live, 1). Matt, 2026-12-20,
+mars_city1's bio scan booth in photo mode: "there should be an alpha texture
+of the light beam. It use to be here but I am not seeing it now". The beam
+(scan_lazmodel_1/2, bioscanbeam.lwo, textures/sfx/bioscanbeam) is one blend
+add stage, "rgb neontable2[ time * 1.5 ]", and neontable2 is a snap table of
+1s and 0s (lights.mtr): the beam strobes, on and off each 0.67 s, in Doom 3
+and here since the 12-09 build. Photo mode holds one moment of the game's
+clock, and 7 of the table's 13 steps are 0: a black slot, and a dark
+see-through glow is no surface at all (primary_rays.rgen's mat pick passes
+it too). Before 12-09 every such glow was held at its look, so the beam was
+always there. A photograph is many frames of one still scene, as a long
+exposure is: while photo mode holds the scene, a glow on a clock is drawn at
+its mean, its look before 12-09 (no slot), and its light polys light at it.
+Playing, it strobes as Doom 3's does. 0: photo mode keeps the moment it
+stopped on. */
+static cvar_t *d3_glow_anim, *d3_glow_photo;
+
+// photo mode holding the scene: vkpt main.c is_accumulation_rendering_active
+static bool d3_photo_still(void)
+{
+    static cvar_t *accumulation;
+    if (!accumulation)
+        accumulation = Cvar_FindVar("pt_accumulation_rendering");
+    return cl_paused->integer == 2 && sv_paused->integer && accumulation && accumulation->integer > 0;
+}
 
 // the glow's level over 16 seconds for (parms), 0 for one that holds still for them
 static float d3_glow_mean(int mat, const d3material_t *m, const float *parms)
@@ -4209,6 +4233,8 @@ static void d3_glow_levels(const d3e_entity_t *ent, const d3_skin_t *skin, float
 {
     if (!d3_glow_anim->integer)
         return;
+    if (d3_glow_photo->integer && d3_photo_still())
+        return;     // IN PHOTO MODE, A LONG EXPOSURE
     if (skin)
         d3_glow_list(&skin->glows, ent, time);
     if (ent->model && ent->model[0])
@@ -9611,6 +9637,8 @@ void CL_D3_Init(void)
     d3_burn_alive_parts = Cvar_Get("d3_burn_alive_parts", "1", 0);
     // GLOWS THAT CHANGE: a model's glows on a clock blink and pulse (0: held still)
     d3_glow_anim = Cvar_Get("d3_glow_anim", "1", 0);
+    // IN PHOTO MODE, A LONG EXPOSURE: those glows at their mean (0: the moment it stopped on)
+    d3_glow_photo = Cvar_Get("d3_glow_photo", "1", 0);
     d3_crossfade = Cvar_Get("d3_crossfade", "1", 0);
     d3_plasma_light = Cvar_Get("d3_plasma_light", "1", 0);
     d3_plasma_ball_light = Cvar_Get("d3_plasma_ball_light", "1", CVAR_ARCHIVE);

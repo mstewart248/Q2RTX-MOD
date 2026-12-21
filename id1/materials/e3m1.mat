@@ -43,3 +43,51 @@ textures/q1/ceil1_1#f3966785:
 #	bsp_radiance 1
 #	default_radiance 1
 #	volumetric_scale 1
+
+# instance of textures/q1/switch_1
+# e3m1, created at (-699 -1006 110)
+# Inherits everything from textures/q1/switch_1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/switch_1#b7b2e389:
+#	texture_base materialDev/textures/q1/switch_1.png
+#	texture_emissive materialDev/remix/TextureDev/RedChevron_Emissive.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1.25
+	light_factor 8
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of textures/q1/comp1_1
+# e3m1, created at (2092 -22 -66)
+# Inherits everything from textures/q1/comp1_1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/comp1_1#9c6606ae:
+#	texture_base materialDev/textures/q1/comp1_1.png
+#	texture_roughness materialDev/textures/q1/comp1_1_rough.png
+#	texture_metallic materialDev/textures/q1/comp1_1_metal.png
+#	texture_emissive materialDev/textures/q1/comp1_1_emit.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 0
+#	base_factor 1
+#	emissive_factor 2
+	light_factor 8
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1

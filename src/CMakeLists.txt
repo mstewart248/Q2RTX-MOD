@@ -1001,6 +1001,40 @@ ENDIF()
 # DLSS on every platform: the SDK ships a Linux NGX library and runtimes too
 # (libnvidia-ngx-dlss*.so), and DLSS.c has no build without the SDK. DLSS 5
 # (nvngx_dlssnr.dll) only exists on Windows; elsewhere DLSSNR.c leaves it off.
+#
+# THE PATH TRACER NEEDS THE SDK (GitHub #62). vkpt/DLSS.h includes the NGX
+# headers unconditionally and eleven vkpt/d3d12 files include it, so neither
+# CONFIG_USE_DLSS=OFF nor a missing DLSS_SDK2_PATH gives a DLSS-free build of
+# it - the compile just failed on missing nvsdk_ngx headers after a warning
+# that promised "no DLSS". A GPU without DLSS needs nothing special at build
+# time: DLSSPublishAvailability finds no DLSS at startup and the menu hides
+# every DLSS row. So stop at configure with what to do instead. Only builds
+# without the path tracer (the Win32 server: CONFIG_VKPT_RENDERER=OFF) go on
+# without DLSS.
+IF(TARGET client AND CONFIG_VKPT_RENDERER)
+	if(NOT CONFIG_USE_DLSS)
+		message(FATAL_ERROR
+			"CONFIG_USE_DLSS=OFF cannot build the path tracer: its sources need the "
+			"NVIDIA DLSS SDK's headers. You do not need to turn DLSS off for a GPU "
+			"without DLSS - the game checks at startup and hides DLSS when the GPU "
+			"has none. Configure with -DCONFIG_USE_DLSS=ON and DLSS_SDK2_PATH set "
+			"(see below), or leave the path tracer out with -DCONFIG_VKPT_RENDERER=OFF.")
+	elseif(NOT DEFINED ENV{DLSS_SDK2_PATH})
+		message(FATAL_ERROR
+			"DLSS_SDK2_PATH is not set. The path tracer needs the NVIDIA DLSS SDK's "
+			"headers to build, even for a GPU without DLSS (the game hides DLSS at "
+			"startup when the GPU has none). The SDK is a free download:\n"
+			"  git clone https://github.com/NVIDIA/DLSS <folder>\n"
+			"then set the DLSS_SDK2_PATH environment variable to <folder> and run "
+			"cmake again. (CI does this automatically; see .github/workflows/build.yml.)")
+	elseif(NOT EXISTS "$ENV{DLSS_SDK2_PATH}/include/nvsdk_ngx.h")
+		message(FATAL_ERROR
+			"DLSS_SDK2_PATH is $ENV{DLSS_SDK2_PATH}, which has no include/nvsdk_ngx.h. "
+			"Point it at a clone of https://github.com/NVIDIA/DLSS (the folder that "
+			"holds include/ and lib/) and run cmake again.")
+	endif()
+ENDIF()
+
 IF(TARGET client)
 	if(CONFIG_USE_DLSS)
 		message(STATUS "${CMAKE_BUILD_TYPE} Q2RTX BUILD")

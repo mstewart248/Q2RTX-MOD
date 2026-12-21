@@ -2752,8 +2752,11 @@ the driver), so it needs no SDK either.
      [GitHub releases](https://github.com/NVIDIA/Q2RTX/releases) or in the
      published builds of Quake II RTX.
 
-  4. Set `DLSS_SDK2_PATH` to a clone of https://github.com/NVIDIA/DLSS if you
-     want DLSS.
+  4. Set `DLSS_SDK2_PATH` to a clone of https://github.com/NVIDIA/DLSS. The
+     path tracer needs the SDK's headers to build, even for a GPU without DLSS:
+     the game checks at startup and hides every DLSS option when the GPU has
+     none, so there is nothing to turn off at build time. CMake stops with a
+     message if the path is missing or wrong.
 
   5. *Optional, Windows:* for the [Direct3D 12 renderer](#direct3d-12-renderer),
      run `python setup/fetch_agility_sdk.py`. It stages the Agility SDK headers

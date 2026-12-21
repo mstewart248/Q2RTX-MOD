@@ -1521,7 +1521,8 @@ they should be able to"):
                   (evaluate_taa_settings; DLSS does the upscaling). TAA is the last
                   stage of A-SVGF, so as without DLSS it needs the denoiser on.
   RR off          each is given back from the held value, unless the player set it
-                  since (it is no longer 0); the held values are cleared.
+                  since (it is no longer 0); the held values are cleared. A held 0
+                  gives back the DEFAULT (flt_enable 1, flt_taa 2): see RestoreValue.
 
 "Selected" is pt_dlss != 0 AND pt_dlss_dldn != 0 AND RR's DLL usable - taken from
 the player's changes only (both cvars' callbacks), so loading a config never
@@ -1554,6 +1555,21 @@ static int HeldValue(const cvar_t* var, qboolean upgrade)
     return atoi(var->default_string);
 }
 
+/* What RR off gives back from a held value: nothing for -1 (none held), the held
+   value itself when it is on, and the cvar's DEFAULT for a held 0. A 0 is held when
+   the pair was already off as RR went on - Matt's own config held 0/0 (12-21), so
+   turning RR off left no denoiser and no anti-aliasing: raw 1-spp, which he took
+   for the old denoiser being "a lot more noisy than stock". Without RR, nobody
+   turning it off is asking for raw samples; the menu still turns either off. */
+static int RestoreValue(const cvar_t* var, int held)
+{
+    if (held < 0)
+        return -1;
+    if (held == 0)
+        return atoi(var->default_string);
+    return held;
+}
+
 static void DlssRayReconstructionSelected(qboolean was, qboolean now)
 {
     cvar_t* taa = Cvar_FindVar("flt_taa");
@@ -1574,8 +1590,8 @@ static void DlssRayReconstructionSelected(qboolean was, qboolean now)
         return;
     }
 
-    const int heldTaa = cvar_pt_dlss_dldn_prev_taa->integer;
-    const int heldDenoiser = cvar_pt_dlss_dldn_prev_denoiser->integer;
+    const int heldTaa = RestoreValue(taa, cvar_pt_dlss_dldn_prev_taa->integer);
+    const int heldDenoiser = RestoreValue(denoiser, cvar_pt_dlss_dldn_prev_denoiser->integer);
     if (heldTaa > 0 && taa->integer == 0)
         Cvar_SetInteger(taa, heldTaa, FROM_MENU);
     if (heldDenoiser > 0 && denoiser->integer == 0)

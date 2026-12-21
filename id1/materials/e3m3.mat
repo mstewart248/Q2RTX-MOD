@@ -1,0 +1,48 @@
+
+# instance of textures/q1/light3_8
+# e3m3, created at (-514 -1335 118)
+# Inherits everything from textures/q1/light3_8; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/light3_8#f84dadb3:
+#	texture_base materialDev/textures/q1/light3_8.png
+#	texture_emissive materialDev/remix/TextureDev3/RoundMetalLight_emissive.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 0.5
+
+# instance of textures/q1/light3_8
+# e3m3, created at (-457 -982 118)
+# Inherits everything from textures/q1/light3_8; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+textures/q1/light3_8#39c12eab:
+#	texture_base materialDev/textures/q1/light3_8.png
+#	texture_emissive materialDev/remix/TextureDev3/RoundMetalLight_emissive.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 4
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+#	volumetric_scale 0.5
