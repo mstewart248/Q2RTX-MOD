@@ -80,8 +80,8 @@ begin environment
     // the level's tables on the next frame. sky_mars_active: Mars picked here,
     // or a map's (a Doom 3 Mars map, d3_mars_sky)
     ifeq sky_mars_active 1
-        pairs --status "how much dust hangs in the Martian sky: clear (optical depth 0.3), typical (0.6, most days), dusty (1.5) or a dust storm (4) (sky_mars_dust)" \
-            "mars dust" sky_mars_dust clear 0 typical 1 dusty 2 storm 3
+        pairs --status "how much dust hangs in the Martian sky: clear (optical depth 0.3), typical (0.6, most days), dusty (1.5), a dust storm (4), a shaded storm, which falls off away from the sun, a dark storm, whose dust soaks up the light, or a blue sunset: a dim sky with a blue glow round a low sun (sky_mars_dust)" \
+            "mars dust" sky_mars_dust clear 0 typical 1 dusty 2 storm 3 "shaded storm" 6 "dark storm" 4 "blue sunset" 5
     endif
     // EV stops only mean something against the procedural sky's own sun and
     // atmosphere. When the map's own skybox is what gets rendered, its light is

@@ -152,7 +152,7 @@ REQUIRED_BASEQ2 = [
 # but *.dds is in .gitignore, so each was added with git add -f - listed here
 # so a release without them fails instead of quietly drawing Stroggos' sky.
 REQUIRED_BASEQ2 += ['baseq2/env/%s_mars_%s.dds' % (t, d)
-                    for d in ('clear', 'typical', 'dusty', 'storm')
+                    for d in ('clear', 'typical', 'dusty', 'storm', 'dark', 'sunset', 'shade')
                     for t in ('transmittance', 'inscatter', 'irradiance')]
 
 # The stock media: required, and what --media-out splits into a zip of its own.

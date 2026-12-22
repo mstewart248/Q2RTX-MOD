@@ -141,6 +141,9 @@ typedef struct r_quad_s {
 // (rgba) by its picture's alpha (times `alpha`), not by the picture's colour:
 // a Doom 3 monster's blood pool (client/doom3.c THE BLOODY MELT)
 #define R_QUAD_STAIN    128
+// with R_QUAD_FX: it lights nothing, nor counts among the effects that do (a
+// Doom 3 hologram's ~1000 triangles; client/doom3.c THE HOLOGRAMS)
+#define R_QUAD_NO_LIGHT 256
 
 #define DLIGHT_CUTOFF       64
 

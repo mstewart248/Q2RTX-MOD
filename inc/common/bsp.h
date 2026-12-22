@@ -505,6 +505,7 @@ typedef struct bspd3style_s {
 #define BSP_D3LIGHT_SCRIPTED    4       // the game changes it (bsp_d3.c light_changers)
 #define BSP_D3LIGHT_OWN_FLICKER 8       // its fixture flickers by its own material
 #define BSP_D3LIGHT_FIXTURE     16      // faces stand for it (mface_t.d3light)
+#define BSP_D3LIGHT_GLOBAL      64      // its material reads the global shader parms: a map's power (client/doom3.c THE POWER)
 #define BSP_D3LIGHT_ON_LAMP     32      // BOUND to a swinging fixture or a desk lamp (bsp_d3.c LAMPS LIGHT THEMSELVES)
 // how many a map's faces can name (mface_t.d3light): vkpt's MAX_D3_LIGHTS
 #define BSP_D3_MAX_LIVE_LIGHTS  2048

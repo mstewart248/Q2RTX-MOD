@@ -93,6 +93,9 @@ static float CL_D3StyleValue(const bspd3style_t *d)
     if (d->sound)
         CL_D3_StyleSound(d->style, &sound);
     float value = D3Material_LevelSound(m, cl.time * 0.001f, d->parms, sound) / (d->full > 0.01f ? d->full : 1.0f);
+    // on the map's power (doom3.c THE POWER)
+    if (m->reads_global)
+        value = CL_D3_PowerShown(value);
     // a light the game changes: as lit as it is now (doom3.c SCRIPTED LIGHTS)
     if (d->scripted)
         value *= CL_D3_ScriptedLevel(d->style);

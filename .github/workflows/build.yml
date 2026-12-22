@@ -222,7 +222,7 @@ jobs:
         done
         # the Mars sky's tables (tools/skygen): *.dds is gitignored, so they are
         # committed with git add -f, and a build without them draws Stroggos
-        for d in clear typical dusty storm; do
+        for d in clear typical dusty storm dark sunset shade; do
           for t in transmittance inscatter irradiance; do
             f=baseq2/env/${t}_mars_${d}.dds
             if [ -s "$f" ]; then echo "ok   $f"; else echo "MISSING $f"; missing=1; fi

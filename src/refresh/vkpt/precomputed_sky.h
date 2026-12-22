@@ -34,7 +34,10 @@ typedef enum
 	SKY_MARS_CLEAR,
 	SKY_MARS_TYPICAL,
 	SKY_MARS_DUSTY,
-	SKY_MARS_STORM
+	SKY_MARS_STORM,
+	SKY_MARS_DARK,
+	SKY_MARS_SUNSET,
+	SKY_MARS_SHADE
 } SkyPreset;
 
 // struct AtmosphereParameters, Params_Earth, Params_Stroggos and Params_Mars

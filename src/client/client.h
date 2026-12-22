@@ -1683,6 +1683,7 @@ void CL_D3_Frame(void);             // before the screen is drawn
 void CL_D3_RenderView(void);        // V_RenderView: its camera and entities
 bool CL_D3_Active(void);
 float CL_D3_SpectrumLevel(int n);                // how lit a Doom 3 spectrum's lights are now, 0 none
+float CL_D3_PowerShown(float level);     // a map's power, 0..1, as light (doom3.c THE POWER)
 float CL_D3_ScriptedLevel(int style);           // how lit a Doom 3 scripted light style's lights are now, 1 unknown
 bool CL_D3_LiveLight(int live, vec3_t rgb);     // a Doom 3 map light ("_d3light") now, rgb against its _color (LIVE LIGHTS)
 // LIGHTS THAT RIDE (doom3.c): a point placed against a bound Doom 3 light as the

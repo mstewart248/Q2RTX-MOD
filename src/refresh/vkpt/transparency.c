@@ -980,7 +980,7 @@ static void build_effect_lights(light_poly_t* light_list, int* num_lights, int m
 	for (int i = 0; i < fd->num_quads && num_puffs < FX_LIGHT_PUFFS; i++)
 	{
 		const r_quad_t* q = fd->quads + i;
-		if (q->blend != DECAL_ADD || !quad_drawable(q))
+		if (q->blend != DECAL_ADD || (q->flags & R_QUAD_NO_LIGHT) || !quad_drawable(q))
 			continue;
 		const pbr_material_t* fx = quad_effect_material(q);
 		if (!fx)

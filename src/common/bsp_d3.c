@@ -196,6 +196,14 @@ typedef struct {
     uint32_t    source;         // d3_name_hash("fn:", the function)
 } d3scriptstr_t;
 
+// entities the script changes by a name it puts together (SCRIPT-MOVED):
+// getEntity( "dl_" + i + "_a" ) - its start, a number, its end
+typedef struct {
+    char    start[48], end[16];
+    bool    numbered;
+    int     how;                // script_changes
+} d3scriptname_t;
+
 typedef struct {
     int     n;
     vec3_t  p[D3_MAX_WINDING];
@@ -283,6 +291,8 @@ typedef struct {
     d3array_t   soundlights;    // bspd3soundlight_t: the lights a style hears
     d3array_t   links;          // d3link_t: who changes which light (SCRIPTED LIGHTS)
     d3array_t   scriptstrs;     // d3scriptstr_t: the script's strings (SCRIPTED LIGHTS)
+    int         darkstyle;      // A LAMP ITS MAPPER PUT OUT: its style, 0 none yet
+    d3array_t   scriptnames;    // d3scriptname_t: and by a name put together
     d3array_t   scriptmoved;    // uint32_t d3_name_hash("", name): what the script moves (SCRIPT-MOVED)
     char        scriptns[4][MAX_QPATH];    // worldspawn's "call" "<ns>::main": the map script's namespaces (read_map_scripts)
     int         numscriptns;
@@ -353,6 +363,7 @@ static void free_load(d3load_t *L)
     array_free(&L->links);
     array_free(&L->scriptstrs);
     array_free(&L->scriptmoved);
+    array_free(&L->scriptnames);
     array_free(&L->outlights);
     for (int i = 0; i < L->nummaterials; i++)
         Z_Free(L->materials[i]);
@@ -1770,6 +1781,14 @@ static bool spectrum_light(const char *game, const d3ent_t *e)
     return m && m->spectrum > 0 && !Cvar_Get("d3_spectrum_lights", "0", 0)->integer;
 }
 
+/* THE POWER (client/doom3.c): whether a light's material reads the global
+   shader parms, its level the map's power now */
+static bool on_power(const char *game, const d3ent_t *light)
+{
+    const d3material_t *m = find_material(game, light_material(light));
+    return m && m->reads_global;
+}
+
 // the style for (material, parms), a new one if there is room; 0 if not, or
 // if it holds still (a sound's light, which nothing here hears). A fill
 // light's style is its own: bsp_mesh.c's light_style_reaches_surf holds a
@@ -1798,6 +1817,11 @@ static int find_style(d3load_t *L, const char *game, const char *material, const
        together as the map spawned, so in Doom 3 too they flicker as one. */
     const d3material_t *m = D3Material_Find(path);
     const bool sound = m && m->anim && m->anim_sound && !own;
+    // on the map's power (THE POWER): the colour only scales it, so one style
+    // serves them all, against full power
+    const bool power = m && m->reads_global;
+    if (power)
+        p[0] = p[1] = p[2] = 1;
     const size_t from = sound ? 3 : 0;
     for (int i = 0; i < L->numstyles; i++)
         if (L->stylefill[i] == fill && L->styleown[i] == own && !strcmp(L->styles[i].material, path) &&
@@ -1810,7 +1834,7 @@ static int find_style(d3load_t *L, const char *game, const char *material, const
         return 0;
     float mean, peak, low;
     D3Material_LevelStats(m, p, &mean, &peak, &low);
-    if (peak - low <= 0.02f * peak)
+    if (!power && peak - low <= 0.02f * peak)
         return 0;
     bspd3style_t *st = &L->styles[L->numstyles];
     st->style = BSP_D3_FIRST_STYLE + L->numstyles;
@@ -1822,6 +1846,40 @@ static int find_style(d3load_t *L, const char *game, const char *material, const
     L->styleown[L->numstyles] = own;
     L->numstyles++;
     return st->style;
+}
+
+/* A LAMP ITS MAPPER PUT OUT. Doom 3 drew a "colored" glow at its entity's
+   _color; here only the hue of it is kept (tint_material), so one the mapper
+   coloured nearly black shone at full: delta1's three broken strips,
+   striplight3_break in mode 1, _color 0.04 to 0.07 (Matt, 2026-12-21: "This
+   white light should start off"). Under D3_DARK_GLOW of Doom 3's screen it is
+   on one steady style at D3_DARK_LEVEL, and no light's fixture. */
+#define D3_DARK_GLOW    0.2f
+#define D3_DARK_LEVEL   0.01f
+static bool dark_glow(const d3material_t *m, const d3ent_t *owner)
+{
+    if (!m->glow[0] || !m->glow_colored || m->anim || !owner)
+        return false;
+    const float glow = max(m->glow_color[0], max(m->glow_color[1], m->glow_color[2]));
+    return max(owner->parms[0], max(owner->parms[1], owner->parms[2])) * (glow > 0 ? glow : 1) < D3_DARK_GLOW;
+}
+
+static int dark_style(d3load_t *L, const char *game, const char *material)
+{
+    if (L->darkstyle)
+        return L->darkstyle;
+    if (L->numstyles >= q_countof(L->styles))
+        return 0;
+    bspd3style_t *st = &L->styles[L->numstyles];
+    memset(st, 0, sizeof(*st));
+    if (Q_concat(st->material, sizeof(st->material), game, "/", material) >= sizeof(st->material))
+        return 0;
+    st->style = BSP_D3_FIRST_STYLE + L->numstyles;
+    st->full = 1 / D3_DARK_LEVEL;   // its material holds still: a level of 1, over this
+    L->stylefill[L->numstyles] = false;
+    L->styleown[L->numstyles] = true;
+    L->numstyles++;
+    return L->darkstyle = st->style;
 }
 
 // the style of the glows seen only in spectrum (n)'s light (bspd3style_t.spectrum);
@@ -2054,10 +2112,101 @@ static int scripted_group(d3load_t *L, const char *game, d3scripted_t *groups, i
     return *numgroups - 1;
 }
 
+/* A NAME PUT TOGETHER (SCRIPT-MOVED). delta1's power turns its door lamps red
+   and back to white by "dl_ent1 = sys.getEntity ("dl_" + i);" then
+   "dl_ent1.setColor( 1, 1, 1 );", its emergency lamps (sl_1..5) off the same
+   way: no $name to go by, and those not changed by an entity too were baked,
+   in one colour for good (Matt, 2026-12-21: "this red light in the middle
+   should have turned white when the power is supposed to come on"). What each
+   variable was last given is kept, and a call on it noted. */
+typedef struct {
+    char            var[32];
+    d3scriptname_t  name;
+} d3scriptvar_t;
+
+static const char *script_space(const char *p, const char *end)
+{
+    while (p < end && Q_isspace(*p))
+        p++;
+    return p;
+}
+
+// a "string" at p into out; past it, or NULL
+static const char *script_string(const char *p, const char *end, char *out, size_t size)
+{
+    if (p >= end || *p != '"')
+        return NULL;
+    const char *s = ++p;
+    while (p < end && *p != '"')
+        p++;
+    if (p >= end || (size_t)(p - s) >= size)
+        return NULL;
+    memcpy(out, s, p - s);
+    out[p - s] = 0;
+    Q_strlwr(out);
+    return p + 1;
+}
+
+// "= sys.getEntity ( "start" [+ number [+ "end"]] )" at p
+static bool script_get_entity(const char *p, const char *end, d3scriptname_t *n)
+{
+    static const char *const words[] = { "=", "sys", ".", "getentity", "(" };
+    memset(n, 0, sizeof(*n));
+    for (int i = 0; i < q_countof(words); i++) {
+        const size_t len = strlen(words[i]);
+        p = script_space(p, end);
+        if ((size_t)(end - p) < len || Q_strncasecmp(p, words[i], len))
+            return false;
+        p += len;
+    }
+    p = script_string(script_space(p, end), end, n->start, sizeof(n->start));
+    if (!p || !n->start[0])
+        return false;
+    p = script_space(p, end);
+    if (p < end && *p == ')')
+        return true;
+    if (p >= end || *p != '+')
+        return false;
+    p = script_space(p + 1, end);
+    const char *v = p;
+    while (p < end && (Q_isalnum(*p) || *p == '_'))
+        p++;
+    if (p == v)
+        return false;
+    n->numbered = true;
+    p = script_space(p, end);
+    if (p < end && *p == ')')
+        return true;
+    if (p >= end || *p != '+')
+        return false;
+    p = script_string(script_space(p + 1, end), end, n->end, sizeof(n->end));
+    if (!p)
+        return false;
+    p = script_space(p, end);
+    return p < end && *p == ')';
+}
+
+static bool script_names(const d3scriptname_t *n, const char *name)
+{
+    const size_t len = strlen(n->start);
+    if (Q_strncasecmp(name, n->start, len))
+        return false;
+    name += len;
+    if (n->numbered) {
+        if (!Q_isdigit(*name))
+            return false;
+        while (Q_isdigit(*name))
+            name++;
+    }
+    return !Q_stricmp(name, n->end);
+}
+
 // the map script's functions and the entities each names ($name): links
 static void parse_script(d3load_t *L, const char *p, const char *end)
 {
     char func[MAX_QPATH] = "?";
+    d3scriptvar_t vars[16];
+    int numvars = 0;
     while (p < end) {
         if (p[0] == '/' && p + 1 < end && p[1] == '/') {
             while (p < end && *p != '\n')
@@ -2132,6 +2281,35 @@ static void parse_script(d3load_t *L, const char *p, const char *end)
                 if (name_end > n && q < end && *q == '(' && (size_t)(name_end - n) < sizeof(func)) {
                     memcpy(func, n, name_end - n);
                     func[name_end - n] = 0;
+                    numvars = 0;
+                }
+                continue;
+            }
+            // a variable given an entity by name, or a call on one
+            // (A NAME PUT TOGETHER)
+            if ((size_t)(p - s) >= sizeof(vars[0].var))
+                continue;
+            int var = 0;
+            while (var < numvars && (strlen(vars[var].var) != (size_t)(p - s) || strncmp(vars[var].var, s, p - s)))
+                var++;
+            const char *q = script_space(p, end);
+            d3scriptname_t name;
+            if (q < end && *q == '=' && script_get_entity(q, end, &name)) {
+                if (var < q_countof(vars)) {
+                    memcpy(vars[var].var, s, p - s);
+                    vars[var].var[p - s] = 0;
+                    vars[var].name = name;
+                    numvars = max(numvars, var + 1);
+                }
+            } else if (q < end && *q == '.' && var < numvars) {
+                const char *call = q = script_space(q + 1, end);
+                while (q < end && (Q_isalnum(*q) || *q == '_'))
+                    q++;
+                const int how = q > call ? script_changes(call, q - call) : 0;
+                if (how) {
+                    d3scriptname_t *n = array_push(&L->scriptnames);
+                    *n = vars[var].name;
+                    n->how = how;
                 }
             }
             continue;
@@ -2277,6 +2455,15 @@ static void split_fixtures(d3load_t *L, const char *game, const d3material_t **m
                     continue;
                 cand[numcand++] = l;
                 changing |= changes[l];
+            }
+            // a lamp on the map's power, between its power lights (THE POWER)
+            if (m->reads_global) {
+                int on = 0;
+                for (int k = 0; k < numcand; k++)
+                    if (on_power(game, &ARRAY_AT(L->ents, d3ent_t, lights[cand[k]])))
+                        cand[on++] = cand[k];
+                if (on)
+                    numcand = on;
             }
             if (numcand >= 2 && changing)
                 n = min((int)ceilf(edge / D3_SPLIT_SIZE), D3_SPLIT_MAX);
@@ -3044,15 +3231,21 @@ static void light_pass(d3load_t *L, const char *game)
         for (int k = 0; k < 3; k++)
             rad2 = max(rad2, DistanceSquared(mid, tri->v[k].xyz));
         const float rad = sqrtf(rad2);
-        float best2 = D3_FIXTURE_REACH * D3_FIXTURE_REACH;
-        for (int l = 0; l < numlights; l++) {
-            float d = Distance(points[l], mid) - rad;
-            if (d > D3_FIXTURE_REACH || (d > 0 && d * d > best2))
-                continue;
-            float d2 = point_tri_dist2(points[l], tri->v[0].xyz, tri->v[1].xyz, tri->v[2].xyz);
-            if (d2 < best2) {
-                best2 = d2;
-                tribest[t] = l;
+        // a lamp on the map's power is a power light's if one is in reach: delta1's
+        // stood nearer a red emergency light, which goes out as it comes on
+        for (int power = m->reads_global; power >= 0 && tribest[t] < 0; power--) {
+            float best2 = D3_FIXTURE_REACH * D3_FIXTURE_REACH;
+            for (int l = 0; l < numlights; l++) {
+                float d = Distance(points[l], mid) - rad;
+                if (d > D3_FIXTURE_REACH || (d > 0 && d * d > best2))
+                    continue;
+                if (power && !on_power(game, &ARRAY_AT(L->ents, d3ent_t, lights[l])))
+                    continue;
+                float d2 = point_tri_dist2(points[l], tri->v[0].xyz, tri->v[1].xyz, tri->v[2].xyz);
+                if (d2 < best2) {
+                    best2 = d2;
+                    tribest[t] = l;
+                }
             }
         }
         if (tribest[t] >= 0 && lightgroup[tribest[t]] >= 0)
@@ -3153,7 +3346,11 @@ static void light_pass(d3load_t *L, const char *game)
                     sub_glow++;
                 const d3ent_t *owner = L->subent && sub_glow < L->numsubs && t >= L->subfirst[sub_glow]
                     ? &ARRAY_AT(L->ents, d3ent_t, L->subent[sub_glow]) : NULL;
-                const int style = find_style(L, game, L->materials[tri->material], owner ? owner->parms : NULL, false, true);
+                // a light's own on the map's power: its light carries it (THE POWER)
+                const bool carried = m->reads_global && L->trilight[t] && tri->ent >= 0 && entlight[tri->ent] >= 0 &&
+                    on_power(game, &ARRAY_AT(L->ents, d3ent_t, lights[entlight[tri->ent]]));
+                const int style = carried ? 0 :
+                    find_style(L, game, L->materials[tri->material], owner ? owner->parms : NULL, false, true);
                 if (style) {
                     L->tristyle[t] = (byte)style;
                     styled++;
@@ -3183,6 +3380,16 @@ static void light_pass(d3load_t *L, const char *game)
             continue;
         }
 
+        // A LAMP ITS MAPPER PUT OUT (a light's own model follows its light)
+        if (tri->ent >= 0 && entlight[tri->ent] < 0 && dark_glow(m, &ARRAY_AT(L->ents, d3ent_t, tri->ent))) {
+            const int dark = dark_style(L, game, L->materials[tri->material]);
+            if (dark) {
+                L->tristyle[t] = (byte)dark;
+                styled++;
+                continue;
+            }
+        }
+
         // the nearest light it could be the fixture of (found above)
         vec3_t mid;
         float rad2 = 0;
@@ -3194,6 +3401,22 @@ static void light_pass(d3load_t *L, const char *game)
         const float rad = sqrtf(rad2);
         const int best = tribest[t];
 
+        /* THE POWER (client/doom3.c; Matt, 2026-12-21, delta1: "all the regular
+           lights on this level were supposed to be off"): a glow and its light
+           both on the map's power follow it once, the light's level; a glow on
+           it whose light is not takes a style of its own; and a glow Doom 3 drew
+           whatever the power (a console, a blue wall strip) beside a light on it
+           stays lit, unless the script switches that light too. But a lamp
+           (textures/base_light) follows its light all the same: delta1's five
+           striplight3_break ceiling strips each stand at a globalfadelight, with
+           a flare on the power, and only their glow is not (Matt, 2026-12-21:
+           "the white lights on the ceiling should pulse in this room too"). */
+        const bool light_power = best >= 0 && on_power(game, &ARRAY_AT(L->ents, d3ent_t, lights[best]));
+        const bool power_carried = m->reads_global && light_power;
+        const bool lamp = !m->anim && !Q_strncasecmp(L->materials[tri->material], "textures/base_light/", 20);
+        const bool steady = !m->reads_global && !lamp && light_power && !ARRAY_AT(L->ents, d3ent_t, lights[best]).scripted &&
+            !(tri->ent >= 0 && entlight[tri->ent] >= 0);
+
         int style = 0;
         // a light the game changes: its group's style, over any flicker of
         // the glow's own (SCRIPTED LIGHTS; only with d3_scripted_styles, the
@@ -3204,7 +3427,7 @@ static void light_pass(d3load_t *L, const char *game)
             note_sound_light(L, style, &ARRAY_AT(L->ents, d3ent_t, lights[best]));
             scripted_tris++;
         }
-        if (!style && m->anim) {
+        if (!style && m->anim && !power_carried) {
             // its own glow changes, with its own entity's parms
             const d3ent_t *owner = tri->ent >= 0 ? &ARRAY_AT(L->ents, d3ent_t, tri->ent) : NULL;
             style = find_style(L, game, L->materials[tri->material], owner ? owner->parms : NULL, false, true);
@@ -3229,7 +3452,7 @@ static void light_pass(d3load_t *L, const char *game)
                         continue;
                     d3ent_t *e = &ARRAY_AT(L->ents, d3ent_t, lights[l]);
                     e->fixture = true;
-                    if (style)
+                    if (style && !m->reads_global && !steady)
                         e->own_flicker = true;
                 }
                 linked_tris++;
@@ -3240,7 +3463,7 @@ static void light_pass(d3load_t *L, const char *game)
                    frame, refdef_t.d3_lights). A flicker of its own stays its
                    style; the light then only switches and dims it. */
                 L->trilight[t] = (uint16_t)light->live;
-                if (style)
+                if (style && !m->reads_global && !steady)
                     light->own_flicker = true;
                 linked_tris++;
             } else if (!style && !light->start_off) {
@@ -3248,6 +3471,10 @@ static void light_pass(d3load_t *L, const char *game)
                 note_sound_light(L, style, light);
             }
         }
+        // THE POWER: lit whatever its light's level; and one on the power by its
+        // own style is not also some other light's near it
+        if (steady || (m->reads_global && style && !light_power && !(tri->ent >= 0 && entlight[tri->ent] >= 0)))
+            L->trilight[t] = 0;
         if (style) {
             L->tristyle[t] = (byte)style;
             styled++;
@@ -3348,6 +3575,8 @@ static void light_pass(d3load_t *L, const char *game)
            invasion - has no peak at its own colour: its table is measured at
            white, and its colour is the engine's when it is on (d3sl_live) */
         const bool black = max(e->parms[0], max(e->parms[1], e->parms[2])) < 1.0f / 255;
+        if (lm && lm->reads_global)
+            out->flags |= BSP_D3LIGHT_GLOBAL;
         if (lm && lm->anim) {
             float white[12], peak;
             memcpy(white, e->parms, sizeof(white));
@@ -4543,6 +4772,7 @@ int BSP_LoadD3(bsp_t *bsp, const byte *buf, size_t filelen)
     L.links = (d3array_t)ARRAY(d3link_t);
     L.scriptstrs = (d3array_t)ARRAY(d3scriptstr_t);
     L.scriptmoved = (d3array_t)ARRAY(uint32_t);
+    L.scriptnames = (d3array_t)ARRAY(d3scriptname_t);
     L.outlights = (d3array_t)ARRAY(bspd3light_t);
     L.mathash = Z_Mallocz(sizeof(int) * MAT_HASH);
 
@@ -4580,7 +4810,7 @@ int BSP_LoadD3(bsp_t *bsp, const byte *buf, size_t filelen)
         read_map_scripts(&L, game, map);
         // what it moves (SCRIPT-MOVED)
         int moved = 0;
-        for (int i = 0; i < L.ents.count && L.scriptmoved.count; i++) {
+        for (int i = 0; i < L.ents.count && (L.scriptmoved.count || L.scriptnames.count); i++) {
             d3ent_t *e = &ARRAY_AT(L.ents, d3ent_t, i);
             if (!e->name[0])
                 continue;
@@ -4594,6 +4824,15 @@ int BSP_LoadD3(bsp_t *bsp, const byte *buf, size_t filelen)
                     moved += !Q_stricmp(e->classname, "func_static") && !e->bound && !e->hide && !e->hide_key;
                 e->script_moved = true;
                 e->script_carried |= (v & 1u) != 0;
+            }
+            for (int k = 0; k < L.scriptnames.count; k++) {
+                const d3scriptname_t *n = &ARRAY_AT(L.scriptnames, d3scriptname_t, k);
+                if (!script_names(n, e->name))
+                    continue;
+                if (!e->script_moved)
+                    moved += !Q_stricmp(e->classname, "func_static") && !e->bound && !e->hide && !e->hide_key;
+                e->script_moved = true;
+                e->script_carried |= n->how == 2;
             }
         }
         if (moved)

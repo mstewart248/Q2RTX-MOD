@@ -645,11 +645,16 @@ shadows come from it, and it changes with the time of day.
 * **The sun as seen from Mars.** Its light is 43% of Earth's, and its shadows
   are cast by a sun 0.35° across, about two thirds of its size from Earth, so
   they are sharper.
-* **Four kinds of weather** (`sky_mars_dust`): `0` clear (a dust optical depth
-  of 0.3), `1` typical (0.6, the default), `2` dusty (1.5) and `3` a dust storm
-  (4), where the sun is only a glow and the light comes from the whole sky.
+* **Seven kinds of weather** (`sky_mars_dust`): `0` clear (a dust optical depth
+  of 0.3), `1` typical (0.6, the default), `2` dusty (1.5), `3` a dust storm
+  (4), where the sun is only a glow and the light comes from the whole sky, `4`
+  a dark storm, whose dust soaks up the light, so the sky is much darker and
+  brightest on the sun's side, `5` a blue sunset, a dim sky with the sun's disc
+  in a blue glow as it nears the horizon, and `6` a shaded storm, a dust storm
+  that falls off away from the sun. The last three are invented.
 * **Each map's own weather and hour**, set in `rerelease/maps/d3/<map>.cfg`
-  with `sky_map_mars_dust`, `sky_map_sun_elevation` and `sky_map_sun_azimuth`
+  with `sky_map_mars_dust`, `sky_map_sun_elevation` and `sky_map_sun_azimuth`,
+  and `sky_map_sun_animate_scale` for how fast its day passes
   (see [per-map settings](#per-map-settings-mapcvar)). The first day runs from
   a storm at dawn over Mars City to a clear sunset over Recycling, and the
   monorail leaves the next morning under a clear sky. A map sets its weather as

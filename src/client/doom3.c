@@ -1577,6 +1577,49 @@ unchanged there; only its in-between steps darken.
 */
 static cvar_t *d3_flicker_depth;
 
+/*
+THE POWER. Matt, 2026-12-21, delta1: "all the regular lights on this level were
+supposed to be off", "The lights were supposed to start off and when you start
+the hologram thing they were supposed to turn on but they kind of pulsate". Its
+lights and lamps (lights/biground1_global, globalfadelight, striplight3_delta1,
+sterlightdecal_global...) are "parm0 * global0": the script sets the global
+shader parms for all of them at once - 0 as the map starts, .25 with the key in,
+a surge every 12 to 16 s (power_flux: up to 1.5, back to .15), .65 with the
+reactor on. A global read as 0 here, so such a light had no peak and its level
+was left out: full on from the start.
+
+Now the engine gives the globals with each scene (API 32), and a light, lamp or
+model's glow that reads one is at its level against full power, as bright as
+Doom 3's screen showed it: to the d3_power_gamma (2.2, live; 1 = that share of
+the light). Not a flicker: d3sl_flicker_shown's top eases down, and a steady
+quarter power would creep up to full. d3_power 0 (live): full, as before.
+*/
+static cvar_t *d3_power, *d3_power_gamma;
+
+/* THE REST IS DARK (d3_power_dark, 0.25, live; 0 = off). Between surges delta1's
+   script leaves its lights at .25, then .15: next to nothing, but a lamp that
+   faint still draws white. Matt, 2026-12-21: "at their lowest value ...
+   completely dark so it goes from completely dark to super bright". At that
+   level and under the power shows nothing; it eases in over the next
+   D3_POWER_EASE, and from there on (the reactor's steady .65, the surges to
+   1.5) is as bright as it ever was. */
+static cvar_t *d3_power_dark;
+#define D3_POWER_EASE 0.3f
+
+float CL_D3_PowerShown(float level)
+{
+    if (!d3_power || !d3_power->integer)
+        return 1;
+    float ease = 1;
+    if (d3_power_dark->value > 0) {
+        ease = max(0.0f, min((level - d3_power_dark->value) / D3_POWER_EASE, 1.0f));
+        // the script's .25 comes as a ramp's last step and a float: no glimmer from it
+        ease = ease < 0.01f ? 0 : ease * ease * (3 - 2 * ease);
+    }
+    // a surge to 1.5 no brighter than a style can be: a lamp and its light alike
+    return min(powf(max(level, 0.0f), max(d3_power_gamma->value, 0.1f)) * ease, 2.0f);
+}
+
 static float d3sl_flicker_shown(int i, float f)
 {
     if (!d3sl.fhi || i < 0 || i >= d3sl.count)
@@ -1608,13 +1651,19 @@ static float d3sl_live(int index, const bspd3light_t *l, const d3e_world_light_t
     // flickers by its own material (a style of its own): then not on its
     // fixtures, but still on its own lamp (A LAMP FLICKERS WHATEVER ITS
     // FIXTURES DO)
-    const bool own_style = (l->flags & BSP_D3LIGHT_OWN_FLICKER) != 0;
+    // (the map's power is no flicker: it goes to every fixture. delta1's wl_25,
+    // a blinking panel beside it, left its ceiling lamp lit with the power out:
+    // Matt, 2026-12-21)
+    const bool own_style = (l->flags & BSP_D3LIGHT_OWN_FLICKER) && !(l->flags & BSP_D3LIGHT_GLOBAL);
     const bool lamp_only = own_style && d3_lamp_own_flicker && d3_lamp_own_flicker->integer;
     float lamp = 1.0f;
     if (l->flicker > 0 && (!own_style || lamp_only) && own > 1e-4f) {
         f = max(wl->shade[0], max(wl->shade[1], wl->shade[2])) / own * l->flicker;
         f = max(0.0f, min(f, 2.0f));
-        f = d3sl_flicker_shown(index, f);   // EACH LIGHT'S OWN FLICKER
+        if (l->flags & BSP_D3LIGHT_GLOBAL)
+            f = CL_D3_PowerShown(f);        // THE POWER
+        else
+            f = d3sl_flicker_shown(index, f);   // EACH LIGHT'S OWN FLICKER
         lamp = f;
         if (lamp_only)
             f = 1.0f;
@@ -1739,6 +1788,8 @@ static bool d3sl_ride_home(int i)
 static void d3sl_update(const d3e_scene_t *scene)
 {
     const bsp_t *bsp = cl.bsp;
+    if (scene)
+        D3Material_SetGlobals(scene->globals);  // THE POWER
     if (!bsp || !bsp->d3 || !bsp->numd3lights) {
         if (d3sl.bsp)
             d3sl_free();
@@ -1931,8 +1982,18 @@ static void d3sl_give_renderer(void)
    its tube and the pod it lifts from red to blue and back (Matt, 2026-11-29:
    "The machine should have red liquid, then it picks up the pod and the blue
    gets sucked in and replaces the red"). */
-static int d3sl_tint_rgb(const float *parms, bool white_is_none)
+static int d3sl_tint_rgb(const float *colour, bool white_is_none)
 {
+    /* Its hue as Doom 3's screen showed it: it multiplied the display's values,
+       this multiplies light, where delta1's door lamps, power out, "0.627 0.1 0",
+       were orange and not red (Matt, 2026-12-21: "it was a more orange color
+       before when it should have been red"). The brightest channel stays, so
+       white, grey and how bright a colour is are as they were. */
+    vec3_t parms;
+    const float top = max(colour[0], max(colour[1], colour[2]));
+    for (int c = 0; c < 3; c++)
+        parms[c] = top > 0 ? top * powf(max(colour[c], 0.0f) / top, 2.2f) : 0;
+
     if (!d3sl.bsp || d3sl.bsp != cl.bsp || !d3_scripted_lights || !d3_scripted_lights->integer)
         return 0;
     if (white_is_none && fabsf(parms[0] - 1) < 0.004f && fabsf(parms[1] - 1) < 0.004f && fabsf(parms[2] - 1) < 0.004f)
@@ -4202,16 +4263,24 @@ static float d3_glow_mean(int mat, const d3material_t *m, const float *parms)
     return c->mean;
 }
 
-static void d3_glow_list(const d3_glows_t *g, const d3e_entity_t *ent, float time)
+// `still`: photo mode, the ones on the map's power only (THE POWER)
+static void d3_glow_list(const d3_glows_t *g, const d3e_entity_t *ent, float time, bool still)
 {
     for (int i = 0; i < g->num && d3_numglow < D3_MAX_GLOW_NOW; i++) {
         const d3material_t *m = D3Material_Find(g->names[i]);
         if (!m || !m->anim)
             continue;
-        const float mean = d3_glow_mean(g->mat[i], m, ent->shader_parms);
-        if (mean <= 0)
-            continue;
-        float level = D3Material_LevelSound(m, time, ent->shader_parms, 0.75f) / mean;
+        float level;
+        if (m->reads_global) {
+            level = CL_D3_PowerShown(D3Material_GlobalLevel(m, time, ent->shader_parms));
+        } else {
+            if (still)
+                continue;
+            const float mean = d3_glow_mean(g->mat[i], m, ent->shader_parms);
+            if (mean <= 0)
+                continue;
+            level = D3Material_LevelSound(m, time, ent->shader_parms, 0.75f) / mean;
+        }
         clamp(level, 0.0f, 2.0f);
         vec3_t rgb;
         if (m->glow_colored)
@@ -4233,12 +4302,11 @@ static void d3_glow_levels(const d3e_entity_t *ent, const d3_skin_t *skin, float
 {
     if (!d3_glow_anim->integer)
         return;
-    if (d3_glow_photo->integer && d3_photo_still())
-        return;     // IN PHOTO MODE, A LONG EXPOSURE
+    const bool still = d3_glow_photo->integer && d3_photo_still();    // IN PHOTO MODE, A LONG EXPOSURE
     if (skin)
-        d3_glow_list(&skin->glows, ent, time);
+        d3_glow_list(&skin->glows, ent, time, still);
     if (ent->model && ent->model[0])
-        d3_glow_list(&d3_modal_for(ent->model)->glows, ent, time);
+        d3_glow_list(&d3_modal_for(ent->model)->glows, ent, time, still);
 }
 
 /* DOOM 3'S BEAM (d3_flashlight_beam 1, live). Q2RTX's flashlight is a narrow
@@ -4688,6 +4756,16 @@ STEAM) and the lost souls' fire (LOST SOULS' FIRE); a BFG to come.
 static cvar_t   *d3_fx;
 static cvar_t   *d3_fx_blend_bright;    // a blended particle's colour times this (d3_fx_take)
 static cvar_t   *d3_fx_blend_color;     // 1: a blended particle is a colour over the view (R_QUAD_COLOR), 0 the old glow
+/* THE HOLOGRAMS (Matt, 2026-12-21, delta1's control room: "It probably shouldn't
+   be emissive and just be a full bright transparency"). The models of
+   models/mapobjects/delta1/hologram/ are left out, and the engine's triangles
+   of them (d3e_scene.cpp THE HOLOGRAMS, D3E_QUADF_SURFACE) drawn as effects:
+   added over what is behind them as Doom 3 added them, lighting nothing.
+   'mat' tunes one by its picture. d3_holograms 0 (live): the models with their
+   glow materials, as before. */
+#define D3_HOLOGRAM_PATH    "models/mapobjects/delta1/hologram/"
+#define D3_MAX_HOLO         4096    // of their triangles seen from the front only
+static cvar_t   *d3_holograms;
 static cvar_t   *d3_fx_deform;          // 1: a world gun's added flash is an effect with a material (A GUN'S FLASH IS AN EFFECT TOO)
 static cvar_t   *d3_fx_flow_rocket;         // 1: a rocket's blast a Flow fireball (D3 ROCKETS AS FLOW), 0 its particles
 static cvar_t   *d3_fx_spark_emit;          // 1: sparks light what is round them (EMISSIVE SPARKS), 0 not
@@ -4701,6 +4779,11 @@ static cvar_t   *d3_wounds;                 // 1: the wounds on the bodies (WOUN
 
 static struct {
     r_quad_t    list[D3_MAX_QUADS];
+    // the holograms' one-sided triangles: hidden from behind, every frame (the
+    // camera may have moved off the scene's: photo mode)
+    int             num_holo;
+    int             holo_index[D3_MAX_HOLO];    // into list
+    qhandle_t       holo_image[D3_MAX_HOLO];
     int         num;
     int         frame;              // the scene they came from (d3e_scene_t.frame), 0 none
     int         skipped;            // without a picture, since the last d3_show line
@@ -6995,6 +7078,7 @@ static void d3_fx_take(const d3e_scene_t *scene)
     d3fx.frame = scene->frame;
     d3fx.num = 0;
     d3fx.num_weapon = 0;
+    d3fx.num_holo = 0;
     d3fx.deformed = 0;
     d3melt.fire_hidden = 0;
     d3_fx_rockets(scene);
@@ -7011,6 +7095,8 @@ static void d3_fx_take(const d3e_scene_t *scene)
 
     for (int i = 0; i < scene->num_quads && d3fx.num < D3_MAX_QUADS; i++) {
         const d3e_quad_t *in = &scene->quads[i];
+        if ((in->flags & D3E_QUADF_SURFACE) && !d3_holograms->integer)
+            continue;       // its model is drawn (THE HOLOGRAMS)
         if (d3_fx_rocket_replaced(in, scene->view.time))
             continue;       // Flow's fireball burns in its place (D3 ROCKETS AS FLOW)
         if (d3_flying_hides(in)) {
@@ -7093,6 +7179,11 @@ static void d3_fx_take(const d3e_scene_t *scene)
         }
         if (in->kind == D3E_QUAD_DEFORM)
             d3fx.deformed++;
+        // a hologram's, seen from its front only (THE HOLOGRAMS)
+        if ((in->flags & D3E_QUADF_FRONT) && out == &d3fx.list[d3fx.num - 1] && d3fx.num_holo < D3_MAX_HOLO) {
+            d3fx.holo_index[d3fx.num_holo] = d3fx.num - 1;
+            d3fx.holo_image[d3fx.num_holo++] = image;
+        }
         // on the view weapon: moved with the gun every frame (CL_D3_RenderView)
         if ((in->flags & D3E_QUADF_WEAPON) && out == &d3fx.list[d3fx.num - 1] &&
             d3fx.num_weapon < D3_MAX_WEAPON_QUADS) {
@@ -7147,8 +7238,11 @@ static void d3_fx_take(const d3e_scene_t *scene)
                'mat' at the crosshair (vkpt transparency.c A FLASH UNDER THE
                CROSSHAIR). Not the gun in your hands: it moves with the view
                and has its own muzzle light. d3_fx_deform 0 (live): as before. */
-            else if (in->kind == D3E_QUAD_DEFORM && !(in->flags & D3E_QUADF_WEAPON) && d3_fx_deform->integer) {
+            else if (in->kind == D3E_QUAD_DEFORM && !(in->flags & D3E_QUADF_WEAPON) &&
+                     (d3_fx_deform->integer || (in->flags & D3E_QUADF_SURFACE))) {
                 out->flags |= R_QUAD_FX;
+                if (in->flags & D3E_QUADF_SURFACE)
+                    out->flags |= R_QUAD_NO_LIGHT;
                 out->system = NULL;
             }
             break;
@@ -8699,6 +8793,9 @@ void CL_D3_RenderView(void)
             continue;   // never posed: it would stand in its bind pose
         if (no_gun && (ent->flags & D3E_ENT_WEAPON))
             continue;   // a picture's camera holds no gun, nor photo mode's
+        if (ent->kind == D3E_MODEL_STATIC && d3_fx->integer && d3_holograms->integer &&
+            !Q_strncasecmp(ent->model, D3_HOLOGRAM_PATH, sizeof(D3_HOLOGRAM_PATH) - 1))
+            continue;   // drawn as effects (THE HOLOGRAMS)
 
         // burning away (THE BURN AWAY, vkpt main.c): shaderParm 7 the time it
         // started, past the modes' 1 to 7 - but a humanoid's not while its body
@@ -9042,6 +9139,16 @@ void CL_D3_RenderView(void)
         q->image = no_gun ? 0 : d3fx.weapon_image[i];
         for (int k = 0; k < 4; k++)
             d3_reframe_point(&game_view, &view, d3fx.weapon_corner[i][k], q->corner[k]);
+    }
+    // the holograms' triangles facing away from this frame's view
+    for (int i = 0; i < d3fx.num_holo; i++) {
+        r_quad_t *q = &d3fx.list[d3fx.holo_index[i]];
+        vec3_t e1, e2, normal, to_eye;
+        VectorSubtract(q->corner[1], q->corner[0], e1);
+        VectorSubtract(q->corner[2], q->corner[0], e2);
+        CrossProduct(e2, e1, normal);
+        VectorSubtract(cl.refdef.vieworg, q->corner[0], to_eye);
+        q->image = DotProduct(normal, to_eye) > 0 ? d3fx.holo_image[i] : 0;
     }
     if (d3_fx->integer) {
         int nquads = d3fx.num;
@@ -9565,6 +9672,10 @@ void CL_D3_Init(void)
     d3_fx_blend_bright = Cvar_Get("d3_fx_blend_bright", "1", 0);
     d3_fx_blend_color = Cvar_Get("d3_fx_blend_color", "1", 0);
     d3_fx_deform = Cvar_Get("d3_fx_deform", "1", 0);
+    d3_holograms = Cvar_Get("d3_holograms", "1", 0);
+    d3_power = Cvar_Get("d3_power", "1", 0);
+    d3_power_gamma = Cvar_Get("d3_power_gamma", "2.2", 0);
+    d3_power_dark = Cvar_Get("d3_power_dark", "0.25", 0);
     d3_fx_depth_hack = Cvar_Get("d3_fx_depth_hack", "1", 0);
     d3_wounds = Cvar_Get("d3_wounds", "1", CVAR_ARCHIVE);
     // HOLES IN A SKIN SUIT (Matt, 2026-12-15): on; a hole as wide as the wound's

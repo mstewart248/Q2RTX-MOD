@@ -126,6 +126,9 @@ typedef struct {
     // anim_expr reads "sound": how loud its light's sound is (a fluorescent
     // tube flickering with its hum), D3Material_LevelSound
     bool        anim_sound;
+    // anim_expr reads a global shader parm (global0..7), which a map's script
+    // sets for all of them at once: its power (client/doom3.c THE POWER)
+    bool        reads_global;
 
     // A surface Doom 3 shows only while a condition holds - a gun's muzzle
     // flash on its world model ("if ( time + parm4 ) * 3.4 < 1.0": a third of
@@ -318,6 +321,13 @@ float D3Material_Level(const d3material_t *m, float time, const float *parms);
 // the same with "sound" read as (sound), 0..1 - the amplitude of the light's
 // sound (d3e_light_sound_t); D3Material_Level reads a steady 0.75
 float D3Material_LevelSound(const d3material_t *m, float time, const float *parms, float sound);
+
+// The game's global shader parms (global0..7) now, for the live values here;
+// as a material is read, and in D3Material_LevelStats, each is 1 (full power).
+void D3Material_SetGlobals(const float globals[8]);
+// a reads_global material's level now against full power, whatever its
+// entity's colour (parms, 12, may be NULL)
+float D3Material_GlobalLevel(const d3material_t *m, float time, const float *parms);
 
 // Whether the material's surface shows at `time` (seconds) on an entity with
 // these parms (12; NULL = a world surface's): its draw_if, true when it has none.

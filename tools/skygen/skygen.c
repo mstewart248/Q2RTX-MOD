@@ -99,6 +99,7 @@ typedef struct {
 	char name[64];
 	spec_t sca_s, abs_s;
 	double scale;           /* -tau */
+	double soot[2];         /* -soot: added absorption at 680 and 440 nm, at density 1, before scale, 1/km */
 	double sca[NCH], abs_[NCH];     /* this batch's, 1/km at density 1 */
 	int phase;
 	double g;
@@ -214,6 +215,13 @@ static double dist_bottom(double r, double mu)
 static int ray_hits_ground(double r, double mu)
 {
 	return mu < 0 && r * r * (mu * mu - 1) + A.R * A.R >= 0;
+}
+
+/* -soot's absorption at a wavelength: linear from 440 to 680 nm, flat outside */
+static double soot_at(const comp_t *c, double lam)
+{
+	double f = fmin(fmax((lam - 440) / 240, 0), 1);
+	return c->soot[1] + (c->soot[0] - c->soot[1]) * f;
 }
 
 static double density(const comp_t *c, double h)
@@ -972,7 +980,7 @@ static void set_batch(const double lam[3])
 		comp_t *cp = &A.comp[c];
 		for (int ch = 0; ch < 3; ch++) {
 			cp->sca[ch] = spec_eval(&cp->sca_s, lam[ch]) * cp->scale;
-			cp->abs_[ch] = spec_eval(&cp->abs_s, lam[ch]) * cp->scale;
+			cp->abs_[ch] = (spec_eval(&cp->abs_s, lam[ch]) + soot_at(cp, lam[ch])) * cp->scale;
 		}
 		if (cp->phase == PH_TABLE)
 			for (int ch = 0; ch < 3; ch++) {
@@ -1415,7 +1423,7 @@ static double vertical_tau(const comp_t *c, double lam)
 	const int N = 20000;
 	for (int i = 0; i <= N; i++)
 		col += density(c, top * i / N) * ((i == 0 || i == N) ? 0.5 : 1) * top / N;
-	return (spec_eval(&c->sca_s, lam) + spec_eval(&c->abs_s, lam)) * c->scale * col;
+	return (spec_eval(&c->sca_s, lam) + spec_eval(&c->abs_s, lam) + soot_at(c, lam)) * c->scale * col;
 }
 
 int main(int argc, char **argv)
@@ -1440,13 +1448,18 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	if (argc < 3) {
-		fprintf(stderr, "usage: skygen <planet.cfg> <out dir> [-tau t550] [-name n] [-orders n] [-wavelengths n] [-half] [-trace] [-trapezoid] [-samples single multiple]\n"
+		fprintf(stderr, "usage: skygen <planet.cfg> <out dir> [-tau t550] [-soot red blue] [-name n] [-orders n] [-wavelengths n] [-half] [-trace] [-trapezoid] [-samples single multiple]\n"
 			"       skygen -tohalf <in.dds> <out.dds>\n");
 		return 1;
 	}
 	load_cfg(argv[1]);
+	double soot[2] = { 0, 0 };  // -soot red blue: absorption added to the dust, x its scattering at 550 nm
 	for (int i = 3; i < argc; i++) {
 		if (!strcmp(argv[i], "-tau") && i + 1 < argc) A.tau_mie = atof(argv[++i]);
+		else if (!strcmp(argv[i], "-soot") && i + 2 < argc) {
+			soot[0] = atof(argv[++i]);
+			soot[1] = atof(argv[++i]);
+		}
 		else if (!strcmp(argv[i], "-name") && i + 1 < argc) strcpy(A.name, argv[++i]);
 		else if (!strcmp(argv[i], "-orders") && i + 1 < argc) A.orders = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "-wavelengths") && i + 1 < argc) A.wavelengths = atoi(argv[++i]);
@@ -1464,10 +1477,13 @@ int main(int argc, char **argv)
 
 	for (int i = 0; i < A.ncomp; i++) {
 		comp_t *c = &A.comp[i];
+		if (c->slot == SLOT_MIE)
+			for (int k = 0; k < 2; k++)
+				c->soot[k] = soot[k] * spec_eval(&c->sca_s, 550);
 		if (A.tau_mie > 0 && c->slot == SLOT_MIE)
 			c->scale = A.tau_mie / vertical_tau(c, 550);
 		double s680 = spec_eval(&c->sca_s, 680), s440 = spec_eval(&c->sca_s, 440);
-		double e680 = s680 + spec_eval(&c->abs_s, 680), e440 = s440 + spec_eval(&c->abs_s, 440);
+		double e680 = s680 + spec_eval(&c->abs_s, 680) + soot_at(c, 680), e440 = s440 + spec_eval(&c->abs_s, 440) + soot_at(c, 440);
 		printf("%-10s tau(680,550,440) = %.4f %.4f %.4f  ssa(680,440) %.3f %.3f\n", c->name,
 			vertical_tau(c, 680), vertical_tau(c, 550), vertical_tau(c, 440),
 			e680 > 0 ? s680 / e680 : 0, e440 > 0 ? s440 / e440 : 0);

@@ -22,7 +22,7 @@ makes every call from its one thread.
 extern "C" {
 #endif
 
-#define D3E_API_VERSION     31
+#define D3E_API_VERSION     32
 
 /*
 THE SCENE (version 2, M3): what the engine's renderer front end saw in the
@@ -231,6 +231,11 @@ typedef struct d3e_quad_s {
 #define D3E_QUADF_WEAPON    0x0001  // on the view weapon: drawn where the host draws the gun (d3e_entity_t D3E_ENT_WEAPON)
 #define D3E_QUADF_ST        0x0002  // st[] holds its corners' texture coordinates
 #define D3E_QUADF_CLAMP     0x0004  // the image clamped past 0..1, not repeated
+// THE HOLOGRAMS (version 32, d3e_scene.cpp): a triangle
+// (its last corner doubled) of a model's own surface that only adds light. The
+// host leaves its model out and draws these (client/doom3.c d3_holograms)
+#define D3E_QUADF_SURFACE   0x0008
+#define D3E_QUADF_FRONT     0x0010  // seen from its front only: (c2 - c0) x (c1 - c0) points at who sees it
 
 /*
 WOUNDS (version 21): what Doom 3 projected onto a body a shot hit - its
@@ -401,6 +406,10 @@ typedef struct d3e_scene_s {
     // version 30: the broken panes' glass, a triangle each (d3e_shard_t)
     int                 num_shards;
     const d3e_shard_t   *shards;
+    // version 32: the game's global shader parms (global0..global7) - a map's
+    // power level (client/doom3.c THE POWER). The holograms' quads too
+    // (D3E_QUADF_SURFACE)
+    float               globals[8];
 } d3e_scene_t;
 
 // d3e_scene_t.look, look_ahead()

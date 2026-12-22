@@ -1446,6 +1446,116 @@ static void CaptureDeforms( const viewDef_t *viewDef ) {
 }
 
 /*
+THE HOLOGRAMS. Matt, 2026-12-21, delta1's control room: "this whole display
+doesn't look right", "It probably shouldn't be emissive and just be a full
+bright transparency". Its models (models/mapobjects/delta1/hologram/) are
+nothing but added stages that map_delta1.script works by each entity's shader
+parms: translate 0, parm3 slides a wall's picture up, centerscale parm4, parm4
+opens a floor's from its middle, rgb parm5 / parm6 / parm7 fade one in. The
+host's materials are one an image for every entity and read no parms, so the
+pictures shrank to one texel and the layers not faded in yet were full on:
+solid blocks, and lights. Here the front end has each entity's registers
+evaluated, so its surfaces go to the host as the deformed ones do - every
+triangle of every stage that is on, added at full bright, no light of its own.
+
+A zeroClamp picture is nothing past its edge, where the host only repeats or
+clamps: its triangles are cut to the picture.
+*/
+#define D3E_HOLOGRAM_PATH	"models/mapobjects/delta1/hologram/"
+
+struct holoVert_t {
+	idVec3		xyz;
+	float		st[2];
+};
+
+// the part of a polygon where st[axis] is at least 0 (side 0) or at most 1
+static int ClipToPicture( const holoVert_t *in, int num, int axis, int side, holoVert_t *out ) {
+	int count = 0;
+	for ( int i = 0; i < num; i++ ) {
+		const holoVert_t &a = in[i];
+		const holoVert_t &b = in[( i + 1 ) % num];
+		const float da = side ? 1.0f - a.st[axis] : a.st[axis];
+		const float db = side ? 1.0f - b.st[axis] : b.st[axis];
+		if ( da >= 0.0f ) {
+			out[count++] = a;
+		}
+		if ( ( da >= 0.0f ) != ( db >= 0.0f ) ) {
+			const float f = da / ( da - db );
+			holoVert_t &v = out[count++];
+			v.xyz = a.xyz + ( b.xyz - a.xyz ) * f;
+			v.st[0] = a.st[0] + ( b.st[0] - a.st[0] ) * f;
+			v.st[1] = a.st[1] + ( b.st[1] - a.st[1] ) * f;
+		}
+	}
+	return count;
+}
+
+static void CaptureHolograms( const viewDef_t *viewDef ) {
+	const int pathLength = (int)strlen( D3E_HOLOGRAM_PATH );
+	for ( int i = 0; i < viewDef->numDrawSurfs; i++ ) {
+		const drawSurf_t *ds = viewDef->drawSurfs[i];
+		if ( !ds || !ds->geo || !ds->material || !ds->space || !ds->shaderRegisters ) {
+			continue;
+		}
+		// its sprites (the labels) are CaptureDeforms'
+		const srfTriangles_t *tri = ds->geo;
+		if ( ds->material->Deform() != DFRM_NONE || !tri->verts || !tri->indexes ||
+			 idStr::Icmpn( ds->material->GetName(), D3E_HOLOGRAM_PATH, pathLength ) ) {
+			continue;
+		}
+		const int sides = ds->material->GetCullType() == CT_FRONT_SIDED ? D3E_QUADF_FRONT : 0;
+		for ( int s = 0; s < ds->material->GetNumStages(); s++ ) {
+			quadStage_t qs;
+			const int r = QuadStageAt( ds->material, ds->shaderRegisters, s, qs );
+			if ( r <= 0 || qs.blend != D3E_QUAD_ADD ) {
+				quadsSkipped += r != 0;
+				continue;
+			}
+			const textureRepeat_t repeat = ds->material->GetStage( s )->texture.image->repeat;
+			const bool cut = repeat == TR_CLAMP_TO_ZERO || repeat == TR_CLAMP_TO_ZERO_ALPHA;
+			const float white[4] = { 1, 1, 1, 1 };
+			float color[4];
+			QuadStageColor( qs, white, color );
+			for ( int t = 0; t + 2 < tri->numIndexes; t += 3 ) {
+				float raw[4][2], st[4][2];
+				holoVert_t poly[8], clipped[8];
+				int num = 3;
+				for ( int k = 0; k < 3; k++ ) {
+					const idDrawVert &dv = tri->verts[tri->indexes[t + k]];
+					R_LocalPointToGlobal( ds->space->modelMatrix, dv.xyz, poly[k].xyz );
+					raw[k][0] = dv.st[0];
+					raw[k][1] = dv.st[1];
+				}
+				raw[3][0] = raw[2][0];
+				raw[3][1] = raw[2][1];
+				QuadStageST( qs, raw, st );
+				for ( int k = 0; k < 3; k++ ) {
+					poly[k].st[0] = st[k][0];
+					poly[k].st[1] = st[k][1];
+				}
+				for ( int edge = 0; edge < 4 && cut && num >= 3; edge++ ) {
+					num = ClipToPicture( poly, num, edge >> 1, edge & 1, clipped );
+					memcpy( (void *)poly, clipped, num * sizeof( poly[0] ) );
+				}
+				for ( int k = 2; k < num; k++ ) {
+					const holoVert_t *v[4] = { &poly[0], &poly[k - 1], &poly[k], &poly[k] };
+					idVec3 corner[4];
+					for ( int c = 0; c < 4; c++ ) {
+						corner[c] = v[c]->xyz;
+						st[c][0] = v[c]->st[0];
+						st[c][1] = v[c]->st[1];
+					}
+					if ( !AddQuad( corner, color, qs.image, D3E_QUAD_ADD, D3E_QUAD_DEFORM, "",
+								   D3E_QUADF_SURFACE | sides | ( qs.clamp ? D3E_QUADF_CLAMP : 0 ), st ) ) {
+						return;
+					}
+				}
+			}
+		}
+	}
+}
+
+/*
 DECALS AS DOOM 3 CUT THEM (version 15). The square of a projection (above,
 CaptureDecals) is only where the game aimed it: a blood splat's is where a
 square pushed along the shot first touched anything (Game_local.cpp
@@ -1909,6 +2019,7 @@ static void CaptureEffects( const viewDef_t *viewDef ) {
 	// room for a shot's blood or the gun's flash; now old marks go instead
 	CaptureParticles( viewDef );
 	CaptureDeforms( viewDef );
+	CaptureHolograms( viewDef );
 	CaptureParticlesOutOfView( viewDef );	// after the view's own: PARTICLES OUT OF VIEW
 	CaptureShards( viewDef );		// BREAKABLE GLASS: a broken pane's
 	if ( d3e_decalTris.GetBool() ) {
@@ -2539,6 +2650,10 @@ void D3E_CaptureView( const viewDef_t *viewDef ) {
 				break;
 			}
 		}
+	}
+	// version 32: the game's global shader parms (a map script's power level)
+	for ( int k = 0; k < 8; k++ ) {
+		scene.globals[k] = viewDef->renderView.shaderParms[k];
 	}
 	scene.num_world_lights = sceneWorldLights.Num();
 	scene.world_lights = sceneWorldLights.Ptr();

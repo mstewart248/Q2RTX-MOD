@@ -101,7 +101,7 @@ static cvar_t *sky_type;
 #define SKY_STROGGOS_PRESET 2
 #define SKY_MARS_PRESET     3
 
-// HOW DUSTY THE MARTIAN SKY IS: which of the four Mars table sets the Mars
+// HOW DUSTY THE MARTIAN SKY IS: which of the seven Mars table sets the Mars
 // preset loads (tools/skygen bakes one per dust level - the sky's whole look
 // is in them, nothing about the dust can change at run time):
 //
@@ -109,6 +109,18 @@ static cvar_t *sky_type;
 //   1  typical  0.6 - what the rovers see most days (the default)
 //   2  dusty    1.5
 //   3  storm    4
+//   4  dark     a black dust storm: its dust soaks light up instead of passing
+//               it on, so the sky is far darker and what light is left comes
+//               from the sun's side (skygen -soot; Matt, 2026-12-21: "a lot
+//               darker but you can still [see] what direction the sun is
+//               coming from"). Not a real Martian day.
+//   5  sunset   thin dust that soaks up light, red more than blue: a dim brown
+//               sky with the sun's disc in a blue glow, bluer as it sinks
+//               (Matt's picture of a Martian sunset, 2026-12-21)
+//   6  shaded   a dust storm about as bright as 3 toward the sun, but falling
+//               off to a fifth of it on the far side (Matt: the storm "kind of
+//               looked right when facing the sun", "a little bit more light
+//               fall off when looking in the opposite direction")
 //
 // Archived: a preference. The tables are loaded on the next frame - see
 // sky_tables_for in vkpt_evaluate_sun_light.
@@ -117,7 +129,7 @@ static cvar_t *sky_mars_dust;
 // [rerelease] THIS MAP'S WEATHER, set from its own maps/<name>.cfg alongside
 // its hour (sky_map_sun_elevation / _azimuth):
 //
-//     mapcvar sky_map_mars_dust 3        (or clear / typical / dusty / storm)
+//     mapcvar sky_map_mars_dust 3        (or clear / typical / dusty / storm / dark / sunset / shaded)
 //
 // Empty (the default) is no opinion: the player's sky_mars_dust stands. Like
 // the hour it is a STARTING POINT, put into sky_mars_dust once when the map
@@ -131,17 +143,17 @@ static cvar_t *sky_map_mars_dust;
 // sky_map_mars_dust as a sky_mars_dust level, -1 for none or not understood
 static int map_mars_dust_level(void)
 {
-	static const char *const names[4] = { "clear", "typical", "dusty", "storm" };
+	static const char *const names[7] = { "clear", "typical", "dusty", "storm", "dark", "sunset", "shaded" };
 	const char *s = sky_map_mars_dust ? sky_map_mars_dust->string : "";
 
 	if (!s[0])
 		return -1;
-	for (int i = 0; i < 4; i++)
+	for (int i = 0; i < 7; i++)
 		if (!Q_stricmp(s, names[i]) || (s[0] == '0' + i && !s[1]))
 			return i;
 
 	Com_WPrintf("sky_map_mars_dust \"%s\" not understood; "
-		"expected 0-3 or clear, typical, dusty, storm\n", s);
+		"expected 0-6 or clear, typical, dusty, storm, dark, sunset, shaded\n", s);
 	return -1;
 }
 
@@ -150,8 +162,8 @@ static int map_mars_dust_level(void)
 // pass sampling nothing. Asked once per level and remembered.
 static bool mars_tables_installed(int tables)
 {
-	static signed char known[4];    // 0 not asked, 1 there, -1 missing
-	static const char *const stem[4] = { "mars_clear", "mars_typical", "mars_dusty", "mars_storm" };
+	static signed char known[7];    // 0 not asked, 1 there, -1 missing
+	static const char *const stem[7] = { "mars_clear", "mars_typical", "mars_dusty", "mars_storm", "mars_dark", "mars_sunset", "mars_shade" };
 	const int i = tables - SKY_MARS_CLEAR;
 
 	if (!known[i]) {
@@ -170,7 +182,7 @@ static bool mars_tables_installed(int tables)
 }
 
 // The SkyPreset whose tables a preset draws with: the preset's own, except
-// Mars, whose dust level picks one of four. A level whose tables are missing
+// Mars, whose dust level picks one of seven. A level whose tables are missing
 // draws with the typical one, and with Stroggos' sky if those are missing too
 // (its own atmosphere then, at Mars' sun - wrong, but a sky).
 static int sky_tables_for(const PhysicalSkyDesc_t *desc)
@@ -178,7 +190,7 @@ static int sky_tables_for(const PhysicalSkyDesc_t *desc)
 	if (desc->preset != SKY_MARS_TYPICAL || !sky_mars_dust)
 		return desc->preset;
 
-	const int tables = SKY_MARS_CLEAR + max(0, min(3, sky_mars_dust->integer));
+	const int tables = SKY_MARS_CLEAR + max(0, min(6, sky_mars_dust->integer));
 	if (mars_tables_installed(tables))
 		return tables;
 	if (mars_tables_installed(SKY_MARS_TYPICAL))
@@ -372,6 +384,17 @@ static cvar_t *sky_map_sun_azimuth;
 //
 // NOT archived - it describes a map, not a preference.
 static cvar_t *sky_map_sun_animate;
+
+// [rerelease] HOW FAST THE DAY PASSES ON THIS MAP, against the speed in force
+// (the player's sun_animate, or the map's above):
+//
+//     mapcvar sky_map_sun_animate_scale 0.25
+//
+// 1 is no change, and it never starts a sun that is standing still. For a map
+// that begins near sunset: at 1x the sun drops 4 degrees a minute, and a map
+// meant to get darker as it is played would be black before its second room.
+// Overdrive sky mode only, as the rest.
+static cvar_t *sky_map_sun_animate_scale;
 
 // HOW FAR THE SUN MAY MOVE, IN DEGREES, before the sky is re-rendered. 0
 // re-renders it every frame. See the long note in vkpt_evaluate_sun_light.
@@ -613,11 +636,14 @@ static bool map_sun_animate_active(void)
 // write.
 static float effective_sun_animate(void)
 {
+	const float scale = sky_map_sun_animate_scale && sky_mode_is_rerelease()
+		? max(0.f, sky_map_sun_animate_scale->value) : 1.f;
+
 	if (sun_animate && sun_animate->value > 0.f)
-		return sun_animate->value;
+		return sun_animate->value * scale;
 
 	if (map_sun_animate_active())
-		return sky_map_sun_animate->value;
+		return sky_map_sun_animate->value * scale;
 
 	return 0.f;
 }
@@ -2527,6 +2553,7 @@ void InitialiseSkyCVars()
 	// which vkpt_evaluate_sun_light recomputes every frame anyway, and it raises
 	// skyNeedsUpdate itself on the first frame it runs, by the angle rule.
 	sky_map_sun_animate = Cvar_Get("sky_map_sun_animate", "0", 0);
+	sky_map_sun_animate_scale = Cvar_Get("sky_map_sun_animate_scale", "1", 0);
 
 	// a map's Mars dust level (clear .. storm), seeded once per load like the
 	// hour; it only ever writes sky_mars_dust, which carries the callback

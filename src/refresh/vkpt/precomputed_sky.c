@@ -552,10 +552,10 @@ const struct AtmosphereParameters *SkySelectPreset(SkyPreset preset, const char 
 		Planet = "stroggos";
 		Constants = &Params_Stroggos;
 	}
-	else if (preset >= SKY_MARS_CLEAR && preset <= SKY_MARS_STORM)
+	else if (preset >= SKY_MARS_CLEAR && preset <= SKY_MARS_SHADE)
 	{
 		// tools/skygen's tables, one set per dust level, all on Params_Mars
-		static const char *const dust[] = { "mars_clear", "mars_typical", "mars_dusty", "mars_storm" };
+		static const char *const dust[] = { "mars_clear", "mars_typical", "mars_dusty", "mars_storm", "mars_dark", "mars_sunset", "mars_shade" };
 		Planet = dust[preset - SKY_MARS_CLEAR];
 		Constants = &Params_Mars;
 	}

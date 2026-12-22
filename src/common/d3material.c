@@ -336,6 +336,10 @@ engine hears it), else a steady 0.75.
 // (D3Material_Find sets it around parse_material), and whether one did
 static float    parse_mode;
 static bool     parse_read_mode;
+// THE POWER (client/doom3.c): the game's global shader parms now; read as 1
+// while a material's peak is measured (D3Material_LevelStats)
+static float    globals_now[8] = { 1, 1, 1, 1, 1, 1, 1, 1 };
+static bool     globals_full;
 // A CROSS-FADE'S SECOND LOOK (D3_FADED): the copy being parsed takes the
 // second bumpmap, diffusemap and specularmap of each (take_stage)
 static bool     parse_faded;
@@ -454,7 +458,10 @@ static float expr_term(expr_t *e)
         }
         if (!strncmp(name, "global", 6) && Q_isdigit(name[6])) {
             e->flags |= EX_DYNAMIC;
-            return 0;
+            // it was 0, still and live: a lamp lit by it had no peak, so its
+            // level was never asked for and it stood at full
+            const int n = atoi(name + 6);
+            return e->live && !globals_full && n < q_countof(globals_now) ? globals_now[n] : 1.0f;
         }
         if (!strcmp(name, "fragmentprograms"))
             return 1;
@@ -2143,6 +2150,9 @@ static const d3material_t *find_material(const char *name, bool read)
     parse_faded = saved_faded;
     finish_material(m, &P, rest);
 
+    for (int i = 0; i < 3 && m->anim; i++)
+        m->reads_global |= Q_stristr(m->anim_expr[i], "global") != NULL;
+
     c->next = d3_cache[h];
     d3_cache[h] = c;
     return m;
@@ -2313,6 +2323,24 @@ float D3Material_LevelSound(const d3material_t *m, float time, const float *parm
     return any ? max(level, 0.0f) : 1;
 }
 
+void D3Material_SetGlobals(const float globals[8])
+{
+    memcpy(globals_now, globals, sizeof(globals_now));
+}
+
+float D3Material_GlobalLevel(const d3material_t *m, float time, const float *parms)
+{
+    float p[12] = { 1, 1, 1, 1 };
+    if (!m || !m->reads_global)
+        return 1;
+    if (parms)
+        memcpy(p + 3, parms + 3, sizeof(p) - 3 * sizeof(p[0]));
+    globals_full = true;
+    const float full = D3Material_Level(m, time, p);
+    globals_full = false;
+    return full > 0.01f ? D3Material_Level(m, time, p) / full : 1;
+}
+
 float D3Material_Fade(const d3material_t *m, float time, const float *parms)
 {
     if (!m || !m->fade_expr[0] || m->game < 1 || m->game > 2)
@@ -2436,6 +2464,7 @@ void D3Material_LevelStats(const d3material_t *m, const float *parms, float *mea
         const int n = 480;
         peak = 0;
         low = FLT_MAX;
+        globals_full = true;
         for (int i = 0; i < n; i++) {
             float v = D3Material_Level(m, i * (1.0f / 30), parms);
             sum += v;
@@ -2450,6 +2479,7 @@ void D3Material_LevelStats(const d3material_t *m, const float *parms, float *mea
                 }
             }
         }
+        globals_full = false;
         sum /= n;
     } else {
         sum = 1;
