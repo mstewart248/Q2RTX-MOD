@@ -363,6 +363,15 @@ void Sys_Printf( const char *fmt, ... ) {
 	va_end( argptr );
 	msg[sizeof( msg ) - 1] = '\0';
 
+	// not to the console: the renderer's note on a surface whose material says
+	// "deform sprite" and which is not made of quads - drawn without the deform,
+	// and said again for every such surface, every frame, in Doom 3 itself too
+	// (delta1; Matt, 2026-12-22: "can we just get rid of this spam"). Here and
+	// not in tr_deform.cpp: dhewm3 stays as released, the builds check it out.
+	if ( strstr( msg, "R_AutospriteDeform:" ) && strstr( msg, "WARNING" ) ) {
+		return;
+	}
+
 	if ( win32.win_outputDebugString.GetBool() ) {
 		OutputDebugString( msg );
 	}

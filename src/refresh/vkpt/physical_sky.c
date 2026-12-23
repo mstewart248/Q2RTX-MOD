@@ -1684,15 +1684,39 @@ static bool map_dust_applied = false;   // this map's stated dust level is in pl
 void vkpt_physical_sky_begin_map(void)
 {
 	map_sun_pending = true;
-	map_hour_applied = false;
+	// (the hour's latch is apply_map_sun's: THE SAME LEVEL AGAIN)
 	map_dust_applied = false;
 }
 
-static void apply_map_sun(void)
+/* THE SAME LEVEL AGAIN (Matt, 2026-12-22, delta1 at 1x: "I have played through
+   almost the whole level and the sun hasn't moved"). The renderer registers a
+   map again in the middle of it - a "mat create_instance", a "mat reload", a
+   vid_restart - and each one put the sun back at the map's hour: 20 times in an
+   hour of that session, with one SpawnServer. A registration of the same map
+   whose time did not go back is the same level, and its sun goes on from where
+   it is, as a time of day's does (sun_day_clock_start). A real load, the same
+   map's too, starts cl.time over. */
+static void apply_map_sun(float time)
 {
-	if (map_sun_pending)
+	static char  level[MAX_QPATH];
+	static float level_time = 0.f;
+	static int   level_dust = -1;       // sky_mars_dust as it was on the last frame
+	static int   dust_resume = -1;      // ... to go back to, the same level again
+	const bool same_level = level[0] && !strcmp(level, cl.mapname) && time >= level_time;
+	level_time = time;
+
+	if (map_sun_pending && same_level)
 	{
 		map_sun_pending = false;
+		dust_resume = level_dust;       // a pick made on this level stands
+		skyNeedsUpdate = VK_TRUE;
+	}
+	else if (map_sun_pending)
+	{
+		map_sun_pending = false;
+		map_hour_applied = false;
+		dust_resume = -1;
+		Q_strlcpy(level, cl.mapname, sizeof(level));
 
 		// Whatever this map turns out to be, the animation clock restarts here:
 		// cl.time went back to zero with the map load.
@@ -1735,10 +1759,11 @@ static void apply_map_sun(void)
 		&& Cmd_GetMapCvarSaved("sky_map_mars_dust") != NULL)
 	{
 		map_dust_applied = true;
-		const int level = map_mars_dust_level();
-		if (level >= 0 && level != sky_mars_dust->integer)
-			Cmd_SetMapCvar("sky_mars_dust", va("%d", level));
+		const int dust = dust_resume >= 0 ? dust_resume : map_mars_dust_level();
+		if (dust >= 0 && dust != sky_mars_dust->integer)
+			Cmd_SetMapCvar("sky_mars_dust", va("%d", dust));
 	}
+	level_dust = sky_mars_dust->integer;
 }
 
 // Publishes the answer above so the menu can grey out the controls that do not
@@ -1911,7 +1936,7 @@ vkpt_evaluate_sun_light(sun_light_t* light, const vec3_t sky_matrix[3], float ti
 {
 	// Before anything reads sun_elevation / sun_azimuth, so a map that seeds them
 	// is already seeded on its first rendered frame.
-	apply_map_sun();
+	apply_map_sun(time);
 
 	static uint16_t skyIndex = -1;
 	if (effective_physical_sky() != skyIndex)
@@ -1967,6 +1992,11 @@ vkpt_evaluate_sun_light(sun_light_t* light, const vec3_t sky_matrix[3], float ti
 	double azimuth, elevation;
 
 	static float start_time = 0.0f, sun_animate_changed = 0.0f;
+	// the Custom sun's way so far at the speeds before this one, in the units of
+	// `elapsed` below: a new speed goes on from where the sun is. The map's own
+	// scale (sky_map_sun_animate_scale) is off and on again each time its cfg
+	// runs, which is a new speed twice (THE SAME LEVEL AGAIN).
+	static float elapsed_before = 0.0f;
 
 	// The rate in force, which is sun_animate unless the map asked for one of its
 	// own - see effective_sun_animate.
@@ -1996,11 +2026,17 @@ vkpt_evaluate_sun_light(sun_light_t* light, const vec3_t sky_matrix[3], float ti
 	{
 		sun_cycle_restart = false;
 		start_time = time;
+		elapsed_before = 0.f;
 		clock_new_level = true;
 	}
 
 	if (sun_animate_rate != sun_animate_changed)
 	{
+		// (turned off or on: from the angle set, as ever)
+		if (sun_animate_rate > 0.f && sun_animate_changed > 0.f)
+			elapsed_before += (time - start_time) * 250.f * sun_animate_changed;
+		else
+			elapsed_before = 0.f;
 		start_time = time;
 		sun_animate_changed = sun_animate_rate;
 		clock_new_rate = true;
@@ -2014,6 +2050,7 @@ vkpt_evaluate_sun_light(sun_light_t* light, const vec3_t sky_matrix[3], float ti
 	if (preset != clock_preset)
 	{
 		start_time = time;
+		elapsed_before = 0.f;
 		clock_preset = preset;
 		clock_new_preset = true;
 	}
@@ -2024,7 +2061,10 @@ vkpt_evaluate_sun_light(sun_light_t* light, const vec3_t sky_matrix[3], float ti
 	{
 		sun_angle_moved = false;
 		if (preset == SUN_PRESET_NONE)
+		{
 			start_time = time;
+			elapsed_before = 0.f;
+		}
 	}
 
 	if ((preset == SUN_PRESET_CURRENT_TIME) || (preset == SUN_PRESET_FAST_TIME))
@@ -2132,7 +2172,8 @@ vkpt_evaluate_sun_light(sun_light_t* light, const vec3_t sky_matrix[3], float ti
 				   UPDATE_ENVIRONMENT line in the profiler, and
 				   physical_sky_draw_clouds 0 is the cheap half of the same
 				   question. */
-				const float elapsed = (time - start_time) * 250.f * sun_animate_rate;
+				const float elapsed = (time - start_time) * 250.f * sun_animate_rate
+					+ (day_from_preset ? 0.f : elapsed_before);
 				const float base_azimuth = day_from_preset ? day_azimuth : sun_azimuth->value;
 				const float base_e = day_from_preset ? day_e : sun_elevation->value;
 
@@ -2443,8 +2484,26 @@ static void sun_angle_cvar_changed(cvar_t *self)
     sun_angle_moved = true;
 }
 
+// "sun_status": where the sun is and how fast it goes, for "the sun is not moving"
+static void sun_status_f(void)
+{
+	if (!have_last_sun_angles)
+	{
+		Com_Printf("sun_status: no Custom or map sun drawn yet.\n");
+		return;
+	}
+	Com_Printf("sun: %.2f deg above the horizon, azimuth %.2f; started from sun_elevation %g, sun_azimuth %g\n"
+		"     speed %gx (sun_animate %g, the map's scale %g) = %.2f deg a minute; level time %.1f min%s\n",
+		last_sun_elevation, last_sun_azimuth, sun_elevation->value, sun_azimuth->value,
+		effective_sun_animate(), sun_animate->value, sky_map_sun_animate_scale->value,
+		effective_sun_animate() * 250.f / 60.f, cl.time / 60000.f,
+		Cvar_VariableInteger("sv_paused") ? " (paused: it stands still)" : "");
+}
+
 void InitialiseSkyCVars()
 {
+    Cmd_AddCommand("sun_status", sun_status_f);
+
     static char _rgb[3] = {'r', 'g', 'b'};
 
     // sun

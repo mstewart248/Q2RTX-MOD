@@ -2131,7 +2131,7 @@ Attributes marked **(new)** do not exist in upstream Quake II RTX.
 | `displace_in` | float | **(new)** how far black in the height map sinks below the surface, in texture-repeat units (`0.05` = 5% of one tile). Default `0.05`, as in RTX Remix |
 | `displace_out` | float | **(new)** how far white rises above the surface, same units. Default `0` |
 | `displace_clamp` | bool | **(new)** the texture is drawn once on its face, not tiled: parallax occlusion treats everything outside the tile the hit lands in as flat and never samples the next copy. Default `0` |
-| `kind` | name | `REGULAR`, `CHROME`, `GLASS`, `WATER`, `SLIME`, `LAVA`, `SKY`, `INVISIBLE`, `SCREEN`, `CAMERA`, and — newly namable from a `.mat` — `TRANSPARENT`, `TRANSP_MODEL`, `CHROME_MODEL`, and `STAINEDGLASS` (see [Stained glass](#stained-glass)) |
+| `kind` | name | `REGULAR`, `CHROME`, `GLASS`, `WATER`, `SLIME`, `LAVA`, `SKY`, `INVISIBLE`, `SCREEN`, `CAMERA`, and — newly namable from a `.mat` — `TRANSPARENT`, `TRANSP_MODEL`, `CHROME_MODEL`, `STAINEDGLASS` (see [Stained glass](#stained-glass)), and `BLOOD`: a pool of thick liquid, opaque in its texture's colour, with slow waves and a wet shine (`bump_scale` = the waves' height, `roughness_override` = how dull it is, 0.08 unless stated) |
 | `stained_glass` | bool | **(new)** the texture is thick coloured glass with a light behind it, which comes into the room in its colours. `kind STAINEDGLASS` sets it, with `is_light 1`. Its own settings are in [Stained glass](#stained-glass) |
 | `is_light` | bool | this surface emits |
 | `light_styles` | int | 0 = no light style, 1 = the face's own (default), 2-63 = that light style on every face of the material, glow and light (`mat light_styles 10` = fluorescent flicker) |

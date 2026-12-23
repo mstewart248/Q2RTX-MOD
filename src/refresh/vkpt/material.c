@@ -368,6 +368,15 @@ static const char * getMaterialKindName(uint32_t flag)
 	return NULL;
 }
 
+// ... with the kinds that are another one plus a switch of their own: BLOOD
+// (material.h blood_liquid) is REGULAR in the flags
+static const char* material_kind_name(const pbr_material_t* mat)
+{
+	if (mat->blood_liquid && MAT_IsKind(mat->flags, MATERIAL_KIND_REGULAR))
+		return "BLOOD";
+	return getMaterialKindName(mat->flags);
+}
+
 // (src) without its extension, cut to fit (size) - a texture path can be
 // longer than a material name (MAX_IMAGE_PATH), and 'mat print' takes anything
 static size_t truncate_extension(char const* src, char* dest, size_t size)
@@ -1121,14 +1130,17 @@ static int set_material_attribute(pbr_material_t* mat, const char* attribute, co
 		const bool caustic_kind = !Q_stricmp(svalue, "GLASSCAUSTIC") || !Q_stricmp(svalue, "GLASS_CAUSTIC")
 			|| !Q_stricmp(svalue, "CAUSTICGLASS") || !Q_stricmp(svalue, "CAUSTIC_GLASS");
 		const bool stained_kind = !Q_stricmp(svalue, "STAINEDGLASS") || !Q_stricmp(svalue, "STAINED_GLASS");
+		// "kind BLOOD": REGULAR + blood_liquid, a pool of thick red liquid
+		// (material.h). Any other kind turns it off again.
+		const bool blood_kind = !Q_stricmp(svalue, "BLOOD");
 		uint32_t kind = (alpha_glass_kind || caustic_kind) ? MATERIAL_KIND_GLASS
-			: stained_kind ? MATERIAL_KIND_REGULAR : getMaterialKind(svalue);
+			: (stained_kind || blood_kind) ? MATERIAL_KIND_REGULAR : getMaterialKind(svalue);
 		if (alpha_glass_kind)
 		{
 			mat->alpha_glass = true;
 			mat->specified_fields |= 1ull << MAT_ALPHA_GLASS;
 		}
-		if (kind != MATERIAL_KIND_UNKNOWN_NAME && (stained_kind || kind != MATERIAL_KIND_REGULAR)
+		if (kind != MATERIAL_KIND_UNKNOWN_NAME && (stained_kind || blood_kind || kind != MATERIAL_KIND_REGULAR)
 			&& stained_kind != mat->stained_glass)
 		{
 			mat->stained_glass = stained_kind;
@@ -1145,7 +1157,10 @@ static int set_material_attribute(pbr_material_t* mat, const char* attribute, co
 			mat->specified_fields |= 1ull << MAT_CAUSTIC;
 		}
 		if (kind != MATERIAL_KIND_UNKNOWN_NAME)
+		{
 			mat->flags = MAT_SetKind(mat->flags, kind);
+			mat->blood_liquid = blood_kind;
+		}
 		else
 		{
 			if (sourceFile)
@@ -1587,8 +1602,8 @@ static void save_materials(const char* file_name, bool save_all, bool force)
 		if (mat->base_factor != 1.f)
 			FS_FPrintf(file, "\tbase_factor %f\n", mat->base_factor);
 
-		if (!MAT_IsKind(mat->flags, MATERIAL_KIND_REGULAR)) {
-			const char* kind = getMaterialKindName(mat->flags);
+		if (!MAT_IsKind(mat->flags, MATERIAL_KIND_REGULAR) || mat->blood_liquid) {
+			const char* kind = material_kind_name(mat);
 			FS_FPrintf(file, "\tkind %s\n", kind ? kind : "");
 		}
 		
@@ -1832,7 +1847,7 @@ static bool format_attribute_value(const pbr_material_t* mat, enum AttributeInde
 	case MAT_TEXTURE_HEIGHT:     TEXTURE_VALUE(filename_height);
 	case MAT_TEXTURE_STAINED_MASK: TEXTURE_VALUE(filename_stained_mask);
 	case MAT_KIND: {
-		const char* kind = getMaterialKindName(mat->flags);
+		const char* kind = material_kind_name(mat);
 		if (!kind)
 			return false;
 		Q_strlcpy(out, kind, size);
@@ -3070,7 +3085,10 @@ void MAT_InheritScalars(pbr_material_t* mat, const char* source_name)
 	// is a statement about that same geometry
 	uint32_t inherited_flags = 0;
 	if (!MAT_SPECIFIED(mat, MAT_KIND))
+	{
 		inherited_flags |= MATERIAL_KIND_MASK;
+		mat->blood_liquid = src->blood_liquid;
+	}
 	if (!MAT_SPECIFIED(mat, MAT_CURVED_WATER))
 		inherited_flags |= MATERIAL_FLAG_CURVED_WATER;
 
@@ -3216,7 +3234,10 @@ static void material_inherit_instance(pbr_material_t* mat, const pbr_material_t*
 
 	uint32_t inherited_flags = 0;
 	if (!MAT_SPECIFIED(mat, MAT_KIND))
+	{
 		inherited_flags |= MATERIAL_KIND_MASK;
+		mat->blood_liquid = base->blood_liquid;
+	}
 	if (!MAT_SPECIFIED(mat, MAT_IS_LIGHT))
 		inherited_flags |= MATERIAL_FLAG_LIGHT;
 	if (!MAT_SPECIFIED(mat, MAT_CURVED_WATER))
@@ -5973,6 +5994,15 @@ bool MAT_KindSpecified(const pbr_material_t* mat)
 	return mat && MAT_SPECIFIED(mat, MAT_KIND);
 }
 
+// Only a STATED roughness_override: Doom 3's "no specular map" gives its pools
+// a 1 of its own (apply_d3_material), which is what made them look like paint.
+float MAT_BloodLiquidRoughness(const pbr_material_t* mat)
+{
+	if (MAT_SPECIFIED(mat, MAT_ROUGHNESS_OVERRIDE) && mat->roughness_override >= 0.f)
+		return min(mat->roughness_override, 1.f);
+	return 0.08f;
+}
+
 /* ROUGHNESS_OVERRIDE IS THE ROUGHNESS where nothing else says how rough the
    surface is (Matt, 2026-11-16: "lets have roughness override set the
    roughness of the whole texture if a roughness map is not supplied"). Where
@@ -6758,7 +6788,7 @@ void MAT_Print(pbr_material_t const * mat)
 		print_field("    curved_water 1\n");
 	if (mat->flags & MATERIAL_FLAG_DOUBLE_SIDED)
 		print_field("    double_sided 1\n");
-	const char * kind = getMaterialKindName(mat->flags);
+	const char * kind = material_kind_name(mat);
 	// "kind GLASSCAUSTIC" / "kind ALPHA_GLASS" have no kind of their own (the
 	// kind field is full): GLASS plus a switch, which is what this line shows
 	const bool glass = MAT_IsKind(mat->flags, MATERIAL_KIND_GLASS);
@@ -6931,6 +6961,7 @@ static void material_reapply_definition(pbr_material_t* mat, const pbr_material_
 	mat->glass_caustic      = matdef->glass_caustic;
 	mat->caustic_ripple     = matdef->caustic_ripple;
 	mat->stained_glass          = matdef->stained_glass;
+	mat->blood_liquid           = matdef->blood_liquid;
 	mat->stained_light_height   = matdef->stained_light_height;
 	mat->stained_light_distance = matdef->stained_light_distance;
 	mat->stained_light_sun      = matdef->stained_light_sun;
@@ -7440,7 +7471,7 @@ static void write_instance_stub_values(qhandle_t file, const pbr_material_t* mat
 		FS_FPrintf(file, "#\temissive_threshold %d\n", mat->emissive_threshold);
 	}
 
-	const char* kind = getMaterialKindName(mat->flags);
+	const char* kind = material_kind_name(mat);
 	if (kind)
 		FS_FPrintf(file, "#\tkind %s\n", kind);
 	FS_FPrintf(file, "#\tis_light %d\n", (mat->flags & MATERIAL_FLAG_LIGHT) ? 1 : 0);
@@ -9164,6 +9195,11 @@ static void material_command(void)
 	const uint64_t specified_before = mat->specified_fields;
 	if (set_material_attribute(mat, key, Cmd_Argv(2), NULL, 0, &reload_flags) == Q_ERR_SUCCESS && attr)
 	{
+		/* Photo mode starts over: it went on averaging the new look into the
+		   hundreds of frames of the old one, so a red pool made kind WATER looked
+		   like red water until the camera moved (Matt, 2026-12-22). */
+		vkpt_reset_accumulation();
+
 		// what 'mat save' writes back (save_to_source_files) - with whatever
 		// else it set: "kind ALPHA_GLASS" is also alpha_glass 1
 		mat->console_fields |= (1ull << attr->index) | (mat->specified_fields & ~specified_before);
@@ -9434,6 +9470,7 @@ static void material_complete_from(genctx_t* ctx, int argnum, int first)
 					Q_strlwr(kind);
 					Prompt_AddMatch(ctx, kind);
 				}
+				Prompt_AddMatch(ctx, "blood");
 				return;
 			default:
 				break;

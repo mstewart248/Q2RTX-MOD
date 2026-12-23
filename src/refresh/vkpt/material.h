@@ -113,6 +113,14 @@ typedef struct pbr_material_s {
 	// bright it all is. The surface itself is opaque: nothing behind the wall
 	// is ever traced. See stained_glass.h.
 	bool stained_glass;
+	// "kind BLOOD": a pool of thick red liquid (Matt, 2026-12-22, Doom 3's
+	// textures/sfx/waterbump). kind WATER is clear and never shows its texture,
+	// so a pool of it had no red at all. REGULAR to the renderer - opaque, in the
+	// texture's colour - with this switch on: slow waves in place of the normal
+	// map (bump_scale their height) and a wet shine (roughness_override, where
+	// the entry states one). Set by `kind` alone; the kind field itself is full,
+	// and MATERIAL_KIND_BLOOD is the droplets' (blood.c).
+	bool blood_liquid;
 	// texture_stained_mask: which texels of a stained_glass texture are the
 	// glass (white) and which are an ordinary surface - a stone frame round
 	// the window, a wall the window is only part of (black). Read as 1 or 0
@@ -435,6 +443,8 @@ const struct q3shader_s* MAT_Q3Shader(const pbr_material_t* mat);
 // True if (mat)'s own definition or a 'mat kind' command set its kind, rather
 // than it inheriting the kind from a base material or a default.
 bool MAT_KindSpecified(const pbr_material_t* mat);
+// a kind BLOOD surface's roughness: its own roughness_override, or the wet default
+float MAT_BloodLiquidRoughness(const pbr_material_t* mat);
 
 // True if (mat)'s roughness_override is its roughness all over, not a floor
 // under its maps: no roughness map, normal map or metallic map to carry one.

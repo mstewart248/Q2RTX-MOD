@@ -3110,6 +3110,14 @@ vkpt_light_buffer_upload_to_staging(bool render_world, bsp_mesh_t *bsp_mesh, bsp
 				mat_data[10] |= (uint32_t)(material->image_stained_mask - r_images) & 0xffffu;
 		}
 
+		// kind BLOOD (material.h blood_liquid): bit 18 of word 10 on, its
+		// roughness as a half in the low half of word 11 - stained glass's words,
+		// and a surface is one or the other.
+		else if (material->blood_liquid && MAT_IsKind(material->flags, MATERIAL_KIND_REGULAR)) {
+			mat_data[10] |= 1u << 18;
+			mat_data[11] = floatToHalf(MAT_BloodLiquidRoughness(material));
+		}
+
 		// LAYER2D_ONLY: the Quake III HUD's icons keep their rows, but do not turn
 		// the Quake III code on (+40 registers in primary rays, 12-03)
 		if (uses_q3 && !layer2d_only[nmat]) {

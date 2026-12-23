@@ -1659,7 +1659,7 @@ collect_surfaces(uint32_t *prim_ctr, bsp_mesh_t *wm, bsp_t *bsp, int model_idx, 
 		const bool q3_regular_stated = bsp->q3 && MAT_KindSpecified(surf_material);
 		const bool q3_cutout = bsp->q3 && surf_material && surf_material->q3_cutout;
 		if (MAT_IsKind(material_id, MATERIAL_KIND_REGULAR) && (surf_flags & SURF_TRANS_MASK) && !(material_id & MATERIAL_FLAG_LIGHT)
-			&& !q3_regular_stated && !q3_cutout)
+			&& !q3_regular_stated && !q3_cutout && !(surf_material && surf_material->blood_liquid)) // kind BLOOD is opaque
 			material_id = MAT_SetKind(material_id, MATERIAL_KIND_TRANSPARENT);
 
 		if (MAT_IsKind(material_id, MATERIAL_KIND_SCREEN) && (surf_flags & SURF_TRANS_MASK))

@@ -1773,3 +1773,354 @@ doom3/textures/base_light/a_reactorlight1_d1c#ffad00#bef83d85:
 #	light_styles 1
 #	bsp_radiance 0
 #	default_radiance 1
+
+# instance of doom3/textures/object/conpanel1tec
+# delta1, created at (3190 -444 196)
+# Inherits everything from doom3/textures/object/conpanel1tec; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/object/conpanel1tec#04e7a8e7:
+#	texture_base doom3/textures/object/conpanel1tec_d.tga
+#	texture_normals doom3/textures/object/conpanel1_local.tga
+#	texture_roughness d3prog/40a2cba4.tga
+#	texture_emissive doom3/textures/object/conpanel1tec_add1.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.5
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/object/conpanel6tec
+# delta1, created at (3241 -487 196)
+# Inherits everything from doom3/textures/object/conpanel6tec; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/object/conpanel6tec#cabdc636:
+#	texture_base doom3/textures/object/conpanel6tec_d.tga
+#	texture_normals doom3/textures/object/conpanel6_local.tga
+#	texture_roughness d3prog/eb71b9ef.tga
+#	texture_emissive doom3/textures/object/conpanel6_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.5
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/object/conpanel1tec
+# delta1, created at (3240 -510 196)
+# Inherits everything from doom3/textures/object/conpanel1tec; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/object/conpanel1tec#19fe6728:
+#	texture_base doom3/textures/object/conpanel1tec_d.tga
+#	texture_normals doom3/textures/object/conpanel1_local.tga
+#	texture_roughness d3prog/40a2cba4.tga
+#	texture_emissive doom3/textures/object/conpanel1tec_add1.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.5
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/object/conpanel3tec
+# delta1, created at (3240 -510 196)
+# Inherits everything from doom3/textures/object/conpanel3tec; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/object/conpanel3tec#eef0b253:
+#	texture_base doom3/textures/object/conpanel3tec_d.tga
+#	texture_normals doom3/textures/object/conpanel3_local.tga
+#	texture_roughness d3prog/167045be.tga
+#	texture_emissive doom3/textures/object/conpanel3tec_add1.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.5
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/object/conpanel3tec
+# delta1, created at (3249 -552 196)
+# Inherits everything from doom3/textures/object/conpanel3tec; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/object/conpanel3tec#d480dc8b:
+#	texture_base doom3/textures/object/conpanel3tec_d.tga
+#	texture_normals doom3/textures/object/conpanel3_local.tga
+#	texture_roughness d3prog/167045be.tga
+#	texture_emissive doom3/textures/object/conpanel3tec_add1.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.5
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/object/conpanel3tec
+# delta1, created at (3249 -552 196)
+# Inherits everything from doom3/textures/object/conpanel3tec; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/object/conpanel3tec#ebeffa13:
+#	texture_base doom3/textures/object/conpanel3tec_d.tga
+#	texture_normals doom3/textures/object/conpanel3_local.tga
+#	texture_roughness d3prog/167045be.tga
+#	texture_emissive doom3/textures/object/conpanel3tec_add1.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.5
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/object/conpanel3tec
+# delta1, created at (3240 -545 196)
+# Inherits everything from doom3/textures/object/conpanel3tec; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/object/conpanel3tec#f5372337:
+#	texture_base doom3/textures/object/conpanel3tec_d.tga
+#	texture_normals doom3/textures/object/conpanel3_local.tga
+#	texture_roughness d3prog/167045be.tga
+#	texture_emissive doom3/textures/object/conpanel3tec_add1.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.5
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlightdel#d7e6ff
+# delta1, created at (3187 -455 196)
+# Inherits everything from doom3/textures/base_door/doorlightdel#d7e6ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlightdel#d7e6ff#ab602b73:
+#	texture_base doom3/textures/base_door/doorlightdel_d.tga
+#	texture_normals doom3/textures/base_door/doorlightdel_local.tga
+#	texture_emissive doom3/textures/base_door/doorlightdel_add*G50*Cd7e6ff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+	light_factor 0.25
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlightdel
+# delta1, created at (3160 -457 196)
+# the model standing at (2896 -480 128) - keyed on that spot
+# Inherits everything from doom3/textures/base_door/doorlightdel; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlightdel#5c93c221:
+#	texture_base doom3/textures/base_door/doorlightdel_d.tga
+#	texture_normals doom3/textures/base_door/doorlightdel_local.tga
+#	texture_emissive materialDev/doom3/textures/base_door/doorlightdel_white_emit.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlightdel#c9e0ff
+# delta1, created at (3160 -457 196)
+# Inherits everything from doom3/textures/base_door/doorlightdel#c9e0ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlightdel#c9e0ff#344ea693:
+#	texture_base doom3/textures/base_door/doorlightdel_d.tga
+#	texture_normals doom3/textures/base_door/doorlightdel_local.tga
+#	texture_emissive doom3/textures/base_door/doorlightdel_add*G50*Cc9e0ff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+	light_factor 0.25
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/object/conpanel2tec
+# delta1, created at (3196 -395 140)
+# Inherits everything from doom3/textures/object/conpanel2tec; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/object/conpanel2tec#af4e15dd:
+#	texture_base doom3/textures/object/conpanel2tec_d.tga
+#	texture_normals doom3/textures/object/conpanel2_local.tga
+#	texture_roughness d3prog/c83290b3.tga
+#	texture_emissive doom3/textures/object/conpanel2_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/object/conpanel2tec
+# delta1, created at (3167 -391 177)
+# Inherits everything from doom3/textures/object/conpanel2tec; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/object/conpanel2tec#93bd1f52:
+#	texture_base doom3/textures/object/conpanel2tec_d.tga
+#	texture_normals doom3/textures/object/conpanel2_local.tga
+#	texture_roughness d3prog/c83290b3.tga
+#	texture_emissive doom3/textures/object/conpanel2_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/object/conpanel2tec
+# delta1, created at (3183 -372 173)
+# Inherits everything from doom3/textures/object/conpanel2tec; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/object/conpanel2tec#cc462b7c:
+#	texture_base doom3/textures/object/conpanel2tec_d.tga
+#	texture_normals doom3/textures/object/conpanel2_local.tga
+#	texture_roughness d3prog/c83290b3.tga
+#	texture_emissive doom3/textures/object/conpanel2_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_wall/lfwall2glow#d8f0ff
+# delta1, created at (282 -155 375)
+# Inherits everything from doom3/textures/base_wall/lfwall2glow#d8f0ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_wall/lfwall2glow#d8f0ff#5211eca9:
+#	texture_base doom3/textures/base_wall/lfwall2.tga
+#	texture_normals doom3/textures/base_wall/lfwall2_local.tga
+#	texture_roughness d3prog/10dafab4.tga
+#	texture_emissive doom3/textures/base_wall/lfwall2_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1

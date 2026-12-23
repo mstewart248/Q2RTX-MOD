@@ -1859,8 +1859,10 @@ static void d3sl_update(const d3e_scene_t *scene)
         if (!(l->flags & BSP_D3LIGHT_BOUND) || !l->name[0] || !d3.api || !d3.api->entity_place)
             continue;
         float o[3], a[3][3];
-        if (!d3.api->entity_place(l->name, o, a))
+        if (!d3.api->entity_place(l->name, o, a)) {
+            d3sl.placed[i] = 0;     // removed: off (below)
             continue;
+        }
         d3sl.placed[i] = 1;
         float *p = d3sl.place[i];
         VectorCopy(o, p);
@@ -1931,6 +1933,19 @@ static void d3sl_update(const d3e_scene_t *scene)
         const bspd3light_t *l = &bsp->d3lights[i];
         if (d3sl.level[i] >= 0)
             continue;
+        /* unless the game has no such entity any more: a script removed it.
+           delta1's spectrum_move sends speclight1 down the hall with the
+           pentagrams once, 3 s, then removes it and its mover; held, it burned
+           on where the trip had ended (Matt, 2026-12-22: "suppose to travel down
+           the halls with the pentagrams once then turn off"). Seen or not: a
+           game saved after that never had it. */
+        if ((l->flags & BSP_D3LIGHT_BOUND) && l->name[0] && !d3sl.placed[i] && d3.api && d3.api->entity_place)
+            d3sl.level[i] = 0.0f;
+        if (d3sl.level[i] >= 0) {
+            VectorClear(d3sl.rgb + i * 3);
+            d3sl_share_add_rgb(i, d3sl.rgb + i * 3);
+            continue;
+        }
         if (!(d3sl.seen[i] && (l->flags & BSP_D3LIGHT_BOUND))) {
             const float v = d3sl.seen[i] || (l->flags & BSP_D3LIGHT_START_OFF) ? 0.0f : 1.0f;
             VectorSet(d3sl.rgb + i * 3, v, v, v);

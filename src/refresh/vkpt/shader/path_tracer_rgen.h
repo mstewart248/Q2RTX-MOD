@@ -3346,6 +3346,17 @@ get_material(
 		}
 	}
 
+	/* kind BLOOD (material.h blood_liquid): a pool of thick liquid. Opaque, in
+	   the texture's colour; its surface is slow waves, not the normal map, and
+	   wet. mip_level is -1 where the caller has UV gradients instead. */
+	if (minfo.blood_liquid)
+	{
+		normal = get_blood_pool_normal(geo_normal, triangle.positions * bary,
+			global_ubo.pt_bump_scale * minfo.bump_scale, mip_level);
+		roughness = minfo.blood_liquid_roughness;
+		metallic = 0;
+	}
+
 	if (global_ubo.pt_roughness_override >= 0) roughness = global_ubo.pt_roughness_override;
 	if (global_ubo.pt_metallic_override >= 0) metallic = global_ubo.pt_metallic_override;
 

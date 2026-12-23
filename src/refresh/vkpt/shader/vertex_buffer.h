@@ -519,6 +519,10 @@ struct MaterialInfo
 	   heights, sun or lamp, its radius seen from the glass (radians), how much
 	   the glass spreads (0..1) and the bloom's half-width (radians). */
 	bool stained_glass;
+	/* kind BLOOD: a pool of thick liquid - material.h blood_liquid - and its
+	   roughness, which only means anything when it is set */
+	bool blood_liquid;
+	float blood_liquid_roughness;
 	bool stained_sun;
 	float stained_height;
 	float stained_distance;
@@ -934,6 +938,8 @@ get_material_info(uint material_id)
 	// in bits 24..31, the rest as halves
 	minfo.stained_glass = (data[10] & 0x10000u) != 0u;
 	minfo.stained_sun = (data[10] & 0x20000u) != 0u;
+	minfo.blood_liquid = (data[10] & 0x40000u) != 0u;
+	minfo.blood_liquid_roughness = unpackHalf2x16(data[11]).x;
 	minfo.stained_spread = float(data[10] >> 24) * 0.017453293;
 	minfo.stained_height = unpackHalf2x16(data[11]).x;
 	minfo.stained_distance = unpackHalf2x16(data[11]).y;

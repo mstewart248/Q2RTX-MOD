@@ -175,6 +175,32 @@ vec3 get_blood_normal(vec3 geo_normal, float seed, bool frozen, float lod, out f
 	return normalize(basis * n);
 }
 
+/*
+The surface of a pool of blood (.mat kind BLOOD, material.h blood_liquid): the
+waves of get_water_normal, the same size, at BLOOD_POOL_SPEED of its 2.5 - a
+thick liquid heaves, it does not ripple - and without its finest detail (mip
+BLOOD_POOL_LOD). `strength` is the material's bump_scale, `lod` the caller's mip.
+*/
+#define BLOOD_POOL_SPEED 0.8
+#define BLOOD_POOL_LOD   1.5
+
+vec3 get_blood_pool_normal(vec3 geo_normal, vec3 position, float strength, float lod)
+{
+	mat3 basis = construct_ONB_frisvad(geo_normal);
+	vec2 p = vec2(dot(position, basis[0]), dot(position, basis[2]));
+	float t = global_ubo.time * BLOOD_POOL_SPEED;
+	lod = max(lod, BLOOD_POOL_LOD);
+
+	vec3 a = global_textureLod(global_ubo.water_normal_texture, p * 0.006 + t * vec2(0.01, 0.02), lod).xyz;
+	vec3 b = global_textureLod(global_ubo.water_normal_texture, p * 0.003 + t * vec2(0.013, 0.014), lod).xyz;
+	vec3 c = global_textureLod(global_ubo.water_normal_texture, p * 0.0061 + t * vec2(-0.01, -0.02), lod).xyz;
+
+	vec2 slope = (a.xy * 2 - vec2(1)) * 0.3 + (b.xy * 2 - vec2(1)) * 0.5 + (c.xy * 2 - vec2(1)) * 0.3;
+	slope *= max(strength, 0.0);
+
+	return normalize(basis * vec3(slope.x, a.z + b.z + c.z, slope.y));
+}
+
 vec3 get_extinction_factors(int medium)
 {
 	vec3 factors = vec3(0);

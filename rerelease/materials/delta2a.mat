@@ -1,0 +1,2251 @@
+
+# instance of doom3/textures/base_light/stehalllight
+# delta2a, created at (-504 -927 -68)
+# Inherits everything from doom3/textures/base_light/stehalllight; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/stehalllight#3f502256:
+#	texture_base doom3/textures/base_light/stehalllight_d.tga
+#	texture_normals doom3/textures/base_light/stehalllight_local.tga
+#	texture_roughness d3prog/c744197b.tga
+#	texture_emissive doom3/textures/base_light/stehalllight_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0
+#	light_factor 1
+#	kind REGULAR
+	is_light 0
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/sterlightdecal
+# delta2a, created at (-178 403 -124)
+# Inherits everything from doom3/textures/base_light/sterlightdecal; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/sterlightdecal#61384a2f:
+#	texture_base doom3/textures/base_light/sterlightdecal_d.tga
+#	texture_normals doom3/textures/base_light/sterlightdecal_local.tga
+#	texture_roughness d3prog/0b470109.tga
+#	texture_emissive doom3/textures/base_light/sterlightdecal_add.tga
+#	texture_mask doom3/textures/base_light/sterlightdecal_d*M3.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0
+#	light_factor 1
+#	kind REGULAR
+	is_light 0
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/sterlightdecal
+# delta2a, created at (-178 403 -124)
+# Inherits everything from doom3/textures/base_light/sterlightdecal; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/sterlightdecal#ff4ca6fb:
+#	texture_base doom3/textures/base_light/sterlightdecal_d.tga
+#	texture_normals doom3/textures/base_light/sterlightdecal_local.tga
+#	texture_roughness d3prog/0b470109.tga
+#	texture_emissive doom3/textures/base_light/sterlightdecal_add.tga
+#	texture_mask doom3/textures/base_light/sterlightdecal_d*M3.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0
+#	light_factor 1
+#	kind REGULAR
+	is_light 0
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/sterlightdecal
+# delta2a, created at (-178 403 -124)
+# Inherits everything from doom3/textures/base_light/sterlightdecal; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/sterlightdecal#ea7e9177:
+#	texture_base doom3/textures/base_light/sterlightdecal_d.tga
+#	texture_normals doom3/textures/base_light/sterlightdecal_local.tga
+#	texture_roughness d3prog/0b470109.tga
+#	texture_emissive doom3/textures/base_light/sterlightdecal_add.tga
+#	texture_mask doom3/textures/base_light/sterlightdecal_d*M3.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0
+#	light_factor 1
+#	kind REGULAR
+	is_light 0
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/sterlightdecal
+# delta2a, created at (-178 403 -124)
+# Inherits everything from doom3/textures/base_light/sterlightdecal; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/sterlightdecal#a8f20da7:
+#	texture_base doom3/textures/base_light/sterlightdecal_d.tga
+#	texture_normals doom3/textures/base_light/sterlightdecal_local.tga
+#	texture_roughness d3prog/0b470109.tga
+#	texture_emissive doom3/textures/base_light/sterlightdecal_add.tga
+#	texture_mask doom3/textures/base_light/sterlightdecal_d*M3.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0
+#	light_factor 1
+#	kind REGULAR
+	is_light 0
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/sterlightdecal
+# delta2a, created at (-178 403 -124)
+# Inherits everything from doom3/textures/base_light/sterlightdecal; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/sterlightdecal#9765562b:
+#	texture_base doom3/textures/base_light/sterlightdecal_d.tga
+#	texture_normals doom3/textures/base_light/sterlightdecal_local.tga
+#	texture_roughness d3prog/0b470109.tga
+#	texture_emissive doom3/textures/base_light/sterlightdecal_add.tga
+#	texture_mask doom3/textures/base_light/sterlightdecal_d*M3.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0
+#	light_factor 1
+#	kind REGULAR
+	is_light 0
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/sterlightdecal
+# delta2a, created at (-178 403 -124)
+# Inherits everything from doom3/textures/base_light/sterlightdecal; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/sterlightdecal#4de9c2ff:
+#	texture_base doom3/textures/base_light/sterlightdecal_d.tga
+#	texture_normals doom3/textures/base_light/sterlightdecal_local.tga
+#	texture_roughness d3prog/0b470109.tga
+#	texture_emissive doom3/textures/base_light/sterlightdecal_add.tga
+#	texture_mask doom3/textures/base_light/sterlightdecal_d*M3.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0
+#	light_factor 1
+#	kind REGULAR
+	is_light 0
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight3_break%1
+# delta2a, created at (-176 61 -124)
+# on brush entity *151 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/base_light/striplight3_break%1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3_break%1#6d97c7ec:
+#	texture_base doom3/textures/base_light/striplight3break_d.tga
+#	texture_normals d3prog/48bf7e1e.tga
+#	texture_roughness d3prog/a46ec260.tga
+#	texture_emissive doom3/textures/base_light/striplight3break_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight_ed_noflare#caddff
+# delta2a, created at (-116 496 -124)
+# Inherits everything from doom3/textures/base_light/striplight_ed_noflare#caddff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight_ed_noflare#caddff#3672672d:
+#	texture_base doom3/textures/base_light/striplightdif.tga
+#	texture_normals doom3/textures/base_light/striplight_local.tga
+#	texture_roughness d3prog/d56ec437.tga
+#	texture_emissive doom3/textures/base_light/striplightadd*G50*Ccaddff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlightdel#c4efff
+# delta2a, created at (-207 469 -124)
+# Inherits everything from doom3/textures/base_door/doorlightdel#c4efff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlightdel#c4efff#d801f8d5:
+#	texture_base doom3/textures/base_door/doorlightdel_d.tga
+#	texture_normals doom3/textures/base_door/doorlightdel_local.tga
+#	texture_emissive doom3/textures/base_door/doorlightdel_add*G50*Cc4efff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlight%1#c4efff
+# delta2a, created at (-179 489 -124)
+# Inherits everything from doom3/textures/base_door/doorlight%1#c4efff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlight%1#c4efff#1d8e574c:
+#	texture_base doom3/textures/base_door/doorlight_red.tga
+#	texture_normals doom3/textures/base_door/doorlight_local.tga
+#	texture_emissive doom3/textures/base_door/doorlight_grn*Cc4efff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.25
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlight%1#c4efff
+# delta2a, created at (-220 505 -124)
+# Inherits everything from doom3/textures/base_door/doorlight%1#c4efff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlight%1#c4efff#97fc1600:
+#	texture_base doom3/textures/base_door/doorlight_red.tga
+#	texture_normals doom3/textures/base_door/doorlight_local.tga
+#	texture_emissive doom3/textures/base_door/doorlight_grn*Cc4efff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.25
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlight%1#e1fcff
+# delta2a, created at (-589 551 -124)
+# Inherits everything from doom3/textures/base_door/doorlight%1#e1fcff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlight%1#e1fcff#09f714bb:
+#	texture_base doom3/textures/base_door/doorlight_red.tga
+#	texture_normals doom3/textures/base_door/doorlight_local.tga
+#	texture_emissive doom3/textures/base_door/doorlight_grn*Ce1fcff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlight%1#e1fcff
+# delta2a, created at (-589 551 -124)
+# Inherits everything from doom3/textures/base_door/doorlight%1#e1fcff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlight%1#e1fcff#2b6000cf:
+#	texture_base doom3/textures/base_door/doorlight_red.tga
+#	texture_normals doom3/textures/base_door/doorlight_local.tga
+#	texture_emissive doom3/textures/base_door/doorlight_grn*Ce1fcff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlightdel#e1fcff
+# delta2a, created at (-589 551 -124)
+# Inherits everything from doom3/textures/base_door/doorlightdel#e1fcff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlightdel#e1fcff#f34e3853:
+#	texture_base doom3/textures/base_door/doorlightdel_d.tga
+#	texture_normals doom3/textures/base_door/doorlightdel_local.tga
+#	texture_emissive doom3/textures/base_door/doorlightdel_add*G50*Ce1fcff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/models/mapobjects/swinglights/work/swinglighttex2
+# delta2a, created at (-654 335 -124)
+# the model standing at (-628 288 -62) - keyed on that spot
+# Inherits everything from doom3/models/mapobjects/swinglights/work/swinglighttex2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/swinglights/work/swinglighttex2#cd14ffd5:
+#	texture_base doom3/models/mapobjects/swinglights/work/swinglighttex2.tga
+#	texture_emissive materialDev/doom3/models/mapobjects/swinglights/work/swinglighttex2_emit.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.25
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/models/mapobjects/swinglights/work/swinglighttex2
+# delta2a, created at (-654 335 -124)
+# the model standing at (-620 288 -62) - keyed on that spot
+# Inherits everything from doom3/models/mapobjects/swinglights/work/swinglighttex2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/models/mapobjects/swinglights/work/swinglighttex2#32f3fe4d:
+#	texture_base doom3/models/mapobjects/swinglights/work/swinglighttex2.tga
+#	texture_emissive materialDev/doom3/models/mapobjects/swinglights/work/swinglighttex2_emit.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/textures/base_wall/steribwall1grnlight2
+# delta2a, created at (-309 556 -124)
+# Inherits everything from doom3/textures/base_wall/steribwall1grnlight2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_wall/steribwall1grnlight2#6d169e15:
+#	texture_base doom3/textures/base_wall/steribwall1grnlight2_d.tga
+#	texture_normals doom3/textures/base_wall/steribwall1grnlight2_local.tga
+#	texture_roughness d3prog/d9a4214d.tga
+#	texture_emissive materialDev/doom3/textures/base_wall/steribwall1grnlight2_d_emit.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.1
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_wall/steribwall1grnlight2#fff8dd
+# delta2a, created at (-309 556 -124)
+# Inherits everything from doom3/textures/base_wall/steribwall1grnlight2#fff8dd; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_wall/steribwall1grnlight2#fff8dd#93d4c1b7:
+#	texture_base doom3/textures/base_wall/steribwall1grnlight2_d.tga
+#	texture_normals doom3/textures/base_wall/steribwall1grnlight2_local.tga
+#	texture_roughness d3prog/d9a4214d.tga
+#	texture_emissive doom3/textures/base_wall/steribwall1grnlight2_add*G50*Cfff8dd.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.1
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_wall/steribwall1grnlight2
+# delta2a, created at (-238 472 -124)
+# Inherits everything from doom3/textures/base_wall/steribwall1grnlight2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_wall/steribwall1grnlight2#b22c87ab:
+#	texture_base doom3/textures/base_wall/steribwall1grnlight2_d.tga
+#	texture_normals doom3/textures/base_wall/steribwall1grnlight2_local.tga
+#	texture_roughness d3prog/d9a4214d.tga
+#	texture_emissive materialDev/doom3/textures/base_wall/steribwall1grnlight2_d_emit.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.1
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight3_break%1
+# delta2a, created at (181 544 68)
+# Inherits everything from doom3/textures/base_light/striplight3_break%1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3_break%1#0a27705e:
+#	texture_base doom3/textures/base_light/striplight3break_d.tga
+#	texture_normals d3prog/48bf7e1e.tga
+#	texture_roughness d3prog/a46ec260.tga
+#	texture_emissive doom3/textures/base_light/striplight3break_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0
+#	light_factor 1
+#	kind REGULAR
+	is_light 0
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight3
+# delta2a, created at (181 544 68)
+# Inherits everything from doom3/textures/base_light/striplight3; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3#252c96d6:
+#	texture_base doom3/textures/base_light/striplight3_d.tga
+#	texture_normals doom3/textures/base_light/striplight3_local.tga
+#	texture_roughness d3prog/49362049.tga
+#	texture_emissive doom3/textures/base_light/striplight3_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0
+#	light_factor 1
+#	kind REGULAR
+	is_light 0
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+#	volumetric_scale 0.5
+
+# instance of doom3/textures/base_light/striplight_ed_noflare#e3ebff
+# delta2a, created at (26 539 87)
+# Inherits everything from doom3/textures/base_light/striplight_ed_noflare#e3ebff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight_ed_noflare#e3ebff#1074c8b2:
+#	texture_base doom3/textures/base_light/striplightdif.tga
+#	texture_normals doom3/textures/base_light/striplight_local.tga
+#	texture_roughness d3prog/d56ec437.tga
+#	texture_emissive doom3/textures/base_light/striplightadd*G50*Ce3ebff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.05
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight3
+# delta2a, created at (105 538 68)
+# Inherits everything from doom3/textures/base_light/striplight3; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3#798bb7c6:
+#	texture_base doom3/textures/base_light/striplight3_d.tga
+#	texture_normals doom3/textures/base_light/striplight3_local.tga
+#	texture_roughness d3prog/49362049.tga
+#	texture_emissive doom3/textures/base_light/striplight3_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.25
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+#	volumetric_scale 0.5
+
+# instance of doom3/textures/base_door/doorlight%1
+# delta2a, created at (79 548 68)
+# Inherits everything from doom3/textures/base_door/doorlight%1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlight%1#49392f04:
+#	texture_base doom3/textures/base_door/doorlight_red.tga
+#	texture_normals doom3/textures/base_door/doorlight_local.tga
+#	texture_emissive doom3/textures/base_door/doorlight_grn.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+#	volumetric_scale 0.1
+
+# instance of doom3/textures/base_light/striplight3
+# delta2a, created at (-161 522 68)
+# Inherits everything from doom3/textures/base_light/striplight3; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3#7ce8c01c:
+#	texture_base doom3/textures/base_light/striplight3_d.tga
+#	texture_normals doom3/textures/base_light/striplight3_local.tga
+#	texture_roughness d3prog/49362049.tga
+#	texture_emissive doom3/textures/base_light/striplight3_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.25
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+#	volumetric_scale 0.5
+
+# instance of doom3/textures/base_light/striplight3_break
+# delta2a, created at (-161 522 68)
+# on brush entity *153 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/base_light/striplight3_break; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3_break#d4ec87ba:
+#	texture_base doom3/textures/base_light/striplight3_d.tga
+#	texture_normals doom3/textures/base_light/striplight3_local.tga
+#	texture_roughness d3prog/49362049.tga
+#	texture_emissive doom3/textures/base_light/striplight3_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.25
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlightdel#cfe7ff
+# delta2a, created at (-191 565 68)
+# Inherits everything from doom3/textures/base_door/doorlightdel#cfe7ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlightdel#cfe7ff#fb55cde2:
+#	texture_base doom3/textures/base_door/doorlightdel_d.tga
+#	texture_normals doom3/textures/base_door/doorlightdel_local.tga
+#	texture_emissive doom3/textures/base_door/doorlightdel_add*G50*Ccfe7ff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.25
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlight%1#cfe7ff
+# delta2a, created at (-191 565 68)
+# Inherits everything from doom3/textures/base_door/doorlight%1#cfe7ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlight%1#cfe7ff#d07a0781:
+#	texture_base doom3/textures/base_door/doorlight_red.tga
+#	texture_normals doom3/textures/base_door/doorlight_local.tga
+#	texture_emissive doom3/textures/base_door/doorlight_grn*Ccfe7ff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlight%1#cfe7ff
+# delta2a, created at (-191 565 68)
+# Inherits everything from doom3/textures/base_door/doorlight%1#cfe7ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlight%1#cfe7ff#0d89fa7b:
+#	texture_base doom3/textures/base_door/doorlight_red.tga
+#	texture_normals doom3/textures/base_door/doorlight_local.tga
+#	texture_emissive doom3/textures/base_door/doorlight_grn*Ccfe7ff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/stehalllight
+# delta2a, created at (-666 553 115)
+# Inherits everything from doom3/textures/base_light/stehalllight; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/stehalllight#7efe5291:
+#	texture_base doom3/textures/base_light/stehalllight_d.tga
+#	texture_normals doom3/textures/base_light/stehalllight_local.tga
+#	texture_roughness d3prog/c744197b.tga
+#	texture_emissive doom3/textures/base_light/stehalllight_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0
+#	light_factor 1
+#	kind REGULAR
+	is_light 0
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlight%1#dbf2ff
+# delta2a, created at (-513 573 127)
+# Inherits everything from doom3/textures/base_door/doorlight%1#dbf2ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlight%1#dbf2ff#a8eeeed0:
+#	texture_base doom3/textures/base_door/doorlight_red.tga
+#	texture_normals doom3/textures/base_door/doorlight_local.tga
+#	texture_emissive doom3/textures/base_door/doorlight_grn*Cdbf2ff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlightdel#dbf2ff
+# delta2a, created at (-550 559 123)
+# Inherits everything from doom3/textures/base_door/doorlightdel#dbf2ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlightdel#dbf2ff#4848dc44:
+#	texture_base doom3/textures/base_door/doorlightdel_d.tga
+#	texture_normals doom3/textures/base_door/doorlightdel_local.tga
+#	texture_emissive doom3/textures/base_door/doorlightdel_add*G50*Cdbf2ff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlight%1#dbf2ff
+# delta2a, created at (-557 513 123)
+# Inherits everything from doom3/textures/base_door/doorlight%1#dbf2ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlight%1#dbf2ff#26602f92:
+#	texture_base doom3/textures/base_door/doorlight_red.tga
+#	texture_normals doom3/textures/base_door/doorlight_local.tga
+#	texture_emissive doom3/textures/base_door/doorlight_grn*Cdbf2ff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlight%1#dbf2ff
+# delta2a, created at (-661 689 120)
+# Inherits everything from doom3/textures/base_door/doorlight%1#dbf2ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlight%1#dbf2ff#9edb989c:
+#	texture_base doom3/textures/base_door/doorlight_red.tga
+#	texture_normals doom3/textures/base_door/doorlight_local.tga
+#	texture_emissive doom3/textures/base_door/doorlight_grn*Cdbf2ff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlightdel#dbf2ff
+# delta2a, created at (-661 689 120)
+# Inherits everything from doom3/textures/base_door/doorlightdel#dbf2ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlightdel#dbf2ff#a8987520:
+#	texture_base doom3/textures/base_door/doorlightdel_d.tga
+#	texture_normals doom3/textures/base_door/doorlightdel_local.tga
+#	texture_emissive doom3/textures/base_door/doorlightdel_add*G50*Cdbf2ff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlight%1#dbf2ff
+# delta2a, created at (-661 689 120)
+# Inherits everything from doom3/textures/base_door/doorlight%1#dbf2ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlight%1#dbf2ff#2cf9379e:
+#	texture_base doom3/textures/base_door/doorlight_red.tga
+#	texture_normals doom3/textures/base_door/doorlight_local.tga
+#	texture_emissive doom3/textures/base_door/doorlight_grn*Cdbf2ff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/blinkydec1#ff0000
+# delta2a, created at (-587 538 170)
+# Inherits everything from doom3/textures/base_light/blinkydec1#ff0000; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/blinkydec1#ff0000#c40c601b:
+#	texture_base doom3/textures/base_light/blinkydec1_d.tga
+#	texture_normals doom3/textures/base_light/blinkydec1_local.tga
+#	texture_roughness d3prog/0b470109.tga
+#	texture_emissive materialDev/doom3/textures/base_light/blinkydec1_d_emit_2.png
+#	texture_mask doom3/textures/base_light/blinkydec1_d*M3.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/blinkydec1#ff0000
+# delta2a, created at (-708 650 169)
+# Inherits everything from doom3/textures/base_light/blinkydec1#ff0000; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/blinkydec1#ff0000#8b21da5b:
+#	texture_base doom3/textures/base_light/blinkydec1_d.tga
+#	texture_normals doom3/textures/base_light/blinkydec1_local.tga
+#	texture_roughness d3prog/0b470109.tga
+#	texture_emissive materialDev/doom3/textures/base_light/blinkydec1_d_emit_2.png
+#	texture_mask doom3/textures/base_light/blinkydec1_d*M3.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlight%1#d6f5ff
+# delta2a, created at (-712 842 68)
+# Inherits everything from doom3/textures/base_door/doorlight%1#d6f5ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlight%1#d6f5ff#e7f0b669:
+#	texture_base doom3/textures/base_door/doorlight_red.tga
+#	texture_normals doom3/textures/base_door/doorlight_local.tga
+#	texture_emissive doom3/textures/base_door/doorlight_grn*Cd6f5ff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlightdel#d6f5ff
+# delta2a, created at (-712 842 68)
+# Inherits everything from doom3/textures/base_door/doorlightdel#d6f5ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlightdel#d6f5ff#aa75cf82:
+#	texture_base doom3/textures/base_door/doorlightdel_d.tga
+#	texture_normals doom3/textures/base_door/doorlightdel_local.tga
+#	texture_emissive doom3/textures/base_door/doorlightdel_add*G50*Cd6f5ff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlight%1#d6f5ff
+# delta2a, created at (-712 842 68)
+# Inherits everything from doom3/textures/base_door/doorlight%1#d6f5ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlight%1#d6f5ff#dbd53d5b:
+#	texture_base doom3/textures/base_door/doorlight_red.tga
+#	texture_normals doom3/textures/base_door/doorlight_local.tga
+#	texture_emissive doom3/textures/base_door/doorlight_grn*Cd6f5ff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight3_break%1
+# delta2a, created at (-688 761 68)
+# Inherits everything from doom3/textures/base_light/striplight3_break%1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3_break%1#20de639e:
+#	texture_base doom3/textures/base_light/striplight3break_d.tga
+#	texture_normals d3prog/48bf7e1e.tga
+#	texture_roughness d3prog/a46ec260.tga
+#	texture_emissive doom3/textures/base_light/striplight3break_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight3
+# delta2a, created at (-817 860 68)
+# Inherits everything from doom3/textures/base_light/striplight3; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3#8268673a:
+#	texture_base doom3/textures/base_light/striplight3_d.tga
+#	texture_normals doom3/textures/base_light/striplight3_local.tga
+#	texture_roughness d3prog/49362049.tga
+#	texture_emissive doom3/textures/base_light/striplight3_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+#	volumetric_scale 0.5
+
+# instance of doom3/textures/base_light/striplight3
+# delta2a, created at (-817 860 68)
+# Inherits everything from doom3/textures/base_light/striplight3; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3#43503d56:
+#	texture_base doom3/textures/base_light/striplight3_d.tga
+#	texture_normals doom3/textures/base_light/striplight3_local.tga
+#	texture_roughness d3prog/49362049.tga
+#	texture_emissive doom3/textures/base_light/striplight3_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+#	volumetric_scale 0.5
+
+# instance of doom3/textures/base_light/striplight3_break%1
+# delta2a, created at (-640 910 68)
+# Inherits everything from doom3/textures/base_light/striplight3_break%1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3_break%1#86e808fe:
+#	texture_base doom3/textures/base_light/striplight3break_d.tga
+#	texture_normals d3prog/48bf7e1e.tga
+#	texture_roughness d3prog/a46ec260.tga
+#	texture_emissive doom3/textures/base_light/striplight3break_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0
+#	light_factor 1
+#	kind REGULAR
+	is_light 0
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight3_break%1
+# delta2a, created at (-592 963 68)
+# Inherits everything from doom3/textures/base_light/striplight3_break%1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3_break%1#47469c48:
+#	texture_base doom3/textures/base_light/striplight3break_d.tga
+#	texture_normals d3prog/48bf7e1e.tga
+#	texture_roughness d3prog/a46ec260.tga
+#	texture_emissive doom3/textures/base_light/striplight3break_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0
+#	light_factor 1
+#	kind REGULAR
+	is_light 0
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight3_break%1
+# delta2a, created at (-479 919 68)
+# Inherits everything from doom3/textures/base_light/striplight3_break%1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3_break%1#3509ccb0:
+#	texture_base doom3/textures/base_light/striplight3break_d.tga
+#	texture_normals d3prog/48bf7e1e.tga
+#	texture_roughness d3prog/a46ec260.tga
+#	texture_emissive doom3/textures/base_light/striplight3break_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0
+#	light_factor 1
+#	kind REGULAR
+	is_light 0
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight3
+# delta2a, created at (-700 1133 68)
+# Inherits everything from doom3/textures/base_light/striplight3; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3#8c1c1c52:
+#	texture_base doom3/textures/base_light/striplight3_d.tga
+#	texture_normals doom3/textures/base_light/striplight3_local.tga
+#	texture_roughness d3prog/49362049.tga
+#	texture_emissive doom3/textures/base_light/striplight3_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+#	volumetric_scale 0.5
+
+# instance of doom3/textures/base_light/striplight3
+# delta2a, created at (-700 1133 68)
+# Inherits everything from doom3/textures/base_light/striplight3; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3#646b7776:
+#	texture_base doom3/textures/base_light/striplight3_d.tga
+#	texture_normals doom3/textures/base_light/striplight3_local.tga
+#	texture_roughness d3prog/49362049.tga
+#	texture_emissive doom3/textures/base_light/striplight3_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+#	volumetric_scale 0.5
+
+# instance of doom3/textures/base_light/striplight3_break%1
+# delta2a, created at (-444 1020 68)
+# Inherits everything from doom3/textures/base_light/striplight3_break%1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3_break%1#1aa865b8:
+#	texture_base doom3/textures/base_light/striplight3break_d.tga
+#	texture_normals d3prog/48bf7e1e.tga
+#	texture_roughness d3prog/a46ec260.tga
+#	texture_emissive doom3/textures/base_light/striplight3break_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0
+#	light_factor 1
+#	kind REGULAR
+	is_light 0
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight3_break%1
+# delta2a, created at (-432 1103 68)
+# Inherits everything from doom3/textures/base_light/striplight3_break%1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3_break%1#5490e0e0:
+#	texture_base doom3/textures/base_light/striplight3break_d.tga
+#	texture_normals d3prog/48bf7e1e.tga
+#	texture_roughness d3prog/a46ec260.tga
+#	texture_emissive doom3/textures/base_light/striplight3break_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0
+#	light_factor 1
+#	kind REGULAR
+	is_light 0
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight3_break%1
+# delta2a, created at (-571 1183 68)
+# Inherits everything from doom3/textures/base_light/striplight3_break%1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3_break%1#cc7e6df2:
+#	texture_base doom3/textures/base_light/striplight3break_d.tga
+#	texture_normals d3prog/48bf7e1e.tga
+#	texture_roughness d3prog/a46ec260.tga
+#	texture_emissive doom3/textures/base_light/striplight3break_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0
+#	light_factor 1
+#	kind REGULAR
+	is_light 0
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight3_break%1
+# delta2a, created at (-571 1183 68)
+# Inherits everything from doom3/textures/base_light/striplight3_break%1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3_break%1#235f4392:
+#	texture_base doom3/textures/base_light/striplight3break_d.tga
+#	texture_normals d3prog/48bf7e1e.tga
+#	texture_roughness d3prog/a46ec260.tga
+#	texture_emissive doom3/textures/base_light/striplight3break_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0
+#	light_factor 1
+#	kind REGULAR
+	is_light 0
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight3_break
+# delta2a, created at (-589 1196 68)
+# on brush entity *129 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/base_light/striplight3_break; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3_break#d5e274eb:
+#	texture_base doom3/textures/base_light/striplight3_d.tga
+#	texture_normals doom3/textures/base_light/striplight3_local.tga
+#	texture_roughness d3prog/49362049.tga
+#	texture_emissive doom3/textures/base_light/striplight3_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight3_break
+# delta2a, created at (-452 1092 68)
+# on brush entity *130 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/base_light/striplight3_break; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3_break#7de830fd:
+#	texture_base doom3/textures/base_light/striplight3_d.tga
+#	texture_normals doom3/textures/base_light/striplight3_local.tga
+#	texture_roughness d3prog/49362049.tga
+#	texture_emissive doom3/textures/base_light/striplight3_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_wall/steribwall1grnlight2
+# delta2a, created at (-642 1010 68)
+# Inherits everything from doom3/textures/base_wall/steribwall1grnlight2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_wall/steribwall1grnlight2#968b441f:
+#	texture_base doom3/textures/base_wall/steribwall1grnlight2_d.tga
+#	texture_normals doom3/textures/base_wall/steribwall1grnlight2_local.tga
+#	texture_roughness d3prog/d9a4214d.tga
+#	texture_emissive materialDev/doom3/textures/base_wall/steribwall1grnlight2_d_emit.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_wall/steribwall1grnlight2
+# delta2a, created at (-369 926 68)
+# Inherits everything from doom3/textures/base_wall/steribwall1grnlight2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_wall/steribwall1grnlight2#7491c5b1:
+#	texture_base doom3/textures/base_wall/steribwall1grnlight2_d.tga
+#	texture_normals doom3/textures/base_wall/steribwall1grnlight2_local.tga
+#	texture_roughness d3prog/d9a4214d.tga
+#	texture_emissive materialDev/doom3/textures/base_wall/steribwall1grnlight2_d_emit.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_wall/steribwall1grnlight2
+# delta2a, created at (-518 1207 61)
+# Inherits everything from doom3/textures/base_wall/steribwall1grnlight2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_wall/steribwall1grnlight2#2495037d:
+#	texture_base doom3/textures/base_wall/steribwall1grnlight2_d.tga
+#	texture_normals doom3/textures/base_wall/steribwall1grnlight2_local.tga
+#	texture_roughness d3prog/d9a4214d.tga
+#	texture_emissive materialDev/doom3/textures/base_wall/steribwall1grnlight2_d_emit.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight3_break
+# delta2a, created at (-293 1224 107)
+# on brush entity *146 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/base_light/striplight3_break; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3_break#aefd2933:
+#	texture_base doom3/textures/base_light/striplight3_d.tga
+#	texture_normals doom3/textures/base_light/striplight3_local.tga
+#	texture_roughness d3prog/49362049.tga
+#	texture_emissive doom3/textures/base_light/striplight3_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_wall/steribwall1grnlight2#dfecff
+# delta2a, created at (-463 934 68)
+# Inherits everything from doom3/textures/base_wall/steribwall1grnlight2#dfecff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_wall/steribwall1grnlight2#dfecff#5e203b49:
+#	texture_base doom3/textures/base_wall/steribwall1grnlight2_d.tga
+#	texture_normals doom3/textures/base_wall/steribwall1grnlight2_local.tga
+#	texture_roughness d3prog/d9a4214d.tga
+#	texture_emissive doom3/textures/base_wall/steribwall1grnlight2_add*G50*Cdfecff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/sterlightdecal#7bdeff
+# delta2a, created at (-84 1083 103)
+# Inherits everything from doom3/textures/base_light/sterlightdecal#7bdeff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/sterlightdecal#7bdeff#53281989:
+#	texture_base doom3/textures/base_light/sterlightdecal_d.tga
+#	texture_normals doom3/textures/base_light/sterlightdecal_local.tga
+#	texture_roughness d3prog/0b470109.tga
+#	texture_emissive doom3/textures/base_light/sterlightdecal_add*G50*C7bdeff.wal
+#	texture_mask doom3/textures/base_light/sterlightdecal_d*M3.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/sterlightdecal#7bdeff
+# delta2a, created at (-98 1098 90)
+# Inherits everything from doom3/textures/base_light/sterlightdecal#7bdeff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/sterlightdecal#7bdeff#b8777251:
+#	texture_base doom3/textures/base_light/sterlightdecal_d.tga
+#	texture_normals doom3/textures/base_light/sterlightdecal_local.tga
+#	texture_roughness d3prog/0b470109.tga
+#	texture_emissive doom3/textures/base_light/sterlightdecal_add*G50*C7bdeff.wal
+#	texture_mask doom3/textures/base_light/sterlightdecal_d*M3.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/sterlightdecal#7bdeff
+# delta2a, created at (-108 1006 108)
+# Inherits everything from doom3/textures/base_light/sterlightdecal#7bdeff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/sterlightdecal#7bdeff#7bbf0f81:
+#	texture_base doom3/textures/base_light/sterlightdecal_d.tga
+#	texture_normals doom3/textures/base_light/sterlightdecal_local.tga
+#	texture_roughness d3prog/0b470109.tga
+#	texture_emissive doom3/textures/base_light/sterlightdecal_add*G50*C7bdeff.wal
+#	texture_mask doom3/textures/base_light/sterlightdecal_d*M3.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight3_break
+# delta2a, created at (-582 1173 68)
+# on brush entity *144 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/base_light/striplight3_break; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3_break#90d637e0:
+#	texture_base doom3/textures/base_light/striplight3_d.tga
+#	texture_normals doom3/textures/base_light/striplight3_local.tga
+#	texture_roughness d3prog/49362049.tga
+	texture_emissive materialDev/doom3/textures/base_light/striplight3_d_emit_5.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+	metalness_factor 1
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 1
+	light_factor 0.25
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight3_break
+# delta2a, created at (-576 931 68)
+# on brush entity *145 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/base_light/striplight3_break; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3_break#9f81e666:
+#	texture_base doom3/textures/base_light/striplight3_d.tga
+#	texture_normals doom3/textures/base_light/striplight3_local.tga
+#	texture_roughness d3prog/49362049.tga
+#	texture_emissive doom3/textures/base_light/striplight3_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.25
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight3_break
+# delta2a, created at (-655 948 68)
+# on brush entity *143 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/base_light/striplight3_break; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3_break#e10276f1:
+#	texture_base doom3/textures/base_light/striplight3_d.tga
+#	texture_normals doom3/textures/base_light/striplight3_local.tga
+#	texture_roughness d3prog/49362049.tga
+#	texture_emissive doom3/textures/base_light/striplight3_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.25
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight3_break%1
+# delta2a, created at (-211 1258 36)
+# on brush entity *147 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/base_light/striplight3_break%1; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3_break%1#20e3deee:
+#	texture_base doom3/textures/base_light/striplight3break_d.tga
+#	texture_normals d3prog/48bf7e1e.tga
+#	texture_roughness d3prog/a46ec260.tga
+#	texture_emissive doom3/textures/base_light/striplight3break_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight3_break
+# delta2a, created at (-211 1258 36)
+# on brush entity *91 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/base_light/striplight3_break; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3_break#fe2c95ce:
+#	texture_base doom3/textures/base_light/striplight3_d.tga
+#	texture_normals doom3/textures/base_light/striplight3_local.tga
+#	texture_roughness d3prog/49362049.tga
+#	texture_emissive doom3/textures/base_light/striplight3_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.25
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_wall/steribwall1grnlight2
+# delta2a, created at (-208 1304 36)
+# Inherits everything from doom3/textures/base_wall/steribwall1grnlight2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_wall/steribwall1grnlight2#e73d0f97:
+#	texture_base doom3/textures/base_wall/steribwall1grnlight2_d.tga
+#	texture_normals doom3/textures/base_wall/steribwall1grnlight2_local.tga
+#	texture_roughness d3prog/d9a4214d.tga
+#	texture_emissive materialDev/doom3/textures/base_wall/steribwall1grnlight2_d_emit.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_wall/steribwall1grnlight2#ffd6c7
+# delta2a, created at (-232 1459 36)
+# Inherits everything from doom3/textures/base_wall/steribwall1grnlight2#ffd6c7; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_wall/steribwall1grnlight2#ffd6c7#33e5f2fc:
+#	texture_base doom3/textures/base_wall/steribwall1grnlight2_d.tga
+#	texture_normals doom3/textures/base_wall/steribwall1grnlight2_local.tga
+#	texture_roughness d3prog/d9a4214d.tga
+#	texture_emissive doom3/textures/base_wall/steribwall1grnlight2_add*G50*Cffd6c7.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/sterlightdecal#7bdeff
+# delta2a, created at (-232 1459 36)
+# Inherits everything from doom3/textures/base_light/sterlightdecal#7bdeff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/sterlightdecal#7bdeff#d647543a:
+#	texture_base doom3/textures/base_light/sterlightdecal_d.tga
+#	texture_normals doom3/textures/base_light/sterlightdecal_local.tga
+#	texture_roughness d3prog/0b470109.tga
+#	texture_emissive doom3/textures/base_light/sterlightdecal_add*G50*C7bdeff.wal
+#	texture_mask doom3/textures/base_light/sterlightdecal_d*M3.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.5
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_wall/steribwall1grnlight2
+# delta2a, created at (-397 894 68)
+# Inherits everything from doom3/textures/base_wall/steribwall1grnlight2; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_wall/steribwall1grnlight2#b2c1feec:
+#	texture_base doom3/textures/base_wall/steribwall1grnlight2_d.tga
+#	texture_normals doom3/textures/base_wall/steribwall1grnlight2_local.tga
+#	texture_roughness d3prog/d9a4214d.tga
+#	texture_emissive materialDev/doom3/textures/base_wall/steribwall1grnlight2_d_emit.png
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlight%1#cdeeff
+# delta2a, created at (-205 1356 36)
+# Inherits everything from doom3/textures/base_door/doorlight%1#cdeeff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlight%1#cdeeff#47b7d387:
+#	texture_base doom3/textures/base_door/doorlight_red.tga
+#	texture_normals doom3/textures/base_door/doorlight_local.tga
+#	texture_emissive doom3/textures/base_door/doorlight_grn*Ccdeeff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlightdel#cdeeff
+# delta2a, created at (-205 1356 36)
+# Inherits everything from doom3/textures/base_door/doorlightdel#cdeeff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlightdel#cdeeff#bbc66d37:
+#	texture_base doom3/textures/base_door/doorlightdel_d.tga
+#	texture_normals doom3/textures/base_door/doorlightdel_local.tga
+#	texture_emissive doom3/textures/base_door/doorlightdel_add*G50*Ccdeeff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlight%1#cdeeff
+# delta2a, created at (-205 1356 36)
+# Inherits everything from doom3/textures/base_door/doorlight%1#cdeeff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlight%1#cdeeff#e431a0f1:
+#	texture_base doom3/textures/base_door/doorlight_red.tga
+#	texture_normals doom3/textures/base_door/doorlight_local.tga
+#	texture_emissive doom3/textures/base_door/doorlight_grn*Ccdeeff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlight%1#d3f3ff
+# delta2a, created at (89 1530 36)
+# Inherits everything from doom3/textures/base_door/doorlight%1#d3f3ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlight%1#d3f3ff#15dbf3b2:
+#	texture_base doom3/textures/base_door/doorlight_red.tga
+#	texture_normals doom3/textures/base_door/doorlight_local.tga
+#	texture_emissive doom3/textures/base_door/doorlight_grn*Cd3f3ff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlightdel#d3f3ff
+# delta2a, created at (89 1530 36)
+# Inherits everything from doom3/textures/base_door/doorlightdel#d3f3ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlightdel#d3f3ff#2642b1c4:
+#	texture_base doom3/textures/base_door/doorlightdel_d.tga
+#	texture_normals doom3/textures/base_door/doorlightdel_local.tga
+#	texture_emissive doom3/textures/base_door/doorlightdel_add*G50*Cd3f3ff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlight%1#d3f3ff
+# delta2a, created at (89 1530 36)
+# Inherits everything from doom3/textures/base_door/doorlight%1#d3f3ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlight%1#d3f3ff#aa936acc:
+#	texture_base doom3/textures/base_door/doorlight_red.tga
+#	texture_normals doom3/textures/base_door/doorlight_local.tga
+#	texture_emissive doom3/textures/base_door/doorlight_grn*Cd3f3ff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlight%1#b1e6ff
+# delta2a, created at (89 1530 36)
+# Inherits everything from doom3/textures/base_door/doorlight%1#b1e6ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlight%1#b1e6ff#55aac000:
+#	texture_base doom3/textures/base_door/doorlight_red.tga
+#	texture_normals doom3/textures/base_door/doorlight_local.tga
+#	texture_emissive doom3/textures/base_door/doorlight_grn*Cb1e6ff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlightdel#b1e6ff
+# delta2a, created at (89 1530 36)
+# Inherits everything from doom3/textures/base_door/doorlightdel#b1e6ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlightdel#b1e6ff#30bd6f47:
+#	texture_base doom3/textures/base_door/doorlightdel_d.tga
+#	texture_normals doom3/textures/base_door/doorlightdel_local.tga
+#	texture_emissive doom3/textures/base_door/doorlightdel_add*G50*Cb1e6ff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_door/doorlight%1#b1e6ff
+# delta2a, created at (89 1530 36)
+# Inherits everything from doom3/textures/base_door/doorlight%1#b1e6ff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_door/doorlight%1#b1e6ff#8664eed2:
+#	texture_base doom3/textures/base_door/doorlight_red.tga
+#	texture_normals doom3/textures/base_door/doorlight_local.tga
+#	texture_emissive doom3/textures/base_door/doorlight_grn*Cb1e6ff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 1
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+	emissive_factor 0.25
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/particles/delta2a_hallceiling/smokepuff
+# delta2a, created at (314 2753 76)
+# Inherits everything from doom3/particles/delta2a_hallceiling/smokepuff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/particles/delta2a_hallceiling/smokepuff#a4481526:
+#	texture_base doom3/textures/particles/smokepuff.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 0
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/particles/delta2a_hallceiling/smokepuff
+# delta2a, created at (314 2753 76)
+# Inherits everything from doom3/particles/delta2a_hallceiling/smokepuff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/particles/delta2a_hallceiling/smokepuff#8a02179e:
+#	texture_base doom3/textures/particles/smokepuff.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 0
+#	base_factor 1
+#	emissive_factor 1
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight_ed_noflare#d1ebff
+# delta2a, created at (-368 -869 -124)
+# Inherits everything from doom3/textures/base_light/striplight_ed_noflare#d1ebff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight_ed_noflare#d1ebff#fc572647:
+#	texture_base doom3/textures/base_light/striplightdif.tga
+#	texture_normals doom3/textures/base_light/striplight_local.tga
+#	texture_roughness d3prog/d56ec437.tga
+#	texture_emissive doom3/textures/base_light/striplightadd*G50*Cd1ebff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight_ed_noflare#d1ebff
+# delta2a, created at (-251 -839 -124)
+# Inherits everything from doom3/textures/base_light/striplight_ed_noflare#d1ebff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight_ed_noflare#d1ebff#51122391:
+#	texture_base doom3/textures/base_light/striplightdif.tga
+#	texture_normals doom3/textures/base_light/striplight_local.tga
+#	texture_roughness d3prog/d56ec437.tga
+#	texture_emissive doom3/textures/base_light/striplightadd*G50*Cd1ebff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/striplight3_break
+# delta2a, created at (-233 -847 -124)
+# on brush entity *154 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/base_light/striplight3_break; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/striplight3_break#f98378f2:
+#	texture_base doom3/textures/base_light/striplight3_d.tga
+#	texture_normals doom3/textures/base_light/striplight3_local.tga
+#	texture_roughness d3prog/49362049.tga
+#	texture_emissive doom3/textures/base_light/striplight3_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 0.25
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/stehalllight#ddecff
+# delta2a, created at (-399 -597 -85)
+# Inherits everything from doom3/textures/base_light/stehalllight#ddecff; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/stehalllight#ddecff#49964ae5:
+#	texture_base doom3/textures/base_light/stehalllight_d.tga
+#	texture_normals doom3/textures/base_light/stehalllight_local.tga
+#	texture_roughness d3prog/c744197b.tga
+#	texture_emissive doom3/textures/base_light/stehalllight_add*G50*Cddecff.wal
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
+
+# instance of doom3/textures/base_light/stehalllight
+# delta2a, created at (-511 -574 -68)
+# on brush entity *90 (a door, platform, ...) - keyed on its faces, moves with it
+# Inherits everything from doom3/textures/base_light/stehalllight; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/base_light/stehalllight#5073173c:
+#	texture_base doom3/textures/base_light/stehalllight_d.tga
+#	texture_normals doom3/textures/base_light/stehalllight_local.tga
+#	texture_roughness d3prog/c744197b.tga
+#	texture_emissive doom3/textures/base_light/stehalllight_add.tga
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 1
+	light_factor 0.1
+#	kind REGULAR
+#	is_light 1
+#	light_styles 1
+#	bsp_radiance 0
+#	default_radiance 1
