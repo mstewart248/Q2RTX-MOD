@@ -388,6 +388,22 @@ begin video_reconstruction
     ifeq pt_dlss_dldn_available 1
     pairs --status "DLSS's own denoiser and temporal upscaler in one. Turning this ON also switches anti-aliasing and the denoiser above OFF, because RR does both jobs and stacking them denoises twice - turn either back on if you prefer. Turning RR off restores whatever you had. (pt_dlss_dldn)" \
         "DLSS Ray-Reconstruction" pt_dlss_dldn off 0 on 1
+    // The model of whichever feature runs. Values are NGX preset numbers - DLSS.c's
+    // DLSSModelPreset has the table. Ray Reconstruction has no CNN row because the
+    // current DLL has none: it would silently run the newest model instead.
+    ifneq pt_dlss_dldn 0
+    pairs --status "which generation of the Ray Reconstruction model runs. Transformer 1 is slightly faster when upscaling, but slower with DLAA. NVIDIA has removed the CNN models from this DLL (pt_dlss_rr_model)" \
+        "Ray-Reconstruction model" pt_dlss_rr_model "transformer 2 (newest)" 0 "transformer 1 (preset E)" 5 "transformer 1 (preset D)" 4
+    endif
+    ifeq pt_dlss_dldn 0
+    pairs --status "which generation of the DLSS model upscales the picture. Newer is cleaner, older is faster: at 4K the CNN models cost about half of transformer 1, and transformer 2 costs the most, above all with DLAA. NVIDIA default picks one by quality mode (pt_dlss_model)" \
+        "DLSS model" pt_dlss_model "transformer 2 (newest)" 0 "transformer 2 (preset L)" 12 "transformer 2 (preset M)" 13 "transformer 1 (preset K)" 11 "transformer 1 (preset J)" 10 "CNN (preset F)" 6 "CNN (preset E)" 5 "NVIDIA default" -1
+    endif
+    endif
+    // without Ray Reconstruction's DLL, Super Resolution runs whatever pt_dlss_dldn says
+    ifeq pt_dlss_dldn_available 0
+    pairs --status "which generation of the DLSS model upscales the picture. Newer is cleaner, older is faster: at 4K the CNN models cost about half of transformer 1, and transformer 2 costs the most, above all with DLAA. NVIDIA default picks one by quality mode (pt_dlss_model)" \
+        "DLSS model" pt_dlss_model "transformer 2 (newest)" 0 "transformer 2 (preset L)" 12 "transformer 2 (preset M)" 13 "transformer 1 (preset K)" 11 "transformer 1 (preset J)" 10 "CNN (preset F)" 6 "CNN (preset E)" 5 "NVIDIA default" -1
     endif
     ifeq pt_dlss_fg_available 1
     pairs --status "generates extra frames between rendered ones. Needs DLSS on. Pick the multiplier so base framerate x multiplier is about your refresh rate - so a HEAVIER scene wants a HIGHER multiplier, not a lower one (60Hz: 2x at 30fps base, 3x at 20, 4x at 15, 6x at 10). Check the base rate with pt_dlss_fg_stats 1. With vsync ON the presented rate is capped at refresh instead, and 2x is all that helps. Turn Reflex on with this. (pt_dlss_fg)" "DLSS Frame Generation" pt_dlss_fg off 0 2x 2 3x 3 4x 4 5x 5 6x 6

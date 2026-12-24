@@ -43,20 +43,29 @@ doom3/models/mapobjects/dropship/dropship:
 doom3/textures/mcity/mchangar12:
 	texture_metallic materialDev/doom3/textures/mcity/mchangar12_metal.png
 	metalness_factor 1
+	texture_height materialDev/doom3/textures/mcity/mchangar12_height.png
+	displace_in 0.01
 
 # doom3/textures/base_floor/sflgrate2 had no entry: written by 'mat save' / mat author
 doom3/textures/base_floor/sflgrate2:
 	texture_metallic materialDev/doom3/textures/base_floor/sflgrate2_d_metal.png
 	metalness_factor 1
+	texture_height materialDev/doom3/textures/base_floor/sflgrate2_d_height.png
+	displace_in 0.01
 
 # doom3/textures/base_floor/sflgrate5 had no entry: written by 'mat save' / mat author
 doom3/textures/base_floor/sflgrate5:
 	texture_metallic materialDev/doom3/textures/base_floor/sflgrate5_d_metal.png
 	metalness_factor 1
+	texture_height materialDev/doom3/textures/base_floor/sflgrate5_height.png
+	displace_in 0.01
 
 # doom3/textures/base_door/jumbodoor_hangar had no entry: written by 'mat save' / mat author
 doom3/textures/base_door/jumbodoor_hangar:
 	texture_metallic materialDev/doom3/textures/base_door/jumbodoor_hangar_metal.png
+	metalness_factor 1
+	texture_height materialDev/doom3/textures/base_door/jumbodoor_hangar_height.png
+	displace_in 0.01
 
 # doom3/textures/base_wall/sopanel23 had no entry: written by 'mat save' / mat author
 doom3/textures/base_wall/sopanel23:
@@ -87,6 +96,9 @@ doom3/textures/washroom/rfwallpanel02:
 doom3/models/mapobjects/doors/mcitydoortex:
 	metalness_factor 1
 	texture_metallic materialDev/doom3/models/mapobjects/doors/mcitydoortex_metal.png
+	texture_height materialDev/doom3/models/mapobjects/doors/mcitydoortex_height.png
+	displace_in 0
+	displace_out 0.025
 
 # doom3/models/mapobjects/doors/mcitydoorframetex had no entry: written by 'mat save' / mat author
 doom3/models/mapobjects/doors/mcitydoorframetex:
@@ -97,6 +109,9 @@ doom3/models/mapobjects/doors/mcitydoorframetex:
 doom3/textures/mcity/mcityc2:
 	texture_metallic materialDev/doom3/textures/mcity/mcityc2_metal.png
 	metalness_factor 1
+	texture_height materialDev/doom3/textures/mcity/mcityc2_height.png
+	displace_in 0
+	displace_out 0.025
 
 # doom3/textures/object/tecserver3 had no entry: written by 'mat save' / mat author
 doom3/textures/object/tecserver3:
@@ -115,6 +130,9 @@ doom3/textures/base_floor/squaretile:
 # doom3/textures/mcity/mcityc13 had no entry: written by 'mat save' / mat author
 doom3/textures/mcity/mcityc13:
 	texture_metallic materialDev/doom3/textures/mcity/mcityc13_metal.png
+	metalness_factor 1
+	texture_height materialDev/doom3/textures/mcity/mcityc13_height.png
+	displace_in 0.01
 
 # doom3/textures/base_trim/stemettrim had no entry: written by 'mat save' / mat author
 doom3/textures/base_trim/stemettrim:
@@ -190,6 +208,9 @@ doom3/textures/base_light/striplight3#00f6ff:
 doom3/textures/base_floor/sofloor1:
 	metalness_factor 1
 	texture_metallic materialDev/doom3/textures/base_floor/sofloor1_d_metal.png
+	texture_height materialDev/doom3/textures/base_floor/sofloor1_height.png
+	displace_in 0
+	displace_out 0.025
 
 # doom3/textures/base_light/gottubelight#e2ffe2 had no entry: written by 'mat save' / mat author
 doom3/textures/base_light/gottubelight#e2ffe2:
@@ -259,6 +280,10 @@ doom3/textures/common/entitygui@69:
 doom3/models/mapobjects/doors/mcitydoor2tex:
 	metalness_factor 1
 	texture_metallic materialDev/doom3/models/mapobjects/doors/mcitydoor2tex_metal.png
+	texture_height materialDev/doom3/models/mapobjects/doors/mcitydoor2tex_height.png
+	displace_in 0
+	displace_out 0.025
+	light_factor 0.1
 
 # doom3/textures/mcity/stecolumn2 had no entry: written by 'mat save' / mat author
 doom3/textures/mcity/stecolumn2:
@@ -383,6 +408,7 @@ doom3/textures/common/entitygui@97:
 	kind GLASS
 	texture_roughness materialDev/d3gui/black_K_rough_10.png
 	emissive_factor 0.1
+	is_light 1
 
 # doom3/models/mapobjects/filler/phone had no entry: written by 'mat save' / mat author
 doom3/models/mapobjects/filler/phone:
@@ -715,11 +741,13 @@ doom3/models/mapobjects/doors/mcitydoorframeglow:
 # doom3/models/mapobjects/mcity/bioscanner/bioscannereye had no entry: written by 'mat save' / mat author
 doom3/models/mapobjects/mcity/bioscanner/bioscannereye:
 	is_light 1
+	emissive_factor 0.5
+	light_factor 0.25
 
 # doom3/models/mapobjects/doors/doorlocklightg had no entry: written by 'mat save' / mat author
 doom3/models/mapobjects/doors/doorlocklightg:
 	emissive_factor 0.25
-	light_factor 0.25
+	light_factor 0.1
 
 # doom3/textures/common/entitygui2@124 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui2@124:
@@ -1007,6 +1035,7 @@ doom3/textures/common/entitygui@129:
 doom3/models/items/armor/armor_shard:
 	metalness_factor 1
 	texture_metallic materialDev/doom3/models/items/armor/armor_shard_metal.png
+	is_light 1
 
 # doom3/textures/common/entitygui@258 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@258:
@@ -1052,6 +1081,7 @@ doom3/textures/decals/splat7:
 # doom3/textures/hell/pentastic1_spectrum had no entry: written by 'mat save' / mat author
 doom3/textures/hell/pentastic1_spectrum:
 	emissive_factor 1
+	is_light 0
 
 # doom3/models/weapons/shell1/sshell had no entry: written by 'mat save' / mat author
 doom3/models/weapons/shell1/sshell:
@@ -1260,6 +1290,8 @@ doom3/models/characters/common/rightplayer:
 # doom3/textures/common/entitygui@80 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@80:
 	emissive_factor 0.1
+	kind GLASS
+	is_light 1
 
 # doom3/textures/common/entitygui@102 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@102:
@@ -1268,6 +1300,8 @@ doom3/textures/common/entitygui@102:
 # doom3/textures/common/entitygui@83 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@83:
 	emissive_factor 0.1
+	is_light 1
+	kind GLASS
 
 # doom3/textures/common/entitygui@95 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@95:
@@ -1596,6 +1630,8 @@ doom3/textures/common/entitygui@99:
 # doom3/textures/common/entitygui@100 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@100:
 	emissive_factor 0.1
+	is_light 1
+	kind GLASS
 
 # doom3/textures/common/entitygui@42 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@42:
@@ -1625,6 +1661,7 @@ doom3/textures/object/sopbox1:
 doom3/textures/common/entitygui@93:
 	emissive_factor 0.1
 	kind GLASS
+	is_light 1
 
 # doom3/textures/common/entitygui@96 had no entry: written by 'mat save' / mat author
 doom3/textures/common/entitygui@96:
@@ -2180,6 +2217,9 @@ doom3/textures/base_wall/sopanel6:
 # doom3/textures/base_wall/superpipes had no entry: written by 'mat save' / mat author
 doom3/textures/base_wall/superpipes:
 	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/superpipes_d_metal.png
+	texture_height materialDev/doom3/textures/base_wall/superpipes_height.png
+	displace_in 0.025
 
 # doom3/models/monsters/cacodemon/cacoeye had no entry: written by 'mat save' / mat author
 doom3/models/monsters/cacodemon/cacoeye:
@@ -2721,6 +2761,7 @@ doom3/textures/base_wall/a_r2panel2_03:
 # doom3/textures/base_wall/skpanelt2 had no entry: written by 'mat save' / mat author
 doom3/textures/base_wall/skpanelt2:
 	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/skpanelt2_metal.png
 
 # doom3/textures/base_wall/a_r2panel had no entry: written by 'mat save' / mat author
 doom3/textures/base_wall/a_r2panel:
@@ -3093,6 +3134,9 @@ doom3/textures/common/entitygui2@97:
 doom3/textures/mcity/mcityc6_2:
 	metalness_factor 1
 	texture_metallic materialDev/doom3/textures/mcity/mcityc6_2_metal.png
+	texture_height materialDev/doom3/textures/mcity/mcityc6_2_height.png
+	displace_in 0.01
+	displace_out 0
 
 # doom3/models/items/bullet_ammo/bullet_small had no entry: written by 'mat save' / mat author
 doom3/models/items/bullet_ammo/bullet_small:
@@ -3129,6 +3173,8 @@ doom3/textures/common/entitygui@110:
 doom3/textures/enpro/enwall13b:
 	metalness_factor 1
 	texture_metallic materialDev/doom3/textures/enpro/enwall13b_metal.png
+	texture_height materialDev/doom3/textures/enpro/enwall13_height.png
+	displace_in 0.025
 
 # doom3/textures/mcity/mcityc13a had no entry: written by 'mat save' / mat author
 doom3/textures/mcity/mcityc13a:
@@ -3825,3 +3871,61 @@ doom3/textures/base_wall/skpanel11a:
 doom3/textures/base_wall/mintechrect2:
 	metalness_factor 1
 	texture_metallic materialDev/doom3/textures/base_wall/mintechrect2_d_metal.png
+
+# doom3/textures/common/entitygui2@98 had no entry: written by 'mat save' / mat author
+doom3/textures/common/entitygui2@98:
+	is_light 1
+	kind GLASS
+
+# doom3/textures/base_floor/sflgrate4 had no entry: written by 'mat save' / mat author
+doom3/textures/base_floor/sflgrate4:
+	texture_height materialDev/doom3/textures/base_floor/sflgrate4_height.png
+	displace_in 0.01
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_floor/sflgrate4_d_metal.png
+
+# doom3/textures/mcity/mchangar15 had no entry: written by 'mat save' / mat author
+doom3/textures/mcity/mchangar15:
+	texture_height materialDev/doom3/textures/mcity/mcityb22_height.png
+	displace_in 0.01
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/mcity/mchangar15_metal.png
+
+# doom3/textures/base_floor/stectile1quad2 had no entry: written by 'mat save' / mat author
+doom3/textures/base_floor/stectile1quad2:
+	texture_height materialDev/doom3/textures/base_floor/stectile1quad2_height.png
+	displace_in 0.02
+
+# doom3/textures/base_wall/sopanel2 had no entry: written by 'mat save' / mat author
+doom3/textures/base_wall/sopanel2:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/base_wall/sopanel2_d_metal.png
+
+# doom3/textures/mcity/mcityc1 had no entry: written by 'mat save' / mat author
+doom3/textures/mcity/mcityc1:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/mcity/mcityc1_metal.png
+
+# doom3/textures/mcity/mcityb20d had no entry: written by 'mat save' / mat author
+doom3/textures/mcity/mcityb20d:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/mcity/mcityb20d_metal.png
+
+# doom3/textures/mcity/mcityc3 had no entry: written by 'mat save' / mat author
+doom3/textures/mcity/mcityc3:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/mcity/mcityc3_metal.png
+
+# doom3/textures/mcity/mcityc6 had no entry: written by 'mat save' / mat author
+doom3/textures/mcity/mcityc6:
+	texture_metallic materialDev/doom3/textures/mcity/mcityc6_metal.png
+
+# doom3/textures/decals/scannersquare had no entry: written by 'mat save' / mat author
+doom3/textures/decals/scannersquare:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/decals/scannersquare_metal.png
+
+# doom3/textures/mcity/mcityc12 had no entry: written by 'mat save' / mat author
+doom3/textures/mcity/mcityc12:
+	metalness_factor 1
+	texture_metallic materialDev/doom3/textures/mcity/mcityc12_metal.png

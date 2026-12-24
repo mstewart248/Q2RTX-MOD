@@ -2616,17 +2616,19 @@ vec2 pom_trace_quadtree(uint tex, vec3 origin, vec3 direction,
 	int num_mips = global_textureQueryLevels(tex);
 	bool outwards = direction.z > 0;
 
-	int min_mip;
+	float pixel_mip;
 	if (mip_level >= 0)
-		min_mip = int(mip_level);
+		pixel_mip = mip_level;
 	else
 	{
 		vec2 ddx_tex = tex_coord_x * vec2(full_size);
 		vec2 ddy_tex = tex_coord_y * vec2(full_size);
 		float dd_max_sq = max(dot(ddx_tex, ddx_tex), dot(ddy_tex, ddy_tex));
-		min_mip = int(max(0.0, 0.5 * log2(max(dd_max_sq, 1e-20))));
+		pixel_mip = max(0.0, 0.5 * log2(max(dd_max_sq, 1e-20)));
 	}
-	min_mip = clamp(min_mip, 0, num_mips - 1);
+	// Not in Remix: finer than the pixel by pt_pom_detail levels. A max-filtered level
+	// the size of a pixel shuts narrow slots and shows moire at a slant (see the cvar).
+	int min_mip = clamp(int(pixel_mip - global_ubo.pt_pom_detail), 0, num_mips - 1);
 
 	origin.xy += direction.xy * (1.0 - neutral_height) / direction.z;
 
@@ -2693,7 +2695,12 @@ vec2 pom_trace_quadtree(uint tex, vec3 origin, vec3 direction,
 			{
 				// Too far away for level 0: interpolate between the previous box's height
 				// at the entrance and this box's at the exit.
-				float frac = (cur_pos.z - prev_height) / ((height - prev_height) - (box_exit.z - cur_pos.z));
+				// Not in Remix: kept inside the box. Where the heights and the ray run
+				// level the divisor nears 0, and a pixel read the map up to half a
+				// texture away - specks in a relief, and streaks of a door's screen
+				// beside it (Matt, 2026-12-23, mcitydoor2 with pt_pom_overlay).
+				float divisor = (height - prev_height) - (box_exit.z - cur_pos.z);
+				float frac = abs(divisor) > 1e-6 ? clamp((cur_pos.z - prev_height) / divisor, 0.0, 1.0) : 0.0;
 				return (cur_pos + (box_exit - cur_pos) * frac).xy;
 			}
 			else

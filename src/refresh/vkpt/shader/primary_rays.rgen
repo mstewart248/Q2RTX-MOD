@@ -280,6 +280,11 @@ vec3 texture_scroll_prev_offset(Triangle triangle, vec2 tex_coord)
 #define DECAL_FLAG_AUTHOR   0x04000000u   // 'mat author': the brush mask and cursor are a decal's here
 #define DECAL_FLAG_GLOW     0x08000000u   // a glow decal's light waits in IMG_PT_SHADING_POSITION
 
+// 'mat' at the crosshair: a see-through glow adding less than this there (its
+// picture x its factors x its light's level now x its spectrum light's reach)
+// does not show - 'MAT' ON A GLOW THAT SHOWS, in main
+#define GLOW_SHOWS 0.002
+
 // spec_q3_program_pass: the first pass's mark in IMG_PT_VISBUF_PRIM_A on a pixel it left
 // to the second - no surface's (instance, primitive), nor the sky's 0 or a parked decal's
 // (whose x is packUnorm4x8 with s.z * 0.5: its third byte is at most 0x80)
@@ -375,6 +380,26 @@ uint skip_multiply_decals(Ray ray, int cull_mask, ivec2 ipos, bool readback_pixe
 		const float slant = max(abs(dot(flat_n, ray.direction)), 0.2);
 		const float footprint = dist * pixel_angle / slant * sqrt(abs(u1.x * u2.y - u1.y * u2.x) / world_area);
 
+		vec3 geo_n = normalize(t.normals * bary);
+		if (dot(flat_n, ray.direction) > 0.0)
+			geo_n = -geo_n;
+
+		// 'mat author' painting this decal: its outline and the cursor, not the floor's
+		// (a glow decal's too, which the crosshair now holds where it shows)
+		if (global_ubo.author_active != 0 && (flags & DECAL_FLAG_AUTHOR) == 0u && author_field_owns(secondField))
+		{
+			const uint bits = author_mask_bits(t.material_id, uv);
+			if (bits != 0u)
+			{
+				flags |= DECAL_FLAG_AUTHOR;
+				imageStore(IMG_AUTHOR_MASK, ivec2(pixel_center), uvec4(bits));
+				if (all(equal(ivec2(pixel_center), ivec2(global_ubo.author_cursor_x, global_ubo.author_cursor_y))))
+					author_readback(t, bary, t.positions * bary, flat_n, geo_n, uv,
+						get_primary_ray(inUV + vec2(1.0 / float(global_ubo.width), 0)),
+						get_primary_ray(inUV + vec2(0, 1.0 / float(global_ubo.height))));
+			}
+		}
+
 		/* A DECAL THAT IS ONLY A GLOW (admin's pentagram over the hell office's
 		   blood): passed as a multiply decal is, its glow - as get_material
 		   gives it: the emissive map, its emissive factor, its light's level now
@@ -393,6 +418,18 @@ uint skip_multiply_decals(Ray ray, int cull_mask, ivec2 ipos, bool readback_pixe
 						decal_lod(gi.emissive_texture, footprint))
 						* t.emissive_factor * d3_light_level(t.texture_flags, t.material_id)
 						* d3_spectrum_reach(t.material_id, t.positions * bary);
+			}
+			// 'MAT' ON A GLOW THAT SHOWS (main): the crosshair's surface is the
+			// nearest glow that shows under it, not the floor it lies on. Noted
+			// before the trace below - over a surface or not, it is this decal.
+			if (readback_pixel && readback.pick_through == 0u && luminance(tint * g) > GLOW_SHOWS)
+			{
+				readback.material = t.material_id;
+				readback.cluster = t.cluster;
+				readback.primitive = t.instance_prim;
+				readback.instance = t.instance_index;
+				readback.view_distance = floatBitsToUint(distance(t.positions * bary, global_ubo.cam_pos.xyz));
+				readback.pick_through = 1u;
 			}
 			const float glow_t_min = ray.t_min;
 			ray.t_min = dist + 0.01;
@@ -424,25 +461,6 @@ uint skip_multiply_decals(Ray ray, int cull_mask, ivec2 ipos, bool readback_pixe
 			readback.decal_instance = t.instance_index;
 			readback.decal_distance = floatBitsToUint(dist);
 			picked_shows = cover > 0.02;
-		}
-
-		vec3 geo_n = normalize(t.normals * bary);
-		if (dot(flat_n, ray.direction) > 0.0)
-			geo_n = -geo_n;
-
-		// 'mat author' painting this decal: its outline and the cursor, not the floor's
-		if (global_ubo.author_active != 0 && (flags & DECAL_FLAG_AUTHOR) == 0u && author_field_owns(secondField))
-		{
-			const uint bits = author_mask_bits(t.material_id, uv);
-			if (bits != 0u)
-			{
-				flags |= DECAL_FLAG_AUTHOR;
-				imageStore(IMG_AUTHOR_MASK, ivec2(pixel_center), uvec4(bits));
-				if (all(equal(ivec2(pixel_center), ivec2(global_ubo.author_cursor_x, global_ubo.author_cursor_y))))
-					author_readback(t, bary, t.positions * bary, flat_n, geo_n, uv,
-						get_primary_ray(inUV + vec2(1.0 / float(global_ubo.width), 0)),
-						get_primary_ray(inUV + vec2(0, 1.0 / float(global_ubo.height))));
-			}
 		}
 
 		// A DECAL'S OWN SURFACE, under the ones in front of it
@@ -1323,6 +1341,121 @@ author_readback(Triangle triangle, vec3 bary, vec3 position, vec3 flat_normal, v
 	}
 }
 
+/* SCREENS, GLOWS AND DECALS IN THE RELIEF THEY LIE ON (pt_pom_overlay). A Doom 3
+   screen, see-through glow or decal is a flat face of its own, a fraction of a unit
+   over its wall. Parallax (parallax_occlusion) slides the wall's picture by what its
+   height map sinks it, and left those faces hanging at the front of the recess.
+   What the wall shows at this pixel is its point P + shift, P being where the ray
+   meets it: so what lies OVER the wall there is found by the same ray moved by
+   shift along the wall. It meets every plane parallel to the wall at the distance
+   the camera ray does, so only WHERE ON THE FACE changes, never the depth - and a
+   pixel beside the flat face can now find it, one on it can miss it. */
+
+// a face that is drawn over another: a GUI screen, a decal, a glow
+bool pom_overlay_material(uint material_id)
+{
+	const uint row = (material_id & MATERIAL_INDEX_MASK) * MATERIAL_UINTS;
+	const uint w13 = light_buffer.material_table[row + 13];
+	if ((w13 & (MATERIAL_W13_LIVE_PICTURE | MATERIAL_W13_MULTIPLY_DECAL | MATERIAL_W13_DECAL_GLOW)) != 0u)
+		return true;
+	// "noshadows": see-through glows and cut-out stickers - not a pane of glass or
+	// water, nor a wall with relief of its own (word 7's top half: its height map)
+	return (w13 & MATERIAL_W13_NO_SHADOW) != 0u
+		&& !is_glass(material_id) && !is_water(material_id) && !is_slime(material_id)
+		&& (light_buffer.material_table[row + 7] >> 16) == 0u;
+}
+
+// How far along its face the height map moves what the ray's hit shows, and the
+// cosine of the ray to the face. The parallax get_material will do, step for step.
+bool pom_overlay_shift(Ray ray, vec2 inUV, out vec3 shift, out float slant)
+{
+	shift = vec3(0);
+	slant = 1.0;
+	const Triangle t = get_hit_triangle(ray_payload_geometry);
+	const MaterialInfo minfo = get_material_info(t.material_id);
+	if (minfo.height_texture == 0u)
+		return false;
+
+	const vec3 bary = get_hit_barycentric(ray_payload_geometry);
+	const vec3 e1 = t.positions[1] - t.positions[0];
+	const vec3 e2 = t.positions[2] - t.positions[0];
+	const vec2 u1 = t.tex_coords[1] - t.tex_coords[0];
+	const vec2 u2 = t.tex_coords[2] - t.tex_coords[0];
+	const float det = u1.x * u2.y - u2.x * u1.y;
+	if (abs(det) < 1e-10)
+		return false;
+	const vec3 flat_n = normalize(cross(e1, e2));
+	slant = max(abs(dot(flat_n, ray.direction)), 0.05);
+
+	vec3 geo_n = normalize(t.normals * bary);
+	if (dot(flat_n, ray.direction) > 0.0)
+		geo_n = -geo_n;
+
+	const vec3 d0 = get_primary_ray(inUV).direction;
+	const float half_cone_angle = sqrt(1.0 - square(min(
+		dot(d0, get_primary_ray(inUV + vec2(1.0 / float(global_ubo.width), 0)).direction),
+		dot(d0, get_primary_ray(inUV + vec2(0, 1.0 / float(global_ubo.height))).direction))));
+	vec2 uv = t.tex_coords * bary;
+	vec2 uv_x, uv_y;
+	float unused;
+	compute_anisotropic_texture_gradients(t.positions * bary, flat_n, ray.direction,
+		ray_payload_geometry.hit_distance * half_cone_angle, t.positions, t.tex_coords, uv, uv_x, uv_y, unused);
+	if (global_ubo.pt_texture_lod_bias != 0)
+	{
+		uv_x *= pow(2.0, global_ubo.pt_texture_lod_bias);
+		uv_y *= pow(2.0, global_ubo.pt_texture_lod_bias);
+	}
+	perturb_tex_coord(t.material_id, t.texture_flags, global_ubo.time, uv);
+	const vec2 d = parallax_occlusion(t, minfo, geo_n, ray.direction, uv, uv_x, uv_y, -1) - uv;
+	shift = ((e1 * u2.y - e2 * u1.y) * d.x + (e2 * u1.x - e1 * u2.x) * d.y) / det;
+	return dot(shift, shift) > 1e-6;
+}
+
+// From the camera ray's hit in ray_payload_geometry. true = there is relief under this
+// pixel: `wall` is its hit, `ray` the moved one and the payload that ray's first hit -
+// the decal walk goes on from there, and what is no face over the wall after it is the
+// wall (main). false = none, the ray and the payload as they came. `over` = how far
+// before the wall the camera ray met the first of the flat faces over it, 0 = none.
+bool pom_overlay_trace(inout Ray ray, int cull_mask, vec2 inUV, out RayPayloadGeometry wall, out float over)
+{
+	const RayPayloadGeometry first = ray_payload_geometry;
+	over = 0.0;
+
+	// the wall under the faces drawn over it
+	Ray through = ray;
+	bool found = true;
+	for (int i = 0; i < 4 && pom_overlay_material(get_hit_material_id(ray_payload_geometry)); i++)
+	{
+		const Triangle t = get_hit_triangle(ray_payload_geometry);
+		const vec3 n = normalize(cross(t.positions[1] - t.positions[0], t.positions[2] - t.positions[0]));
+		const float reach = D3_DECAL_SUPPORT / max(abs(dot(n, ray.direction)), 0.05);
+		through.t_min = ray_payload_geometry.hit_distance + 0.01;
+		through.t_max = ray_payload_geometry.hit_distance + reach;
+		trace_geometry_ray(through, true, cull_mask);
+		if (!found_intersection(ray_payload_geometry))
+		{
+			found = false;
+			break;
+		}
+	}
+
+	vec3 shift;
+	float slant;
+	if (!found || !pom_overlay_shift(ray, inUV, shift, slant))
+	{
+		ray_payload_geometry = first;
+		return false;
+	}
+	wall = ray_payload_geometry;
+	over = max(wall.hit_distance - first.hit_distance, 0.0);
+
+	ray.origin += shift;
+	ray.t_min = max(ray.t_min, wall.hit_distance - D3_DECAL_SUPPORT / slant);
+	ray.t_max = wall.hit_distance + 0.25 / slant;
+	trace_geometry_ray(ray, true, cull_mask);
+	return true;
+}
+
 void
 main()
 {
@@ -1406,7 +1539,22 @@ main()
 		   is passed over: the crosshair's surface is the one behind it (the
 		   readback below then leaves it). Lit, it is picked as before. Its own
 		   trace, here before the frame's, so none of it is live through the
-		   shading below; the frame's trace then sets the payload afresh. */
+		   shading below; the frame's trace then sets the payload afresh.
+
+		   'MAT' ON A GLOW THAT SHOWS. Matt, 2026-12-23, delta1's hell hallway:
+		   aimed at the glowing pentagrams 'mat print' named the floor under
+		   them, and down the hall, where none showed, it named the pentagram -
+		   "Can we fix this so it only selects the pentagrams if they are
+		   visible?". Two things. A glow outside its spectrum light's reach
+		   (d3_spectrum_reach, 12-09) adds nothing there, but its light's level
+		   is not 0, so it was not passed over: the reach is in the test now,
+		   and for a decal that is only a glow its picture under the crosshair
+		   too - GLOW_SHOWS, not 0, as the reach fades out smoothly. And a glow
+		   decal lying on a floor is one the frame's ray goes through
+		   (skip_multiply_decals), which left the floor as the crosshair's: the
+		   walk now notes the nearest one that shows there. So the crosshair
+		   holds a glow where it is seen, and what is behind it where it is
+		   not - on a dark line of a lit pentagram too. */
 		readback.pick_through = 0u;
 		// 'mat decal': none until skip_multiply_decals finds one
 		readback.decal_material = ~0u;
@@ -1421,10 +1569,24 @@ main()
 			if (!found_intersection(ray_payload_geometry))
 				break;
 			Triangle t = get_hit_triangle(ray_payload_geometry);
-			const bool dark_glow = t.alpha <= 0.0
-				&& (t.material_id & MATERIAL_KIND_MASK) == MATERIAL_KIND_TRANSPARENT
-				&& get_material_info(t.material_id).emissive_factor * t.emissive_factor
-					* luminance(d3_light_level(t.texture_flags, t.material_id)) <= 0.0;
+			bool dark_glow = false;
+			if (t.alpha <= 0.0 && (t.material_id & MATERIAL_KIND_MASK) == MATERIAL_KIND_TRANSPARENT)
+			{
+				const MaterialInfo gi = get_material_info(t.material_id);
+				const vec3 gb = get_hit_barycentric(ray_payload_geometry);
+				// (its level where the crosshair is: none out of its spectrum
+				// light's reach, d3_spectrum_reach)
+				float shows = t.emissive_factor * luminance(d3_light_level(t.texture_flags, t.material_id))
+					* d3_spectrum_reach(t.material_id, t.positions * gb);
+				// a decal that is only a glow: by its picture under the crosshair
+				// (sample_emissive_texture has the material's emissive_factor in it)
+				if (gi.emissive_texture != 0u && (light_buffer.material_table[(t.material_id & MATERIAL_INDEX_MASK)
+					* MATERIAL_UINTS + 13] & MATERIAL_W13_DECAL_GLOW) != 0u)
+					shows *= luminance(sample_emissive_texture(t.material_id, gi, t.tex_coords * gb, vec2(0), vec2(0), 0.0));
+				else
+					shows *= gi.emissive_factor;
+				dark_glow = shows <= GLOW_SHOWS;
+			}
 			if (dark_glow)
 			{
 				pick.t_min = ray_payload_geometry.hit_distance + 0.01;
@@ -1444,6 +1606,7 @@ main()
 	}
 
 	uint decal_tint = 0xffffffffu;   // skip_multiply_decals: none
+	float wall_over = 0.0;           // pom_overlay_trace: the wall shows where a flat face over it was
 	{
 		int cull_mask = PRIMARY_RAY_CULL_MASK;
 		
@@ -1456,8 +1619,22 @@ main()
 		if (global_ubo.haze_count > 0 && global_ubo.pt_heat_haze > 0.0)
 			bend_through_haze(ray, cull_mask);
 
+		// SCREENS, GLOWS AND DECALS IN THE RELIEF THEY LIE ON (pom_overlay_trace)
+		Ray walk = ray;
+		RayPayloadGeometry wall;
+		const bool in_relief = global_ubo.pt_pom_overlay != 0 && global_ubo.pt_pom != 0
+			&& found_intersection(ray_payload_geometry)
+			&& pom_overlay_trace(walk, cull_mask, inUV, wall, wall_over);
+
 		if (global_ubo.pt_d3_decal_multiply != 0)
-			decal_tint = skip_multiply_decals(ray, cull_mask, ipos, is_readback_pixel, pixel_center, secondField, inUV);
+			decal_tint = skip_multiply_decals(walk, cull_mask, ipos, is_readback_pixel, pixel_center, secondField, inUV);
+
+		// anything but a face over the wall is the wall, where the camera ray met it
+		if (in_relief && (!found_intersection(ray_payload_geometry)
+			|| !pom_overlay_material(get_hit_material_id(ray_payload_geometry))))
+			ray_payload_geometry = wall;
+		else
+			wall_over = 0.0;
 	}
 
 	// The hit triangle itself is fetched after the effects and the Flow march,
@@ -1801,8 +1978,29 @@ main()
 		tex_coord_y *= pow(2.0, global_ubo.pt_texture_lod_bias);
 	}
 
+	/* A face found in the relief it lies on (pom_overlay_trace) was read at its point
+	   P + shift: it is lit and moves where the camera ray meets its plane. */
+	vec3 relief_offset = vec3(0);
+	if (global_ubo.pt_pom_overlay != 0 && pom_overlay_material(triangle.material_id))
+	{
+		relief_offset = ray.origin + ray.direction * ray_payload_geometry.hit_distance - position;
+		if (dot(relief_offset, relief_offset) < square(0.02))
+			relief_offset = vec3(0);
+		position += relief_offset;
+	}
+	/* And the wall seen where the flat face over it was drawn before: that face is
+	   still there for every other ray, a hair over this point, and shut its light out -
+	   a black copy of the paint beside the paint (Matt, 2026-12-23, mars_city1's loose
+	   floor panel, sentry_spot 0.125 over it: "the decals still look like they are
+	   floating"). Lit from on that face, as the face itself would be. */
+	else if (wall_over > 0.0)
+	{
+		relief_offset = -ray.direction * wall_over;
+		position += relief_offset;
+	}
+
 	vec3 pos_ws_curr = position;
-	vec3 pos_ws_prev = triangle.positions_prev * bary + texture_scroll_prev_offset(triangle, tex_coord);
+	vec3 pos_ws_prev = triangle.positions_prev * bary + relief_offset + texture_scroll_prev_offset(triangle, tex_coord);
 
 	vec2 screen_pos_curr, screen_pos_prev;
 	float distance_curr, distance_prev;

@@ -219,6 +219,7 @@ static struct {
     DLSSRenderResolution        res;
     bool                        rr;
     NVSDK_NGX_PerfQuality_Value quality;
+    unsigned    preset;     // the model (pt_dlss_model / pt_dlss_rr_model)
 } ngx_made;
 
 static void dlss_release_feature(void)
@@ -609,8 +610,9 @@ void d3d12_frontend_dlss_record(void *ctx, ID3D12GraphicsCommandList4 *cmd)
     // flight may still be using the old one
     const bool rr = DLSSModeDenoise() == 1;
     const NVSDK_NGX_PerfQuality_Value quality = ToNGXPerfQuality();
+    const unsigned preset = DLSSActiveModelPreset();
     if (ngx_feature && (memcmp(&feature_res, &ngx_made.res, sizeof(feature_res)) || ngx_made.rr != rr ||
-                        ngx_made.quality != quality)) {
+                        ngx_made.quality != quality || ngx_made.preset != preset)) {
         d3d12_wait_idle();
         dlss_release_feature();
     }
@@ -629,6 +631,7 @@ void d3d12_frontend_dlss_record(void *ctx, ID3D12GraphicsCommandList4 *cmd)
         ngx_made.res = feature_res;
         ngx_made.rr = made_rr;
         ngx_made.quality = quality;
+        ngx_made.preset = preset;
     }
 
     DLSSEvaluation ev;

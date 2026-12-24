@@ -46,6 +46,9 @@ cvar_t* cvar_pt_dlss_reflected_albedo = NULL;
 cvar_t* cvar_pt_dlss_spec_motion = NULL;
 cvar_t* cvar_pt_dlss_rr_mat_yflip = NULL;
 static cvar_t* cvar_pt_dlss_vram_retry = NULL;
+static cvar_t* cvar_pt_dlss_model = NULL;       // see DLSSModelPreset
+static cvar_t* cvar_pt_dlss_rr_model = NULL;
+static void DlssModelChanged(cvar_t* self);
 /* What the last Vulkan feature create returned (ValidateDLSSFeature): DLSSApply
    reads it to tell a feature NGX had no video memory for (#53) from other failures. */
 static NVSDK_NGX_Result dlssLastCreateResult = NVSDK_NGX_Result_Success;
@@ -145,6 +148,15 @@ void InitDLSSCvars()
     // screen images smaller (their photo-mode / DRS headroom, vkpt_vram_drop_headroom)
     // and try again, instead of switching DLSS off. 0 = switch it off as before (A/B).
     cvar_pt_dlss_vram_retry = Cvar_Get("pt_dlss_vram_retry", "1", 0);
+
+    // Which DLSS model runs, by NGX preset number (DLSSModelPreset has the table).
+    // 0 = the newest one. pt_dlss_model is Super Resolution's: 5 E, 6 F, 10 J, 11 K, 12 L,
+    // 13 M, -1 NVIDIA's choice for the quality mode. pt_dlss_rr_model is Ray
+    // Reconstruction's: 4 D, 5 E, 6 F. Live.
+    cvar_pt_dlss_model = Cvar_Get("pt_dlss_model", "0", CVAR_ARCHIVE);
+    cvar_pt_dlss_rr_model = Cvar_Get("pt_dlss_rr_model", "0", CVAR_ARCHIVE);
+    cvar_pt_dlss_model->changed = DlssModelChanged;
+    cvar_pt_dlss_rr_model->changed = DlssModelChanged;
 
     oldCvarValue = cvar_pt_dlss->integer;
     cvar_pt_dlss->changed = viewsize_changed;
@@ -722,6 +734,75 @@ void DLSSPublishAvailability(void)
     DlssRayReconstructionUpgrade();
 }
 
+/* THE MODEL (pt_dlss_model for Super Resolution, pt_dlss_rr_model for Ray Reconstruction):
+   the NGX preset to ask for, by number (A = 1). Measured 2026-12-23 on the 310.7.128 /
+   310.9.1 DLLs and on 310.9.16, whose pictures are identical (5070 Ti, 4K output,
+   ms at performance / DLAA):
+
+     Super Resolution     E, F  CNN                 0.8 / 1.2
+                          J, K  transformer 1       1.5 / 1.8
+                          L     transformer 2       2.5 / 7.4   made for ultra-performance
+                          M     transformer 2       2.1 / 5.6
+     Ray Reconstruction   D, E  transformer 1       3.4 / 13.7
+                          F     transformer 2       3.7 / 11.4
+
+   A preset the DLL does not have is NOT an error: it runs its default instead and only
+   DLSSTemp/nvngx*.log says so. RR's CNN models (A-C) are gone that way - asking for them
+   gives F's picture bit for bit - so they are not offered. Anything not in the table counts
+   as 0, the newest, rather than as whatever the DLL makes of it.
+
+   The numbers mean different models for the two features (F is a CNN in one and the newest
+   transformer in the other), hence two cvars. */
+static unsigned int DLSSModelPreset(qboolean rr)
+{
+    if (rr) {
+        const int model = cvar_pt_dlss_rr_model ? cvar_pt_dlss_rr_model->integer : 0;
+        if (model == NVSDK_NGX_RayReconstruction_Hint_Render_Preset_D
+            || model == NVSDK_NGX_RayReconstruction_Hint_Render_Preset_E)
+            return (unsigned int)model;
+        return NVSDK_NGX_RayReconstruction_Hint_Render_Preset_F;
+    }
+
+    const int model = cvar_pt_dlss_model ? cvar_pt_dlss_model->integer : 0;
+    switch (model) {
+    case -1:    // NVIDIA's own choice for the quality mode
+        return NVSDK_NGX_DLSS_Hint_Render_Preset_Default;
+    case NVSDK_NGX_DLSS_Hint_Render_Preset_E:
+    case NVSDK_NGX_DLSS_Hint_Render_Preset_F:
+    case NVSDK_NGX_DLSS_Hint_Render_Preset_J:
+    case NVSDK_NGX_DLSS_Hint_Render_Preset_K:
+    case NVSDK_NGX_DLSS_Hint_Render_Preset_L:
+    case NVSDK_NGX_DLSS_Hint_Render_Preset_M:
+        return (unsigned int)model;
+    default:
+        return ToNGXPerfQuality() == NVSDK_NGX_PerfQuality_Value_UltraPerformance
+            ? NVSDK_NGX_DLSS_Hint_Render_Preset_L : NVSDK_NGX_DLSS_Hint_Render_Preset_M;
+    }
+}
+
+// the model of the feature DLSSDescribeFeature would describe now: both renderers remake
+// theirs when it is not the one they made it with
+unsigned int DLSSActiveModelPreset(void)
+{
+    return DLSSModelPreset(DLSSModeDenoise() == 1 ? qtrue : qfalse);
+}
+
+/* A new model needs no renderer restart, only a new feature, which the next evaluation
+   makes. After a failed creation it is also a reason to try again, as a new pt_dlss is. */
+static void DlssModelChanged(cvar_t* self)
+{
+    if (dlssRuntimeFailed) {
+        dlssRuntimeFailed = qfalse;
+        recreateSwapChain = qtrue;
+    }
+
+    const unsigned int preset = DLSSModelPreset(self == cvar_pt_dlss_rr_model ? qtrue : qfalse);
+    if (preset)
+        Com_Printf("%s: DLSS preset %c\n", self->name, 'A' + (int)preset - 1);
+    else
+        Com_Printf("%s: the DLL's own choice for the quality mode\n", self->name);
+}
+
 qboolean AreSameDLSSFeatureValues(struct DLSSRenderResolution resObject) {
 
     if (dlssModeChanged) {
@@ -731,7 +812,8 @@ qboolean AreSameDLSSFeatureValues(struct DLSSRenderResolution resObject) {
     qboolean res = ((dlssObj.prevDlssFeatureValues.renderWidth == resObject.inputWidth &&
         dlssObj.prevDlssFeatureValues.renderHeight == resObject.inputHeight &&
         dlssObj.prevDlssFeatureValues.upscaledWidth == resObject.outputWidth &&
-        dlssObj.prevDlssFeatureValues.upscaledHeight == resObject.outputHeight) ? qtrue : qfalse);
+        dlssObj.prevDlssFeatureValues.upscaledHeight == resObject.outputHeight &&
+        dlssObj.prevDlssFeatureValues.preset == DLSSActiveModelPreset()) ? qtrue : qfalse);
 
     return res;
 }
@@ -742,7 +824,8 @@ void SaveDLSSFeatureValues(struct DLSSRenderResolution resObject)
         .renderWidth = resObject.inputWidth,
         .renderHeight = resObject.inputHeight,
         .upscaledWidth = resObject.outputWidth,
-        .upscaledHeight = resObject.outputHeight
+        .upscaledHeight = resObject.outputHeight,
+        .preset = DLSSActiveModelPreset()
     };
     dlssObj.prevDlssFeatureValues = newObj;
 }
@@ -843,15 +926,23 @@ qboolean DLSSDescribeFeature(struct DLSSRenderResolution resObject, NVSDK_NGX_Pa
 
     bool denoiseMode = DLSSModeDenoise() == 1;
 
-    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance, NVSDK_NGX_DLSS_Hint_Render_Preset_M);
-    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality, NVSDK_NGX_DLSS_Hint_Render_Preset_K);
-    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced, NVSDK_NGX_DLSS_Hint_Render_Preset_K);
-    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraQuality, NVSDK_NGX_DLSS_Hint_Render_Preset_K);
+    // the model (pt_dlss_model / pt_dlss_rr_model). Creation reads only the hint of the
+    // quality mode it is for, so every mode gets this one
+    const unsigned int srPreset = DLSSModelPreset(qfalse);
+    const unsigned int rrPreset = DLSSModelPreset(qtrue);
+    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA, srPreset);
+    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraQuality, srPreset);
+    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality, srPreset);
+    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced, srPreset);
+    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance, srPreset);
+    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraPerformance, srPreset);
 
-    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Performance, NVSDK_NGX_RayReconstruction_Hint_Render_Preset_F);
-    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Quality, NVSDK_NGX_RayReconstruction_Hint_Render_Preset_F);
-    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Balanced, NVSDK_NGX_RayReconstruction_Hint_Render_Preset_F);
-    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_UltraQuality, NVSDK_NGX_RayReconstruction_Hint_Render_Preset_F);
+    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_DLAA, rrPreset);
+    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_UltraQuality, rrPreset);
+    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Quality, rrPreset);
+    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Balanced, rrPreset);
+    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_Performance, rrPreset);
+    NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_RayReconstruction_Hint_Render_Preset_UltraPerformance, rrPreset);
     
     //NVSDK_NGX_Parameter_SetF(params, NVSDK_NGX_Parameter_Hint_UseFireflySwatter, 1.0f);
     NVSDK_NGX_Parameter_SetUI(params, NVSDK_NGX_Parameter_Denoise, 1);

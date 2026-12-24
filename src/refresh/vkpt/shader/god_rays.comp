@@ -616,7 +616,14 @@ void main()
 	vec4 throughput_distance = texelFetch(TEX_PT_GODRAYS_THROUGHPUT_DIST, sourcePixelPos.xy, 0);
 	float distance = throughput_distance.w;
 
-	vec3 original_pos = surface_pos - direction * distance;
+	/* Where the ray starts: back from the surface by its length. A sky pixel (no
+	   material) has its "surface" put PRIMARY_RAY_T_MAX out whatever its length is
+	   (primary_rays.rgen, reflect_refract.rgen), and since pt_fog_sky_stop the
+	   length is the sky face's: going back by that began the march thousands of
+	   units out, past the map, and the sky lost its fog (Matt, 2026-12-23, q3dm2:
+	   clear sky behind foggy arches). */
+	const bool sky_pixel = (material_id & ~MATERIAL_LIGHT_STYLE_MASK) == 0u;
+	vec3 original_pos = surface_pos - direction * (sky_pixel ? float(PRIMARY_RAY_T_MAX) : distance);
 	
 	float cosa = dot(direction, global_ubo.sun_direction);
 	float eccentricity = global_ubo.god_rays_eccentricity;

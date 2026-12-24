@@ -2724,6 +2724,20 @@ static void layer2d_update(void)
 	}
 }
 
+/* A material's light_factor in the ten bits the material table has left for it
+   (constants.h MATERIAL_W13_LIGHT_FACTOR_SHIFT; the shader's
+   material_light_factor reads it back): 0 = exactly 1, so a row nothing
+   registered reads the same; 1 = none; else 2^((code - 512) / 32). */
+static uint32_t light_factor_code(float light_factor)
+{
+	if (light_factor == 1.f)
+		return 0;
+	if (!(light_factor > 0.f))
+		return 1;
+	const float code = floorf(log2f(light_factor) * 32.f + 512.5f);
+	return (uint32_t)max(2.f, min(code, 1023.f));
+}
+
 VkResult
 vkpt_light_buffer_upload_to_staging(bool render_world, bsp_mesh_t *bsp_mesh, bsp_t* bsp, int num_model_lights, light_poly_t* transformed_model_lights, const float* sky_radiance)
 {
@@ -3023,6 +3037,9 @@ vkpt_light_buffer_upload_to_staging(bool render_world, bsp_mesh_t *bsp_mesh, bsp
 			mat_data[13] |= MATERIAL_W13_NO_SHADOW;
 		if (material->d3_colored)
 			mat_data[13] |= MATERIAL_W13_D3_COLORED;
+		// bits 22-31: light_factor, for a reflection ray that finds the lamp
+		// (pt_light_factor_rays); the light polygons have it from copy_light
+		mat_data[13] |= light_factor_code(material->light_factor) << MATERIAL_W13_LIGHT_FACTOR_SHIFT;
 
 		// uv_scale as halves in word 14, normal_uv_scale in word 15 (x low, y
 		// high) - always written, so a registered row never reads 0

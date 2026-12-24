@@ -1135,7 +1135,17 @@ indirect_lighting(
 					// and process_selected_light_restir weighted their sample of this lamp
 					// with, so the two add up to the whole highlight. Instanced models
 					// (doors, lamps on models) keep the old split, as their light side does.
+					//
+					// pt_light_factor_rays: what this ray keeps comes in two parts. Below
+					// the roughness threshold it is the lamp's reflection - the lamp as
+					// drawn, 1 - direct_specular_weight. Above it, it is the part of the
+					// highlight light sampling left it, `cast_share` - light the lamp CASTS,
+					// which light sampling gives at the material's light_factor (its
+					// light polygons carry it), so the ray's part takes it too. It did
+					// not, and with a long light list nearly the whole highlight is the
+					// ray's: a lamp at light_factor 0.05 lit a glossy floor at 1.
 					float light_share = direct_specular_weight;
+					float cast_share = 0.0;
 					// (not through a portal: add_portal_light keeps the plain split)
 					if(light_share > 0 && spec_bounce_index == 0 && bounce_origin_flags >= 0.0
 						&& global_ubo.pt_light_mis != 0 && global_ubo.pt_specular_mis != 0
@@ -1144,11 +1154,13 @@ indirect_lighting(
 					{
 						uint primary_cluster = texelFetch(TEX_PT_CLUSTER_A, ipos, 0).x;
 						if(primary_cluster == 0xffff) primary_cluster = ~0u; // uint16 image
-						light_share *= get_polygon_light_mis_weight(primary_roughness, normal,
+						cast_share = light_share * (1.0 - get_polygon_light_mis_weight(primary_roughness, normal,
 							-view_direction.xyz, bounce_direction, primary_cluster,
-							triangle.positions, length(triangle.positions * bary - position));
+							triangle.positions, length(triangle.positions * bary - position)));
+						if(global_ubo.pt_light_factor_rays != 0)
+							cast_share *= material_light_factor(bounce_material_id);
 					}
-					bounce_contrib += emissive * (1.0 - light_share);
+					bounce_contrib += emissive * (1.0 - light_share + cast_share);
 				}
 				else
 					bounce_contrib += emissive * indirect_specular_weight;

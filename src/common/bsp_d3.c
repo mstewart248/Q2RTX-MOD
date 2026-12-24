@@ -1510,6 +1510,212 @@ static int add_file_models(d3load_t *L, const char *game)
     return placed;
 }
 
+/*
+CRACKS IN THE MAP. dmap rounds a corner to 1/16 of a unit in some triangles and
+leaves the long edge it lay on straight in the ones beside them: mars_city1's
+reception has a corner of its platform's trim at x -847.9375, on a grate edge
+14 units long at x -848. Doom 3 hides the sliver between them in the dark; the
+path tracer shows the lit space under the floor through it (Matt, 2026-12-23:
+"Can we fix the seams in the geometry?", two orange slits at the platform's
+corners). A triangle whose open edge (no other triangle has it) passes within
+D3_CRACK_GAP of an open corner is cut in two there, so both sides meet at the
+corner. 16 cuts on mars_city1, of 49278 triangles. Corners exactly on the edge
+leave no gap and are left alone. The world's own triangles only (build_tris calls
+this before any entity's). d3_seal_cracks 0 (read at map load): as the map has it.
+*/
+#define D3_CRACK_GAP        0.1f
+#define D3_CRACK_MIN        0.001f
+#define D3_CRACK_END        0.25f       // a corner this near the edge's own end is that end's business
+#define D3_CRACK_PASSES     8           // an edge can have several corners: one a pass
+
+typedef struct {
+    const float *p;
+    int         id;
+} d3corner_t;
+
+static int corner_cmp(const void *a, const void *b)
+{
+    const float x = ((const d3corner_t *)a)->p[0], y = ((const d3corner_t *)b)->p[0];
+    return (x > y) - (x < y);
+}
+
+static uint32_t crack_hash(uint32_t h, uint32_t v)
+{
+    h = (h ^ v) * 0x9E3779B1u;
+    return h ^ (h >> 15);
+}
+
+static int seal_cracks_pass(d3load_t *L)
+{
+    const int numtris = L->tris.count, numcorners = numtris * 3;
+    uint32_t size = 1;
+    while (size < (uint32_t)numcorners * 2)
+        size <<= 1;
+
+    // corners at one place are one, `corner` its first; edges between the same two are one
+    int *vhash = Z_Mallocz(sizeof(int) * size);
+    int *ehash = Z_Mallocz(sizeof(int) * size);
+    int *corner = Z_Malloc(sizeof(int) * numcorners);
+    int *users = Z_Mallocz(sizeof(int) * numcorners);     // by the edge's first corner
+    int *edge = Z_Malloc(sizeof(int) * numcorners);
+#define CORNER_POS(c) (ARRAY_AT(L->tris, d3tri_t, (c) / 3).v[(c) % 3].xyz)
+    for (int c = 0; c < numcorners; c++) {
+        const float *p = CORNER_POS(c);
+        uint32_t h = 2166136261u;
+        for (int k = 0; k < 3; k++) {
+            union { float f; uint32_t u; } v;
+            v.f = p[k] + 0.0f;      // -0 and +0 alike
+            h = crack_hash(h, v.u);
+        }
+        uint32_t slot = h & (size - 1);
+        while (vhash[slot] && !VectorCompare(CORNER_POS(vhash[slot] - 1), p))
+            slot = (slot + 1) & (size - 1);
+        if (!vhash[slot])
+            vhash[slot] = c + 1;
+        corner[c] = vhash[slot] - 1;
+    }
+#define EDGE_NEXT(c) ((c) - (c) % 3 + ((c) + 1) % 3)
+    for (int c = 0; c < numcorners; c++) {
+        const int a = corner[c], b = corner[EDGE_NEXT(c)];
+        uint32_t slot = crack_hash(crack_hash(2166136261u, min(a, b)), max(a, b)) & (size - 1);
+        while (ehash[slot]) {
+            const int o = ehash[slot] - 1, oa = corner[o], ob = corner[EDGE_NEXT(o)];
+            if (min(a, b) == min(oa, ob) && max(a, b) == max(oa, ob))
+                break;
+            slot = (slot + 1) & (size - 1);
+        }
+        if (!ehash[slot])
+            ehash[slot] = c + 1;
+        edge[c] = ehash[slot] - 1;
+        users[edge[c]]++;
+    }
+
+    // the open edges' corners, by x
+    d3corner_t *open = Z_Malloc(sizeof(d3corner_t) * numcorners);
+    byte *taken = Z_Mallocz(numcorners);
+    int numopen = 0;
+    for (int c = 0; c < numcorners; c++) {
+        if (users[edge[c]] != 1)
+            continue;
+        const int ends[2] = { corner[c], corner[EDGE_NEXT(c)] };
+        for (int k = 0; k < 2; k++) {
+            if (taken[ends[k]])
+                continue;
+            taken[ends[k]] = 1;
+            open[numopen].p = CORNER_POS(ends[k]);
+            open[numopen++].id = ends[k];
+        }
+    }
+    qsort(open, numopen, sizeof(*open), corner_cmp);
+
+    d3array_t cuts = ARRAY(d3tri_t);        // each cut triangle's two halves
+    int *cut = Z_Malloc(sizeof(int) * max(numtris, 1));
+    int numcut = 0;
+    for (int t = 0; t < numtris; t++) {
+        const d3tri_t *tri = &ARRAY_AT(L->tris, d3tri_t, t);
+        for (int k = 0; k < 3; k++) {
+            const int c = t * 3 + k;
+            if (users[edge[c]] != 1)
+                continue;
+            const d3vert_t *a = &tri->v[k], *b = &tri->v[(k + 1) % 3], *apex = &tri->v[(k + 2) % 3];
+            vec3_t dir, side, lo, hi, at;
+            VectorSubtract(b->xyz, a->xyz, dir);
+            const float len = VectorNormalize(dir);
+            if (len < 2 * D3_CRACK_END)
+                continue;
+            // the apex over the edge: a sliver has no room to cut
+            VectorSubtract(apex->xyz, a->xyz, side);
+            const float along = DotProduct(side, dir);
+            VectorMA(side, -along, dir, side);
+            const float height = VectorNormalize(side);
+            if (height < 4 * D3_CRACK_GAP)
+                continue;
+            for (int i = 0; i < 3; i++) {
+                lo[i] = min(a->xyz[i], b->xyz[i]) - D3_CRACK_GAP;
+                hi[i] = max(a->xyz[i], b->xyz[i]) + D3_CRACK_GAP;
+            }
+            int first = 0, last = numopen;
+            while (first < last) {
+                const int mid = (first + last) / 2;
+                if (open[mid].p[0] < lo[0])
+                    first = mid + 1;
+                else
+                    last = mid;
+            }
+            const float *found = NULL;
+            float s = 0;
+            for (int i = first; i < numopen && open[i].p[0] <= hi[0]; i++) {
+                const float *p = open[i].p;
+                if (p[1] < lo[1] || p[1] > hi[1] || p[2] < lo[2] || p[2] > hi[2])
+                    continue;
+                vec3_t d;
+                VectorSubtract(p, a->xyz, d);
+                s = DotProduct(d, dir);
+                if (s < D3_CRACK_END || s > len - D3_CRACK_END)
+                    continue;
+                VectorMA(d, -s, dir, d);
+                const float gap = VectorLength(d);
+                if (gap < D3_CRACK_MIN || gap > D3_CRACK_GAP)
+                    continue;
+                found = p;
+                break;
+            }
+            if (!found)
+                continue;
+
+            // the texture where the corner is in the triangle's own mapping
+            VectorSubtract(found, a->xyz, at);
+            const float w = DotProduct(at, side) / height, u = (s - w * along) / len;
+            d3vert_t v;
+            VectorCopy(found, v.xyz);
+            for (int i = 0; i < 2; i++)
+                v.st[i] = a->st[i] * (1 - u - w) + b->st[i] * u + apex->st[i] * w;
+            for (int i = 0; i < 3; i++)
+                v.normal[i] = a->normal[i] * (1 - u - w) + b->normal[i] * u + apex->normal[i] * w;
+            if (VectorNormalize(v.normal) < 1e-6f)
+                VectorCopy(a->normal, v.normal);
+
+            d3tri_t half = *tri;
+            half.v[(k + 1) % 3] = v;
+            *(d3tri_t *)array_push(&cuts) = half;
+            half = *tri;
+            half.v[k] = v;
+            *(d3tri_t *)array_push(&cuts) = half;
+            cut[numcut++] = t;
+            break;
+        }
+    }
+#undef EDGE_NEXT
+#undef CORNER_POS
+
+    // one half in its place, the other at the end
+    for (int i = 0; i < numcut; i++) {
+        ARRAY_AT(L->tris, d3tri_t, cut[i]) = ARRAY_AT(cuts, d3tri_t, i * 2);
+        *(d3tri_t *)array_push(&L->tris) = ARRAY_AT(cuts, d3tri_t, i * 2 + 1);
+    }
+    array_free(&cuts);
+    Z_Free(cut);
+    Z_Free(taken);
+    Z_Free(open);
+    Z_Free(edge);
+    Z_Free(users);
+    Z_Free(corner);
+    Z_Free(ehash);
+    Z_Free(vhash);
+    return numcut;
+}
+
+static void seal_cracks(d3load_t *L)
+{
+    if (!L->tris.count || !Cvar_Get("d3_seal_cracks", "1", 0)->integer)
+        return;
+    int total = 0, n;
+    for (int pass = 0; pass < D3_CRACK_PASSES && (n = seal_cracks_pass(L)) != 0; pass++)
+        total += n;
+    if (total)
+        Com_DPrintf("Doom 3 map: %d cracks sealed\n", total);
+}
+
 static void build_tris(d3load_t *L, const char *game)
 {
     int nummodels = L->models.count;
@@ -1538,6 +1744,8 @@ static void build_tris(d3load_t *L, const char *game)
                 AddPointToBounds(tri->v[k].xyz, L->areamins[area], L->areamaxs[area]);
         }
     }
+
+    seal_cracks(L);
 
     // the brush entities, where they stand
     int placed = 0;

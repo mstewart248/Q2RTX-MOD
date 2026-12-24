@@ -565,7 +565,7 @@ doom3/textures/base_light/striplight2_break#b8fffa#59c8d319:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 0.5
-	light_factor 0.01
+	light_factor 0.05
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -590,7 +590,7 @@ doom3/textures/base_light/striplight2_break#b8fffa#d345b5c1:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 0.5
-	light_factor 0.01
+	light_factor 0.05
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -615,7 +615,7 @@ doom3/textures/base_light/striplight2_break#b8fffa#fa05e0ad:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 0.5
-	light_factor 0.01
+	light_factor 0.05
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -640,7 +640,7 @@ doom3/textures/base_light/striplight2_break#b8fffa#7eafcf21:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 0.5
-	light_factor 0.01
+	light_factor 0.05
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -665,7 +665,7 @@ doom3/textures/base_light/striplight2_break#b8fffa#048ef70d:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 0.5
-	light_factor 0.01
+	light_factor 0.05
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -690,7 +690,7 @@ doom3/textures/base_light/striplight2_break#b8fffa#b0d7dbb9:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 0.5
-	light_factor 0.01
+	light_factor 0.05
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -715,7 +715,7 @@ doom3/textures/base_light/striplight2_break#b8fffa#434a23f5:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 0.5
-	light_factor 0.01
+	light_factor 0.05
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -740,7 +740,7 @@ doom3/textures/base_light/striplight2_break#b8fffa#deb1f5bd:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 0.5
-	light_factor 0.01
+	light_factor 0.05
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -790,7 +790,7 @@ doom3/textures/base_light/striplight2_break#b8fffa#0dab65e1:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 0.5
-	light_factor 0.01
+	light_factor 0.05
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -815,7 +815,7 @@ doom3/textures/base_light/striplight2_break#b8fffa#d34e528d:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 0.5
-	light_factor 0.01
+	light_factor 0.05
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -840,7 +840,7 @@ doom3/textures/base_light/striplight2_break#b8fffa#31e6e6d1:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 0.5
-	light_factor 0.01
+	light_factor 0.05
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -865,7 +865,7 @@ doom3/textures/base_light/striplight2_break#b8fffa#e1c5ba6d:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 0.5
-	light_factor 0.01
+	light_factor 0.05
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -890,7 +890,7 @@ doom3/textures/base_light/striplight2_break#b8fffa#8853c6e1:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 0.5
-	light_factor 0.01
+	light_factor 0.05
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -915,7 +915,7 @@ doom3/textures/base_light/striplight2_break#b8fffa#1832d589:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 0.5
-	light_factor 0.01
+	light_factor 0.05
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1

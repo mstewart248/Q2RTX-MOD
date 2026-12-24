@@ -754,6 +754,23 @@ material_uv_word(uint material_id, uint word)
 vec2 material_uv_scale(uint material_id)        { return material_uv_word(material_id, 14u); }
 vec2 material_normal_uv_scale(uint material_id) { return material_uv_word(material_id, 15u); }
 
+/* A MATERIAL'S LIGHT FACTOR (light_factor; material.h): the light it casts over
+   the glow it is drawn with, from the top ten bits of word 13 of its row
+   (constants.h MATERIAL_W13_LIGHT_FACTOR_SHIFT, vertex_buffer.c
+   light_factor_code). Its light polygons are scaled by it on the CPU
+   (copy_light); this is for a reflection ray that finds the lamp itself
+   (indirect_lighting.rgen, pt_light_factor_rays). */
+float
+material_light_factor(uint material_id)
+{
+	const uint code = light_buffer.material_table[(material_id & MATERIAL_INDEX_MASK) * MATERIAL_UINTS + 13] >> MATERIAL_W13_LIGHT_FACTOR_SHIFT;
+	if (code == 0u)
+		return 1.0;
+	if (code == 1u)
+		return 0.0;
+	return exp2((float(code) - 512.0) * (1.0 / 32.0));
+}
+
 Triangle
 load_and_transform_triangle(int instance_idx, uint buffer_idx, uint prim_id)
 {

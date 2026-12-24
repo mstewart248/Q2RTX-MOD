@@ -7336,7 +7336,9 @@ static void draw_accumulation_stats(int frames, int target)
 	if (!target_reached_ms && frames >= target)
 		target_reached_ms = now;
 
-	if (!cvar_pt_accumulation_stats->integer)
+	// not over the texture editor's panel (mat_author.c); the clock and the
+	// ray count go on, so the numbers are right when it closes
+	if (!cvar_pt_accumulation_stats->integer || MAT_AuthorActive())
 		return;
 
 	const float elapsed = (now - start_ms) * 0.001f;
@@ -7847,7 +7849,15 @@ prepare_ubo(refdef_t *fd, mleaf_t* viewleaf, const reference_mode_t* ref_mode, c
 	qvk.extent_render_prev = qvk.extent_render;
 	qvk.gpu_slice_width_prev = qvk.gpu_slice_width;
 
-	int camera_cluster_contents = viewleaf ? viewleaf->contents : 0;
+	/* What the camera itself is in. A Quake II leaf is all one thing, but a Quake III
+	   leaf can be part water, part air, and its `contents` is only what its middle is
+	   in: Team Arena's mpterra3 has leaves from 160 up to 1408 with the water's top at
+	   816, middle 784, so both bases above the lake drew the underwater warp and
+	   extinction on dry land (Matt, 2026-12-23). There the point is tested against the
+	   leaf's brushes, as the physics does. */
+	int camera_cluster_contents = !viewleaf ? 0
+		: viewleaf->pointtest ? CM_PointContents(fd->vieworg, bsp_world_model->nodes)
+		: viewleaf->contents;
 
 	if (camera_cluster_contents & CONTENTS_WATER)
 		ubo->medium = MEDIUM_WATER;
@@ -8465,6 +8475,9 @@ prepare_ubo(refdef_t *fd, mleaf_t* viewleaf, const reference_mode_t* ref_mode, c
 	{
 		const bool d3_map = vkpt_refdef.bsp_mesh_world_loaded && vkpt_refdef.bsp_mesh_world.d3;
 		ubo->eye_adapt_lift = d3_map ? 1.f - Cvar_ClampValue(cvar_d3_eye_adapt, 0.f, 1.f) : 0.f;
+		// the materials it moves (GUI screens, "noshadows" glows, decals) are Doom 3's
+		if (!d3_map)
+			ubo->pt_pom_overlay = 0;
 		ubo->eye_adapt_hold = max(cvar_d3_eye_hold->value, 0.f);
 	}
 

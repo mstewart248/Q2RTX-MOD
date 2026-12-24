@@ -49,6 +49,7 @@ struct PrevDlssFeatureValues
     uint32_t renderHeight;
     uint32_t upscaledWidth;
     uint32_t upscaledHeight;
+    uint32_t preset;            // the model, DLSSActiveModelPreset
 };
 struct DLSSImageHandles {
     VkImage image;
@@ -113,6 +114,8 @@ qboolean ValidateDLSSFeature(VkCommandBuffer cmd, struct DLSSRenderResolution re
    (d3d12/frontend.c) calls too - see each in DLSS.c. */
 qboolean DLSSAdoptParameters(NVSDK_NGX_Parameter* params);
 void DLSSClampResolution(struct DLSSRenderResolution* resObject);
+// the NGX preset (A = 1) pt_dlss_model / pt_dlss_rr_model ask for now, 0 = the DLL's choice
+unsigned int DLSSActiveModelPreset(void);
 // The feature's resolution for a frame's (clamped) one: made for the largest render
 // extent, evaluated over the frame's as a sub-rectangle - DRS and photo mode remake nothing
 void DLSSFeatureResolution(struct DLSSRenderResolution* resObject);

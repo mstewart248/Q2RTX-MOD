@@ -1791,7 +1791,7 @@ doom3/models/mapobjects/mcity/bioscanner/bioscanner#ff0a00#b7051a57:
 #	specular_factor 1
 #	base_factor 1
 	emissive_factor 0.25
-#	light_factor 1
+	light_factor 0.1
 #	kind REGULAR
 #	is_light 1
 #	light_styles 1
@@ -2472,3 +2472,55 @@ doom3/textures/common/entitygui@256#dc5b3dbd:
 #	bsp_radiance 1
 #	default_radiance 1
 #	volumetric_scale 0.1
+
+# instance of doom3/textures/common/entitygui@263
+# mars_city1, created at (112 -1329 196)
+# the model standing at (176 -1344 128) - keyed on that spot
+# Inherits everything from doom3/textures/common/entitygui@263; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/common/entitygui@263#4b23ab89:
+#	texture_base d3gui/black*K.wal
+#	texture_emissive **d3gui_263**
+#	texture_mask **d3guimask_263**
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 0.3
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1
+
+# instance of doom3/textures/common/entitygui2@257
+# mars_city1, created at (-54 -1322 196)
+# the model standing at (-112 -1344 128) - keyed on that spot
+# Inherits everything from doom3/textures/common/entitygui2@257; the commented lines are what
+# it inherits now. Uncomment one and change it, then 'mat reload'.
+doom3/textures/common/entitygui2@257#5c381522:
+#	texture_base d3gui/black*K.wal
+#	texture_emissive **d3gui_257**
+#	texture_mask **d3guimask_257**
+#	bump_scale 1
+#	uv_scale 1,1
+#	normal_uv_scale 1,1
+#	displace_in 0.05
+#	displace_out 0
+#	roughness_override 0.3
+#	metalness_factor 0
+#	specular_factor 1
+#	base_factor 1
+#	emissive_factor 0.5
+#	light_factor 1
+#	kind REGULAR
+#	is_light 0
+#	light_styles 1
+#	bsp_radiance 1
+#	default_radiance 1

@@ -356,6 +356,14 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 // on through it as through a multiply decal, and its glow is added to the
 // surface it lies on (primary_rays.rgen skip_multiply_decals, pt_d3_decal_glow)
 #define MATERIAL_W13_DECAL_GLOW      0x00200000
+// bits 22-31: the material's light_factor (material.h) - the light it casts
+// over the glow it is drawn with - for a reflection ray that finds a lamp
+// itself (indirect_lighting.rgen, pt_light_factor_rays); its light polygons
+// carry it already. Ten bits (vertex_buffer.c light_factor_code,
+// vertex_buffer.h material_light_factor): 0 = 1, which is also a row nothing
+// registered; 1 = none; else 2^((code - 512) / 32), 2.2% steps from 1/65536
+// to 64000
+#define MATERIAL_W13_LIGHT_FACTOR_SHIFT 22
 /* THE DECAL WALK (primary_rays.rgen skip_multiply_decals, reflect_refract.rgen
    walk_multiply_decals). A decal's own surface is under it, D3_DECAL_SUPPORT
    at most: a ray that next meets something further than that from the

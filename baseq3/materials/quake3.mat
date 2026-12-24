@@ -8120,6 +8120,7 @@ textures/base_trim/dark_tin2_trans:
 	stage0_map materialDev/textures/effects/tinfx.jpg
 #	stage1: map textures/base_trim/dark_tin2.tga; blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA; rgbGen identity
 	stage1_map materialDev/textures/base_trim/dark_tin2.tga
+	emissive_factor 0
 #	stage2: map $lightmap; blendFunc GL_DST_COLOR GL_ONE_MINUS_DST_ALPHA; rgbGen identity
 #	texture_normals materialDev/textures/base_trim/dark_tin2_trans_n.png
 #	texture_roughness materialDev/textures/base_trim/dark_tin2_trans_rough.png
